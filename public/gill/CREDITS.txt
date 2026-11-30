@@ -12,3 +12,4 @@ Snake: CC0
 Dead Tree: Quaternius (CC0)
 
 Downtown City MegaKit: Quaternius (CC0), buildings for the city centres
+Universal Animation Library: Quaternius (CC0), how everyone stands, walks, runs, sneaks, swims and falls

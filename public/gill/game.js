@@ -506,7 +506,9 @@ async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = fals
   });
   scene.add(m); FAR_CULL.push(m);
   const b = new THREE.Box3().setFromObject(m);
-  blockers.push({ minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, base, mesh: m, mats, faded: false, building: name, cells: buildingCells(m, base, b) });
+  const blk = { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, base, mesh: m, mats, faded: false, building: name, cells: buildingCells(m, base, b) };
+  blockers.push(blk);
+  return blk;
 }
 /* What a body bumps into, from the building's real shape: every bit of wall, pillar or
    stair at body height (knee to head) is marked on a fine grid, and the marks are joined
@@ -583,8 +585,10 @@ async function buildCity(onProgress) {
         const model = b.model || pickR();
         if (!kodaDone && b.model === "matchbox") { kodaDone = true; jobs.push(() => placeBuilding("kodas-building", b.x, b.z, b.yaw, 12, 16, true, true)); continue; }
         if (b.room) continue;   // the walk-in building here comes from clues.js
-        if (model === "dt") { jobs.push(() => downtownBuilding(q.id, b.x, b.z, b.yaw, b.w, b.d, b.fl, b.fam, b.x * 7 + b.z)); continue; }
-        jobs.push(() => placeBuilding(model, b.x, b.z, b.yaw, b.h, b.foot, !!b.landmark, true));
+        // Each city building is remembered by its place and number, so the builder can move it.
+        const id = "city:" + q.id + ":" + real.buildings.indexOf(b);
+        if (model === "dt") { jobs.push(async () => { const d = await downtownBuilding(q.id, b.x, b.z, b.yaw, b.w, b.d, b.fl, b.fam, b.x * 7 + b.z); if (d) CITY.push({ id, b, dt: d }); }); continue; }
+        jobs.push(async () => { const blk = await placeBuilding(model, b.x, b.z, b.yaw, b.h, b.foot, !!b.landmark, true); if (blk) CITY.push({ id, b, blk }); });
       }
       for (const e of real.extras) jobs.push(() => e.model === "jacaranda" ? placeTree(e) : placeBuilding(e.model, e.x, e.z, e.yaw, e.h, e.model === "taxi" ? 5.5 : 9, true, true));
       continue;
@@ -634,7 +638,8 @@ async function buildCity(onProgress) {
 /* Downtown buildings, put together from the Downtown City kit (Quaternius, CC0): wall, window and
    column pieces 2 m wide, floors 3 m tall, a cornice on top and a flat roof. Every piece of the
    same kind in a place is drawn in one go, so a whole block of them stays light. */
-const DT = { kit: null, inst: new Map() };
+const DT = { kit: null, inst: new Map(), made: new Map() };
+const CITY = [];   // the city's own buildings, so the builder can pick them up
 const DT_FAM = {
   brick: { ground: "Metal_FirstFloor_Window", win: ["Brick_Window_Square_Single", "Brick_Window_CurvedDouble", "Brick_RedWhite_DoubleWindow"], plain: "Brick_Plain_3", corner: "Brick_CornerColumn_Center", cornice: "Cornice_Brick_Center" },
   metal: { ground: "Metal_FirstFloor_Window", win: ["Metal_FullWindow", "Metal_Window"], plain: "Metal_Plain_3", corner: "Metal_Column_Center", cornice: "Cornice_Metal_Center" },
@@ -663,7 +668,7 @@ async function downtownBuilding(zone, x, z, yaw, w, d, floors, fam, seed) {
   let base = Infinity;
   for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const [px, pz] = toW(a * W / 2, b * D / 2); base = Math.min(base, terrainAt(px, pz)); }
   base -= 0.1;
-  const win = F.win[Math.floor(rr() * F.win.length)];
+  const win = F.win[Math.floor(rr() * F.win.length)], used = [];
   const put = (name, lx, ly, lz, rot) => {
     const parts = kit[name] || kit[name.replace(".", "")]; if (!parts) return;
     const [px, pz] = toW(lx, lz);
@@ -671,7 +676,7 @@ async function downtownBuilding(zone, x, z, yaw, w, d, floors, fam, seed) {
     parts.forEach((p, i) => {
       const key = zone + "|" + name + "|" + i;
       if (!DT.inst.has(key)) DT.inst.set(key, { zone, p, mats: [] });
-      DT.inst.get(key).mats.push(new THREE.Matrix4().multiplyMatrices(_dtM, p.local));
+      const e = DT.inst.get(key); e.mats.push(new THREE.Matrix4().multiplyMatrices(_dtM, p.local)); used.push([key, e.mats.length - 1]);
     });
   };
   // the four faces: front (+z) on the street, then the sides and the back
@@ -699,18 +704,25 @@ async function downtownBuilding(zone, x, z, yaw, w, d, floors, fam, seed) {
   const cells = [];
   for (let a = -W / 2 + 0.75; a < W / 2; a += 1.5) for (let b = -D / 2 + 0.75; b < D / 2; b += 1.5) { const [px, pz] = toW(a, b); cells.push({ minX: px - 0.8, maxX: px + 0.8, minZ: pz - 0.8, maxZ: pz + 0.8 }); }
   const xs = cells.map(c => c.minX).concat(cells.map(c => c.maxX)), zs = cells.map(c => c.minZ).concat(cells.map(c => c.maxZ));
-  blockers.push({ minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs), top: base + floors * 3 + 1, base, mats: [], faded: false, building: "downtown", cells });
+  const blk = { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs), top: base + floors * 3 + 1, base, mats: [], faded: false, building: "downtown", cells };
+  blockers.push(blk);
+  return { used, blk, base, h: floors * 3 + 1, w: W, d: D };
 }
-async function downtownFinish() {
-  const byZone = new Map();
+// Hide one downtown building (it's been picked up or moved): its pieces shrink to nothing.
+const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
+function downtownHide(d) { for (const [key, i] of d.used) { const im = DT.made.get(key); if (im) { im.setMatrixAt(i, _zero); im.instanceMatrix.needsUpdate = true; } } }
+async function downtownFinish(only) {
+  const made = [];
   for (const [key, v] of DT.inst) {
+    if (only && v.zone !== only) continue;
     const q = S.quadrants.find(qq => qq.id === v.zone), cx = q ? q.x0 + q.w / 2 : 0, cz = q ? q.z0 + q.d / 2 : 0;
     const im = new THREE.InstancedMesh(v.p.geo, v.p.mat, v.mats.length), off = new THREE.Matrix4().makeTranslation(-cx, 0, -cz);
     v.mats.forEach((m, i) => im.setMatrixAt(i, _dtM.multiplyMatrices(off, m)));
     im.position.set(cx, 0, cz); im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false;
-    scene.add(im); FAR_CULL.push(im);
+    scene.add(im); FAR_CULL.push(im); DT.made.set(key, im); made.push(im);
   }
-  DT.inst.clear();
+  for (const [key, v] of [...DT.inst]) if (!only || v.zone === only) DT.inst.delete(key);
+  return made;
 }
 
 /* ---------- street obstacles: things to jump over, hide behind and run around ----------
@@ -1308,9 +1320,16 @@ const NATIVE = { "koda.glb": "models/koda.glb?v=10", "guard.glb": "models/guard.
    kind, when it first loads. */
 const MOVES_FROM = file => /^townsfolk\//.test(file) ? "koda.glb" : file === "zora.glb" ? "koda.glb" : ENEMIES[file.replace(/\.glb$/, "")] ? "guard.glb" : null;
 const moveSource = {}, retargeted = {};
-const boneKey = n => n.replace(/^mixamorig\d*:?/, "");
-function retargetClips(src, dst, keepOwn) {
+// Bone names from Mixamo and from the Quaternius (Unreal-style) skeleton, read as the same bones.
+const UE_BONES = { pelvis: "Hips", spine_01: "Spine", spine_02: "Spine1", spine_03: "Spine2", neck_01: "Neck", Head: "Head",
+  clavicle_l: "LeftShoulder", upperarm_l: "LeftArm", lowerarm_l: "LeftForeArm", hand_l: "LeftHand", thigh_l: "LeftUpLeg", calf_l: "LeftLeg", foot_l: "LeftFoot", ball_l: "LeftToeBase",
+  clavicle_r: "RightShoulder", upperarm_r: "RightArm", lowerarm_r: "RightForeArm", hand_r: "RightHand", thigh_r: "RightUpLeg", calf_r: "RightLeg", foot_r: "RightFoot", ball_r: "RightToeBase" };
+const boneKey = n => UE_BONES[n] || n.replace(/^mixamorig\d*:?/, "");
+function retargetClips(src, dst, keepOwn, all) {
   const S = src.scene, D = dst.scene;
+  // A source that has a T-pose move is measured in it, so its rest matches the Mixamo T-pose.
+  const tp = src.animations.find(c => c.name === "tpose");
+  if (tp) { const m0 = new THREE.AnimationMixer(S); m0.clipAction(tp).play(); m0.setTime(0); }
   S.updateMatrixWorld(true); D.updateMatrixWorld(true);
   const sb = {}, db = [];
   S.traverse(o => { if (o.isBone) sb[boneKey(o.name)] = o; });
@@ -1320,21 +1339,41 @@ function retargetClips(src, dst, keepOwn) {
   const sRoot = rootQ(S), dRoot = rootQ(D);
   const rel = (bone, rootInv) => rootInv.clone().multiply(bone.getWorldQuaternion(new THREE.Quaternion()));
   // At rest: how each target bone sits relative to its source twin.
-  const corr = {}, dRestRel = new Map(), dParentRest = new Map();
+  const corr = {}, dRestRel = new Map(), dParentRest = new Map(), sRestRel = new Map();
   for (const b of db) {
     dRestRel.set(b, rel(b, dRoot));
     if (!b.parent.isBone) dParentRest.set(b, rel(b.parent, dRoot));
-    const s0 = sb[boneKey(b.name)]; if (s0) corr[b.name] = rel(s0, sRoot).invert().multiply(dRestRel.get(b));
+    const s0 = sb[boneKey(b.name)]; if (s0) { sRestRel.set(b.name, rel(s0, sRoot)); corr[b.name] = rel(s0, sRoot).invert().multiply(dRestRel.get(b)); }
   }
   const sHips = sb.Hips, dHips = db.find(b => boneKey(b.name) === "Hips");
   const hipH = (bone, root) => { bone.getWorldPosition(tv); root.worldToLocal(tv); return tv.clone(); };
   const sHip0 = sHips && hipH(sHips, S), dHip0 = dHips && hipH(dHips, D);
   const k = sHip0 && dHip0 ? dHip0.y / Math.max(1e-4, sHip0.y) : 1;
+  // From a skeleton built differently (Quaternius' rig), limbs follow by direction: each bone turns
+  // to point where its twin points, keeping its own twist, so elbows and knees bend the right way.
+  const swing = new Map(), SWING = new Set(["Spine", "Spine1", "Spine2", "Neck", "LeftShoulder", "LeftArm", "LeftForeArm", "RightShoulder", "RightArm", "RightForeArm", "LeftUpLeg", "LeftLeg", "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot"]);
+  const STILL = new Set(["LeftHand", "RightHand"]);
+  let Qsd = null;
+  if (tp) {
+    const at = (root, bones, key) => { const o = bones(key); if (!o) return null; o.getWorldPosition(tv); root.worldToLocal(tv); return tv.clone(); };
+    const sAt = key => at(S, k2 => sb[k2], key), dAt = key => at(D, k2 => db.find(o => boneKey(o.name) === k2), key);
+    const basis = (L, Rr, H, N) => { const x = Rr.clone().sub(L).normalize(), up = N.clone().sub(H); up.sub(x.clone().multiplyScalar(up.dot(x))).normalize(); const z = new THREE.Vector3().crossVectors(x, up); return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, up, z)); };
+    const sB = basis(sAt("LeftUpLeg"), sAt("RightUpLeg"), sAt("Hips"), sAt("Neck")), dB = basis(dAt("LeftUpLeg"), dAt("RightUpLeg"), dAt("Hips"), dAt("Neck"));
+    Qsd = dB.clone().multiply(sB.clone().invert());
+    for (const bn of db) {
+      const key = boneKey(bn.name), s0 = sb[key]; if (!s0 || !SWING.has(key)) continue;
+      const c = bn.children.find(o => o.isBone && sb[boneKey(o.name)]); if (!c) continue;
+      const sc = sb[boneKey(c.name)];
+      const sDir = s0.worldToLocal(sc.getWorldPosition(new THREE.Vector3())).normalize();
+      swing.set(bn, { s0, sDir, dDir: c.position.clone().normalize(), rest: bn.quaternion.clone() });
+    }
+  }
+  const tvA = new THREE.Vector3(), tvB = new THREE.Vector3(), tqS = new THREE.Quaternion();
   const mixer = new THREE.AnimationMixer(S), out = [];
   // Only the moves this character uses: the ones it came with, plus standing, walking and running.
   const need = new Set(dst.animations.map(c => c.name).concat(["idle", "walk", "run"]));
   for (const clip of src.animations) {
-    if (!need.has(clip.name) || (keepOwn && keepOwn.has(clip.name))) continue;
+    if (clip.name === "tpose" || (!all && !need.has(clip.name)) || (keepOwn && keepOwn.has(clip.name))) continue;
     const act = mixer.clipAction(clip); mixer.stopAllAction(); act.reset(); act.play();
     const n = Math.max(2, Math.round(clip.duration * 20) + 1), times = new Float32Array(n);
     const qv = new Map(db.filter(b => corr[b.name]).map(b => [b, new Float32Array(n * 4)])), pv = new Float32Array(n * 3);
@@ -1344,14 +1383,25 @@ function retargetClips(src, dst, keepOwn) {
       const want = new Map();
       for (const b of db) {
         const s0 = sb[boneKey(b.name)];
-        const w = s0 && corr[b.name] ? rel(s0, sRoot).multiply(corr[b.name]) : null;
         const parentW = b.parent.isBone ? want.get(b.parent) : dParentRest.get(b);
+        let w = s0 && corr[b.name] ? rel(s0, sRoot).multiply(corr[b.name]) : null;
+        const sw = swing.get(b);
+        if (sw && parentW) {
+          const cand = parentW.clone().multiply(sw.rest);
+          tvA.copy(sw.dDir).applyQuaternion(cand);
+          tvB.copy(sw.sDir).applyQuaternion(rel(sw.s0, sRoot)).applyQuaternion(Qsd).normalize();
+          w = tqS.setFromUnitVectors(tvA, tvB).clone().multiply(cand);
+        } else if (Qsd && STILL.has(boneKey(b.name)) && parentW) w = parentW.clone().multiply(b.quaternion);
+        else if (Qsd && w) {   // hips and head: the source's turn since rest, seen from the target's side
+          const sRest = sRestRel.get(b.name);
+          if (sRest) w = Qsd.clone().multiply(rel(s0, sRoot)).multiply(sRest.clone().invert()).multiply(Qsd.clone().invert()).multiply(dRestRel.get(b));
+        }
         const self = w || (parentW ? parentW.clone().multiply(b.quaternion) : dRestRel.get(b));
         want.set(b, self);
         if (w && qv.has(b)) { tq.copy(parentW).invert().multiply(w); tq.toArray(qv.get(b), i * 4); }
       }
       if (sHips && dHips) {
-        const p = hipH(sHips, S).sub(sHip0).multiplyScalar(k).add(dHip0);   // in the target's root space
+        const p = hipH(sHips, S).sub(sHip0).multiplyScalar(k); if (Qsd) p.applyQuaternion(Qsd); p.add(dHip0);   // in the target's root space
         tv.copy(p); D.localToWorld(tv); dHips.parent.worldToLocal(tv); tv.toArray(pv, i * 3);
       }
     }
@@ -1364,6 +1414,7 @@ function retargetClips(src, dst, keepOwn) {
   // Moves only the character had (a dance, a cheer) stay its own.
   return out.concat(dst.animations.filter(c => !out.some(o => o.name === c.name)));
 }
+const ualMoves = {};
 async function makeActor(file, metres) {
   const own = NATIVE[file], from = !own && MOVES_FROM(file);
   const g = await loadGLB(own || MODELS + file);
@@ -1375,6 +1426,15 @@ async function makeActor(file, metres) {
       g.animations = retargeted[file].map(c => c.clone());
     } catch (e) { console.warn("retarget", file, e); }
   }
+  // Everyone moves the same way: standing, walking, running, sneaking, swimming, pushing, falling
+  // and getting hit come from one set (Quaternius' Universal Animation Library). Fighting moves and
+  // Koda's own jump stay as they are.
+  try {
+    if (!moveSource.ual) moveSource.ual = loadGLB("models/ual.glb");
+    const ual = await moveSource.ual;
+    if (!ualMoves[file]) ualMoves[file] = retargetClips(ual, g, null, true).filter(c => ual.animations.some(u => u.name === c.name));
+    g.animations = ualMoves[file].map(c => c.clone()).concat(g.animations.filter(c => !ualMoves[file].some(u => u.name === c.name)));
+  } catch (e) { console.warn("ual", file, e); }
   const a = new Actor(g, metres);
   a.native = !!own || !!from;
   return a;
@@ -1540,7 +1600,8 @@ function readInput() {
      Distance  the 3/4 view from above and behind, zooming in for fights
      Close     low behind Koda's shoulder, turning with him; drag or use the right stick to look round
      Top       straight down from high above, to see the whole neighbourhood   */
-const VIEWS = ["Distance", "Close", "Top"];
+const VIEWS = ["Distance", "Close", "Top", "Shoulder"];
+const isFollow = () => cam.view === 1 || cam.view === 3;   // Close and Shoulder both ride behind him
 const cam = { view: 0, heading: Math.PI, look: 0, pitch: 0, yawV: 0, pitchV: 0, zoom: 1, zoomV: 0 };
 // The right stick, gently: a dead zone, then a curve so small pushes turn slowly, and the turn
 // eases in and out instead of snapping.
@@ -1549,7 +1610,7 @@ let arenaView = null;   // the view to go back to when an arena gate opens
 function setView(i, forArena = false) {
   if (!forArena) arenaView = null;
   cam.view = ((i % VIEWS.length) + VIEWS.length) % VIEWS.length;
-  if (cam.view !== 1) cam.heading = Math.PI;
+  if (!isFollow()) cam.heading = Math.PI;
   else if (koda) cam.heading = koda.yaw;
   if (!forArena) try { save.view = cam.view; writeSave(); } catch (e) { /* no save yet */ }
   const b = $("btnView"); if (b) b.textContent = VIEWS[cam.view];
@@ -1560,7 +1621,7 @@ addEventListener("wheel", e => { if ((state === "play" || state === "build") && 
 // Close view: drag anywhere on the game (not on a button) to look round.
 (() => {
   let drag = null;
-  addEventListener("pointerdown", e => { if (cam.view === 1 && e.target === renderer.domElement && e.pointerId !== stick.id) drag = { id: e.pointerId, x: e.clientX }; });
+  addEventListener("pointerdown", e => { if (isFollow() && e.target === renderer.domElement && e.pointerId !== stick.id) drag = { id: e.pointerId, x: e.clientX }; });
   addEventListener("pointermove", e => { if (drag && e.pointerId === drag.id) { cam.heading -= (e.clientX - drag.x) * 0.0035; cam.look = 4; drag.x = e.clientX; } });
   addEventListener("pointerup", e => { if (drag && e.pointerId === drag.id) drag = null; });
 })();
@@ -1968,7 +2029,7 @@ function clearMission() {
   timers.length = 0;
   sleepPlacedEnforcers();
   if (koda) koda.pushing = null;
-  if (arenaView !== null) { const v = arenaView; arenaView = null; cam.view = v; cam.heading = v === 1 && koda ? koda.yaw : Math.PI; const b = $("btnView"); if (b) b.textContent = VIEWS[cam.view]; }
+  if (arenaView !== null) { const v = arenaView; arenaView = null; cam.view = v; cam.heading = (v === 1 || v === 3) && koda ? koda.yaw : Math.PI; const b = $("btnView"); if (b) b.textContent = VIEWS[cam.view]; }
   if (koda && koda.riding && koda.riding.owner !== "town") dismount();
   for (const e of enemies) scene.remove(e.a.root);
   enemies.length = 0;
@@ -4425,23 +4486,25 @@ function updateCamera(dt, snap) {
     const zin = (pad.zoom || 0) + (keys.has("Minus") ? 1 : 0) - (keys.has("Equal") ? 1 : 0);
     cam.zoomV += (zin * 0.9 - cam.zoomV) * Math.min(1, dt * 8);
     if (Math.abs(cam.zoomV) > 0.005) cam.zoom = clamp(cam.zoom * Math.exp(cam.zoomV * dt), 0.45, 2.2);
-    if (cam.view === 1) {
+    if (isFollow()) {
       if (Math.abs(cam.yawV) > 0.01) { cam.heading += cam.yawV * dt; cam.look = 4; }
       if (Math.abs(cam.pitchV) > 0.01) cam.pitch = clamp(cam.pitch + cam.pitchV * dt, -0.25, 0.9);
     }
   }
-  if (cam.view === 1) {
+  if (isFollow()) {
     // Close: follow behind him. When he runs, the camera swings round behind him; after you look
     // round yourself it waits a moment first.
     cam.look = Math.max(0, cam.look - dt);
     // The camera only drifts back behind him slowly while he runs, and never for a few
     // seconds after you've turned it yourself: you aim it, it doesn't pull.
     if (koda.moving && !cam.look && !foe) { const d = angleLerp(cam.heading, koda.yaw, 1) - cam.heading; if (Math.abs(d) < 2.4) cam.heading = angleLerp(cam.heading, koda.yaw, Math.min(1, dt * 0.45)); }
-    const dist = (4.6 + (foe ? 0.8 : 0)) * cam.zoom, fx = Math.sin(cam.heading), fz = Math.cos(cam.heading);
-    const ty = terrainAt(koda.pos.x, koda.pos.z) + Math.max(0, kUp()) + 1.5;
-    camTarget.set(koda.pos.x + fx * 2.2, ty, koda.pos.z + fz * 2.2);
+    // Shoulder: right behind his back, a little to the right, looking past his shoulder.
+    const sh = cam.view === 3;
+    const dist = (sh ? 1.5 : 4.6 + (foe ? 0.8 : 0)) * cam.zoom, fx = Math.sin(cam.heading), fz = Math.cos(cam.heading);
+    const ty = terrainAt(koda.pos.x, koda.pos.z) + Math.max(0, kUp()) + (sh ? 1.45 : 1.5);
+    camTarget.set(koda.pos.x + fx * 2.2 - (sh ? fz * 0.55 : 0), ty, koda.pos.z + fz * 2.2 + (sh ? fx * 0.55 : 0));
     // Up and down on the right stick tilt the camera over him, or down to his shoulder.
-    const el = 0.19 + cam.pitch, reach = Math.hypot(dist + 2.2, 1.3);
+    const el = (sh ? 0.1 : 0.19) + cam.pitch, reach = Math.hypot(dist + 2.2, sh ? 0.6 : 1.3);
     camOff.set(-fx * reach * Math.cos(el), reach * Math.sin(el), -fz * reach * Math.cos(el));
     // Don't sit inside a hill or a building behind him.
     const cx = camTarget.x + camOff.x, cz = camTarget.z + camOff.z;
@@ -4457,7 +4520,7 @@ function updateCamera(dt, snap) {
     const floor = terrainAt(px, pz) + 0.9;
     if (py < floor) want.y += (floor - py) / s;
   }
-  if (snap) camera.position.copy(want); else camera.position.lerp(want, Math.min(1, dt * (cam.view === 1 ? 8 : 5)));
+  if (snap) camera.position.copy(want); else camera.position.lerp(want, Math.min(1, dt * (isFollow() ? 8 : 5)));
   camera.lookAt(camera.position.clone().sub(camOff));
   if (cam.view === 2) { scene.fog.near = Math.max(scene.fog.near, 60); scene.fog.far = Math.max(scene.fog.far, 140); }
   if (themeState.roll) camera.rotation.z += themeState.roll;
@@ -4835,6 +4898,12 @@ async function makePiece(rec) {
     CLUE_MADE.push(made);
     return made;
   }
+  if (rec.kind === "building" && /^dt:/.test(rec.model || "")) {
+    const [, fam, fl] = rec.model.split(":"), key = "piece" + (++pieceDT);
+    const d = await downtownBuilding(key, x, z, rec.rot || 0, rec.w, rec.d, +fl || 6, fam, x * 7 + z);
+    if (d) { made.blocks.push(d.blk); d.blk.piece = made; made.meshes.push(...await downtownFinish(key)); }
+    return made;
+  }
   if (rec.kind === "building") {
     const before = blockers.length;
     await placeBuilding(rec.model, x, z, rec.rot || 0, h, Math.max(w, d), true, true);
@@ -4929,11 +4998,13 @@ async function makePiece(rec) {
     door.rotation.y = onX ? Math.sign(fx) * Math.PI / 2 : (fz > 0 ? 0 : Math.PI);
     scene.add(door); made.meshes.push(door);
     for (const bk of made.blocks) bk.doorAt = { x: door.position.x, z: door.position.z };
+    const bk0 = made.blocks[0]; await furnish(made, rec, x, z, base, bk0 ? Math.min(bk0.maxX - bk0.minX, bk0.maxZ - bk0.minZ) * 0.75 : Math.min(w, d) * 0.6);
   }
   return made;
 }
 function unmakePiece(made) {
   made.gone = true;
+  if (made.city && made.city.dt) downtownHide(made.city.dt);
   for (const h of [made.horse, ...(made.hitch || [])]) if (h) { if (koda && koda.riding === h) dismount(); removeHorse(h); }
   for (let i = critters.length - 1; i >= 0; i--) if (critters[i].made === made) critters.splice(i, 1);
   if (made.store) { const i = stores.indexOf(made); if (i >= 0) stores.splice(i, 1); }
@@ -4943,6 +5014,59 @@ function unmakePiece(made) {
   for (const l of made.lamps) { const i = lamps.indexOf(l); if (i >= 0) lamps.splice(i, 1); }
 }
 
+let pieceDT = 0;
+/* Rooms you can walk into are furnished (Quaternius' furniture, CC0), to suit the building:
+   a home gets a lounge, a kitchen and a bed, a spaza shop its shelves and fridge, an office
+   its desks, a warehouse a gallery bar, a villa its fireplace. */
+let furnKit = null;
+function furnitureKit() {
+  if (!furnKit) furnKit = loadGLB("models/world/furniture.glb").then(g => { const o = {}; for (const n of g.scene.children) o[n.name] = n; return o; }).catch(() => null);
+  return furnKit;
+}
+const FURNISH = {
+  home: [["Carpet_1", 0, 0.1, 0], ["Couch_Large1", 0, 0.32, Math.PI], ["Table_RoundSmall", 0, 0.05, 0], ["Light_Floor1", 0.32, 0.32, 0], ["Kitchen_Fridge", -0.36, -0.36, 0], ["Kitchen_Oven", -0.22, -0.36, 0], ["Kitchen_Sink", -0.1, -0.36, 0], ["Bed_Single", 0.3, -0.25, 0], ["NightStand_1", 0.38, -0.05, 0], ["Houseplant_2", -0.36, 0.32, 0]],
+  shop: [["Shelf_Large", -0.15, -0.36, 0], ["Shelf_1", 0.3, -0.36, 0], ["Kitchen_Fridge", -0.36, 0, Math.PI / 2], ["Table_RoundLarge", 0.1, 0.15, 0], ["Stool", 0.25, 0.3, 0], ["Trashcan_Green", 0.36, 0.3, 0]],
+  office: [["Carpet_Round", 0, 0, 0], ["Table_RoundLarge", 0, 0, 0], ["Chair_1", -0.12, 0.1, Math.PI], ["Chair_2", 0.12, 0.1, Math.PI], ["Chair_1", 0, -0.12, 0], ["Light_Desk", 0, 0, 0, 1.13], ["Bookshelf", -0.3, -0.38, 0], ["Houseplant_5", 0.36, -0.36, 0], ["Drawer_1", 0.3, 0.36, Math.PI]],
+  gallery: [["Couch_Large1", -0.25, 0.25, Math.PI], ["Couch_Small1", 0.25, 0.25, Math.PI], ["Table_RoundSmall", 0, 0.05, 0], ["Stool", -0.2, -0.3, 0], ["Stool", 0, -0.3, 0], ["Stool", 0.2, -0.3, 0], ["Kitchen_Cabinet1", -0.36, -0.38, 0], ["Houseplant_5", 0.38, -0.38, 0]],
+  villa: [["Fireplace", 0, -0.38, 0], ["Carpet_1", 0, 0, Math.PI / 2], ["Couch_Large1", 0, 0.2, Math.PI], ["Couch_Small1", -0.3, 0, Math.PI / 2], ["Table_RoundSmall", 0, -0.05, 0], ["Bookshelf", 0.36, 0, -Math.PI / 2], ["Houseplant_2", -0.36, -0.36, 0]]
+};
+const ROOM_KIND = { matchbox: "home", rdp: "home", "kodas-building": "home", spaza: "shop", warehouse: "gallery", tuscan: "villa" };
+async function furnish(made, rec, x, z, base, size) {
+  const kit = await furnitureKit(); if (!kit) return;
+  const kind = ROOM_KIND[rec.model] || (/^(dt|uc|mc)/.test(rec.model || "") ? "office" : "home");
+  const yaw = rec.door != null ? rec.door : (rec.rot || 0), cs = Math.cos(yaw), sn = Math.sin(yaw), S = 0.55;
+  for (const [name, fx, fz, rot, up] of FURNISH[kind]) {
+    const src = kit[name]; if (!src) continue;
+    const m = src.clone(true); m.scale.multiplyScalar(S);
+    const lx = fx * size, lz = fz * size, px = x + lx * cs + lz * sn, pz = z - lx * sn + lz * cs;
+    m.position.set(px, base + (up || 0) * S + 0.02, pz); m.rotation.y = yaw + rot;
+    m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    scene.add(m); made.meshes.push(m);
+    // the big pieces are solid; small ones you can walk round or jump on
+    const bb = new THREE.Box3().setFromObject(m), hgt = bb.max.y - bb.min.y;
+    if (hgt > 0.5 && !/Carpet|Light|Houseplant/.test(name)) { const blk = { minX: bb.min.x, maxX: bb.max.x, minZ: bb.min.z, maxZ: bb.max.z, top: bb.max.y, base, mats: [], faded: false, piece: made }; blockers.push(blk); made.blocks.push(blk); }
+  }
+}
+const cityPickMat = new THREE.MeshBasicMaterial({ visible: false });   // never drawn, only clicked
+// The city's own buildings can be picked up in the builder like any piece. One that has been moved
+// is saved under its name, and its first spot stays empty from then on.
+function cityPieces() {
+  const moved = new Set(placed.map(p => p.rec.label).filter(l => l && l.startsWith("city:")));
+  for (const c of CITY) {
+    if (moved.has(c.id)) { hideCity(c); continue; }
+    const b = c.b, dt = c.dt;
+    const rec = { kind: "building", model: dt ? "dt:" + b.fam + ":" + b.fl : b.model, label: c.id, x: b.x, z: b.z, rot: b.yaw, w: dt ? dt.w : b.foot, d: dt ? dt.d : b.foot, h: dt ? dt.h : b.h, interior: false, y: null };
+    const made = { rec, meshes: [], blocks: [dt ? dt.blk : c.blk], roofs: [], lamps: [], city: c };
+    if (dt) { const box = new THREE.Mesh(propGeo, cityPickMat); box.scale.set(dt.w, dt.h, dt.d); box.rotation.y = b.yaw; box.position.set(b.x, dt.base + dt.h / 2, b.z); scene.add(box); made.meshes.push(box); }
+    else if (c.blk && c.blk.mesh) made.meshes.push(c.blk.mesh);
+    made.blocks[0].piece = made;
+    placed.push(made);
+  }
+}
+function hideCity(c) {
+  if (c.dt) downtownHide(c.dt); else if (c.blk && c.blk.mesh && c.blk.mesh.parent) c.blk.mesh.parent.remove(c.blk.mesh);
+  const blk = c.dt ? c.dt.blk : c.blk, i = blockers.indexOf(blk); if (i >= 0) { blockers.splice(i, 1); navMark(blk); }
+}
 const CLUE_MADE = [];   // clue spot pieces, saved or from clues.js
 // The starting clue spots from clues.js, unless one has been moved (a saved spot with its name).
 async function seedClues() {
@@ -5053,7 +5177,10 @@ function ghostFor(p) {
   const e = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), ghostEdge); e.scale.copy(m.scale); e.position.copy(m.position); g.add(e); g.userData.edge = e;
   // A little arrow on the ground showing which way it faces (stairs climb that way, buildings open that way).
   const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.4, 0.9, 3), ghostMat); arrow.rotation.x = Math.PI / 2; arrow.position.set(0, 0.1, p.d / 2 + 0.7); g.add(arrow);
-  g.userData.box = m; return g;
+  g.userData.box = m;
+  // A building with no model of its own (a city block) shows as its footprint on the ground.
+  if (p.kind === "building" && !p.model) { m.scale.y = 0.12; m.position.y = 0.06; e.scale.copy(m.scale); e.position.copy(m.position); }
+  return g;
 }
 // What's in hand: the piece picked from the bar, or a placed piece picked up to move.
 const handPiece = () => B.carry ? B.carry.def : catPieces()[B.i];
@@ -5172,15 +5299,18 @@ async function buildPlace() {
 // Pick up: the piece comes into your hand to put down somewhere else. Undo or a new piece from the bar drops it.
 function buildPickUp(made) {
   if (!made) return;
+  if (made.city && !canBuild) { popText("PART OF THE CITY"); return; }
   if (B.carry) return;
   const inWorld = worldMade.includes(made);
   unmakePiece(made); placed.splice(placed.indexOf(made), 1); if (inWorld) worldMade.splice(worldMade.indexOf(made), 1);
   if (coop.ch) coop.ch.send({ type: "broadcast", event: "unpiece", payload: { key: coopPieceKey(made.rec) } });
-  B.carry = { rec: Object.assign({}, made.rec), def: pieceDef(made.rec), inWorld };
+  const def = made.city || /^dt:/.test(made.rec.model || "") ? { kind: "building", name: "City building", w: made.rec.w, d: made.rec.d, h: made.rec.h } : pieceDef(made.rec);
+  B.carry = { rec: Object.assign({}, made.rec), def, inWorld };
   B.rot = made.rec.rot || 0; B.near = undefined; sfxHit(false); popText("MOVING");
 }
 async function buildRemove(made) {
   if (!made) return;
+  if (made.city) { popText("PICK IT UP TO MOVE IT"); return; }
   unmakePiece(made); placed.splice(placed.indexOf(made), 1); B.near = undefined; sfxHit(false);
   if (coop.ch) { const key = coopPieceKey(made.rec); coop.ch.send({ type: "broadcast", event: "unpiece", payload: { key } }); const i = coop.pieces.findIndex(p => coopPieceKey(p.rec) === key); if (i >= 0) coop.pieces.splice(i, 1); }
   if (worldMade.includes(made)) worldMade.splice(worldMade.indexOf(made), 1);
@@ -6237,6 +6367,72 @@ function showRoomButtons() {
   document.body.classList.toggle("roam", !!(mission && mission.def.free));
 }
 
+/* ---------- Koda's style: gear the player puts on him ----------
+   Everyone plays Koda; what makes him theirs is what he wears. Each piece hangs off one of his
+   bones, so it moves with him. Kept on this device with the rest of the save. */
+const GEAR = {
+  cap:        { name: "Cap",         bone: "Head" },
+  headphones: { name: "Headphones",  bone: "Head" },
+  shades:     { name: "Shades",      bone: "Head" },
+  chain:      { name: "Chain",       bone: "Spine2" },
+  crystal:    { name: "Sun crystal", bone: "Spine2" },
+  backpack:   { name: "Backpack",    bone: "Spine1" },
+  scarf:      { name: "Scarf",       bone: "Neck" },
+  bands:      { name: "Wristbands",  bone: "Hand" },
+  kneepads:   { name: "Knee pads",   bone: "Leg" }
+};
+const GEAR_COLOURS = ["#f2b544", "#ffffff", "#ff5a46", "#3b82f6", "#7fe39a", "#d58cff", "#ff9ad5", "#222222"];
+function gearMesh(kind, col) {
+  const mat = new THREE.MeshStandardMaterial({ color: col, roughness: kind === "chain" ? 0.25 : 0.6, metalness: kind === "chain" ? 0.9 : 0.1 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.2, metalness: 0.4 });
+  const g = new THREE.Group(), add = (geo, m, x, y, z, rx = 0, ry = 0, rz = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.castShadow = true; g.add(o); return o; };
+  if (kind === "cap") { add(new THREE.SphereGeometry(0.108, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), mat, 0, 0.13, 0.01); add(new THREE.BoxGeometry(0.17, 0.012, 0.11), mat, 0, 0.135, 0.12); }
+  if (kind === "headphones") { add(new THREE.TorusGeometry(0.115, 0.012, 8, 24, Math.PI), mat, 0, 0.1, 0); for (const s of [-1, 1]) add(new THREE.CylinderGeometry(0.045, 0.045, 0.035, 16), mat, s * 0.11, 0.08, 0, 0, 0, Math.PI / 2); }
+  if (kind === "shades") { for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.06, 0.035, 0.01), kind === "shades" ? new THREE.MeshStandardMaterial({ color: col, roughness: 0.1, metalness: 0.6 }) : dark, s * 0.037, 0.085, 0.105); add(new THREE.BoxGeometry(0.16, 0.008, 0.008), dark, 0, 0.098, 0.105); }
+  if (kind === "chain") add(new THREE.TorusGeometry(0.085, 0.007, 6, 28), mat, 0, 0.1, 0.06, Math.PI / 2.6, 0, 0);
+  if (kind === "crystal") { add(new THREE.TorusGeometry(0.08, 0.004, 6, 24), new THREE.MeshStandardMaterial({ color: 0x8a6a2a, metalness: 0.8, roughness: 0.3 }), 0, 0.11, 0.06, Math.PI / 2.6, 0, 0); add(new THREE.OctahedronGeometry(0.025), new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.4 }), 0, 0.03, 0.12); }
+  if (kind === "backpack") { add(new THREE.BoxGeometry(0.26, 0.32, 0.11), mat, 0, 0.04, -0.17); add(new THREE.BoxGeometry(0.2, 0.12, 0.04), mat, 0, -0.03, -0.24); }
+  if (kind === "scarf") add(new THREE.TorusGeometry(0.075, 0.03, 8, 20), mat, 0, 0.04, 0.01, Math.PI / 2, 0, 0);
+  if (kind === "bands") add(new THREE.TorusGeometry(0.04, 0.014, 8, 16), mat, 0, 0.0, 0, Math.PI / 2, 0, 0);
+  if (kind === "kneepads") add(new THREE.SphereGeometry(0.06, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), mat, 0, 0.0, 0.05, Math.PI / 2, 0, 0);
+  return g;
+}
+function applyGear(actor, gear) {
+  if (!actor) return;
+  for (const o of actor.gearMeshes || []) if (o.parent) o.parent.remove(o);
+  actor.gearMeshes = [];
+  actor.root.updateMatrixWorld(true);
+  const bones = {}; actor.root.traverse(o => { if (o.isBone) bones[boneKey(o.name)] = o; });
+  for (const kind in gear || {}) {
+    const col = gear[kind]; if (!col || !GEAR[kind]) continue;
+    const at = GEAR[kind].bone === "Hand" ? ["LeftHand", "RightHand"] : GEAR[kind].bone === "Leg" ? ["LeftLeg", "RightLeg"] : [GEAR[kind].bone];
+    for (const name of at) {
+      const bone = bones[name]; if (!bone) continue;
+      // in metres, whatever size the bone itself is drawn at
+      const hold = new THREE.Group(), ws = bone.getWorldScale(new THREE.Vector3()).x / actor.root.getWorldScale(new THREE.Vector3()).x;
+      hold.scale.setScalar(1 / Math.max(1e-4, bone.getWorldScale(new THREE.Vector3()).x)); hold.add(gearMesh(kind, col));
+      bone.add(hold); actor.gearMeshes.push(hold);
+    }
+  }
+}
+(() => {
+  let pick = "cap";
+  const draw = () => {
+    const gear = save.gear || {};
+    $("styleGrid").innerHTML = Object.entries(GEAR).map(([k, v]) => `<button data-k="${k}" class="${gear[k] ? "on" : ""} ${k === pick ? "sel" : ""}">${v.name}</button>`).join("");
+    $("styleColours").innerHTML = GEAR_COLOURS.map(c => `<button data-c="${c}" style="background:${c}" class="${gear[pick] === c ? "on" : ""}" aria-label="colour"></button>`).join("") + `<button data-c="" style="background:transparent;border-color:var(--line)" aria-label="take it off">×</button>`;
+  };
+  const set = (k, c) => { save.gear = Object.assign({}, save.gear || {}, { [k]: c || null }); writeSave(); applyGear(koda, save.gear); draw(); };
+  $("styleGrid").addEventListener("click", e => { const k = e.target.dataset && e.target.dataset.k; if (!k) return; const g = save.gear || {}; if (pick === k) set(k, g[k] ? null : GEAR_COLOURS[0]); else { pick = k; if (!g[k]) set(k, GEAR_COLOURS[0]); else draw(); } });
+  $("styleColours").addEventListener("click", e => { const c = e.target.dataset && e.target.dataset.c; if (c === undefined) return; set(pick, c); });
+  $("styleBtn").addEventListener("click", () => {
+    $("style").classList.remove("hidden"); $("title").classList.add("hidden"); draw();
+    // a close look at him while you dress him
+    if (koda) { const f = forward(koda); window.GILL_NOCAM = true; camera.position.set(koda.pos.x + f.x * 2.6 - f.y * 1.2, koda.pos.y + 1.4, koda.pos.z + f.y * 2.6 + f.x * 1.2); camera.lookAt(koda.pos.x, koda.pos.y + 1.0, koda.pos.z); }
+  });
+  $("styleDone").addEventListener("click", () => { $("style").classList.add("hidden"); if (state === "title") $("title").classList.remove("hidden"); window.GILL_NOCAM = false; if (koda) updateCamera(0, true); });
+})();
+
 /* ---------- boot ---------- */
 (async function boot() {
   $("playBtn").disabled = true;
@@ -6246,6 +6442,7 @@ function showRoomButtons() {
   try {
     koda = await makeActor("koda.glb", 1.62);
     koda.armIn = KODA_ARM_IN; koda.reach = 0;
+    applyGear(koda, save.gear);
     scene.add(koda.root);
     koda.play("idle");
     const q0 = S.quadrants[0], c = zoneCenter(q0);
@@ -6270,6 +6467,7 @@ function showRoomButtons() {
   $("loading").textContent = "Adding the city's own pieces…";
   await loadPieces();
   await seedClues();
+  cityPieces();
   // Opened with ?build=1 but building isn't open to this browser: the button says why.
   checkBuilder().then(showBuildBtn);
   refreshInv();
@@ -6277,7 +6475,7 @@ function showRoomButtons() {
   $("playBtn").disabled = false;
   toTitle();
   window.GILL_FLOATS = () => floats; window.GILL_DRONES = () => drones;
-  window.GILL = { FAR_CULL, CLUE_MADE, critters, startMission, currentTarget, startBuild, B, buildPick, buildPlace, buildPickUp, placedCount: () => placed.length, inv: () => Object.assign({}, inv), dustCount: () => dust.pool.filter(p => p.life > 0).length, flyerCount: () => flyers.length, zones: S.quadrants, ambientCount: () => ambient.map(p => p.job).join(","), moveWithCollision, shrines, travelTo, prayNear, guideRoute, buildStep: dt => updateBuild(dt), scene, DAY, terrainAt, groundAt, ridgeAt, blocked, pathLine, camera, CAM_OFFSET, get koda() { return koda; }, get zora() { return zora; }, get mission() { return mission; },
+  window.GILL = { FAR_CULL, CLUE_MADE, critters, give: (k, n) => { inv[k] = (inv[k] || 0) + n; drawInventory(); }, startMission, currentTarget, startBuild, B, buildPick, buildPlace, buildPickUp, placedCount: () => placed.length, inv: () => Object.assign({}, inv), dustCount: () => dust.pool.filter(p => p.life > 0).length, flyerCount: () => flyers.length, zones: S.quadrants, ambientCount: () => ambient.map(p => p.job).join(","), moveWithCollision, shrines, travelTo, prayNear, guideRoute, buildStep: dt => updateBuild(dt), scene, DAY, terrainAt, groundAt, ridgeAt, blocked, pathLine, camera, CAM_OFFSET, get koda() { return koda; }, get zora() { return zora; }, get mission() { return mission; },
     enemies, npcs, get state() { return state; }, save: () => save, blockers, keys, input, cardContinue, pause, resume, drawBigMap, pathNext, stick, FOCUS, beat, songTime, boost, get lastSafe() { return lastSafe; }, fightFoe, get camZoom() { return camZoom; }, attack, jump, action, objectiveTarget, get health() { return health; }, get music() { return music; },
     makeActor, horses, mount, dismount, nearHorse, critters, placeThing, staticModel: n => staticModel(n),
     sim(seconds) { let t = performance.now(); for (let i = 0; i < seconds * 30; i++) { t += 33; tick(1 / 30, t); } } };
