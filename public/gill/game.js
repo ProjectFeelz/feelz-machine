@@ -1499,7 +1499,7 @@ const stick = { id: null, x: 0, z: 0, mag: 0 };
    screen, A presses the highlighted one. With nothing highlighted yet, A presses the main
    button (Play, Start, Next, Resume). */
 const MENU_OF = { title: "title", card: "card", score: "score", paused: "pause" };
-const menuId = () => state === "title" && !$("coop").classList.contains("hidden") ? "coop" : state === "title" && !$("worlds").classList.contains("hidden") ? "worlds" : MENU_OF[state];
+const menuId = () => !$("style").classList.contains("hidden") ? "style" : state === "title" && !$("coop").classList.contains("hidden") ? "coop" : state === "title" && !$("worlds").classList.contains("hidden") ? "worlds" : MENU_OF[state];
 const padNav = { dir: "", t: 0, el: null, last: 0 };
 function menuButtons(id) {
   return [...$(id).querySelectorAll("button, a.exit-link")].filter(b => !b.disabled && b.offsetParent !== null && !b.closest(".hidden"));
@@ -1556,7 +1556,7 @@ function pollPad() {
   // In build mode the d-pad picks pieces, so only the stick walks.
   if (state !== "build") { if (btn(14)) x = -1; if (btn(15)) x = 1; if (btn(12)) z = -1; if (btn(13)) z = 1; }
   const m = Math.hypot(x, z);
-  if (m > 0.22) { pad.x = x / m; pad.z = z / m; pad.mag = btn(7) || btn(10) ? 1 : Math.min(0.9, m); }
+  if (m > 0.22) { pad.x = x / m; pad.z = z / m; pad.mag = state !== "build" && (btn(7) || btn(10)) ? 1 : Math.min(0.9, m); }
   const press = i => btn(i) && !pad.prev[i];
   const menu = menuId();
   if (menu) padMenu(menu, x, z, m, press(0));
@@ -1564,14 +1564,21 @@ function pollPad() {
   else if (state === "card") { if (press(9) || press(2)) cardContinue(); }
   else if (state === "paused") { if (press(9) || press(1)) resume(); }
   else if (state === "build") {
+    // A puts it down, B takes away (or drops what you're carrying), X picks up to move,
+    // Y turns it. RT and LT flip through the pages, the d-pad moves round the pieces.
+    // Left stick click undoes, right stick click gives a building an inside. Start is Done.
     if (press(0)) buildPlace();
+    if (press(1)) { if (B.carry) buildPick(null, B.i); else if (B.near) buildRemove(B.near); }
     if (press(2)) buildPickUp(B.near);
-    if (press(3)) buildToggleInterior();
-    if (press(1)) buildUndo();
-    if (press(6)) buildTurn();
-    if (press(15)) buildPick(null, (B.i + 1) % catPieces().length);
-    if (press(14)) buildPick(null, (B.i - 1 + catPieces().length) % catPieces().length);
-    if (press(12) || press(13)) { const cs = catList(), ci = cs.indexOf(B.cat); buildPick(cs[(ci + (press(13) ? 1 : -1) + cs.length) % cs.length], 0); }
+    if (press(3)) buildTurn();
+    if (press(7) || press(6)) { const cs = catList(), ci = cs.indexOf(B.cat); buildPick(cs[(ci + (press(7) ? 1 : -1) + cs.length) % cs.length], 0); }
+    const n = catPieces().length, cols = buildCols();
+    if (press(15)) buildPick(null, (B.i + 1) % n);
+    if (press(14)) buildPick(null, (B.i - 1 + n) % n);
+    if (press(13)) buildPick(null, Math.min(n - 1, B.i + cols));
+    if (press(12)) buildPick(null, Math.max(0, B.i - cols));
+    if (press(10)) buildUndo();
+    if (press(11)) buildToggleInterior();
     if (press(9)) stopBuild();
   }
   else if (state === "play") {
@@ -1638,7 +1645,24 @@ function writeSave() { try { localStorage.setItem("gill.save2", JSON.stringify(s
 
 /* ---------- HUD ---------- */
 let toastT = 0, tipT = 0;
-function toast(text, secs = 3) { const t = $("toast"); t.textContent = text; t.classList.add("show"); toastT = secs; }
+/* Messages come in on the right, one square bubble each, like texts on a phone, and leave on
+   their own: the task when it changes, tips the first time they matter, and quick notes. The
+   top of the screen stays clear for the city. */
+function pushMsg(kind, text, secs) {
+  const box = $("msgs"); if (!box || !text) return;
+  const last = box.lastElementChild;
+  if (last && last.dataset.text === text) { clearTimeout(last._t); last._t = setTimeout(() => dropMsg(last), secs * 1000); return; }
+  const el = document.createElement("div");
+  el.className = "msg msg-" + kind; el.dataset.text = text;
+  el.innerHTML = `<b>${{ task: "TASK", tip: "TIP", note: "KODA" }[kind] || ""}</b><span></span>`;
+  el.querySelector("span").textContent = text;
+  box.appendChild(el);
+  while (box.children.length > (phone ? 2 : 3)) box.firstElementChild.remove();
+  requestAnimationFrame(() => el.classList.add("in"));
+  el._t = setTimeout(() => dropMsg(el), secs * 1000);
+}
+function dropMsg(el) { el.classList.remove("in"); el.classList.add("out"); setTimeout(() => el.remove(), 400); }
+function toast(text, secs = 3) { $("toast").textContent = text; pushMsg("note", text, Math.max(3, secs + 1)); }
 const tipQueue = [];
 function tip(key) {
   if (save.tips[key] || !S.tips[key]) return;
@@ -1649,13 +1673,13 @@ function tip(key) {
 function nextTip() {
   const t = $("tip");
   if (!tipQueue.length) { t.classList.remove("show"); tipT = 0; return; }
-  t.textContent = tipQueue.shift(); t.classList.add("show"); tipT = 6;
+  t.textContent = tipQueue.shift(); pushMsg("tip", t.textContent, 7); tipT = 6;
 }
 function setObjective(text) {
   const el = $("objective");
   if (el.textContent === text) return;
   el.textContent = text;
-  el.classList.remove("pulse"); void el.offsetWidth; el.classList.add("pulse");
+  pushMsg("task", text, 8);
 }
 function drawHearts() { $("hearts").textContent = "♥".repeat(Math.max(0, health)) + "♡".repeat(Math.max(0, 5 - health)); }
 function drawMixer() {
@@ -4675,6 +4699,10 @@ function goLandscape() {
   if (req && !document.fullscreenElement) { try { const r = req.call(el); if (r && r.then) r.then(lock).catch(() => {}); else lock(); } catch (e) { /* not allowed */ } }
   else lock();
 }
+// Upright, "Play sideways" goes full screen and turns the game, even with the phone's
+// auto-rotate switched off.
+$("turnBtn").addEventListener("click", () => goLandscape());
+if (!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)) $("turnBtn").style.display = "none";
 // Held upright, the game pauses behind the "turn your phone" card.
 if (phone && window.matchMedia) { const mq = matchMedia("(orientation: portrait)"); const onTurn = () => { if (mq.matches && !(window.GILL_TURN && window.GILL_TURN.on)) pause(); }; mq.addEventListener ? mq.addEventListener("change", onTurn) : mq.addListener(onTurn); }
 // No pinch or double-tap zoom anywhere in the game.
@@ -4721,7 +4749,17 @@ $("roamBtn").addEventListener("click", startFreeRoam);
 $("btnView").addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); setView(cam.view + 1); });
 // In free roam: a Build button when this player can build here (their world, a room, or an admin).
 $("btnBuildHud").addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); if (state === "play" && mission && mission.def.free) startBuild(); });
-function showHudBuild() { $("btnBuildHud").classList.toggle("hidden", !(state === "play" && mission && mission.def.free)); }
+// On a phone, building needs a controller: without one the build buttons stay out of the way,
+// and they appear the moment a controller connects.
+const padConnected = () => { try { return [...(navigator.getGamepads ? navigator.getGamepads() : [])].some(g => g && g.connected); } catch (e) { return false; } };
+const buildOK = () => !phone || padConnected();
+function showHudBuild() { $("btnBuildHud").classList.toggle("hidden", !(state === "play" && mission && mission.def.free) || !buildOK()); }
+function showBuildChoices() {
+  const ok = buildOK();
+  document.body.classList.toggle("no-build", !ok);
+  showHudBuild();
+}
+addEventListener("gamepadconnected", showBuildChoices); addEventListener("gamepaddisconnected", showBuildChoices);
 
 /* ---------- the city's own pieces, and build mode ----------
    Pieces placed in build mode are kept on Feelz Machine (table gill_world_pieces) and
@@ -5096,6 +5134,7 @@ const pickMat = new THREE.MeshBasicMaterial({ color: 0xff5a46, transparent: true
 const catList = () => [...new Set(PIECES.map(p => p.cat))];
 const catPieces = () => PIECES.filter(p => p.cat === B.cat);
 function startBuild() {
+  if (!buildOK()) return;
   if (!canBuild && !coop.ch && !myWorld && !(mission && mission.def.free)) return;
   audioCtx(); goLandscape();
   $("title").classList.add("hidden"); $("hud").classList.remove("hidden"); document.body.classList.add("building");
@@ -5147,10 +5186,16 @@ function renderBuildBar() {
   $("buildItems").innerHTML = catPieces().map((p, i) => `<button class="bitem${i === B.i ? " on" : ""}" data-i="${i}">${p.kind === "building" && p.model ? `<img src="thumbs/${p.model}.webp" alt="" onerror="this.remove()">` : p.model && p.kind !== "enforcer" ? `<img src="thumbs/${p.model}.webp" alt="" onerror="this.replaceWith(Object.assign(document.createElement('i'), { textContent: '■' }))">` : `<i>${{ Cover: "▣", Climb: "☰", Nature: "♣", Blocks: "◼", Ground: "▦", Enforcers: "☗", Stores: "$", Animals: "♞", Street: "▥", Wreckage: "✕" }[p.cat] || "■"}</i>`}<span>${p.name}</span></button>`).join("");
   $("buildName").textContent = (catPieces()[B.i] || {}).name || "";
 }
+// How many pieces sit in one row of the bar, so up and down on the d-pad move a row.
+function buildCols() {
+  const items = [...$("buildItems").children]; if (items.length < 2) return 1;
+  const top = items[0].offsetTop; let c = 0; for (const it of items) { if (it.offsetTop !== top) break; c++; } return Math.max(1, c);
+}
 function buildPick(cat, i) {
   // Choosing from the bar while holding a moved piece puts that piece back where it was.
   if (B.carry) { const c = B.carry; B.carry = null; makePiece(c.rec).then(m => { placed.push(m); if (c.inWorld) worldMade.push(m); }); }
   if (cat) B.cat = cat; B.i = i || 0; B.ghostKey = ""; renderBuildBar();
+  const on = $("buildItems").querySelector(".bitem.on"); if (on) on.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 // The copy shown before placing is the real thing, see-through, at the size it will be built.
 const ghostModelMat = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.4, depthWrite: false });
@@ -6398,8 +6443,10 @@ function gearMesh(kind, col) {
   if (kind === "kneepads") add(new THREE.SphereGeometry(0.06, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), mat, 0, 0.0, 0.05, Math.PI / 2, 0, 0);
   return g;
 }
+// Off until the gear has proper models that match the characters (Meshy or downloaded).
+const GEAR_READY = false;
 function applyGear(actor, gear) {
-  if (!actor) return;
+  if (!actor || !GEAR_READY) return;
   for (const o of actor.gearMeshes || []) if (o.parent) o.parent.remove(o);
   actor.gearMeshes = [];
   actor.root.updateMatrixWorld(true);
@@ -6470,7 +6517,7 @@ function applyGear(actor, gear) {
   await seedClues();
   cityPieces();
   // Opened with ?build=1 but building isn't open to this browser: the button says why.
-  checkBuilder().then(showBuildBtn);
+  checkBuilder().then(showBuildBtn).then(showBuildChoices);
   refreshInv();
   $("loading").textContent = "";
   $("playBtn").disabled = false;
