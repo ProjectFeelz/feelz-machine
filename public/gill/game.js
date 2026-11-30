@@ -169,7 +169,7 @@ async function loadGLB(url) {
 }
 const staticCache = {};
 // G.I.L.L.'s own pieces (from the F.I.L.L. kit) live with the game; the rest come from Feelz Run.
-const OWN_MODELS = new Set(["d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
+const OWN_MODELS = new Set(["dt-large", "dt-medium", "dt-small", "d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
   "mc-b3", "uc-b5", "de-b2", "generator", "handcart", "washline", "chimney", "vent", "hauler", "shuttle", "skiff", "conveyor", "fountain", "firepit", "rocks",
   "commtower", "lockup", "shelter", "station", "elevator", "skydeck", "tenement2", "hostel2",
   "k-corner", "k-pillar", "k-wall", "k-win-open", "k-win-closed", "k-win-half", "k-roof-flat", "k-roof-gentle", "k-roof-steep", "k-switchback", "k-walkway", "k-lift", "k-washpost",
@@ -185,7 +185,7 @@ function staticModel(name) {
 
 /* ---------- renderer and scene ---------- */
 const renderer = new THREE.WebGLRenderer({ antialias: !phone, powerPreference: "high-performance" });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, phone ? 1.25 : 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, phone ? 1 : 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -193,6 +193,9 @@ renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = phone ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 $("stage").appendChild(renderer.domElement);
+// If the phone runs short of graphics memory and drops the picture, let it come back by itself.
+renderer.domElement.addEventListener("webglcontextlost", e => { e.preventDefault(); console.warn("[gill] graphics lost, waiting for them to come back"); }, false);
+renderer.domElement.addEventListener("webglcontextrestored", () => console.warn("[gill] graphics back"), false);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x15121c);
@@ -718,7 +721,7 @@ async function downtownFinish(only) {
     const q = S.quadrants.find(qq => qq.id === v.zone), cx = q ? q.x0 + q.w / 2 : 0, cz = q ? q.z0 + q.d / 2 : 0;
     const im = new THREE.InstancedMesh(v.p.geo, v.p.mat, v.mats.length), off = new THREE.Matrix4().makeTranslation(-cx, 0, -cz);
     v.mats.forEach((m, i) => im.setMatrixAt(i, _dtM.multiplyMatrices(off, m)));
-    im.position.set(cx, 0, cz); im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false;
+    im.position.set(cx, 0, cz); im.castShadow = !phone; im.receiveShadow = true; im.frustumCulled = false;
     scene.add(im); FAR_CULL.push(im); DT.made.set(key, im); made.push(im);
   }
   for (const [key, v] of [...DT.inst]) if (!only || v.zone === only) DT.inst.delete(key);
@@ -4612,7 +4615,7 @@ function tick(dt, now) {
   for (const m of CLUE_MADE) if (m.clueMesh) m.clueMesh.visible = B.on;
   if (!(tick.cullT > now - 250)) {
     tick.cullT = now;
-    const cx = camera.position.x, cz = camera.position.z, r = (scene.fog ? scene.fog.far : 110) + 40;
+    const cx = camera.position.x, cz = camera.position.z, r = (scene.fog ? scene.fog.far : 110) + (phone ? 15 : 40);
     for (const m of FAR_CULL) m.visible = (m.position.x - cx) ** 2 + (m.position.z - cz) ** 2 < r * r;
   }
   if (hitStop > 0) { hitStop -= dt; updateSparks(dt); updateCamera(dt); return; }
@@ -5646,12 +5649,12 @@ async function placeWild() {
   const r = rng(4242), jobs = [];
   const open = (x, z) => !S.quadrants.some(q => x > q.x0 - 8 && x < q.x0 + q.w + 8 && z > q.z0 - 8 && z < q.z0 + q.d + 8);
   const spot = () => { const east = r() < 0.55; return [east ? 560 + r() * (WORLD_W - 570) : 10 + r() * (WORLD_W - 20), 10 + r() * (WORLD_H - 20)]; };
-  for (let i = 0; i < 700; i++) {
+  for (let i = 0; i < (phone ? 260 : 700); i++) {
     const [x, z] = spot(); if (!open(x, z)) continue;
     const [n, h] = WILD_PLANTS[Math.floor(r() * WILD_PLANTS.length)], hh = h * (0.8 + r() * 0.5);
     jobs.push(placeThing("d-" + n, x, z, r() * 6, Math.max(0.6, hh * 0.5), { h: hh, solid: hh > 3, pad: 0.2 }).then(t => { if (t) FAR_CULL.push(t.m); }));
   }
-  for (let i = 0; i < 180; i++) {
+  for (let i = 0; i < (phone ? 70 : 180); i++) {
     const [x, z] = spot(); if (!open(x, z)) continue;
     const [n, h, speed, shy] = WILD_ANIMALS[Math.floor(r() * WILD_ANIMALS.length)];
     jobs.push(placeThing("d-" + n, x, z, r() * 6, Math.max(0.4, h * 0.6), { h, solid: false, pad: 0.2 }).then(t => {
