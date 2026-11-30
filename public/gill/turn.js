@@ -1,0 +1,33 @@
+/* public/gill/turn.js
+   Phones held upright (or that won't rotate, like some Samsungs with auto-rotate off):
+   the whole game turns sideways on screen, so it always plays in landscape.
+   Sizes, touches and boxes are reported to the game as if the phone were turned. */
+(function () {
+  if (!window.matchMedia || !matchMedia("(pointer: coarse)").matches) return;
+  const portrait = matchMedia("(orientation: portrait)");
+  const T = window.GILL_TURN = { on: false };
+  const rw = () => document.documentElement.clientWidth, rh = () => document.documentElement.clientHeight;
+  const def = (obj, key, get) => { try { Object.defineProperty(obj, key, { configurable: true, get }); } catch (e) { /* leave it */ } };
+  def(window, "innerWidth", () => T.on ? rh() : rw());
+  def(window, "innerHeight", () => T.on ? rw() : rh());
+  const dx = Object.getOwnPropertyDescriptor(MouseEvent.prototype, "clientX"), dy = Object.getOwnPropertyDescriptor(MouseEvent.prototype, "clientY");
+  if (dx && dy && dx.get && dy.get) {
+    def(MouseEvent.prototype, "clientX", function () { return T.on ? dy.get.call(this) : dx.get.call(this); });
+    def(MouseEvent.prototype, "clientY", function () { return T.on ? rw() - dx.get.call(this) : dy.get.call(this); });
+  }
+  const gb = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function () {
+    const r = gb.call(this);
+    if (!T.on) return r;
+    const W = rw();
+    return new DOMRect(r.top, W - r.right, r.height, r.width);
+  };
+  const apply = () => {
+    T.on = portrait.matches;
+    document.documentElement.classList.toggle("turned", T.on);
+    dispatchEvent(new Event("resize"));
+  };
+  portrait.addEventListener ? portrait.addEventListener("change", apply) : portrait.addListener(apply);
+  addEventListener("resize", () => { if (T.on !== portrait.matches) apply(); });
+  if (document.documentElement) apply(); else addEventListener("DOMContentLoaded", apply);
+})();

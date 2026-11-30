@@ -59,7 +59,8 @@ for (const z of WD.zones) {
     // Real places: their own streets, from the real map (Vilakazi Street, Fox Street, Leyds Street...).
     const real = REAL[q.id];
     if (real && real.streets.length) {
-      for (const st of real.streets) add.push({ name: st.name || q.name + " Lane", width: st.width, points: st.points, street: true, place: q.id, kind: st.type });
+      for (const st of real.streets) add.push({ name: st.name || q.name + " Lane", width: Math.max(4, st.width * 0.55),   // inner streets: narrower than the main roads
+        points: st.points, street: true, place: q.id, kind: st.type });
       // Places with only short lanes still get one way through.
       if (real.streets.some(st => st.width >= 7)) continue;
     }
@@ -168,7 +169,7 @@ async function loadGLB(url) {
 }
 const staticCache = {};
 // G.I.L.L.'s own pieces (from the F.I.L.L. kit) live with the game; the rest come from Feelz Run.
-const OWN_MODELS = new Set(["stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
+const OWN_MODELS = new Set(["d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
   "mc-b3", "uc-b5", "de-b2", "generator", "handcart", "washline", "chimney", "vent", "hauler", "shuttle", "skiff", "conveyor", "fountain", "firepit", "rocks",
   "commtower", "lockup", "shelter", "station", "elevator", "skydeck", "tenement2", "hostel2",
   "k-corner", "k-pillar", "k-wall", "k-win-open", "k-win-closed", "k-win-half", "k-roof-flat", "k-roof-gentle", "k-roof-steep", "k-switchback", "k-walkway", "k-lift", "k-washpost",
@@ -469,6 +470,7 @@ const BUILDING_TINT = { lc: 0xc9a07a, mc: 0xa9a7a2, uc: 0xe2dccd, rc: 0x9fb08a, 
 const tmpTint = new THREE.Color();
 // Buildings out past the fog are hidden, so the whole city costs only what's near.
 const FAR_CULL = [];
+const HOME_MODELS = new Set(["matchbox", "rdp", "spaza"]);
 async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = false, freeYaw = false) {
   if (!force && (ridgeAt(x, z) > 0.3 || ridgeAt(x - 8, z - 8) > 0.6 || ridgeAt(x + 8, z + 8) > 0.6 || ridgeAt(x - 8, z + 8) > 0.6 || ridgeAt(x + 8, z - 8) > 0.6)) return;
   const src = await staticModel(name);
@@ -580,7 +582,9 @@ async function buildCity(onProgress) {
       for (const b of real.buildings) {
         const model = b.model || pickR();
         if (!kodaDone && b.model === "matchbox") { kodaDone = true; jobs.push(() => placeBuilding("kodas-building", b.x, b.z, b.yaw, 12, 16, true, true)); continue; }
-        jobs.push(() => placeBuilding(model, b.x, b.z, b.yaw, b.h, b.foot, !!b.landmark, true));
+        // Homes and shops at life size beside Koda: the door frame stands well over his head.
+        const grow = HOME_MODELS.has(model) ? 1.6 : 1;
+        jobs.push(() => placeBuilding(model, b.x, b.z, b.yaw, b.h * grow, b.foot * grow, !!b.landmark, true));
       }
       for (const e of real.extras) jobs.push(() => e.model === "jacaranda" ? placeTree(e) : placeBuilding(e.model, e.x, e.z, e.yaw, e.h, e.model === "taxi" ? 5.5 : 9, true, true));
       // Fill the edges where the real streets left gaps, so no place looks empty.
@@ -592,7 +596,7 @@ async function buildCity(onProgress) {
       for (const [x, z, yaw] of fill) {
         if (onRoad(x, z, small ? 6 : 12) || Math.hypot(x - (q.x0 + q.w / 2), z - (q.z0 + q.d / 2)) < 28) continue;
         if (real.buildings.some(b => Math.hypot(b.x - x, b.z - z) < (b.foot || 10) / 2 + (small ? 6 : 12))) continue;
-        jobs.push(() => placeBuilding(pickR(), x, z, yaw, small ? 4.2 : 14 + r() * 10, small ? 8.5 : 24, false, false));
+        jobs.push(() => placeBuilding(pickR(), x, z, yaw, small ? 6.8 : 14 + r() * 10, small ? 13.5 : 24, false, false));
       }
       continue;
     }
@@ -888,7 +892,12 @@ function blocked(x, z, r, y = null, isKoda = false) {
   // Hills and dunes are walls: checked across the body's width, not just at its middle.
   if (ridgeAt(x, z) > 0.9 || ridgeAt(x + r, z) > 0.9 || ridgeAt(x - r, z) > 0.9 || ridgeAt(x, z + r) > 0.9 || ridgeAt(x, z - r) > 0.9) return RIDGE;
   for (const b of nearBlocks(x, z, r + 0.1)) {
-    if (b.interior && isKoda) continue;   // a building with an inside: he walks in
+    // A building with an inside: he comes and goes by its door; inside, he can walk the room.
+    if (b.interior && isKoda) {
+      const atDoor = b.doorAt && Math.hypot(x - b.doorAt.x, z - b.doorAt.z) < 1.6;
+      const inRoom = x > b.minX + r && x < b.maxX - r && z > b.minZ + r && z < b.maxZ - r;
+      if (atDoor || (inRoom && typeof insideB !== "undefined" && insideB === b)) continue;
+    }
     if (b.mud) { if (isKoda) continue; if (b.bridgeOver) continue; if (onBridge(x, z)) continue; }
     else if ((b.ramp ? rampTop(b, x, z) : b.top) <= y + 0.35) continue;
     if (x > b.minX - r && x < b.maxX + r && z > b.minZ - r && z < b.maxZ + r) { if (!b.cells || inCells(b.cells, x, z, r)) return b; }
@@ -1996,9 +2005,11 @@ async function spawnPerson(qd, who, x, z, line) {
   return n;
 }
 // A place in the quadrant, described the way a neighbour would.
+const ROOM_NAMES = { matchbox: "little matchbox house", rdp: "RDP house", spaza: "spaza shop", warehouse: "old brick warehouse", tuscan: "Tuscan villa" };
 function describeSpot(qd, x, z) {
   const c = zoneCenter(qd.q), dx = x - c.x, dz = z - c.y;
   const side = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? "east" : "west") : (dz > 0 ? "south" : "north");
+  for (const b of nearBlocks(x, z, 0.5)) if (b.interior && x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ) return `inside the ${ROOM_NAMES[b.building] || "building with the green door"} on the ${side} side`;
   for (const b of nearBlocks(x, z, 0.5)) if (b.holds && SEARCHABLE[b.prop] && x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) return `in ${SEARCHABLE[b.prop]} on the ${side} side`;
   if (underRoof(x, z)) return `under an awning on the ${side} side`;
   let best = null, bd = 7;
@@ -2218,15 +2229,42 @@ const FOCUS = {
       const s = stashSpot(qd);
       stashPart(qd, s); qd.hidden = true;
       qd.clue = describeSpot(qd, s.x, s.z);
+      // A trail: the other clue spots here hold notes, each pointing to the next, the last to the part.
+      const o = zoneOrigin(qd.q), q = qd.q;
+      const others = CLUE_MADE.filter(m => !m.gone && m.rec.x > o.x && m.rec.x < o.x + q.w && m.rec.z > o.y && m.rec.z < o.y + q.d && Math.hypot(m.rec.x - s.x, m.rec.z - s.z) > 12)
+        .map(m => ({ x: m.rec.x, z: m.rec.z })).sort(() => qd.r() - 0.5).slice(0, 2);
+      qd.trail = others.map(p => { const f = freeSpot(p.x, p.z, 1.2, qd.r); return { x: f.x, z: f.z, where: describeSpot(qd, f.x, f.z) }; });
+      qd.step = 0; qd.things = qd.things || [];
+      for (const t of qd.trail) {
+        const note = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 0.6), new THREE.MeshBasicMaterial({ color: 0xfff3c8, side: THREE.DoubleSide }));
+        note.position.set(t.x, terrainAt(t.x, t.z) + 0.9, t.z); note.visible = false; scene.add(note); qd.things.push(note); t.mesh = note;
+      }
+      const first = qd.trail.length ? qd.trail[0].where : qd.clue;
+      if (qd.trail.length) qd.clue = first;
       const e = entrySpot(qd);
       spawnPerson(qd, TOWNSFOLK[Math.floor(qd.r() * TOWNSFOLK.length)], e.x, e.z,
-        `I saw something glowing ${qd.clue}. Listen. You'll hear it before you see it.`).then(n => { if (n) { n.clue = true; qd.giver = n; } });
+        qd.trail.length ? `Someone left a note ${first}. Find it and it'll tell you where to look next.` : `I saw something glowing ${qd.clue}. Listen. You'll hear it before you see it.`).then(n => { if (n) { n.clue = true; qd.giver = n; } });
       if (!mission.def.calm) spawnGuards(qd, 2);
     },
     talk(qd, n) { qd.talked = true; setObjective(`Search ${qd.clue}. Follow the music.`); },
     target(qd) {
       if (!qd.talked && qd.giver) return { x: qd.giver.a.pos.x, z: qd.giver.a.pos.z, label: "TALK TO HIM" };
       if (qd.orb && dist2(koda.pos, qd.orb.position) < 7) return { x: qd.orb.position.x, z: qd.orb.position.z, label: qd.stash ? "SEARCH " + SEARCHABLE[qd.stash.prop].replace("the ", "").toUpperCase() : "GRAB " + qd.partName.toUpperCase() };
+      // Following the trail of notes.
+      const t = qd.talked && qd.trail && qd.trail[qd.step];
+      if (t) {
+        const d = Math.hypot(koda.pos.x - t.x, koda.pos.z - t.z);
+        t.mesh.visible = d < 6; t.mesh.rotation.y += 0.03;
+        if (d < 1.8) {
+          scene.remove(t.mesh); qd.step++; sfxUnlock();
+          const next = qd.trail[qd.step];
+          qd.clue = next ? next.where : describeSpot(qd, qd.orb.position.x, qd.orb.position.z);
+          toast(next ? `A note: "Not here. Look ${qd.clue}."` : `A note: "You're close. It's ${qd.clue}. Listen for it."`, 4);
+          setObjective(`Search ${qd.clue}.` + (next ? "" : " Follow the music."));
+          return null;
+        }
+        return { x: t.x + qd.fx * 0.6, z: t.z + qd.fz * 0.6, label: "FIND THE NOTE", rough: true };
+      }
       if (qd.talked) return { x: qd.orb.position.x + qd.fx, z: qd.orb.position.z + qd.fz, label: "SEARCH AROUND HERE", rough: true };
       return null;
     },
@@ -4503,7 +4541,7 @@ function goLandscape() {
   else lock();
 }
 // Held upright, the game pauses behind the "turn your phone" card.
-if (phone && window.matchMedia) { const mq = matchMedia("(orientation: portrait)"); const onTurn = () => { if (mq.matches) pause(); }; mq.addEventListener ? mq.addEventListener("change", onTurn) : mq.addListener(onTurn); }
+if (phone && window.matchMedia) { const mq = matchMedia("(orientation: portrait)"); const onTurn = () => { if (mq.matches && !(window.GILL_TURN && window.GILL_TURN.on)) pause(); }; mq.addEventListener ? mq.addEventListener("change", onTurn) : mq.addListener(onTurn); }
 // No pinch or double-tap zoom anywhere in the game.
 for (const ev of ["gesturestart", "gesturechange", "dblclick"]) document.addEventListener(ev, e => e.preventDefault(), { passive: false });
 document.addEventListener("touchmove", e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
@@ -4819,6 +4857,7 @@ async function makePiece(rec) {
     door.position.set(cx + fx * t + (onX ? Math.sign(fx) * 0.06 : 0), base + 1.2, cz + fz * t + (onX ? 0 : Math.sign(fz) * 0.06));
     door.rotation.y = onX ? Math.sign(fx) * Math.PI / 2 : (fz > 0 ? 0 : Math.PI);
     scene.add(door); made.meshes.push(door);
+    for (const bk of made.blocks) bk.doorAt = { x: door.position.x, z: door.position.z };
   }
   return made;
 }
@@ -4873,7 +4912,7 @@ function startBuild() {
   if (!koda.parent) scene.add(koda.root);
   koda.pos.y = groundAt(koda.pos.x, koda.pos.z);
   renderBuildBar(); updateCamera(0, true);
-  if (myWorld) toast(saveTable() ? `Building in ${myWorld.name}. Everything you place is kept.` : "Building in your world. Keeping your builds comes with Fan Pro, or Premium if you are an artist.", 3.5);
+  if (myWorld) toast(saveTable() ? `Building in ${myWorld.name}. Everything you place is kept.` : "Building in your world. Keeping your builds comes with Feelz Machine Premium.", 3.5);
   else if (!canBuild && !coop.ch) toast("Building in free roam. Gather materials for blocks. Keep what you build in My worlds.", 3.5);
   else toast(canBuild && ONLINE ? (coop.ch ? "Building together. Your pieces are saved to the city and the room sees them." : "Build mode. Everything you place is saved to the city.") : coop.ch ? "Building together. Everyone in the room sees what you place." : "Build mode (trying it out: nothing is saved here).", 3.5);
 }
@@ -5267,6 +5306,7 @@ async function buildTownPlan() {
     if (dist === "de" || dist === "lc") for (let i = 0; i < 3; i++) { const a = r() * Math.PI * 2, d = 20 + r() * 18; jobs.push(Promise.resolve(addTree(cx + Math.cos(a) * d, cz + Math.sin(a) * d, 4 + r() * 2, r))); }
   }
   await Promise.all(jobs);
+  await placeWild();
   // Wreckage left by the Veil: toppled masts and chimneys, split containers, scrap. Gather metal from it.
   const dr = rng(777);
   for (const q of S.quadrants) for (let i = 0; i < 2; i++) {
@@ -5302,8 +5342,43 @@ async function buildTownPlan() {
 // Cats breathe, and now and then look round.
 const critters = [];
 function updateCritters(now) {
-  const t = now / 1000;
-  for (const c of critters) { if (!c.m.parent) continue; c.m.scale.y = c.base * (1 + Math.sin(t * 2.4 + c.ph) * 0.025); }
+  const t = now / 1000, dt = Math.min(0.1, updateCritters.last ? t - updateCritters.last : 0); updateCritters.last = t;
+  for (const c of critters) {
+    if (!c.m.parent) continue;
+    c.m.scale.y = c.base * (1 + Math.sin(t * 2.4 + c.ph) * 0.025);
+    const w = c.wild; if (!w || !c.m.visible) continue;
+    // Wild animals graze about their home ground, and run off when Koda comes close.
+    const kx = koda ? koda.pos.x - c.m.position.x : 99, kz = koda ? koda.pos.z - c.m.position.z : 99, kd = Math.hypot(kx, kz);
+    if (w.shy && kd < 7) { w.tx = c.m.position.x - kx / kd * 14; w.tz = c.m.position.z - kz / kd * 14; w.run = 2.5; }
+    const dx = w.tx - c.m.position.x, dz = w.tz - c.m.position.z, d = Math.hypot(dx, dz);
+    if (d < 0.4) { if (Math.random() < 0.004) { const a = Math.random() * 6.28, rr = Math.random() * 10; w.tx = w.hx + Math.cos(a) * rr; w.tz = w.hz + Math.sin(a) * rr; w.run = 1; } continue; }
+    const step = Math.min(d, w.speed * (w.run || 1) * dt), nx = c.m.position.x + dx / d * step, nz = c.m.position.z + dz / d * step;
+    if (onRoad(nx, nz, 1) || blocked(nx, nz, 0.4)) { w.tx = w.hx; w.tz = w.hz; continue; }
+    c.m.position.x = nx; c.m.position.z = nz; c.m.position.y += (terrainAt(nx, nz) - w.y0) - (c.m.position.y - w.my0); 
+    c.m.rotation.y = Math.atan2(dx, dz) + (w.face || 0);
+  }
+}
+// The open land between places: desert plants everywhere, thickest out east, and its animals.
+const WILD_PLANTS = [["cactus", 2.4], ["cactus2", 1.8], ["aloe", 1.4], ["aloe2", 1.2], ["succulent", 0.6], ["acacia", 7], ["baobab", 10], ["tumbleweed", 0.9], ["grasstuft", 0.5], ["deadtree", 5], ["bush", 1.2]];
+const WILD_ANIMALS = [["springbok", 1.3, 1.2, 1], ["gemsbok", 1.7, 1, 1], ["ostrich", 2.3, 1.4, 1], ["jackal", 0.8, 1.3, 1], ["hyena", 1.1, 1, 1], ["camel", 2.6, 0.6, 0], ["tortoise", 0.4, 0.15, 0], ["lizard", 0.25, 0.8, 1], ["scorpion", 0.15, 0.3, 0], ["snake", 0.15, 0.4, 1], ["vulture", 0.9, 0, 0]];
+async function placeWild() {
+  const r = rng(4242), jobs = [];
+  const open = (x, z) => !S.quadrants.some(q => x > q.x0 - 8 && x < q.x0 + q.w + 8 && z > q.z0 - 8 && z < q.z0 + q.d + 8);
+  const spot = () => { const east = r() < 0.55; return [east ? 560 + r() * (WORLD_W - 570) : 10 + r() * (WORLD_W - 20), 10 + r() * (WORLD_H - 20)]; };
+  for (let i = 0; i < 700; i++) {
+    const [x, z] = spot(); if (!open(x, z)) continue;
+    const [n, h] = WILD_PLANTS[Math.floor(r() * WILD_PLANTS.length)], hh = h * (0.8 + r() * 0.5);
+    jobs.push(placeThing("d-" + n, x, z, r() * 6, Math.max(0.6, hh * 0.5), { h: hh, solid: hh > 3, pad: 0.2 }).then(t => { if (t) FAR_CULL.push(t.m); }));
+  }
+  for (let i = 0; i < 180; i++) {
+    const [x, z] = spot(); if (!open(x, z)) continue;
+    const [n, h, speed, shy] = WILD_ANIMALS[Math.floor(r() * WILD_ANIMALS.length)];
+    jobs.push(placeThing("d-" + n, x, z, r() * 6, Math.max(0.4, h * 0.6), { h, solid: false, pad: 0.2 }).then(t => {
+      if (!t) return; FAR_CULL.push(t.m);
+      critters.push({ m: t.m, base: t.m.scale.y, ph: r() * 6, wild: speed ? { hx: x, hz: z, tx: x, tz: z, speed, shy: !!shy, y0: terrainAt(x, z), my0: t.m.position.y, face: 0 } : null });
+    }));
+  }
+  await Promise.all(jobs);
 }
 const flyers = [];
 function updateFlyers(dt) {
@@ -5811,19 +5886,7 @@ async function renderWorlds() {
   const { data: s2 } = await ONLINE.auth.getSession();
   if (!s2 || !s2.session) { note.textContent = "Sign in to Feelz Machine in this browser to keep worlds."; return; }
   await checkWorlds();
-  // Both plans, and a way to get there. A fan on Fan Pro CAN build - the
-  // database has said so since migration 257 - and being told otherwise is the
-  // reason they would never press the button they already paid for. Static
-  // text, so innerHTML carries the links with nothing user-supplied in it.
-  if (canSaveWorlds) {
-    note.textContent = "Your worlds, kept on your Feelz Machine account.";
-  } else {
-    note.innerHTML = 'Making your own worlds comes with <b>Fan Pro</b>, or <b>Premium</b> if you are an artist. '
-      + 'The game, Free roam and rooms are free for everyone, and you can build in them.<br>'
-      + '<a href="/listener/upgrade" style="color:#f1ca78">Get Fan Pro</a>'
-      + ' &nbsp;·&nbsp; '
-      + '<a href="/upgrade" style="color:#f1ca78">Artist plans</a>';
-  }
+  note.textContent = canSaveWorlds ? "Your worlds, kept on your Feelz Machine account." : "Making your own worlds comes with Feelz Machine Premium. The game, Free roam and rooms are free for everyone, and you can build in them.";
   $("worldNew").disabled = !canSaveWorlds;
   const { data } = await ONLINE.from("gill_worlds").select("id,name,updated_at").order("updated_at", { ascending: false });
   list.innerHTML = (data || []).map(w => `<div class="world-row" data-id="${w.id}"><b>${w.name.replace(/[<>&]/g, "")}</b><small>${new Date(w.updated_at).toLocaleDateString()}</small><button class="primary" data-act="play">Play</button><button class="ghost" data-act="rename">Rename</button></div>`).join("") || (canSaveWorlds ? '<p class="coop-or">No worlds yet. Make your first one.</p>' : "");
@@ -6109,7 +6172,7 @@ function showRoomButtons() {
   $("playBtn").disabled = false;
   toTitle();
   window.GILL_FLOATS = () => floats; window.GILL_DRONES = () => drones;
-  window.GILL = { FAR_CULL, CLUE_MADE, startBuild, B, buildPick, buildPlace, buildPickUp, placedCount: () => placed.length, inv: () => Object.assign({}, inv), dustCount: () => dust.pool.filter(p => p.life > 0).length, flyerCount: () => flyers.length, zones: S.quadrants, ambientCount: () => ambient.map(p => p.job).join(","), moveWithCollision, shrines, travelTo, prayNear, guideRoute, buildStep: dt => updateBuild(dt), scene, DAY, terrainAt, groundAt, ridgeAt, blocked, pathLine, camera, CAM_OFFSET, get koda() { return koda; }, get zora() { return zora; }, get mission() { return mission; },
+  window.GILL = { FAR_CULL, CLUE_MADE, critters, startMission, currentTarget, startBuild, B, buildPick, buildPlace, buildPickUp, placedCount: () => placed.length, inv: () => Object.assign({}, inv), dustCount: () => dust.pool.filter(p => p.life > 0).length, flyerCount: () => flyers.length, zones: S.quadrants, ambientCount: () => ambient.map(p => p.job).join(","), moveWithCollision, shrines, travelTo, prayNear, guideRoute, buildStep: dt => updateBuild(dt), scene, DAY, terrainAt, groundAt, ridgeAt, blocked, pathLine, camera, CAM_OFFSET, get koda() { return koda; }, get zora() { return zora; }, get mission() { return mission; },
     enemies, npcs, get state() { return state; }, save: () => save, blockers, keys, input, cardContinue, pause, resume, drawBigMap, pathNext, stick, FOCUS, beat, songTime, boost, get lastSafe() { return lastSafe; }, fightFoe, get camZoom() { return camZoom; }, attack, jump, action, objectiveTarget, get health() { return health; }, get music() { return music; },
     makeActor, horses, mount, dismount, nearHorse, critters, placeThing, staticModel: n => staticModel(n),
     sim(seconds) { let t = performance.now(); for (let i = 0; i < seconds * 30; i++) { t += 33; tick(1 / 30, t); } } };
