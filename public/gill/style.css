@@ -483,3 +483,6 @@ body.building .msgs { top: auto; bottom: calc(16px + var(--sab)); right: auto; l
 /* Phones without a controller: no build buttons (they come back when a controller connects) */
 body.no-build #buildBtn, body.no-build #worldsBtn, body.no-build #btnBuildHud { display: none !important; }
 #styleBtn { display: none !important; }   /* back once the gear has real models */
+/* Title buttons: one line each, text in the middle */
+#title .title-buttons { flex-wrap: wrap; }
+#title .title-buttons button, #title .title-buttons a { display: inline-flex; align-items: center; justify-content: center; text-align: center; white-space: nowrap; border-radius: 999px; min-height: 0; line-height: 1.15; }

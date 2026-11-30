@@ -11,7 +11,7 @@
 // which keeps it inside the installed app's window because it is the same site.
 // Adding a game later is adding an entry here.
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -162,6 +162,8 @@ function Leaderboard({ mission, onMission }) {
 
 function ArtistRuns() {
   const [levels, setLevels] = useState(null);
+  const rowRef = useRef(null);
+  const slide = (d) => { const el = rowRef.current; if (el) el.scrollBy({ left: d * el.clientWidth * 0.9, behavior: 'smooth' }); };
   useEffect(() => {
     let live = true;
     supabase.rpc('game_artist_levels_list', { p_id: null })
@@ -174,9 +176,13 @@ function ArtistRuns() {
       <div className="flex items-center gap-2">
         <Sparkles className="w-5 h-5 text-fuchsia-300" />
         <h3 className="text-lg font-black">Artist runs</h3>
+        <div className="ml-auto flex gap-1.5">
+          <button type="button" onClick={() => slide(-1)} aria-label="Back" className="w-8 h-8 rounded-full bg-white/[0.06] border border-white/[0.1] text-white/70 hover:text-white">&#8249;</button>
+          <button type="button" onClick={() => slide(1)} aria-label="More" className="w-8 h-8 rounded-full bg-white/[0.06] border border-white/[0.1] text-white/70 hover:text-white">&#8250;</button>
+        </div>
       </div>
       <p className="text-xs text-white/50 mt-1">Artists on Feelz Machine put their own songs in the game. Run them.</p>
-      <div className="mt-5 flex gap-3 overflow-x-auto snap-x snap-mandatory pb-2 [scrollbar-width:thin]">
+      <div ref={rowRef} className="mt-5 flex gap-3 overflow-x-auto snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {levels === null && Array.from({ length: 4 }).map((_, i) => <div key={i} className="w-[46%] shrink-0 aspect-[4/3] rounded-2xl bg-white/[0.03] animate-pulse" />)}
         {levels && levels.slice(0, 12).map(lv => (
           <button key={lv.id} type="button" onClick={() => go(`${RUN}?level=${lv.id}`)}

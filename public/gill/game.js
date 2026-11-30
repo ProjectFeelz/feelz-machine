@@ -206,7 +206,7 @@ try {
   pm.dispose();
 } catch (e) { /* lights only */ }
 
-const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.5, 220);
+const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.9, 220);   // near at 0.9 m: sharper depth, so surfaces don't flicker
 const CAM_OFFSET = new THREE.Vector3(0, 11.5, 8.5);
 
 const hemi = new THREE.HemisphereLight(0xb9c8ff, 0x3a2a1c, 0.7);
@@ -244,13 +244,11 @@ function groundTexture(kind) {
   if (kind === "asphalt") speck(2600, 0.08, 3);
   else if (kind === "land") {
     // Fine dry earth: soft, wide shading and tiny grit, so nothing on the ground reads bigger than a pebble.
-    for (let i = 0; i < 6; i++) { const x = r() * 256, y = r() * 256, rad = 60 + r() * 80, gr = g.createRadialGradient(x, y, 0, x, y, rad); gr.addColorStop(0, `rgba(0,0,0,${0.025 + r() * 0.025})`); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 256, 256); }
-    speck(14000, 0.09, 0.6);
+    speck(14000, 0.08, 0.6);   // fine grit only: anything bigger repeats every tile and shows as squares
   }
   else if (kind === "lc") {
     // Packed township dirt: soft darker wear, fine grit and a few hairline cracks.
-    for (let i = 0; i < 8; i++) { const x = r() * 256, y = r() * 256, rad = 50 + r() * 70, gr = g.createRadialGradient(x, y, 0, x, y, rad); gr.addColorStop(0, `rgba(30,24,18,${0.06 + r() * 0.06})`); gr.addColorStop(1, "rgba(30,24,18,0)"); g.fillStyle = gr; g.fillRect(0, 0, 256, 256); }
-    speck(16000, 0.12, 0.6);
+    speck(16000, 0.1, 0.6);
     for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(${r() > 0.5 ? "190,170,140" : "40,32,24"},${0.25 + r() * 0.3})`; g.fillRect(r() * 256, r() * 256, 1, 1); }
     g.strokeStyle = "rgba(20,16,12,.25)"; g.lineWidth = 0.6;
     for (let i = 0; i < 4; i++) { let x = r() * 256, y = r() * 256; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 5; k++) { x += (r() - 0.5) * 30; y += (r() - 0.5) * 30; g.lineTo(x, y); } g.stroke(); }
@@ -370,6 +368,7 @@ function buildGround() {
       .replace("#include <color_fragment>", "#include <color_fragment>\nif (vSandy > 0.001) { vec3 sandC = pow(mix(texture2D(sandMap, vMapUv * 12.0).rgb, texture2D(sandMap, vec2(vMapUv.y, -vMapUv.x) * 4.1).rgb, 0.35), vec3(2.2)) * vec3(1.0, 0.8, 0.66); diffuseColor.rgb = mix(diffuseColor.rgb, sandC, vSandy); }");
   };
   const land = new THREE.Mesh(geo, landMat);
+  window.GILL_LAND = { geo };   // so digging can reshape it
   land.position.set(WORLD_W / 2, 0, WORLD_H / 2); land.receiveShadow = true; scene.add(land);
   // Each place has its own paving, flat at its height.
   for (const q of S.quadrants) {
@@ -395,9 +394,9 @@ function buildGround() {
   const dashMat = new THREE.MeshBasicMaterial({ map: dash, transparent: true, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, depthWrite: false });
   for (const r of WD.roads) {
     // Laid right on the land, so feet stand on the road, not in it.
-    ribbon(r.points, r.width + 1.2, 0.09, kerbMat);
-    ribbon(r.points, r.width, 0.13, roadMat);
-    const dm = ribbon(r.points, 0.25, 0.16, dashMat, 3); dm.receiveShadow = false;
+    ribbon(r.points, r.width + 1.2, 0.03, kerbMat);
+    ribbon(r.points, r.width, 0.05, roadMat);
+    const dm = ribbon(r.points, 0.25, 0.07, dashMat, 3); dm.receiveShadow = false;
     dm.geometry.attributes.uv.array.forEach((v, i, a) => { if (i % 2) a[i] = v * 0.25 / 6; });
   }
   // Boulders along the rocky ridges, so the borders read as mountains.
@@ -487,7 +486,7 @@ async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = fals
   const box2 = new THREE.Box3().setFromObject(m);
   const c = box2.getCenter(new THREE.Vector3());
   const hx = (box2.max.x - box2.min.x) / 2, hz = (box2.max.z - box2.min.z) / 2;
-  const base = (force ? terrainAt(x, z) : Math.min(terrainAt(x - hx, z - hz), terrainAt(x + hx, z - hz), terrainAt(x - hx, z + hz), terrainAt(x + hx, z + hz))) - 0.15;
+  const base = (force ? terrainAt(x, z) : Math.min(terrainAt(x - hx, z - hz), terrainAt(x + hx, z - hz), terrainAt(x - hx, z + hz), terrainAt(x + hx, z + hz))) - (force ? 0.02 : 0.15);
   m.position.set(x - c.x, base - box2.min.y, z - c.z);
   const mats = [];
   // Every building takes on its district's colour, so a street reads as one place:
@@ -784,11 +783,14 @@ function buildProps() {
     const r = rng(q.id.charCodeAt(2) * 4241 + 99);
     const pick = () => { let n = r() * total; for (const p of PROPS) if ((n -= p.weight) < 0) return p; return PROPS[0]; };
     // Scattered through the place; the middle 12 metres stay open for arenas, races and puzzles.
-    const cx = q.x0 + q.w / 2, cz = q.z0 + q.d / 2, want = Math.round(q.w * q.d / 420);
+    // Crates, barriers and bins go up against the buildings, the way a real street keeps them,
+    // never left out in the open.
+    const cx = q.x0 + q.w / 2, cz = q.z0 + q.d / 2, want = Math.round(q.w * q.d / 900);
+    const byWall = (x, z) => nearBlocks(x, z, 3.2).some(b => b.building && x > b.minX - 3.2 && x < b.maxX + 3.2 && z > b.minZ - 3.2 && z < b.maxZ + 3.2);
     let placed = 0;
-    for (let tries = 0; tries < want * 8 && placed < want; tries++) {
+    for (let tries = 0; tries < want * 30 && placed < want; tries++) {
       const x = q.x0 + 10 + r() * (q.w - 20), z = q.z0 + 10 + r() * (q.d - 20);
-      if (Math.hypot(x - cx, z - cz) < 12.5) continue;
+      if (Math.hypot(x - cx, z - cz) < 12.5 || !byWall(x, z)) continue;
       if (addProp(pick(), x, z, r() < 0.5)) placed++;
     }
     // Bins by the buildings: somewhere to look for what's hidden.
@@ -796,7 +798,7 @@ function buildProps() {
       const side = Math.floor(r() * 4), t = 0.15 + r() * 0.7;
       const x = side < 2 ? q.x0 + t * q.w : (side === 2 ? q.x0 + 17 : q.x0 + q.w - 17);
       const z = side >= 2 ? q.z0 + t * q.d : (side === 0 ? q.z0 + 17 : q.z0 + q.d - 17);
-      if (addProp(PROP(r() < 0.7 ? "bin" : "dumpster"), x, z, false)) n++;
+      if (byWall(x, z) && addProp(PROP(r() < 0.7 ? "bin" : "dumpster"), x, z, false)) n++;
     }
   }
   // Crates and barriers along the roads between places.
@@ -804,7 +806,7 @@ function buildProps() {
   for (const road of WD.roads) for (let k = 0; k + 1 < road.points.length; k++) {
     const [ax, az] = road.points[k], [bx, bz] = road.points[k + 1], L = Math.hypot(bx - ax, bz - az);
     const nx = -(bz - az) / L, nz = (bx - ax) / L;
-    for (let s = 20; s < L - 10; s += 35 + r() * 20) {
+    for (let s = 30; s < L - 10; s += 90 + r() * 40) {
       const side = r() < 0.5 ? -1 : 1, off = road.width / 2 + 2.2;
       const x = ax + (bx - ax) * s / L + nx * off * side, z = az + (bz - az) * s / L + nz * off * side;
       if (!inZone(x, z, 2)) addProp(PROPS[Math.floor(r() * PROPS.length)], x, z, Math.abs(nx) > Math.abs(nz));
@@ -1223,7 +1225,8 @@ class Actor {
     if (!isFinite(lo)) { const box = new THREE.Box3().setFromObject(model); lo = box.min.y; hi = box.max.y; }
     const k = metres / Math.max(0.01, hi - lo);
     model.scale.multiplyScalar(k);
-    model.position.y = -lo * k;
+    // The lowest bone is the ankle or toe joint, not the sole: lift a touch so feet stand on the ground, not in it.
+    model.position.y = -lo * k + metres * 0.045;
     model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
     // How high the hips are standing: a rider's hips sit on the saddle.
     if (hips) { this.root.updateMatrixWorld(true); hips.getWorldPosition(v); this.hipsH = v.y; }
@@ -1432,7 +1435,8 @@ async function makeActor(file, metres) {
   // Everyone moves the same way: standing, walking, running, sneaking, swimming, pushing, falling
   // and getting hit come from one set (Quaternius' Universal Animation Library). Fighting moves and
   // Koda's own jump stay as they are.
-  try {
+  // Koda keeps his own Mixamo moves: his upright stance and walk are part of who he is.
+  if (file !== "koda.glb") try {
     if (!moveSource.ual) moveSource.ual = loadGLB("models/ual.glb");
     const ual = await moveSource.ual;
     if (!ualMoves[file]) ualMoves[file] = retargetClips(ual, g, null, true).filter(c => ual.animations.some(u => u.name === c.name));
@@ -1502,7 +1506,7 @@ const stick = { id: null, x: 0, z: 0, mag: 0 };
    screen, A presses the highlighted one. With nothing highlighted yet, A presses the main
    button (Play, Start, Next, Resume). */
 const MENU_OF = { title: "title", card: "card", score: "score", paused: "pause" };
-const menuId = () => !$("style").classList.contains("hidden") ? "style" : state === "title" && !$("coop").classList.contains("hidden") ? "coop" : state === "title" && !$("worlds").classList.contains("hidden") ? "worlds" : MENU_OF[state];
+const menuId = () => $("style") && !$("style").classList.contains("hidden") ? "style" : state === "title" && !$("coop").classList.contains("hidden") ? "coop" : state === "title" && !$("worlds").classList.contains("hidden") ? "worlds" : MENU_OF[state];
 const padNav = { dir: "", t: 0, el: null, last: 0 };
 function menuButtons(id) {
   return [...$(id).querySelectorAll("button, a.exit-link")].filter(b => !b.disabled && b.offsetParent !== null && !b.closest(".hidden"));
@@ -1557,7 +1561,7 @@ function pollPad() {
   const btn = i => !!(g.buttons[i] && (g.buttons[i].pressed || g.buttons[i].value > 0.5));
   let x = g.axes[0] || 0, z = g.axes[1] || 0;
   // In build mode the d-pad picks pieces, so only the stick walks.
-  if (state !== "build") { if (btn(14)) x = -1; if (btn(15)) x = 1; if (btn(12)) z = -1; if (btn(13)) z = 1; }
+  if (state !== "build" && !(mission && mission.def.free)) { if (btn(14)) x = -1; if (btn(15)) x = 1; if (btn(12)) z = -1; if (btn(13)) z = 1; }
   const m = Math.hypot(x, z);
   if (m > 0.22) { pad.x = x / m; pad.z = z / m; pad.mag = state !== "build" && (btn(7) || btn(10)) ? 1 : Math.min(0.9, m); }
   const press = i => btn(i) && !pad.prev[i];
@@ -1789,7 +1793,15 @@ function partIn(i) {
   setHint();
   sfxUnlock();
 }
-function setMuted(m) { music.muted = m; if (music.master) music.master.gain.value = m ? 0 : 0.9; }
+// Volume: music and sounds each have their own level (pause menu), kept with the save.
+function musicLevel() { return save.vol && save.vol.music != null ? save.vol.music : 0.9; }
+function setMuted(m) { music.muted = m; if (music.master) music.master.gain.value = m ? 0 : musicLevel(); }
+function sfxOut() {
+  const ac = music.ac;
+  if (!music.sfx) { music.sfx = ac.createGain(); music.sfx.connect(ac.destination); }
+  music.sfx.gain.value = save.vol && save.vol.sfx != null ? save.vol.sfx : 1;
+  return music.sfx;
+}
 // A short rising chime for a part coming in.
 function sfxUnlock() {
   const ac = music.ac; if (!ac) return;
@@ -1799,7 +1811,7 @@ function sfxUnlock() {
     g.gain.setValueAtTime(0.0001, ac.currentTime + i * 0.07);
     g.gain.exponentialRampToValueAtTime(0.12, ac.currentTime + i * 0.07 + 0.02);
     g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + i * 0.07 + 0.5);
-    o.connect(g); g.connect(ac.destination); o.start(ac.currentTime + i * 0.07); o.stop(ac.currentTime + i * 0.07 + 0.55);
+    o.connect(g); g.connect(sfxOut()); o.start(ac.currentTime + i * 0.07); o.stop(ac.currentTime + i * 0.07 + 0.55);
   });
 }
 function sfxHit(strong) {
@@ -1809,7 +1821,7 @@ function sfxHit(strong) {
   const s = ac.createBufferSource(); s.buffer = b;
   const f = ac.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = strong ? 900 : 1600;
   const g = ac.createGain(); g.gain.value = strong ? 0.5 : 0.32;
-  s.connect(f); f.connect(g); g.connect(ac.destination); s.start();
+  s.connect(f); f.connect(g); g.connect(sfxOut()); s.start();
 }
 
 // Free roam radio: the album plays song after song, with a low city hum under it.
@@ -1995,7 +2007,7 @@ function playNote(semi, len = 0.35, type = "triangle", vol = 0.16, detune = 0, w
   const o = ac.createOscillator(), g = ac.createGain();
   o.type = type; o.frequency.value = NOTE(semi); o.detune.value = detune;
   g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
-  o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + len + 0.05);
+  o.connect(g); g.connect(sfxOut()); o.start(t); o.stop(t + len + 0.05);
 }
 function sfxBuzz() { playNote(-17, 0.3, "sawtooth", 0.08); playNote(-16, 0.3, "sawtooth", 0.08); }
 function popText(text, cls = "") {
@@ -3298,8 +3310,9 @@ function updateKoda(dt) {
   // Climbing: up the face, then over the top onto it.
   if (koda.climb) {
     const c = koda.climb; c.t += dt;
-    const k = Math.min(1, c.t / c.dur), up = Math.min(1, k / 0.75), over = Math.max(0, (k - 0.7) / 0.3);
-    koda.pos.y = c.y0 + (c.y1 - c.y0) * (1 - Math.pow(1 - up, 2));
+    // He rises with his hands, not ahead of them: an even pull up, then over the top.
+    const k = Math.min(1, c.t / c.dur), up = Math.min(1, k / 0.92), over = Math.max(0, (k - 0.62) / 0.38);
+    koda.pos.y = c.y0 + (c.y1 - c.y0) * (up * up * (3 - 2 * up));
     koda.pos.x = c.x0 + (c.x1 - c.x0) * over; koda.pos.z = c.z0 + (c.z1 - c.z0) * over;
     if (k >= 1) { koda.pos.set(c.x1, c.y1, c.z1); koda.climb = null; attackLock = 0; koda.held = 1; koda.play("idle", { fade: 0.1 }); }
     koda.update(dt); return;
@@ -3322,7 +3335,7 @@ function updateKoda(dt) {
         if (b && b.walk && b.top > koda.pos.y && b.top - koda.pos.y < 0.8) {
           koda.pos.x = clamp(bx + mx * 0.9, b.minX + 0.3, b.maxX - 0.3); koda.pos.z = clamp(bz + mz * 0.9, b.minZ + 0.3, b.maxZ - 0.3);
           koda.pos.y = b.top; air = null; attackLock = 0.25;
-          koda.play(koda.has("mantle") ? "mantle" : "idle", { once: true, speed: 1.8 });
+          koda.held = 1; koda.play("idle", { fade: 0.12 });
           koda.update(dt); return;
         }
       }
@@ -3446,7 +3459,8 @@ function jump() {
   if (tall && koda.has("wallclimb") && !low) {
     air = null;
     const tx = clamp(koda.pos.x + f.x * 1.2, tall.minX + 0.35, tall.maxX - 0.35), tz = clamp(koda.pos.z + f.y * 1.2, tall.minZ + 0.35, tall.maxZ - 0.35);
-    const dur = Math.min(2.2, koda.play("wallclimb", { once: true, speed: 1.4 }) || 1.6);
+    // The clip ends with a few walking steps once he's up: stop it as he stands, before them.
+    const dur = Math.min(1.6, (koda.play("wallclimb", { once: true, speed: 1.4 }) || 1.6) * 0.72);
     koda.climb = { t: 0, dur, y0: koda.pos.y, y1: tall.top, x0: koda.pos.x, z0: koda.pos.z, x1: tx, z1: tz };
     attackLock = dur; tip("jump"); return;
   }
@@ -3559,6 +3573,7 @@ function action() {
   if (!npcs.some(n => dist2(koda.pos, n.a.pos) < 2.6) && talkToAmbient()) return;
   if (npcs.some(n => dist2(koda.pos, n.a.pos) < 2.6) || (mission && mission.quads.some(q => q.focus === "copies" && q.zoras && q.zoras.some(z => !z.gone && dist2(z.z.pos, koda.pos) < 2.4)))) return talkOrListen();
   if (searchNear()) return;
+  if (lifeAction()) return;   // what he's holding: hoe, seeds, rod, shovel, brush; chests, beds, doors
   // A takedown: from behind, unseen.
   for (const e of enemies) {
     if (e.state === "ko" || e.state === "alert") continue;
@@ -3606,6 +3621,7 @@ function sideFlash(fromX, fromZ) {
 }
 function hurtKoda(n, fromX, fromZ) {
   if (invuln > 0 || state !== "play" || air) return;
+  if (creative() && mission && mission.def.free) return;
   if (koda.riding) dismount(true);   // knocked out of the saddle
   health -= n; invuln = 1.0; drawHearts();
   mission.stats.hurt += n;
@@ -4539,7 +4555,8 @@ function updateCamera(dt, snap) {
     const floor = Math.max(terrainAt(cx, cz), ...nearBlocks(cx, cz, 0.5).filter(b => !b.mud && cx > b.minX && cx < b.maxX && cz > b.minZ && cz < b.maxZ).map(b => b.top));
     if (ty + camOff.y < floor + 1.2) camOff.y = floor + 1.2 - ty;
   } else if (cam.view === 2) {
-    camOff.set(0, 21 * cam.zoom, 0.4);
+    // Top: high up with a long lens, so walls stand straight up and the grid stays square.
+    camOff.set(0, 52 * cam.zoom, 0.4);
   } else camOff.copy(CAM_OFFSET).multiplyScalar(camZoom * cam.zoom);
   const want = camTarget.clone().add(camOff);
   // Never inside the land: the camera rides over hills and slopes instead of through them.
@@ -4548,15 +4565,16 @@ function updateCamera(dt, snap) {
     const floor = terrainAt(px, pz) + 0.9;
     if (py < floor) want.y += (floor - py) / s;
   }
+  const fov = cam.view === 2 ? 17 : 42; if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   if (snap) camera.position.copy(want); else camera.position.lerp(want, Math.min(1, dt * (isFollow() ? 8 : 5)));
   camera.lookAt(camera.position.clone().sub(camOff));
-  if (cam.view === 2) { scene.fog.near = Math.max(scene.fog.near, 60); scene.fog.far = Math.max(scene.fog.far, 140); }
+  if (cam.view === 2) { scene.fog.near = Math.max(scene.fog.near, 52 * cam.zoom + 15); scene.fog.far = Math.max(scene.fog.far, 52 * cam.zoom + 90); }
   if (themeState.roll) camera.rotation.z += themeState.roll;
   if (shake > 0) { shake = Math.max(0, shake - dt); camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake * 0.6; }
   // From the top he gets a ring on the ground, so he's easy to find on any surface.
   if (!kodaRing) { kodaRing = new THREE.Mesh(new THREE.RingGeometry(0.75, 0.95, 40), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide })); kodaRing.rotation.x = -Math.PI / 2; kodaRing.renderOrder = 2; scene.add(kodaRing); }
   kodaRing.visible = cam.view === 2 && state !== "title";
-  if (kodaRing.visible) kodaRing.position.set(koda.pos.x, koda.pos.y + 0.06, koda.pos.z);
+  if (kodaRing.visible) { kodaRing.position.set(koda.pos.x, koda.pos.y + 0.12, koda.pos.z); kodaRing.material.depthTest = false; kodaRing.renderOrder = 20; }   // drawn over the road too
   sun.position.set(koda.pos.x + DAY.dir.x * 3, koda.pos.y + DAY.dir.y * 3, koda.pos.z + DAY.dir.z * 3);
   sun.target.position.set(koda.pos.x, terrainAt(koda.pos.x, koda.pos.z), koda.pos.z);
 }
@@ -4608,9 +4626,13 @@ function updateInside() {
   if (now === insideB) return;
   const see = (b, on) => { if (b) for (const m of b.mats || []) { m.transparent = on; m.opacity = on ? 0.15 : 1; m.depthWrite = !on; m.needsUpdate = true; } };
   see(insideB, false); see(now, true); insideB = now;
+  // Indoors the camera comes down behind him (Close view); outside again, back to the view he had.
+  if (now && !isFollow()) { updateInside.was = cam.view; cam.view = 1; cam.heading = koda.yaw; }
+  else if (!now && updateInside.was != null) { cam.view = updateInside.was; updateInside.was = null; if (!isFollow()) cam.heading = Math.PI; }
   if (now) popText("INSIDE");
 }
 function tick(dt, now) {
+  lifeTick(dt);
   updateInside();
   for (const m of CLUE_MADE) if (m.clueMesh) m.clueMesh.visible = B.on;
   if (!(tick.cullT > now - 250)) {
@@ -4694,8 +4716,10 @@ function toTitle() {
   $("missionList").querySelectorAll("button.mission:not(.locked)").forEach(btn => btn.addEventListener("click", () => begin(+btn.dataset.i)));
 }
 // On phones the game takes the whole screen and turns sideways, so you see more of the city.
-function goLandscape() {
+function goLandscape(force) {
   if (!phone) return;
+  // Already sideways (the phone turned itself): leave the screen alone, so nothing turns twice.
+  if (!force && window.matchMedia && matchMedia("(orientation: landscape)").matches) return;
   const el = document.documentElement;
   const req = el.requestFullscreen || el.webkitRequestFullscreen;
   const lock = () => { try { screen.orientation && screen.orientation.lock && screen.orientation.lock("landscape").catch(() => {}); } catch (e) { /* not supported */ } };
@@ -4704,8 +4728,10 @@ function goLandscape() {
 }
 // Upright, "Play sideways" goes full screen and turns the game, even with the phone's
 // auto-rotate switched off.
-$("turnBtn").addEventListener("click", () => goLandscape());
-if (!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)) $("turnBtn").style.display = "none";
+if ($("turnBtn")) {
+  $("turnBtn").addEventListener("click", () => goLandscape(true));
+  if (!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)) $("turnBtn").style.display = "none";
+}
 // Held upright, the game pauses behind the "turn your phone" card.
 if (phone && window.matchMedia) { const mq = matchMedia("(orientation: portrait)"); const onTurn = () => { if (mq.matches && !(window.GILL_TURN && window.GILL_TURN.on)) pause(); }; mq.addEventListener ? mq.addEventListener("change", onTurn) : mq.addListener(onTurn); }
 // No pinch or double-tap zoom anywhere in the game.
@@ -4747,6 +4773,7 @@ function startFreeRoam() {
   showRoomButtons(); showHudBuild();
   toast("Free roam. The city is yours. Hold ACTION by trees, rocks and sand to gather.", 3.5);
   setTimeout(roamRadio, 3600);
+  lifeStart();
 }
 $("roamBtn").addEventListener("click", startFreeRoam);
 $("btnView").addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); setView(cam.view + 1); });
@@ -4940,6 +4967,7 @@ async function makePiece(rec) {
     CLUE_MADE.push(made);
     return made;
   }
+  if (LIFE_USE.has(rec.kind)) { await lifeMakePiece(made, rec, x, z, base, w, d, h, box, block); return made; }
   if (rec.kind === "building" && /^dt:/.test(rec.model || "")) {
     const [, fam, fl] = rec.model.split(":"), key = "piece" + (++pieceDT);
     const d = await downtownBuilding(key, x, z, rec.rot || 0, rec.w, rec.d, +fl || 6, fam, x * 7 + z);
@@ -4987,7 +5015,9 @@ async function makePiece(rec) {
     made.meshes.push(hb.g); hb.b.piece = made; made.blocks.push(hb.b); navMark(hb.b); made.hitch = hb.horses;
     for (const h of hb.horses) h.owner = "piece";
   } else if (rec.kind === "block" || rec.kind === "tile") {
-    const m = box(BLOCK_MATS[(def && def.mat) || "stone"] || BLOCK_MATS.stone, w, h, d);
+    let bm = BLOCK_MATS[(def && def.mat) || "stone"] || BLOCK_MATS.stone;
+    if (rec.kind === "block" && /^#/.test(rec.model || "")) { bm = bm.clone(); bm.color.set(rec.model); }   // painted
+    const m = box(bm, w, h, d);
     if (rec.kind === "tile") m.castShadow = false;
     block({ walk: true, low: rec.kind === "tile" || h <= 1 });
   } else if (def.prop) {
@@ -5934,7 +5964,7 @@ async function updateAmbient(dt) {
       const r = rng(q.id.charCodeAt(2) * 77 + Math.floor(performance.now() / 60000));
       const jobs = [];
       for (const st of stalls.filter(s => s.q === q)) jobs.push(makeActor("townsfolk/" + TOWNSFOLK[Math.floor(r() * TOWNSFOLK.length)] + ".glb", 1.65).then(a => { if (!a || ambientQ !== q) return; a.pos.set(st.x, floorAt(st.x, st.z), st.z); a.face(st.yaw + Math.PI, 1); a.play("idle"); scene.add(a.root); ambient.push({ a, job: "sell", q, line: SELLER_LINES[Math.floor(r() * SELLER_LINES.length)] }); }).catch(() => null));
-      for (let i = 0; i < 4; i++) jobs.push(makeActor("townsfolk/" + TOWNSFOLK[Math.floor(r() * TOWNSFOLK.length)] + ".glb", 1.65).then(a => { if (!a || ambientQ !== q) return; const s = freeSpot(q.x0 + 10 + r() * (q.w - 20), q.z0 + 10 + r() * (q.d - 20), 0.8, r); a.pos.set(s.x, floorAt(s.x, s.z), s.z); a.play("idle"); scene.add(a.root); ambient.push({ a, job: "walk", q, to: null, wait: r() * 3 }); }).catch(() => null));
+      for (let i = 0; i < (phone ? 6 : 10); i++) jobs.push(makeActor("townsfolk/" + TOWNSFOLK[Math.floor(r() * TOWNSFOLK.length)] + ".glb", 1.65).then(a => { if (!a || ambientQ !== q) return; const s = freeSpot(q.x0 + 10 + r() * (q.w - 20), q.z0 + 10 + r() * (q.d - 20), 0.8, r); a.pos.set(s.x, floorAt(s.x, s.z), s.z); a.play("idle"); scene.add(a.root); ambient.push({ a, job: "walk", q, to: null, wait: r() * 3 }); }).catch(() => null));
       await Promise.all(jobs);
     }
     ambientBusy = false;
@@ -6247,6 +6277,7 @@ setInterval(async () => {
 }, 3000);
 function usesMaterials() { return !(saveTable() === "gill_world_pieces") && (!!myWorld || state === "build" || (mission && mission.def.free)); }
 function spend(cost) {
+  if (creative()) return true;   // creative: build with anything
   for (const k in cost) if ((inv[k] || 0) < cost[k]) { popText(`NEED ${cost[k]} ${k.toUpperCase()}`); toast(`You need ${cost[k]} ${k}. Gather it (hold ACTION) or buy it at a store.`, 2.5); return false; }
   for (const k in cost) inv[k] -= cost[k];
   saveInv(); drawInventory();
@@ -6273,7 +6304,7 @@ function updateGather(dt, holding) {
   if (gather.what !== what) { gather.what = what; gather.t = 0; }
   gather.t += dt;
   koda.play(koda.has("pound") ? "pound" : "idle");
-  if (gather.t >= 0.9) { gather.t = 0; inv[what]++; if (invOnline) invPending[what] = (invPending[what] || 0) + 1; saveInv(); drawInventory(); popText(`+1 ${what.toUpperCase()}`); sfxHit(false); }
+  if (gather.t >= 0.9 / toolSpeed(what)) { gather.t = 0; inv[what]++; if (invOnline) invPending[what] = (invPending[what] || 0) + 1; saveInv(); drawInventory(); popText(`+1 ${what.toUpperCase()}`); sfxHit(false); }
   return true;
 }
 // Enforcers placed by builders patrol in free roam and in worlds.
@@ -6466,7 +6497,7 @@ function applyGear(actor, gear) {
     }
   }
 }
-(() => {
+if ($("style")) (() => {
   let pick = "cap";
   const draw = () => {
     const gear = save.gear || {};
@@ -6531,3 +6562,544 @@ function applyGear(actor, gear) {
     makeActor, horses, mount, dismount, nearHorse, critters, placeThing, staticModel: n => staticModel(n),
     sim(seconds) { let t = performance.now(); for (let i = 0; i < seconds * 30; i++) { t += 33; tick(1 / 30, t); } } };
 })();
+
+/* ===========================================================================
+   LIFE IN THE CITY: the Minecraft side of G.I.L.L.
+   Animals that really move (Quaternius, CC0), pets, farming, tools and crafting,
+   digging, fishing, chests, beds, signs, doors, switches, painting blocks, and
+   creative or survival play. Everything here is kept on this device ("gill.life").
+   Controls: 1 to 9 (or LB/RB taps, or d-pad left/right) choose what Koda holds,
+   ACTION uses it, I (or d-pad down) opens the backpack.
+   =========================================================================== */
+const LIFE_KEY = "gill.life";
+let life = (() => { try { return JSON.parse(localStorage.getItem(LIFE_KEY)) || {}; } catch (e) { return {}; } })();
+life = Object.assign({ mode: "survival", items: { seeds_maize: 3, seeds_pumpkin: 2, seeds_carrot: 2 }, sel: 0, chests: {}, plots: [], digs: {}, pet: null, spawn: null, paint: "#c0392b" }, life);
+function lifeSave() { try { localStorage.setItem(LIFE_KEY, JSON.stringify(life)); } catch (e) { /* private mode */ } }
+const creative = () => life.mode === "creative";
+
+const ITEMS = {
+  hand: ["Hands", "✋"], axe: ["Axe", "🪓"], pickaxe: ["Pickaxe", "⛏️"], shovel: ["Shovel", "🪏"], hoe: ["Hoe", "🌾"],
+  rod: ["Fishing rod", "🎣"], brush: ["Paint brush", "🖌️"], seeds: ["Seeds", "🌱"], treat: ["Pet treat", "🦴"],
+  seeds_maize: ["Maize seeds", "🌱"], seeds_pumpkin: ["Pumpkin seeds", "🌱"], seeds_carrot: ["Carrot seeds", "🌱"],
+  maize: ["Maize", "🌽"], pumpkin: ["Pumpkin", "🎃"], carrot: ["Carrot", "🥕"], fish: ["Fish", "🐟"]
+};
+const HOTBAR = ["hand", "axe", "pickaxe", "shovel", "hoe", "seeds", "rod", "brush", "treat"];
+const RECIPES = [
+  { make: "axe", need: { wood: 2, stone: 1 }, note: "Gathers wood twice as fast" },
+  { make: "pickaxe", need: { wood: 2, stone: 2 }, note: "Gathers stone and metal twice as fast" },
+  { make: "shovel", need: { wood: 2, metal: 1 }, note: "Digs the ground, gathers sand faster" },
+  { make: "hoe", need: { wood: 2, stone: 1 }, note: "Turns ground into a farm plot" },
+  { make: "rod", need: { wood: 3, metal: 1 }, note: "Fish in the river or any water" },
+  { make: "brush", need: { wood: 1, sand: 1 }, note: "Paints the blocks you build" },
+  { make: "treat", need: { fish: 1 }, note: "Make friends with a stray dog" },
+  { make: "treat", need: { carrot: 1 }, note: "Make friends with a stray dog" }
+];
+const PAINTS = ["#c0392b", "#e67e22", "#f2b544", "#27ae60", "#2980b9", "#8e44ad", "#ecf0f1", "#2c3e50", "#a0522d", "#ff9ad5"];
+const have = k => creative() || k === "hand" || (k === "seeds" ? seedKind() !== null : (life.items[k] || 0) > 0);
+const count = k => k === "seeds" ? ["seeds_maize", "seeds_pumpkin", "seeds_carrot"].reduce((s, q) => s + (life.items[q] || 0), 0) : (life.items[k] || 0);
+function seedKind() { const order = ["seeds_" + (life.seed || "maize"), "seeds_maize", "seeds_pumpkin", "seeds_carrot"]; for (const s of order) if (creative() || (life.items[s] || 0) > 0) return s; return null; }
+const holding = () => HOTBAR[life.sel] || "hand";
+function giveItem(k, n = 1) { life.items[k] = (life.items[k] || 0) + n; lifeSave(); drawHotbar(); }
+function takeItem(k, n = 1) { if (creative()) return true; if ((life.items[k] || 0) < n) return false; life.items[k] -= n; lifeSave(); drawHotbar(); return true; }
+// Tools make gathering faster.
+function toolSpeed(what) {
+  const h = holding();
+  if (what === "wood" && h === "axe" && have("axe")) return 2;
+  if ((what === "stone" || what === "metal") && h === "pickaxe" && have("pickaxe")) return 2;
+  if (what === "sand" && h === "shovel" && have("shovel")) return 2;
+  return 1;
+}
+
+/* ---------- the look: hotbar, backpack, and their styles (built here, so nothing else needs changing) ---------- */
+(function lifeUI() {
+  const css = document.createElement("style");
+  css.textContent = `
+  .hotbar { position: absolute; left: 50%; bottom: calc(10px + var(--sab, 0px)); transform: translateX(-50%); display: flex; gap: 4px; padding: 5px; border-radius: 14px; background: rgba(8,8,10,.72); border: 1px solid rgba(255,255,255,.12); z-index: 5; pointer-events: auto; }
+  .hotbar button { position: relative; width: 44px; height: 44px; border-radius: 10px; border: 2px solid transparent; background: rgba(255,255,255,.06); font-size: 22px; line-height: 1; color: #fff; padding: 0; }
+  .hotbar button.on { border-color: #f2b544; background: rgba(242,181,68,.16); }
+  .hotbar button.off { opacity: .28; }
+  .hotbar button i { position: absolute; right: 3px; bottom: 1px; font-size: 10px; font-style: normal; font-weight: 800; }
+  .hotbar .mode { width: auto; padding: 0 8px; font-size: 10px; letter-spacing: .12em; font-weight: 800; color: #9fd3ff; }
+  body.building .hotbar { display: none; }
+  @media (pointer: coarse) { .hotbar { bottom: calc(6px + var(--sab, 0px)); } .hotbar button { width: 34px; height: 34px; font-size: 17px; } }
+  #pack { position: absolute; inset: 0; z-index: 45; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.45); }
+  #pack.hidden { display: none; }
+  .pack-card { width: min(760px, 94vw); max-height: 86vh; overflow: auto; background: rgba(10,10,12,.94); border: 1px solid rgba(242,181,68,.35); border-radius: 18px; padding: 18px; color: #ece8f4; }
+  .pack-card h3 { margin: 0 0 4px; font-size: 13px; letter-spacing: .18em; color: #f2b544; }
+  .pack-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 14px; }
+  .pack-row .it { padding: 7px 10px; border-radius: 10px; background: rgba(255,255,255,.06); font-size: 13px; }
+  .pack-row button { padding: 8px 12px; border-radius: 10px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.14); color: #fff; font-weight: 700; font-size: 13px; }
+  .pack-row button.on { border-color: #f2b544; color: #ffd27a; }
+  .pack-row button:disabled { opacity: .35; }
+  .pack-row .sw { width: 30px; height: 30px; border-radius: 50%; padding: 0; }
+  .pack-close { float: right; }`;
+  document.head.appendChild(css);
+  const hud = $("hud") || document.body;
+  const bar = document.createElement("div"); bar.className = "hotbar hidden"; bar.id = "hotbar"; hud.appendChild(bar);
+  bar.addEventListener("pointerdown", e => { const b = e.target.closest("button"); if (!b) return; e.preventDefault(); e.stopPropagation(); if (b.dataset.i) { life.sel = +b.dataset.i; lifeSave(); drawHotbar(); } else openPack(); });
+  const pack = document.createElement("div"); pack.id = "pack"; pack.className = "hidden"; pack.innerHTML = `<div class="pack-card" id="packCard"></div>`; document.body.appendChild(pack);
+  pack.addEventListener("click", packClick);
+})();
+function drawHotbar() {
+  const bar = $("hotbar"); if (!bar) return;
+  const show = state === "play" && mission && mission.def.free;
+  bar.classList.toggle("hidden", !show);
+  if (!show) return;
+  bar.innerHTML = HOTBAR.map((k, i) => `<button data-i="${i}" class="${i === life.sel ? "on" : ""} ${have(k) ? "" : "off"}" title="${ITEMS[k][0]}">${k === "seeds" ? ITEMS[seedKind() || "seeds_maize"][1] : ITEMS[k][1]}${!["hand", "axe", "pickaxe", "shovel", "hoe", "rod", "brush"].includes(k) && !creative() ? `<i>${count(k)}</i>` : ""}</button>`).join("") + `<button class="mode" title="Backpack and crafting">BAG</button>`;
+}
+let packChest = null;
+function openPack(chestKey) {
+  packChest = chestKey || null;
+  $("pack").classList.remove("hidden");
+  if (state === "play") { state = "paused"; life.packPaused = true; }
+  drawPack();
+}
+function closePack() { $("pack").classList.add("hidden"); if (life.packPaused) { life.packPaused = false; state = "play"; lastT = performance.now(); } drawHotbar(); }
+function drawPack() {
+  const mats = MATS.map(m => `<span class="it">${({ wood: "🪵", stone: "🪨", sand: "⏳", metal: "⚙️", glass: "💎" })[m]} ${m} ${creative() ? "∞" : inv[m] || 0}</span>`).join("");
+  const items = Object.keys(life.items).filter(k => life.items[k] > 0 && ITEMS[k]).map(k => `<span class="it">${ITEMS[k][1]} ${ITEMS[k][0]} ×${life.items[k]}</span>`).join("") || `<span class="it">Nothing yet. Gather, farm and fish to fill it.</span>`;
+  const can = need => creative() || Object.entries(need).every(([k, n]) => (MATS.includes(k) ? inv[k] || 0 : life.items[k] || 0) >= n);
+  const recipes = RECIPES.map((r, i) => `<button data-craft="${i}" ${can(r.need) ? "" : "disabled"} title="${r.note}">${ITEMS[r.make][1]} ${ITEMS[r.make][0]} <small>(${Object.entries(r.need).map(([k, n]) => n + " " + k).join(", ")})</small></button>`).join("");
+  const seeds = ["maize", "pumpkin", "carrot"].map(s => `<button data-seed="${s}" class="${(life.seed || "maize") === s ? "on" : ""}">${ITEMS[s][1]} ${ITEMS[s][0]} (${life.items["seeds_" + s] || 0})</button>`).join("");
+  const paints = PAINTS.map(c => `<button class="sw ${life.paint === c ? "on" : ""}" data-paint="${c}" style="background:${c}"></button>`).join("");
+  let chest = "";
+  if (packChest) {
+    const c = life.chests[packChest] || (life.chests[packChest] = {});
+    chest = `<h3>THIS CHEST</h3><div class="pack-row">${MATS.map(m => `<span class="it">${m} ${c[m] || 0}</span><button data-put="${m}">Put 5</button><button data-take="${m}">Take 5</button>`).join("")}</div>`;
+  }
+  $("packCard").innerHTML = `<button class="pack-close" data-close="1" style="padding:8px 14px;border-radius:999px;background:#f2b544;color:#000;font-weight:800;border:0">Done</button>
+    <h3>BACKPACK</h3><div class="pack-row">${mats}</div><div class="pack-row">${items}</div>${chest}
+    <h3>CRAFT</h3><div class="pack-row">${recipes}</div>
+    <h3>SEEDS TO PLANT</h3><div class="pack-row">${seeds}</div>
+    <h3>PAINT COLOUR</h3><div class="pack-row">${paints}</div>
+    <h3>HOW YOU PLAY</h3><div class="pack-row"><button data-mode="survival" class="${life.mode === "survival" ? "on" : ""}">Survival: gather everything yourself</button><button data-mode="creative" class="${life.mode === "creative" ? "on" : ""}">Creative: build with anything, no harm</button></div>`;
+}
+function packClick(e) {
+  const b = e.target.closest("button"); if (!b) { if (e.target.id === "pack") closePack(); return; }
+  const d = b.dataset;
+  if (d.close) return closePack();
+  if (d.craft) {
+    const r = RECIPES[+d.craft];
+    if (!creative()) { for (const [k, n] of Object.entries(r.need)) { if (MATS.includes(k)) { if ((inv[k] || 0) < n) return; } else if ((life.items[k] || 0) < n) return; }
+      for (const [k, n] of Object.entries(r.need)) { if (MATS.includes(k)) inv[k] -= n; else life.items[k] -= n; } saveInv(); drawInventory(); }
+    giveItem(r.make); sfxUnlock(); popText("+1 " + ITEMS[r.make][0].toUpperCase());
+  }
+  if (d.seed) { life.seed = d.seed; }
+  if (d.paint) { life.paint = d.paint; }
+  if (d.mode) { life.mode = d.mode; toast(creative() ? "Creative: build with anything, nothing can hurt you." : "Survival: gather and craft what you need.", 3); drawInventory(); }
+  if (d.put || d.take) {
+    const c = life.chests[packChest], m = d.put || d.take;
+    if (d.put) { const n = Math.min(5, inv[m] || 0); inv[m] -= n; c[m] = (c[m] || 0) + n; }
+    else { const n = Math.min(5, c[m] || 0); c[m] -= n; inv[m] = (inv[m] || 0) + n; }
+    saveInv(); drawInventory();
+  }
+  lifeSave(); drawPack(); drawHotbar();
+}
+addEventListener("keydown", e => {
+  if (state !== "play" || !(mission && mission.def.free)) { if (e.code === "Escape" && !$("pack").classList.contains("hidden")) closePack(); return; }
+  if (/^Digit[1-9]$/.test(e.code)) { life.sel = +e.code.slice(5) - 1; lifeSave(); drawHotbar(); }
+  if (e.code === "KeyI") openPack();
+});
+// Controller: d-pad left/right (or a quick tap of LB/RB) changes what he holds, d-pad down opens the backpack.
+const lifePad = { prev: [], held: [0, 0] };
+function lifePadPoll(dt) {
+  const g = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find(q => q && q.connected); if (!g) return;
+  const btn = i => !!(g.buttons[i] && g.buttons[i].pressed), press = i => btn(i) && !lifePad.prev[i];
+  const packOpen = !$("pack").classList.contains("hidden");
+  if (packOpen) { if (press(1) || press(9)) closePack(); }
+  else if (state === "play" && mission && mission.def.free) {
+    if (press(15)) { life.sel = (life.sel + 1) % HOTBAR.length; drawHotbar(); }
+    if (press(14)) { life.sel = (life.sel - 1 + HOTBAR.length) % HOTBAR.length; drawHotbar(); }
+    if (press(13)) openPack();
+    for (const [k, i] of [[0, 4], [1, 5]]) {
+      if (btn(i)) lifePad.held[k] += dt;
+      else { if (lifePad.prev[i] && lifePad.held[k] < 0.22) { life.sel = (life.sel + (k ? 1 : -1) + HOTBAR.length) % HOTBAR.length; drawHotbar(); } lifePad.held[k] = 0; }
+    }
+  }
+  lifePad.prev = g.buttons.map((b, i) => btn(i));
+}
+
+/* ---------- ACTION with what he's holding ---------- */
+function spotAhead(dist = 1.6) { const f = forward(koda); return { x: koda.pos.x + f.x * dist, z: koda.pos.z + f.y * dist }; }
+const inPlace = (x, z) => S.quadrants.some(q => x >= q.x0 && x <= q.x0 + q.w && z >= q.z0 && z <= q.z0 + q.d);
+function lifeAction() {
+  if (!(mission && mission.def.free)) return false;
+  if (fishing && fishing.bite) { fishing = null; giveItem("fish"); popText("+1 FISH"); sfxUnlock(); return true; }
+  // the things he built that do something
+  const near = placed.filter(m => LIFE_USE.has(m.rec.kind) && Math.hypot(m.rec.x - koda.pos.x, m.rec.z - koda.pos.z) < Math.max(m.rec.w, m.rec.d) / 2 + 1.6)
+    .sort((a, b) => Math.hypot(a.rec.x - koda.pos.x, a.rec.z - koda.pos.z) - Math.hypot(b.rec.x - koda.pos.x, b.rec.z - koda.pos.z))[0];
+  if (near && holding() !== "brush") return usePiece(near);
+  // a stray dog, with a treat in hand
+  const dog = LIFE.animals.find(a => a.stray && Math.hypot(a.root.position.x - koda.pos.x, a.root.position.z - koda.pos.z) < 2.6);
+  if (dog) { if (holding() === "treat" && takeItem("treat")) return tame(dog); toast("This dog's wary of you. A pet treat would help (craft one from a fish or a carrot).", 3); return true; }
+  // something ripe to pick
+  const plot = life.plots.find(p => p.crop && Math.hypot(p.x - koda.pos.x, p.z - koda.pos.z) < 2.2);
+  if (plot && cropStage(plot) >= 3) { giveItem(plot.crop, plot.crop === "pumpkin" ? 1 : 3); giveItem("seeds_" + plot.crop, 1 + (Math.random() < 0.5 ? 1 : 0)); popText("+ " + ITEMS[plot.crop][0].toUpperCase()); plot.crop = null; plot.at = 0; lifeSave(); drawPlot(plot); sfxUnlock(); return true; }
+  const h = holding();
+  if (!have(h)) { if (h !== "hand") toast(`You haven't got a ${ITEMS[h][0].toLowerCase()} yet. Open the backpack (I) to craft one.`, 3); return false; }
+  const s = spotAhead();
+  if (h === "hoe") {
+    const gx = Math.round(s.x / 2) * 2, gz = Math.round(s.z / 2) * 2;
+    if (life.plots.some(p => p.x === gx && p.z === gz)) { toast("Already a farm plot. Plant seeds in it.", 2); return true; }
+    if (onRoad(gx, gz, 0.6) || onRiver(gx, gz, 1) || blocked(gx, gz, 0.6)) { toast("Can't farm here. Try open ground.", 2); return true; }
+    const p = { x: gx, z: gz, crop: null, at: 0 }; life.plots.push(p); lifeSave(); drawPlot(p); koda.play(koda.has("pound") ? "pound" : "idle"); popText("FARM PLOT"); if (Math.random() < 0.3) giveItem("seeds_" + ["maize", "pumpkin", "carrot"][Math.floor(Math.random() * 3)]); return true;
+  }
+  if (h === "seeds") {
+    const p = life.plots.filter(q => !q.crop).sort((a, b) => Math.hypot(a.x - s.x, a.z - s.z) - Math.hypot(b.x - s.x, b.z - s.z))[0];
+    if (!p || Math.hypot(p.x - s.x, p.z - s.z) > 2.6) { toast("Make a farm plot with the hoe first, then plant in it.", 3); return true; }
+    const sk = seedKind(); if (!sk || !takeItem(sk)) return true;
+    p.crop = sk.slice(6); p.at = Date.now(); lifeSave(); drawPlot(p); popText("PLANTED"); return true;
+  }
+  if (h === "shovel") return dig(s.x, s.z);
+  if (h === "rod") {
+    const water = onRiver(s.x, s.z, 3) || placed.some(m => m.rec.kind === "tile" && /Water/.test(m.rec.label || "") && Math.hypot(m.rec.x - s.x, m.rec.z - s.z) < 3);
+    if (!water) { toast("Fish by the river, or by water you've laid.", 2.5); return true; }
+    fishing = { t: 2 + Math.random() * 4, bite: false }; popText("FISHING…"); return true;
+  }
+  if (h === "brush") {
+    const b = placed.filter(m => m.rec.kind === "block" && Math.hypot(m.rec.x - koda.pos.x, m.rec.z - koda.pos.z) < 2.8).sort((a, c) => Math.hypot(a.rec.x - s.x, a.rec.z - s.z) - Math.hypot(c.rec.x - s.x, c.rec.z - s.z))[0];
+    if (!b) { toast("Stand by a block to paint it.", 2); return true; }
+    b.rec.model = life.paint; for (const m of b.meshes) if (m.material) { m.material = m.material.clone(); m.material.color.set(life.paint); }
+    const table = typeof saveTable === "function" && saveTable(); if (table && b.rec.id && ONLINE) ONLINE.from(table).update({ model: life.paint }).eq("id", b.rec.id).then(() => {});
+    popText("PAINTED"); return true;
+  }
+  return false;
+}
+let fishing = null;
+
+/* ---------- farming ---------- */
+const CROP_MS = 60000;   // each stage of growing takes a minute
+const cropStage = p => p.crop ? Math.min(3, Math.floor((Date.now() - p.at) / CROP_MS) + 1) : 0;
+const soilMat = new THREE.MeshStandardMaterial({ color: 0x5a3d26, roughness: 1 });
+const leafy = new THREE.MeshStandardMaterial({ color: 0x4f8a2e, roughness: 0.8 }), cobMat = new THREE.MeshStandardMaterial({ color: 0xf2c94c, roughness: 0.6 });
+const pumpMat = new THREE.MeshStandardMaterial({ color: 0xe67e22, roughness: 0.6 }), carrotMat = new THREE.MeshStandardMaterial({ color: 0xf08a24, roughness: 0.6 });
+function drawPlot(p) {
+  if (p.g) scene.remove(p.g);
+  const g = new THREE.Group(), y = terrainAt(p.x, p.z);
+  const soil = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.12, 1.9), soilMat); soil.position.y = 0.04; soil.receiveShadow = true; g.add(soil);
+  for (let r = -1; r <= 1; r += 2) { const row = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.08, 0.28), soilMat); row.position.set(0, 0.12, r * 0.45); g.add(row); }
+  const st = cropStage(p), k = st / 3;
+  if (p.crop) for (const [ox, oz] of [[-0.5, -0.45], [0, -0.45], [0.5, -0.45], [-0.5, 0.45], [0, 0.45], [0.5, 0.45]]) {
+    if (p.crop === "maize") {
+      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 1.6 * k, 5), leafy); stalk.position.set(ox, 0.12 + 0.8 * k, oz); g.add(stalk);
+      if (st >= 3) { const cob = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.16, 3, 6), cobMat); cob.position.set(ox + 0.05, 0.9, oz); cob.rotation.z = 0.3; g.add(cob); }
+    } else if (p.crop === "pumpkin") {
+      if (ox === 0) continue;
+      const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.18 + 0.1 * k, 7, 5), leafy); leaf.scale.y = 0.35; leaf.position.set(ox, 0.18, oz); g.add(leaf);
+      if (st >= 2) { const pk = new THREE.Mesh(new THREE.SphereGeometry(0.1 + 0.16 * (k - 0.33), 10, 8), pumpMat); pk.scale.y = 0.8; pk.position.set(ox + 0.15, 0.25, oz); g.add(pk); }
+    } else {
+      const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.35 * k + 0.05, 5), leafy); tuft.position.set(ox, 0.15 + 0.17 * k, oz); g.add(tuft);
+      if (st >= 3) { const top = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.12, 6), carrotMat); top.rotation.x = Math.PI; top.position.set(ox, 0.15, oz); g.add(top); }
+    }
+  }
+  g.position.set(p.x, y, p.z); scene.add(g); p.g = g; p.shown = st;
+}
+
+/* ---------- digging: the shovel takes the ground down a metre at a time ---------- */
+function dig(x, z) {
+  if (inPlace(x, z) || onRoad(x, z, 1) || onRiver(x, z, 1)) { toast("The ground here is paved. Dig out on open land.", 2.5); return true; }
+  const i = Math.round(x / TH.cell), j = Math.round(z / TH.cell), key = i + "," + j;
+  const deep = life.digs[key] || 0; if (deep >= 4) { toast("That's as deep as it goes.", 2); return true; }
+  life.digs[key] = deep + 1; lifeSave(); applyDig(i, j, 1);
+  const got = ridgeAt(x, z) > 0.2 ? "stone" : "sand"; if (!creative()) { inv[got] = (inv[got] || 0) + 1; saveInv(); drawInventory(); }
+  koda.play(koda.has("pound") ? "pound" : "idle"); popText("DUG +1 " + got.toUpperCase()); sfxHit(false); return true;
+}
+function applyDig(i, j, by) {
+  if (!TH.data) return;
+  for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+    const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= TH.w || jj >= TH.h) continue;
+    TH.data[jj * TH.w + ii] -= by * (di === 0 && dj === 0 ? 1 : 0.45);
+  }
+  const L = window.GILL_LAND; if (!L) return;
+  const p = L.geo.attributes.position, cx = i * TH.cell, cz = j * TH.cell;
+  for (let k = 0; k < p.count; k++) {
+    const wx = p.getX(k) + WORLD_W / 2, wz = p.getZ(k) + WORLD_H / 2;
+    if (Math.abs(wx - cx) <= 6 && Math.abs(wz - cz) <= 6) p.setY(k, terrainAt(clamp(wx, 0, WORLD_W), clamp(wz, 0, WORLD_H)) - 0.05);
+  }
+  p.needsUpdate = true; L.geo.computeVertexNormals();
+}
+function restoreDigs() { for (const key in life.digs) { const [i, j] = key.split(",").map(Number); applyDig(i, j, life.digs[key]); } }
+
+/* ---------- pieces that do something: chest, bed, sign, door, switch, workbench ---------- */
+const LIFE_USE = new Set(["chest", "bed", "sign", "door", "switch", "bench"]);
+const LIFE_PIECES = [
+  { kind: "bench", name: "Workbench", cat: "Life", w: 2, d: 1, h: 1, cost: { wood: 4 } },
+  { kind: "chest", name: "Chest", cat: "Life", w: 1, d: 0.7, h: 0.8, cost: { wood: 6 } },
+  { kind: "bed", name: "Bed", cat: "Life", w: 1.2, d: 2.2, h: 0.8, cost: { wood: 4, sand: 2 } },
+  { kind: "door", name: "Door", cat: "Life", w: 1.2, d: 0.2, h: 2.3, cost: { wood: 4 } },
+  { kind: "sign", name: "Sign", cat: "Life", w: 1.2, d: 0.2, h: 1.6, cost: { wood: 2 } },
+  { kind: "switch", name: "Light switch", cat: "Life", w: 0.4, d: 0.3, h: 1.2, cost: { metal: 1 } },
+  { kind: "lamp", name: "Lamp", cat: "Life", w: 0.4, d: 0.4, h: 4.4, cost: { metal: 1, glass: 1 } }
+];
+PIECES.push(...LIFE_PIECES);
+const woodMat = new THREE.MeshStandardMaterial({ color: 0x7a5233, roughness: 0.85 }), bandMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3e, metalness: 0.6, roughness: 0.4 });
+const sheetMat = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.9 }), pillowMat = new THREE.MeshStandardMaterial({ color: 0xf2f0ea, roughness: 0.9 });
+async function lifeMakePiece(made, rec, x, z, base, w, d, h, box, block) {
+  const yaw = rec.rot || 0, cs = Math.cos(yaw), sn = Math.sin(yaw);
+  const at = (lx, ly, lz, mesh) => { mesh.position.set(x + lx * cs + lz * sn, base + ly, z - lx * sn + lz * cs); mesh.rotation.y = yaw; mesh.castShadow = true; scene.add(mesh); made.meshes.push(mesh); return mesh; };
+  const cube = (mat, bw, bh, bd, lx = 0, ly = 0, lz = 0) => at(lx, ly + bh / 2, lz, new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), mat));
+  if (rec.kind === "chest") { cube(woodMat, 1, 0.55, 0.7); cube(woodMat, 1.02, 0.22, 0.72, 0, 0.55); cube(bandMat, 1.04, 0.06, 0.74, 0, 0.5); cube(bandMat, 0.12, 0.14, 0.04, 0, 0.42, 0.37); block({ walk: true, low: true }); }
+  if (rec.kind === "bench") { cube(woodMat, 2, 0.12, 1, 0, 0.88); for (const [a, b] of [[-0.9, -0.4], [0.9, -0.4], [-0.9, 0.4], [0.9, 0.4]]) cube(woodMat, 0.12, 0.88, 0.12, a, 0, b); cube(bandMat, 0.5, 0.18, 0.3, 0.5, 1); block({ walk: true }); }
+  if (rec.kind === "bed") { cube(woodMat, 1.2, 0.35, 2.2); cube(sheetMat, 1.12, 0.2, 2.0, 0, 0.35, 0.05); cube(pillowMat, 0.9, 0.14, 0.4, 0, 0.55, -0.8); cube(woodMat, 1.2, 0.9, 0.1, 0, 0, -1.1); block({ walk: true, low: true }); }
+  if (rec.kind === "door") {
+    cube(woodMat, 0.12, 2.4, 0.22, -0.6); cube(woodMat, 0.12, 2.4, 0.22, 0.6); cube(woodMat, 1.32, 0.14, 0.22, 0, 2.3);
+    const hinge = new THREE.Group(); hinge.position.set(x + -0.54 * cs, base, z - -0.54 * sn); hinge.rotation.y = yaw; scene.add(hinge); made.meshes.push(hinge);
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(1.08, 2.25, 0.07), woodMat); panel.position.set(0.54, 1.13, 0); panel.castShadow = true; hinge.add(panel);
+    made.door = { hinge, open: false, yaw };
+    made.doorBlock = { minX: x - 0.6, maxX: x + 0.6, minZ: z - 0.6, maxZ: z + 0.6, top: base + 2.3, base, mats: [], piece: made, cells: [{ minX: x - 0.55 * Math.abs(cs) - 0.1, maxX: x + 0.55 * Math.abs(cs) + 0.1, minZ: z - 0.55 * Math.abs(sn) - 0.1, maxZ: z + 0.55 * Math.abs(sn) + 0.1 }] };
+    blockers.push(made.doorBlock); made.blocks.push(made.doorBlock);
+  }
+  if (rec.kind === "sign") {
+    cube(woodMat, 0.12, 1.1, 0.12, 0, 0, 0);
+    const c = document.createElement("canvas"); c.width = 256; c.height = 128; const g = c.getContext("2d");
+    g.fillStyle = "#8a6a45"; g.fillRect(0, 0, 256, 128); g.fillStyle = "#1a1208"; g.font = "bold 30px Inter, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    const words = (rec.label && rec.label !== "Sign" ? rec.label : "Hold ACTION here").split(" "), lines = [""];
+    for (const wd of words) { if ((lines[lines.length - 1] + " " + wd).length > 14) lines.push(wd); else lines[lines.length - 1] = (lines[lines.length - 1] + " " + wd).trim(); }
+    lines.slice(0, 3).forEach((l, i, a) => g.fillText(l, 128, 64 + (i - (a.length - 1) / 2) * 34));
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    cube(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }), 1.2, 0.6, 0.08, 0, 1.0, 0);
+    block({ minX: x - 0.15, maxX: x + 0.15, minZ: z - 0.15, maxZ: z + 0.15, walk: false });
+  }
+  if (rec.kind === "switch") {
+    cube(bandMat, 0.1, 1.0, 0.1); const plate = cube(new THREE.MeshStandardMaterial({ color: 0xf2b544, emissive: 0xf2b544, emissiveIntensity: 0.6 }), 0.3, 0.3, 0.08, 0, 1.0, 0);
+    made.plate = plate; block({ minX: x - 0.1, maxX: x + 0.1, minZ: z - 0.1, maxZ: z + 0.1, walk: false });
+  }
+}
+function usePiece(m) {
+  const k = m.rec.kind;
+  if (k === "chest") { openPack(Math.round(m.rec.x) + "," + Math.round(m.rec.z)); return true; }
+  if (k === "bench") { openPack(); return true; }
+  if (k === "bed") {
+    life.spawn = { x: m.rec.x, z: m.rec.z + 1.6 }; lifeSave();
+    if (DAY.hour > 17 || DAY.hour < 6) { DAY.hour = 7; updateDayNight(0); toast("Slept till morning. You'll wake up here from now on.", 3); }
+    else toast("You'll wake up here from now on. Sleep comes at night.", 3);
+    return true;
+  }
+  if (k === "door") {
+    const D = m.door; D.open = !D.open; D.hinge.rotation.y = D.yaw + (D.open ? -Math.PI / 2 : 0);
+    const i = blockers.indexOf(m.doorBlock); if (D.open && i >= 0) blockers.splice(i, 1); else if (!D.open && i < 0) blockers.push(m.doorBlock);
+    sfxHit(false); return true;
+  }
+  if (k === "sign") {
+    const t = window.prompt("What does the sign say?", m.rec.label && m.rec.label !== "Sign" ? m.rec.label : "");
+    if (t === null) return true;
+    const rec = Object.assign({}, m.rec, { label: t.slice(0, 60) });
+    unmakePiece(m); placed.splice(placed.indexOf(m), 1);
+    makePiece(rec).then(n => placed.push(n));
+    const table = typeof saveTable === "function" && saveTable(); if (table && rec.id && ONLINE) ONLINE.from(table).update({ label: rec.label }).eq("id", rec.id).then(() => {});
+    return true;
+  }
+  if (k === "switch") {
+    m.on = !m.on;
+    const lit = placed.filter(p => p.rec.kind === "lamp" && Math.hypot(p.rec.x - m.rec.x, p.rec.z - m.rec.z) < 18);
+    for (const p of lit) {
+      for (const me of p.meshes) if (me.geometry && me.geometry.type === "SphereGeometry") { me.material = me.material.clone(); me.material.emissiveIntensity = m.on ? 0.05 : 1.2; me.material.color.set(m.on ? 0x333333 : 0xfff2c4); }
+      for (const l of p.lamps) { const i = lamps.indexOf(l); if (m.on && i >= 0) lamps.splice(i, 1); else if (!m.on && i < 0) lamps.push(l); }
+    }
+    if (m.plate) m.plate.material.emissiveIntensity = m.on ? 0.05 : 0.6;
+    popText(m.on ? "LIGHTS OFF" : "LIGHTS ON"); sfxHit(false); return true;
+  }
+  return false;
+}
+
+/* ---------- animals that move, and pets ---------- */
+const LIFE = { animals: [], pet: null };
+const ANIMAL_H = { cow: 1.5, bull: 1.6, donkey: 1.4, alpaca: 1.7, deer: 1.6, stag: 1.9, fox: 0.55, wolf: 0.9, husky: 0.75, shibainu: 0.6, horse: 1.9, horse_white: 1.9 };
+async function spawnAnimal(kind, x, z, opts = {}) {
+  let g; try { g = await loadGLB("models/animals/" + kind + ".glb"); } catch (e) { return null; }
+  const root = new THREE.Group(), m = g.scene;
+  // Measured from the skeleton (the mesh's own numbers don't match how it's drawn), hooves on the ground.
+  m.updateMatrixWorld(true);
+  let lo = Infinity, hi = -Infinity; const v = new THREE.Vector3();
+  m.traverse(o => { if (o.isBone) { o.getWorldPosition(v); lo = Math.min(lo, v.y); hi = Math.max(hi, v.y); } });
+  if (!isFinite(lo)) { const box = new THREE.Box3().setFromObject(m); lo = box.min.y; hi = box.max.y; }
+  const H = ANIMAL_H[kind] || 1, k = H * 0.9 / Math.max(0.01, hi - lo);
+  m.scale.setScalar(k); m.position.y = -lo * k + H * 0.03;
+  m.traverse(o => { if (o.isMesh) { o.castShadow = !phone; o.frustumCulled = false; } });
+  root.add(m); root.position.set(x, terrainAt(x, z), z); root.rotation.y = Math.random() * 6.28; scene.add(root);
+  const mixer = new THREE.AnimationMixer(m), clips = {};
+  for (const c of g.animations) clips[c.name] = mixer.clipAction(c);
+  const a = Object.assign({ kind, root, mixer, clips, cur: null, home: { x, z }, tx: x, tz: z, speed: 1.2, run: 1, shy: false, wait: Math.random() * 5 }, opts);
+  playA(a, "Idle"); LIFE.animals.push(a); FAR_CULL.push(root);
+  return a;
+}
+function playA(a, name, scale = 1) {
+  const c = a.clips[name] || a.clips.Idle; if (!c) return;
+  c.timeScale = scale;
+  if (a.cur === c) return;
+  c.reset().fadeIn(0.25).play(); if (a.cur) a.cur.fadeOut(0.25); a.cur = c;
+}
+function updateAnimals(dt) {
+  const cx = camera.position.x, cz = camera.position.z;
+  for (const a of LIFE.animals) {
+    const p = a.root.position;
+    if (!a.root.visible || Math.hypot(p.x - cx, p.z - cz) > 120) continue;
+    a.mixer.update(dt);
+    let tx = a.tx, tz = a.tz, sp = a.speed;
+    if (a.pet && koda) {
+      // a pet stays close: it waits by him, trots to catch up, runs when he's far
+      const d = Math.hypot(koda.pos.x - p.x, koda.pos.z - p.z);
+      if (d > 30) { p.set(koda.pos.x - 1.5, koda.pos.y, koda.pos.z - 1.5); continue; }
+      if (d < 2.2) { playA(a, a.clips.Idle_2 && Math.sin(performance.now() / 4000) > 0.6 ? "Idle_2" : "Idle"); continue; }
+      tx = koda.pos.x; tz = koda.pos.z; sp = d > 7 ? 7 : 3;
+    } else {
+      const kd = koda ? Math.hypot(koda.pos.x - p.x, koda.pos.z - p.z) : 99;
+      if (a.shy && kd < 7) { a.tx = p.x - (koda.pos.x - p.x) / kd * 14; a.tz = p.z - (koda.pos.z - p.z) / kd * 14; a.run = 3; }
+      const d0 = Math.hypot(a.tx - p.x, a.tz - p.z);
+      if (d0 < 0.5) {
+        a.wait -= dt;
+        playA(a, a.wait > 2 && a.clips.Eating ? "Eating" : "Idle");
+        if (a.wait < 0) { const ang = Math.random() * 6.28, r = Math.random() * 12; a.tx = a.home.x + Math.cos(ang) * r; a.tz = a.home.z + Math.sin(ang) * r; a.run = 1; a.wait = 3 + Math.random() * 6; }
+        continue;
+      }
+      tx = a.tx; tz = a.tz; sp = a.speed * a.run;
+    }
+    const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz), step = Math.min(d, sp * dt);
+    const nx = p.x + dx / d * step, nz = p.z + dz / d * step;
+    if (!a.pet && (onRoad(nx, nz, 0.5) || blocked(nx, nz, 0.4))) { a.tx = a.home.x; a.tz = a.home.z; continue; }
+    p.x = nx; p.z = nz; p.y = groundAt(nx, nz) === MUD ? terrainAt(nx, nz) : groundAt(nx, nz);
+    a.root.rotation.y = angleLerp(a.root.rotation.y, Math.atan2(dx, dz), Math.min(1, dt * 6));
+    playA(a, sp > 4 ? "Gallop" : "Walk", sp > 4 ? sp / 6 : sp / 1.4);
+  }
+}
+function tame(dog) {
+  if (LIFE.pet && LIFE.pet !== dog) { LIFE.pet.pet = false; LIFE.pet.stray = true; }
+  dog.stray = false; dog.pet = true; dog.shy = false; LIFE.pet = dog; life.pet = dog.kind; lifeSave();
+  playA(dog, dog.clips.Jump_toIdle ? "Jump_toIdle" : "Idle");
+  toast(`You've got a friend. Your ${dog.kind === "husky" ? "husky" : "shiba"} follows you now.`, 3.5); sfxUnlock();
+  return true;
+}
+// Who lives where: herds on the open land, deer by the gardens, foxes and wolves out east, strays in the townships.
+async function placeAnimals() {
+  const r = rng(9090), jobs = [], n = phone ? 0.5 : 1;
+  const open = (x, z) => !inPlace(x, z) && !onRoad(x, z, 2) && !onRiver(x, z, 2) && ridgeAt(x, z) < 0.3 && !blocked(x, z, 1);
+  const herd = (kind, cx, cz, count, opts) => { for (let i = 0; i < Math.round(count * n); i++) { for (let t = 0; t < 12; t++) { const x = cx + (r() - 0.5) * 40, z = cz + (r() - 0.5) * 40; if (open(x, z)) { jobs.push(spawnAnimal(kind, x, z, opts)); break; } } } };
+  const Q = id => S.quadrants.find(q => q.id === id), edge = (q, side) => ({ x: side === "w" ? q.x0 - 22 : side === "e" ? q.x0 + q.w + 22 : q.x0 + q.w / 2, z: side === "n" ? q.z0 - 22 : side === "s" ? q.z0 + q.d + 22 : q.z0 + q.d / 2 });
+  let e = edge(Q("q01"), "w"); herd("cow", e.x, e.z, 4, { speed: 0.9 }); herd("bull", e.x, e.z, 1, { speed: 0.9 });
+  e = edge(Q("q09"), "s"); herd("donkey", e.x, e.z, 3, { speed: 1 }); herd("alpaca", e.x, e.z, 2, { speed: 1 });
+  e = edge(Q("q07"), "n"); herd("deer", e.x, e.z, 3, { speed: 1.4, shy: true }); herd("stag", e.x, e.z, 1, { speed: 1.4, shy: true });
+  e = edge(Q("q06"), "n"); herd("deer", e.x, e.z, 3, { speed: 1.4, shy: true });
+  e = edge(Q("q12"), "e"); herd("fox", e.x, e.z, 3, { speed: 1.8, shy: true }); herd("wolf", e.x, e.z, 2, { speed: 1.6, shy: true });
+  e = edge(Q("q11"), "e"); herd("wolf", e.x, e.z, 2, { speed: 1.6, shy: true });
+  // strays: in the townships, by the walls
+  for (const id of ["q01", "q08", "q09"]) {
+    const q = Q(id);
+    for (let i = 0; i < 2; i++) for (let t = 0; t < 20; t++) {
+      const x = q.x0 + 10 + r() * (q.w - 20), z = q.z0 + 10 + r() * (q.d - 20);
+      if (!onRoad(x, z, 1) && !blocked(x, z, 0.8)) { jobs.push(spawnAnimal(i ? "shibainu" : "husky", x, z, { stray: true, speed: 1.3 })); break; }
+    }
+  }
+  await Promise.all(jobs);
+}
+// The ridden horses get Quaternius' horse, moving with its own walk and gallop.
+function dressHorse(h) {
+  spawnAnimal(Math.random() < 0.4 ? "horse_white" : "horse", 0, 0).then(a => {
+    if (!a) return;
+    LIFE.animals.splice(LIFE.animals.indexOf(a), 1); FAR_CULL.splice(FAR_CULL.indexOf(a.root), 1); scene.remove(a.root);
+    a.root.position.set(0, 0, 0); a.root.rotation.y = 0; h.root.add(a.root); h.mesh.visible = false; h.q = a;
+  });
+}
+function horseAnim(h, dt) {
+  const a = h.q; if (!a) return;
+  a.mixer.update(dt);
+  const v = h.v || 0;
+  if (v < 0.3) playA(a, h.graze > 0 && a.clips.Eating ? "Eating" : "Idle"); else if (v < 4.5) playA(a, "Walk", v / 1.7); else playA(a, "Gallop", v / 7.5);
+}
+
+/* ---------- every frame ---------- */
+function lifeTick(dt) {
+  lifePadPoll(dt);
+  updateWalkers(dt);
+  { const bar = $("hotbar"), show = state === "play" && mission && mission.def.free; if (bar && bar.classList.contains("hidden") === !!show) drawHotbar(); }
+  if (!koda) return;
+  updateAnimals(dt);
+  for (const h of horses) { if (!h.q && !h.dressing) { h.dressing = true; dressHorse(h); } horseAnim(h, dt); }
+  for (const p of life.plots) if (p.g && p.crop && cropStage(p) !== p.shown) drawPlot(p);
+  if (fishing) {
+    fishing.t -= dt;
+    if (!fishing.bite && fishing.t <= 0) { fishing.bite = true; fishing.t = 1.3; popText("BITE! PRESS ACTION"); sfxHit(false); }
+    else if (fishing.bite && fishing.t <= 0) { fishing = null; popText("IT GOT AWAY"); }
+  }
+}
+// Free roam starting: plots, dug ground, the bed you slept in, and your pet.
+let lifeStarted = false;
+async function lifeStart() {
+  drawHotbar();
+  if (!lifeStarted) {
+    lifeStarted = true;
+    restoreDigs();
+    for (const p of life.plots) drawPlot(p);
+    await placeAnimals();
+  }
+  if (life.spawn && koda) { koda.pos.set(life.spawn.x, groundAt(life.spawn.x, life.spawn.z), life.spawn.z); updateCamera(0, true); }
+  if (life.pet && !LIFE.pet && koda) {
+    const a = await spawnAnimal(life.pet, koda.pos.x - 1.5, koda.pos.z - 1.5, { pet: true, speed: 3 });
+    if (a) LIFE.pet = a;
+  }
+}
+
+/* ---------- people on the pavements: the streets between places are never empty ----------
+   A handful of townsfolk walk the pavements near Koda wherever he is; anyone left far behind
+   steps out and comes back on a pavement ahead of him. */
+const WALKERS = [], WALKER_N = phone ? 6 : 14;
+let walkersBusy = false;
+function pavementNear(x, z, rMin, rMax) {
+  for (let t = 0; t < 30; t++) {
+    const road = WD.roads[Math.floor(Math.random() * WD.roads.length)], k = Math.floor(Math.random() * (road.points.length - 1));
+    const [ax, az] = road.points[k], [bx, bz] = road.points[k + 1], L = Math.hypot(bx - ax, bz - az); if (L < 4) continue;
+    const s = Math.random(), side = Math.random() < 0.5 ? -1 : 1, nx = -(bz - az) / L, nz = (bx - ax) / L, off = road.width / 2 + 1.6;
+    const px = ax + (bx - ax) * s + nx * off * side, pz = az + (bz - az) * s + nz * off * side, d = Math.hypot(px - x, pz - z);
+    const sg = Math.random() < 0.5 ? 1 : -1;
+    if (d > rMin && d < rMax && !blocked(px, pz, 0.5)) return { x: px, z: pz, dir: [(bx - ax) / L * sg, (bz - az) / L * sg], nx: nx * side, nz: nz * side, road, k };
+  }
+  return null;
+}
+async function updateWalkers(dt) {
+  if (!koda || !(state === "play")) return;
+  if (WALKERS.length < WALKER_N && !walkersBusy) {
+    walkersBusy = true;
+    const s = pavementNear(koda.pos.x, koda.pos.z, 15, 70);
+    if (s) {
+      const a = await makeActor("townsfolk/" + TOWNSFOLK[Math.floor(Math.random() * TOWNSFOLK.length)] + ".glb", 1.6 + Math.random() * 0.15).catch(() => null);
+      if (a) { a.pos.set(s.x, groundAt(s.x, s.z), s.z); scene.add(a.root); a.play("walk"); WALKERS.push({ a, dx: s.dir[0], dz: s.dir[1], speed: 1.1 + Math.random() * 0.4, wait: 0 }); }
+    }
+    walkersBusy = false;
+  }
+  for (const w of WALKERS) {
+    const a = w.a, d = Math.hypot(a.pos.x - koda.pos.x, a.pos.z - koda.pos.z);
+    if (d > 95) { const s = pavementNear(koda.pos.x, koda.pos.z, 30, 70); if (s) { a.pos.set(s.x, groundAt(s.x, s.z), s.z); w.dx = s.dir[0]; w.dz = s.dir[1]; } continue; }
+    a.root.visible = d < 80;
+    if (w.wait > 0) { w.wait -= dt; a.play("idle"); a.update(dt); continue; }
+    const before = a.pos.x + a.pos.z;
+    moveWithCollision(a.pos, w.dx * w.speed * dt, w.dz * w.speed * dt, 0.35);
+    a.pos.y = floorAt(a.pos.x, a.pos.z);
+    a.face(Math.atan2(w.dx, w.dz), Math.min(1, dt * 4)); a.play("walk");
+    if (Math.abs(a.pos.x + a.pos.z - before) < 0.001 || onRoad(a.pos.x, a.pos.z, 0)) { w.dx = -w.dx; w.dz = -w.dz; w.wait = 1 + Math.random() * 3; }
+    else if (Math.random() < dt * 0.04) w.wait = 2 + Math.random() * 4;   // stop for a moment, look about
+    a.update(dt);
+  }
+}
+
+/* ---------- volume: two sliders in the pause menu, music and sounds ---------- */
+(function volumeUI() {
+  const host = $("pauseBtns"); if (!host) return;
+  const box = document.createElement("div");
+  box.className = "vol";
+  box.innerHTML = `<label>Music <input type="range" min="0" max="100" id="volMusic"></label><label>Sounds <input type="range" min="0" max="100" id="volSfx"></label>`;
+  host.parentNode.insertBefore(box, host.nextSibling);
+  const css = document.createElement("style");
+  css.textContent = `.vol { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; margin: 8px 0; font-size: 12px; font-weight: 700; color: #ece8f4; pointer-events: auto; }
+  .vol label { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); padding: 6px 12px; border-radius: 999px; }
+  .vol input { accent-color: #f2b544; width: 120px; }`;
+  document.head.appendChild(css);
+  const vm = $("volMusic"), vs = $("volSfx");
+  vm.value = Math.round(musicLevel() * 100); vs.value = Math.round((save.vol && save.vol.sfx != null ? save.vol.sfx : 1) * 100);
+  const apply = () => {
+    save.vol = { music: vm.value / 100, sfx: vs.value / 100 }; writeSave();
+    if (music.master && !music.muted) music.master.gain.value = save.vol.music;
+    if (music.sfx) music.sfx.gain.value = save.vol.sfx;
+  };
+  vm.addEventListener("input", apply); vs.addEventListener("input", () => { apply(); if (music.ac) sfxHit(false); });
+})();
+// test hooks
+window.GILL_LIFE = { get life() { return life; }, LIFE, lifeAction, openPack, closePack, dig, giveItem, drawHotbar, packClick, WALKERS };

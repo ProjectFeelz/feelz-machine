@@ -56,6 +56,9 @@ window.GILL_STORY = {
     Zora:      { colour: "#d58cff" },
     Neighbour: { colour: "#9fd3ff" },
     Handler:   { colour: "#ff6b5a" },
+    Vane:      { colour: "#ff6b5a" },
+    Nyoka:     { colour: "#7fe39a" },
+    Jabari:    { colour: "#ffb37a" },
     "":        { colour: "#cfcfcf" }
   },
 
@@ -82,13 +85,13 @@ window.GILL_STORY = {
       focus: ["explore", "sneak", "race", "fight"],
       cutscene: "opening",
       bpm: null, offset: null, sections: null,
-      goal: "Zora is gone. Search the first four quadrants and bring the song back together." },
+      goal: "The Circle took Zora when the Veil broke. Search the first four places and bring the song back together." },
     { song: "Selina",          trackId: "b1be1034-20f0-4829-a12d-23200e805d69", quadrants: ["q03", "q04", "q05", "q06"],
-      focus: ["sneak", "sneak", "sneak", "sneak"], theme: "wobble",
+      focus: ["sneak", "sneak", "sneak", "sneak"], theme: "wobble", cutscene: "broadcast",
       bpm: null, offset: null, sections: null,
-      goal: "You keep seeing her everywhere. The streets won't hold still. Get through without being detected." },
+      goal: "The Circle's Veil Emitters bend the streets. You keep seeing her everywhere. Get through without being seen." },
     { song: "Put It On Me",    trackId: "476e10c7-8465-4c14-9345-81be91aafa8a", quadrants: ["q09", "q10", "q11", "q12"],
-      focus: ["rubble", "rubble", "rubble", "rubble"], grants: "superspeed", noBoost: true,
+      focus: ["rubble", "rubble", "rubble", "rubble"], grants: "superspeed", noBoost: true, cutscene: "emitters",
       bpm: null, offset: null, sections: null,
       goal: "The Veil came down in pieces. Clear the way to her trail and help the people stuck behind the rubble." },
     { song: "Free ride",       trackId: "9becf0b9-dd08-4c2b-afac-503f9462c3f0", quadrants: ["q02", "q03", "q06", "q07"],
@@ -101,9 +104,9 @@ window.GILL_STORY = {
       bpm: null, offset: null, sections: null,
       goal: "Search for her. Every clue counts." },
     { song: "Baddest",         trackId: "871cfb08-a17b-46ed-a1f8-624810a66087", quadrants: ["q06", "q08", "q09", "q11"],
-      focus: ["fight", "fight", "fight", "fight"],
+      focus: ["fight", "fight", "fight", "fight"], cutscene: "vane",
       bpm: null, offset: null, sections: null,
-      goal: "The Circle's wardens hold this ground. Fight your way through." },
+      goal: "Commander Vane's wardens hold this ground. Fight your way through." },
     { song: "To My Angels",    trackId: "8811396e-9f2d-47ac-970f-e9c645348f8d", quadrants: ["q01", "q07", "q09", "q10"],
       focus: ["help", "help", "help", "help"], calm: true,
       cutscene: "neighbours",
@@ -114,10 +117,10 @@ window.GILL_STORY = {
       bpm: null, offset: null, sections: null,
       goal: "You can't see the patrols here. Follow what the neighbours tell you and slip through." },
     { song: "Can't Copy You",  trackId: "f82186d2-8a76-4377-b7d8-e50837459d9c", quadrants: ["q03", "q06", "q10", "q11"],
-      focus: ["copies", "pads", "piano", "copies"], motif: [0, 4, 7, 9, 7],
+      focus: ["copies", "pads", "piano", "copies"], motif: [0, 4, 7, 9, 7], cutscene: "jabari",
       puzzleClues: ["Scratched into the pads: \"Where the river runs grey, follow the colour.\"", "Inside the piano lid, in her handwriting: \"The water remembers.\""],
       bpm: null, offset: null, sections: null,
-      goal: "The Veil sends copies of her. They look like Zora, but they aren't. Trust what you know." },
+      goal: "The Circle sends copies of her. They look like Zora, but they aren't. Trust what you know." },
     { song: "That Juice",      trackId: "70dc6426-0b9a-4209-85f5-1ce7016a8774", quadrants: ["q04", "q09", "q10", "q12"],
       focus: ["race", "explore", "fight", "sneak"], theme: "grey", outro: "sink",
       bpm: null, offset: null, sections: null,
@@ -131,13 +134,20 @@ window.GILL_STORY = {
       focus: ["sneak", "race", "fight", "explore"],
       cutscene: "finalOpen", final: true,
       bpm: null, offset: null, sections: null,
-      goal: "Bring the last song together and get Zora out." }
+      goal: "Old Ridge Tower. Bring the last song together and get Zora out through the Whispering Tunnels." }
   ],
 
-  /* Story notes from the Story Bible, for the missions still to be built out:
+  /* Story notes from the Story Bible and the JJ, Lumu & Timi series bibles. G.I.L.L. is the
+     prequel: young Koda and Zora, years before Nuru Village and their children.
      The Circle took Zora: Koda and Zora together threaten the reality they built.
      Breaking the Veil made the world brighter and freed people; the Circle wants its order back.
-     Nyoka (The Snake) betrays his own people to the Circle. Koda's brother is an ally.
+     Director Nyoka runs the Circle from a distant control room. Commander Vane leads the wardens
+     on the street. Dr. Jabari, Koda's partner from the Sun-Crystal Mines (under the Mall of the Sun),
+     sold him out to the Circle; he is the one who strikes Koda in That Juice. The Veil Emitters
+     are Circle pylons that drain colour and music. Old Ridge Tower is an old relay spire older
+     than the city; the Whispering Tunnels under it run to the crystal veins, and are how Koda and
+     Zora escape. Ending: they leave the city and, beyond the ridge, found Nuru Village (Season 1).
+     Koda's brother is an ally.
      Ahead: 2 Selina wobbles like a hallucination; 3 rubble clearing that unlocks superspeed for 4;
      8 hidden patrols, guided by the community; 9 Zora copies and music puzzles; 10 grey world that
      gains colour, ending underwater; 11 the dark water chase. Voices: Steve C-SA (Koda), Cynth (Zora). */
@@ -150,6 +160,27 @@ window.GILL_STORY = {
       { who: "", say: "The Veil breaks. When the light clears, she is gone." },
       { who: "Koda", say: "They took her. Somebody in this city knows where." }
     ],
+    broadcast: [
+      { who: "Nyoka", say: "People of the city. The Veil kept you calm. It kept you safe." },
+      { who: "Nyoka", say: "One man broke it. Bring us Koda, and the music stops hurting." },
+      { who: "Koda", say: "The music never hurt anybody." }
+    ],
+    emitters: [
+      { who: "Neighbour", say: "Those pylons on the corners. Purple light. The flowers die near them." },
+      { who: "Neighbour", say: "The Circle calls them Veil Emitters. Knock the rubble clear and they lose their hold." },
+      { who: "Koda", say: "Then we clear it. All of it." }
+    ],
+    vane: [
+      { who: "Vane", say: "Commander Vane. You've cost me eleven wardens and a good night's sleep." },
+      { who: "Koda", say: "Give me Zora and you can have your night back." },
+      { who: "Vane", say: "Director Nyoka wants you breathing. The Director never said unhurt." }
+    ],
+    jabari: [
+      { who: "Jabari", say: "Koda. You look tired." },
+      { who: "Koda", say: "Jabari. Last time I saw you, the mine came down on me." },
+      { who: "Jabari", say: "And you walked out. You always do. The copies are mine, by the way. Good work, aren't they?" },
+      { who: "Koda", say: "Not good enough. I'd know her anywhere." }
+    ],
     vision: [
       { who: "Zora", say: "Follow the music. I'm still here." }
     ],
@@ -158,23 +189,31 @@ window.GILL_STORY = {
       { who: "Koda", say: "I'll ask everybody." }
     ],
     tower: [
-      { who: "Koda", say: "The water's cold. I can't see her. But I know she's down here." }
+      { who: "Koda", say: "The water's cold. I can't see her. But I know she's down here." },
+      { who: "Zora", say: "The tunnels, Koda. Under the ridge. They whisper when you're close." }
     ],
     sink: [
+      { who: "Jabari", say: "Sorry, old friend. It's business." },
       { who: "", say: "A blow from behind. Koda goes under." },
       { who: "", say: "Through the murk he sees it: something takes Zora down into the dark." },
       { who: "Koda", say: "Zora!" }
     ],
     finalOpen: [
-      { who: "Handler", say: "You don't stop, do you." },
-      { who: "Koda", say: "Not until she's home." }
+      { who: "Vane", say: "You don't stop, do you." },
+      { who: "Koda", say: "Not until she's home." },
+      { who: "Nyoka", say: "Let him climb, Commander. Old Ridge Tower has a long way down." }
     ],
     found: [
       { who: "Zora", say: "You came." },
-      { who: "Koda", say: "Always. Now run." }
+      { who: "Koda", say: "Always. Now run. The tunnels." }
     ],
     ending: [
-      { who: "", say: "Good intentions last longest." },
+      { who: "", say: "They came out past the ridge at sunrise, where the acacias start." },
+      { who: "Zora", say: "We could stay here. Build something they can't take." },
+      { who: "Koda", say: "Red clay. Solar flowers. A big old baobab for the kids." },
+      { who: "Zora", say: "What kids?" },
+      { who: "Koda", say: "Give it time." },
+      { who: "", say: "Good intentions last longest. Years later, they called it Nuru Village." },
       { who: "", say: "To be continued." }
     ]
   },
@@ -182,6 +221,11 @@ window.GILL_STORY = {
   // What the people of the city say when Koda talks to them. Placeholder words.
   npcLines: [
     "They came at night. Nobody saw their faces.",
+    "The Circle's pylons hum at night. My radio only plays static near them.",
+    "Commander Vane walks these streets in person now. That's never good.",
+    "Jabari? He used to work the Sun-Crystal Mines under the mall. Rich now. Funny, that.",
+    "Old folks say the ridge tower was here before the city. Before anybody.",
+    "There are tunnels under the ridge. My grandfather said they whisper.",
     "Keep your head down. The wardens don't ask twice.",
     "I heard music from the old tower. Sad music.",
     "The girl? Try the river side. And go quiet.",
