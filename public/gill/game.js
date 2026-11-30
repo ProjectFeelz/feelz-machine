@@ -582,22 +582,11 @@ async function buildCity(onProgress) {
       for (const b of real.buildings) {
         const model = b.model || pickR();
         if (!kodaDone && b.model === "matchbox") { kodaDone = true; jobs.push(() => placeBuilding("kodas-building", b.x, b.z, b.yaw, 12, 16, true, true)); continue; }
-        // Homes and shops at life size beside Koda: the door frame stands well over his head.
-        const grow = HOME_MODELS.has(model) ? 1.6 : 1;
-        jobs.push(() => placeBuilding(model, b.x, b.z, b.yaw, b.h * grow, b.foot * grow, !!b.landmark, true));
+        if (b.room) continue;   // the walk-in building here comes from clues.js
+        if (model === "dt") { jobs.push(() => downtownBuilding(q.id, b.x, b.z, b.yaw, b.w, b.d, b.fl, b.fam, b.x * 7 + b.z)); continue; }
+        jobs.push(() => placeBuilding(model, b.x, b.z, b.yaw, b.h, b.foot, !!b.landmark, true));
       }
       for (const e of real.extras) jobs.push(() => e.model === "jacaranda" ? placeTree(e) : placeBuilding(e.model, e.x, e.z, e.yaw, e.h, e.model === "taxi" ? 5.5 : 9, true, true));
-      // Fill the edges where the real streets left gaps, so no place looks empty.
-      const inset = 16, edge = (len) => { const out = []; for (let s = 18; s < len - 16; s += 36 + r() * 6) out.push(s); return out; };
-      const fill = [];
-      for (const s of edge(q.w)) fill.push([q.x0 + s, q.z0 + inset, 0], [q.x0 + s, q.z0 + q.d - inset, Math.PI]);
-      for (const s of edge(q.d)) fill.push([q.x0 + inset, q.z0 + s, Math.PI / 2], [q.x0 + q.w - inset, q.z0 + s, -Math.PI / 2]);
-      const small = real.style === "township" || real.style === "rdp";
-      for (const [x, z, yaw] of fill) {
-        if (onRoad(x, z, small ? 6 : 12) || Math.hypot(x - (q.x0 + q.w / 2), z - (q.z0 + q.d / 2)) < 28) continue;
-        if (real.buildings.some(b => Math.hypot(b.x - x, b.z - z) < (b.foot || 10) / 2 + (small ? 6 : 12))) continue;
-        jobs.push(() => placeBuilding(pickR(), x, z, yaw, small ? 6.8 : 14 + r() * 10, small ? 13.5 : 24, false, false));
-      }
       continue;
     }
     const pick = () => set[Math.floor(r() * set.length)];
@@ -640,6 +629,88 @@ async function buildCity(onProgress) {
   const queue = jobs.slice();
   const worker = async () => { while (queue.length) { await queue.shift()(); done++; onProgress && onProgress(done / jobs.length); } };
   await Promise.all([worker(), worker(), worker(), worker()]);
+  await downtownFinish();
+}
+/* Downtown buildings, put together from the Downtown City kit (Quaternius, CC0): wall, window and
+   column pieces 2 m wide, floors 3 m tall, a cornice on top and a flat roof. Every piece of the
+   same kind in a place is drawn in one go, so a whole block of them stays light. */
+const DT = { kit: null, inst: new Map() };
+const DT_FAM = {
+  brick: { ground: "Metal_FirstFloor_Window", win: ["Brick_Window_Square_Single", "Brick_Window_CurvedDouble", "Brick_RedWhite_DoubleWindow"], plain: "Brick_Plain_3", corner: "Brick_CornerColumn_Center", cornice: "Cornice_Brick_Center" },
+  metal: { ground: "Metal_FirstFloor_Window", win: ["Metal_FullWindow", "Metal_Window"], plain: "Metal_Plain_3", corner: "Metal_Column_Center", cornice: "Cornice_Metal_Center" },
+  trim: { ground: "Trim_FirstFloor_Window.001", win: ["Trim_Window"], plain: "Trim_Plain_3", corner: "Trim_Column_Center", cornice: "Cornice_Trim_Center" }
+};
+function dtKit() {
+  if (!DT.kit) DT.kit = loadGLB("models/world/dtkit.glb").then(g => {
+    const parts = {};
+    g.scene.updateMatrixWorld(true);
+    for (const node of g.scene.children) {
+      const list = [];   // each piece keeps its node's own transform (it carries the unpacking scale)
+      node.traverse(o => { if (o.isMesh) list.push({ geo: o.geometry, mat: o.material, local: o.matrixWorld.clone() }); });
+      parts[node.name] = list;
+    }
+    return parts;
+  }).catch(() => null);
+  return DT.kit;
+}
+const _dtM = new THREE.Matrix4(), _dtR = new THREE.Matrix4(), _dtT = new THREE.Matrix4();
+async function downtownBuilding(zone, x, z, yaw, w, d, floors, fam, seed) {
+  const kit = await dtKit(); if (!kit) return;
+  const F = DT_FAM[fam] || DT_FAM.brick, rr = rng(Math.floor(Math.abs(seed) * 13) + 7);
+  const nw = Math.max(2, Math.round(w / 2)), nd = Math.max(2, Math.round(d / 2)), W = nw * 2, D = nd * 2;
+  const cs = Math.cos(yaw), sn = Math.sin(yaw);
+  const toW = (lx, lz) => [x + lx * cs + lz * sn, z - lx * sn + lz * cs];
+  let base = Infinity;
+  for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const [px, pz] = toW(a * W / 2, b * D / 2); base = Math.min(base, terrainAt(px, pz)); }
+  base -= 0.1;
+  const win = F.win[Math.floor(rr() * F.win.length)];
+  const put = (name, lx, ly, lz, rot) => {
+    const parts = kit[name] || kit[name.replace(".", "")]; if (!parts) return;
+    const [px, pz] = toW(lx, lz);
+    _dtT.makeTranslation(px, base + ly, pz); _dtR.makeRotationY(yaw + rot); _dtM.multiplyMatrices(_dtT, _dtR);
+    parts.forEach((p, i) => {
+      const key = zone + "|" + name + "|" + i;
+      if (!DT.inst.has(key)) DT.inst.set(key, { zone, p, mats: [] });
+      DT.inst.get(key).mats.push(new THREE.Matrix4().multiplyMatrices(_dtM, p.local));
+    });
+  };
+  // the four faces: front (+z) on the street, then the sides and the back
+  const faces = [[0, D / 2, W, 0, "front"], [0, -D / 2, W, Math.PI, "back"], [W / 2, 0, D, Math.PI / 2, "side"], [-W / 2, 0, D, -Math.PI / 2, "side"]];
+  for (const [fx, fz, len, rot, kind] of faces) {
+    const n = Math.round(len / 2);
+    for (let k = 0; k < n; k++) {
+      const a = -len / 2 + 1 + k * 2, lx = rot === 0 || rot === Math.PI ? (rot === 0 ? a : -a) : fx, lz = rot === 0 || rot === Math.PI ? fz : (rot > 0 ? -a : a);
+      for (let f = 0; f < floors; f++) {
+        let m;
+        if (f === 0) m = kind === "front" ? F.ground : F.plain;
+        else m = kind === "back" ? F.plain : (kind === "side" && k % 2 ? F.plain : win);
+        put(m, lx, f * 3, lz, rot);
+      }
+      put(F.cornice, lx, floors * 3, lz, rot);
+    }
+  }
+  // corner columns, all the way up
+  for (const [cx2, cz2, rot] of [[W / 2, D / 2, 0], [-W / 2, D / 2, -Math.PI / 2], [-W / 2, -D / 2, Math.PI], [W / 2, -D / 2, Math.PI / 2]])
+    for (let f = 0; f < floors; f++) put(F.corner, cx2, f * 3, cz2, rot);
+  // the flat roof, with an air conditioner or two
+  for (let a = -W / 2 + 2; a < W / 2; a += 4) for (let b = -D / 2 + 2; b < D / 2; b += 4) put("Roof_4x4", a, floors * 3 + 0.4, b, 0);
+  for (let i = 0; i < 2; i++) put("Prop_ACUnit", (rr() - 0.5) * (W - 4), floors * 3 + 0.4, (rr() - 0.5) * (D - 4), 0);
+  // what Koda bumps into: the real footprint, in small boxes, so a turned building stays its own shape
+  const cells = [];
+  for (let a = -W / 2 + 0.75; a < W / 2; a += 1.5) for (let b = -D / 2 + 0.75; b < D / 2; b += 1.5) { const [px, pz] = toW(a, b); cells.push({ minX: px - 0.8, maxX: px + 0.8, minZ: pz - 0.8, maxZ: pz + 0.8 }); }
+  const xs = cells.map(c => c.minX).concat(cells.map(c => c.maxX)), zs = cells.map(c => c.minZ).concat(cells.map(c => c.maxZ));
+  blockers.push({ minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs), top: base + floors * 3 + 1, base, mats: [], faded: false, building: "downtown", cells });
+}
+async function downtownFinish() {
+  const byZone = new Map();
+  for (const [key, v] of DT.inst) {
+    const q = S.quadrants.find(qq => qq.id === v.zone), cx = q ? q.x0 + q.w / 2 : 0, cz = q ? q.z0 + q.d / 2 : 0;
+    const im = new THREE.InstancedMesh(v.p.geo, v.p.mat, v.mats.length), off = new THREE.Matrix4().makeTranslation(-cx, 0, -cz);
+    v.mats.forEach((m, i) => im.setMatrixAt(i, _dtM.multiplyMatrices(off, m)));
+    im.position.set(cx, 0, cz); im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false;
+    scene.add(im); FAR_CULL.push(im);
+  }
+  DT.inst.clear();
 }
 
 /* ---------- street obstacles: things to jump over, hide behind and run around ----------
@@ -4766,7 +4837,7 @@ async function makePiece(rec) {
   }
   if (rec.kind === "building") {
     const before = blockers.length;
-    await placeBuilding(rec.model, x, z, rec.rot || 0, h, Math.max(w, d), true);
+    await placeBuilding(rec.model, x, z, rec.rot || 0, h, Math.max(w, d), true, true);
     for (const b of blockers.slice(before)) { b.piece = made; made.blocks.push(b); made.meshes.push(b.mesh); navMark(b); if (rec.interior) b.interior = true; }
   } else if (rec.kind === "kit" || rec.kind === "store") {
     // A kit piece, fitted exactly to its size so pieces line up and stack.
@@ -4916,7 +4987,30 @@ function startBuild() {
   else if (!canBuild && !coop.ch) toast("Building in free roam. Gather materials for blocks. Keep what you build in My worlds.", 3.5);
   else toast(canBuild && ONLINE ? (coop.ch ? "Building together. Your pieces are saved to the city and the room sees them." : "Build mode. Everything you place is saved to the city.") : coop.ch ? "Building together. Everyone in the room sees what you place." : "Build mode (trying it out: nothing is saved here).", 3.5);
 }
+// The build grid (2 m squares, a bold line every 10 m) under the cursor, and the outline of every
+// lot in the city's blocks, so you can see where a house or a block of flats fits.
+const LOTS = [];
+for (const id in (window.GILL_REAL || {})) for (const b of window.GILL_REAL[id].buildings || []) if (!b.landmark) LOTS.push({ x: b.x, z: b.z, yaw: b.yaw, w: b.w || b.foot, d: b.d || b.foot });
+let buildGrid = null, lotLines = null;
+function showBuildGrid(x, y, z) {
+  if (!buildGrid) {
+    buildGrid = new THREE.Group();
+    const fine = new THREE.GridHelper(60, 30, 0xffd27a, 0xffd27a); fine.material.transparent = true; fine.material.opacity = 0.18; fine.material.depthWrite = false;
+    const bold = new THREE.GridHelper(60, 6, 0xffd27a, 0xffd27a); bold.material.transparent = true; bold.material.opacity = 0.45; bold.material.depthWrite = false;
+    buildGrid.add(fine, bold); scene.add(buildGrid);
+    const pts = [];
+    for (const L of LOTS) {
+      const cs = Math.cos(L.yaw), sn = Math.sin(L.yaw), c = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => new THREE.Vector3(L.x + a * L.w / 2 * cs + b * L.d / 2 * sn, terrainAt(L.x, L.z) + 0.12, L.z - a * L.w / 2 * sn + b * L.d / 2 * cs));
+      for (let i = 0; i < 4; i++) pts.push(c[i], c[(i + 1) % 4]);
+    }
+    lotLines = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x7fe39a, transparent: true, opacity: 0.7 }));
+    scene.add(lotLines);
+  }
+  buildGrid.visible = lotLines.visible = true;
+  buildGrid.position.set(Math.round(x / 10) * 10, y + 0.08, Math.round(z / 10) * 10);
+}
 function stopBuild() {
+  if (buildGrid) buildGrid.visible = lotLines.visible = false;
   B.on = false; if (B.ghost) { scene.remove(B.ghost); B.ghost = null; B.ghostKey = ""; }
   if (B.pick) { scene.remove(B.pick); B.pick = null; }
   $("build").classList.add("hidden"); document.body.classList.remove("building");
@@ -4945,11 +5039,15 @@ function ghostFor(p) {
   if (p.kind === "building" && p.model) staticModel(p.model).then(src => {
     if (!src || !g.parent) return;
     fitBuilding(p, src);
-    const m = src.clone(true); m.scale.setScalar(p.fk);
+    // A small model floats over the spot, so a big building never fills the screen; its full
+    // footprint is drawn on the ground, and it grows to full size once it's put down.
+    const MINI = 0.22;
+    const m = src.clone(true); m.scale.setScalar(p.fk * MINI);
     const box = new THREE.Box3().setFromObject(m), c = box.getCenter(new THREE.Vector3());
-    m.position.set(-c.x, -box.min.y, -c.z);
+    m.position.set(-c.x, -box.min.y + 1.2, -c.z);
     m.traverse(o => { if (o.isMesh) { o.material = ghostModelMat; o.castShadow = false; } });
-    g.userData.box.visible = false; g.userData.edge.scale.set(p.fw, p.fh, p.fd); g.userData.edge.position.y = p.fh / 2; g.add(m);
+    g.userData.box.scale.set(p.fw, 0.12, p.fd); g.userData.box.position.y = 0.06;
+    g.userData.edge.scale.set(p.fw, 0.12, p.fd); g.userData.edge.position.y = 0.06; g.add(m);
   });
   const m = new THREE.Mesh(propGeo, ghostMat); m.scale.set(p.w, Math.max(0.2, p.h), p.d); m.position.y = Math.max(0.2, p.h) / 2; g.add(m);
   const e = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), ghostEdge); e.scale.copy(m.scale); e.position.copy(m.position); g.add(e); g.userData.edge = e;
@@ -4991,7 +5089,7 @@ function updateBuild(dt) {
   if (!input.mag && updateGather(dt, keys.has("KeyE") || B.gathering)) koda.update(dt); else updateKoda(dt);
   const p = handPiece(); if (!p) return;
   const key = (B.carry ? "carry:" : "") + p.kind + (p.model || "") + p.name;
-  if (B.ghostKey !== key) { if (B.ghost) scene.remove(B.ghost); B.ghost = ghostFor(p); scene.add(B.ghost); B.ghostKey = key; }
+  if (B.ghostKey !== key) { if (B.ghost) scene.remove(B.ghost); B.ghost = ghostFor(p); scene.add(B.ghost); B.ghostKey = key; if (p.kind === "building") cam.zoom = Math.max(cam.zoom, 1.9); }
   const { w, d } = pieceSize(p, B.rot);
   // Where it goes: under the mouse if you're using one, otherwise a few metres in front of Koda.
   const mg = mouseGround();
@@ -5004,6 +5102,13 @@ function updateBuild(dt) {
   let y = terrainAt(x, z);
   if (p.kind === "block" || p.kind === "tile" || p.stack) { const g = groundAt(x, z); if (g !== MUD) y = Math.max(y, g); }
   const ok = !onRiver(x, z, Math.max(w, d) / 2) && ridgeAt(x, z) < 1 && x > 4 && z > 4 && x < WORLD_W - 4 && z < WORLD_H - 4 && Math.hypot(x - koda.pos.x, z - koda.pos.z) < 70;
+  // A building near one of the city's lots drops into it, turned to face that lot's street.
+  if (p.kind === "building") {
+    let best = null, bd = 6;
+    for (const L of LOTS) { const dd = Math.hypot(L.x - x, L.z - z); if (dd < bd && !blocked(L.x, L.z, 0.5)) { bd = dd; best = L; } }
+    if (best) { x = best.x; z = best.z; B.rot = best.yaw; y = terrainAt(x, z); B.lot = best; } else B.lot = null;
+  }
+  showBuildGrid(x, y, z);
   B.spot = { x, z, y, ok };
   B.ghost.position.set(x, y, z); B.ghost.rotation.y = B.rot;
   B.ghost.userData.box.material = ok ? ghostMat : ghostBad;

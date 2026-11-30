@@ -10,3 +10,5 @@ Succulent 01: Alex G (CC-BY)
 Bush: Jarlan Perez (CC-BY)
 Snake: CC0
 Dead Tree: Quaternius (CC0)
+
+Downtown City MegaKit: Quaternius (CC0), buildings for the city centres
