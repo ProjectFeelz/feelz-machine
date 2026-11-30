@@ -3545,7 +3545,9 @@ function strikeTarget(reach) {
   return best;
 }
 function attack() {
-  if (!koda || attackLock > 0 || koda.riding) return;
+  if (!koda || attackLock > 0) return;
+  if (pvpStrike()) return;   // a player with a bounty (or, if it's on you, whoever's after you)
+  if (koda.riding) return;
   koda.pushing = null;
   if (air) {
     if (air.kick) return;
@@ -5955,7 +5957,7 @@ function makeHorse(x, z, yaw, { coat = HORSE_COATS[0], cloth = HORSE_CLOTHS[0], 
   root.updateMatrixWorld(true);
   mesh.bind(new THREE.Skeleton(bones));
   const B = {}; bones.forEach(b => { B[b.name] = b; });
-  const h = { root, mesh, B, pos: new THREE.Vector3(x, terrainAt(x, z), z), yaw, v: 0, ph: Math.random(), t: Math.random() * 10, graze: 0, rider: null, owner, last: new THREE.Vector3(x, 0, z), hitched: false };
+  const h = { root, mesh, B, pos: new THREE.Vector3(x, terrainAt(x, z), z), yaw, v: 0, ph: Math.random(), t: Math.random() * 10, graze: 0, rider: null, owner, last: new THREE.Vector3(x, 0, z), hitched: false, key: Math.round(x) + ":" + Math.round(z) };   // key: the same horse on every player's screen
   h.pos.y = groundAt(x, z);
   root.position.copy(h.pos); root.rotation.y = yaw;
   scene.add(root); horses.push(h);
@@ -6038,12 +6040,13 @@ function seat(a, on) {
 // Koda gets on and off.
 function nearHorse(r = 2.6) {
   let best = null, bd = r;
-  for (const h of horses) { if (h.rider) continue; const d = Math.hypot(h.pos.x - koda.pos.x, h.pos.z - koda.pos.z); if (d < bd) { bd = d; best = h; } }
+  for (const h of horses) { if (h.rider || h.remoteBy) continue; const d = Math.hypot(h.pos.x - koda.pos.x, h.pos.z - koda.pos.z); if (d < bd) { bd = d; best = h; } }
   return best;
 }
 function mount(h) {
   koda.pushing = null; input.sneak = false; $("btnSneak").classList.remove("on");
   h.hitched = false; h.rider = koda; koda.riding = h; h.v = 0; myHorse = h;   // the horse you ride is yours until you take another
+  if (typeof lifeMounted === "function") lifeMounted(h);   // whose horse it is: yours, nobody's, or another player's (that's theft)
   koda.pos.set(h.pos.x, groundAt(h.pos.x, h.pos.z), h.pos.z); koda.face(h.yaw, 1);
   seat(koda, true); koda.play("idle", { fade: 0.1 });
   if (!save.rodeOnce) { save.rodeOnce = true; writeSave(); toast("Riding. Push further to trot, all the way (or Shift / RT) to gallop. ACTION or JUMP to get off.", 4); }
@@ -6288,10 +6291,13 @@ $("pauseTravel") && $("pauseTravel").addEventListener("click", e => { const b = 
    pieces anyone places show up for the whole room (an admin's are also kept in the city).
    Runs over Feelz Machine's live connection, so it works on the real site. */
 const COOP_COLOURS = [0xf2b544, 0x5ad1ff, 0xff5a8a, 0x7fe39a, 0xb16cd9, 0xff8a3c];
-const coop = { present: 0, ch: null, code: "", id: Math.random().toString(36).slice(2, 10), colour: 0, others: new Map(), sendT: 0, pieces: [] };
+const coop = { bounties: new Map(), present: 0, ch: null, code: "", id: Math.random().toString(36).slice(2, 10), colour: 0, others: new Map(), sendT: 0, pieces: [] };
 try { coop.colour = +(localStorage.getItem("gill.coopColour") || 0) % COOP_COLOURS.length; } catch (e) { /* no storage */ }
 function coopName() { return ["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][coop.colour]; }
 // Who's in the room comes from the room's own list, so it counts people still on the start screen too.
+// What everyone in the room knows about you: your colour, when you came, your account, your horse.
+const coopMeta = () => ({ colour: coop.colour, at: coop.joinedAt, uid: typeof myUid !== "undefined" ? myUid : null, horse: typeof life !== "undefined" ? life.ownedHorse || null : null, name: coopName() });
+function coopWho(id) { try { const v = coop.ch && coop.ch.presenceState()[id]; return (v && v[0]) || null; } catch (e) { return null; } }
 const coopCount = () => Math.max(coop.present, coop.others.size);
 function coopRender() {
   $("coopColours").innerHTML = COOP_COLOURS.map((c, i) => `<button class="${i === coop.colour ? "on" : ""}" data-i="${i}" style="background:${hexCol(c)}" aria-label="${["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][i]}"></button>`).join("");
@@ -6328,6 +6334,7 @@ async function coopJoin(code, shard = 1) {
     // Whoever has been here longest hands the newcomer what the room has built so far.
     const list = coop.pieces.map(p => p.rec).concat(worldMade.filter(m => !coop.pieces.some(p => p.made === m)).map(m => m.rec));
     if (key !== coop.id && list.length) ch.send({ type: "broadcast", event: "pieces", payload: { to: key, list } });
+    if (key !== coop.id) setTimeout(bountyAnnounce, 1500);   // anyone arriving hears about a bounty on you
   });
   ch.on("presence", { event: "sync" }, () => {
     let st = {}; try { st = ch.presenceState(); } catch (e) {}
@@ -6342,10 +6349,13 @@ async function coopJoin(code, shard = 1) {
     coopRender();
   });
   // Whoever presses Start brings everyone still on the start screen into the city with them.
+  ch.on("broadcast", { event: "bounty" }, ({ payload: m }) => bountyHeard(m));
+  ch.on("broadcast", { event: "pvp" }, ({ payload: m }) => { if (m.to === coop.id) pvpHit(m.from); });
+  ch.on("broadcast", { event: "caught" }, ({ payload: m }) => caughtHeard(m));
   ch.on("broadcast", { event: "start" }, () => { if (state === "title" && !$("playBtn").disabled) { $("coop").classList.add("hidden"); startFreeRoam(); } });
-  ch.on("presence", { event: "leave" }, ({ key }) => { const o = coop.others.get(key); if (o) { scene.remove(o.root); coop.others.delete(key); coopRender(); } });
+  ch.on("presence", { event: "leave" }, ({ key }) => { const o = coop.others.get(key); if (o && o.horse) { o.horse.remoteBy = null; o.horse = null; } if (o) { scene.remove(o.root); coop.others.delete(key); coopRender(); } });
   voiceCheck();
-  ch.subscribe(async st => { if (st === "SUBSCRIBED") { await ch.track({ colour: coop.colour, at: coop.joinedAt }); coopRender(); toast(`You're in room ${code}. Share the code to play together.`, 3); } });
+  ch.subscribe(async st => { if (st === "SUBSCRIBED") { await ch.track(coopMeta()); coopRender(); toast(`You're in room ${code}. Share the code to play together.`, 3); setTimeout(bountyAnnounce, 2000); } });
   coop.ch = ch;
   coopRender();
 }
@@ -6353,7 +6363,7 @@ async function coopLeave() {
   if (!coop.ch) return;
   try { await coop.ch.unsubscribe(); } catch (e) { /* gone already */ }
   if (voice.on) await voiceToggle();
-  coop.ch = null; coop.code = ""; coop.present = 0;
+  coop.ch = null; coop.code = ""; coop.present = 0; coop.bounties.clear();
   for (const o of coop.others.values()) scene.remove(o.root);
   coop.others.clear();
   for (const p of coop.pieces) if (!p.rec.id && !worldMade.includes(p.made)) { unmakePiece(p.made); if (placed.includes(p.made)) placed.splice(placed.indexOf(p.made), 1); }
@@ -6369,11 +6379,11 @@ async function coopPos(m) {
     if (!a || !coop.others.has(m.id)) return;
     a.armIn = KODA_ARM_IN; a.reach = 0; o.a = a; o.root.add(a.root); a.pos.set(0, 0, 0);
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.72, 32), new THREE.MeshBasicMaterial({ color: COOP_COLOURS[m.c % COOP_COLOURS.length], transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide }));
-    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.05; o.root.add(ring);
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.05; o.root.add(ring); o.ring = ring; o.colour = COOP_COLOURS[m.c % COOP_COLOURS.length]; if (coop.bounties.has(m.id)) ring.material.color.set(0xff3b30);
     const tag = nameTag(["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][m.c % 6], COOP_COLOURS[m.c % COOP_COLOURS.length]); tag.position.y = 2.15; o.root.add(tag);
     o.root.position.set(m.x, m.y, m.z); o.loading = false; coopRender();
   }
-  o.tx = m.x; o.ty = m.y; o.tz = m.z; o.yaw = m.yaw; o.anim = m.an; o.seen = performance.now();
+  o.tx = m.x; o.ty = m.y; o.tz = m.z; o.yaw = m.yaw; o.anim = m.an; o.rh = m.rh || null; o.seen = performance.now();
 }
 function updateCoop(dt) {
   if (!coop.ch) return;
@@ -6381,7 +6391,7 @@ function updateCoop(dt) {
   if (coop.sendT <= 0 && koda) {
     coop.sendT = 0.12;
     const an = koda.current ? koda.current.getClip().name : "idle";
-    coop.ch.send({ type: "broadcast", event: "pos", payload: { id: coop.id, c: coop.colour, x: +koda.pos.x.toFixed(2), y: +koda.pos.y.toFixed(2), z: +koda.pos.z.toFixed(2), yaw: +koda.yaw.toFixed(2), an } });
+    coop.ch.send({ type: "broadcast", event: "pos", payload: { id: coop.id, c: coop.colour, x: +koda.pos.x.toFixed(2), y: +koda.pos.y.toFixed(2), z: +koda.pos.z.toFixed(2), yaw: +koda.yaw.toFixed(2), an, rh: koda.riding ? koda.riding.key : null } });
   }
   for (const [id, o] of coop.others) {
     if (!o.a) continue;
@@ -6390,6 +6400,7 @@ function updateCoop(dt) {
     o.a.face(o.yaw, Math.min(1, dt * 10));
     if (o.anim && o.a.has(o.anim)) o.a.play(o.anim, { once: /^(punch|combo|elbowup|knee|hurricane|roundhouse|spinflip|crescent|frontflip|backflip|roll|dodge|jump|vault|takedown|kick|flykick)$/.test(o.anim) && o.a.current && o.a.current.getClip().name !== o.anim });
     o.a.update(dt);
+    coopRide(id, o);
   }
 }
 function coopPieceKey(rec) { return rec.id || `${rec.kind}:${rec.x.toFixed(1)}:${rec.z.toFixed(1)}`; }
@@ -6423,7 +6434,7 @@ function coopUnpiece(key) {
       startFreeRoam();
     }
   });
-  $("coopColours").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; coop.colour = +b.dataset.i; try { localStorage.setItem("gill.coopColour", coop.colour); } catch (er) { /* no storage */ } if (coop.ch) coop.ch.track({ colour: coop.colour, at: coop.joinedAt }); coopRender(); });
+  $("coopColours").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; coop.colour = +b.dataset.i; try { localStorage.setItem("gill.coopColour", coop.colour); } catch (er) { /* no storage */ } if (coop.ch) coop.ch.track(coopMeta()); coopRender(); });
   $("coopMake").addEventListener("click", () => { const L = "ABCDEFGHJKMNPQRSTUVWXYZ"; let c = ""; for (let i = 0; i < 4; i++) c += L[Math.floor(Math.random() * L.length)]; coopJoin(c); });
   $("coopJoin").addEventListener("click", () => coopJoin($("coopCode").value));
   $("coopCode").addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter") coopJoin($("coopCode").value); });
@@ -6813,7 +6824,7 @@ if ($("style")) (() => {
   $("playBtn").disabled = false;
   toTitle();
   window.GILL_FLOATS = () => floats; window.GILL_DRONES = () => drones;
-  window.GILL = { horses, blockers, camera, setView, FAR_CULL, CLUE_MADE, critters, give: (k, n) => { inv[k] = (inv[k] || 0) + n; drawInventory(); }, startMission, currentTarget, startBuild, B, buildPick, buildPlace, buildPickUp, placedCount: () => placed.length, inv: () => Object.assign({}, inv), dustCount: () => dust.pool.filter(p => p.life > 0).length, flyerCount: () => flyers.length, zones: S.quadrants, ambientCount: () => ambient.map(p => p.job).join(","), moveWithCollision, shrines, travelTo, prayNear, guideRoute, buildStep: dt => updateBuild(dt), scene, DAY, terrainAt, groundAt, ridgeAt, blocked, pathLine, camera, CAM_OFFSET, get koda() { return koda; }, get zora() { return zora; }, get mission() { return mission; },
+  window.GILL = { mount, action, updateDayNight, horses, blockers, camera, setView, FAR_CULL, CLUE_MADE, critters, give: (k, n) => { inv[k] = (inv[k] || 0) + n; drawInventory(); }, startMission, currentTarget, startBuild, B, buildPick, buildPlace, buildPickUp, placedCount: () => placed.length, inv: () => Object.assign({}, inv), dustCount: () => dust.pool.filter(p => p.life > 0).length, flyerCount: () => flyers.length, zones: S.quadrants, ambientCount: () => ambient.map(p => p.job).join(","), moveWithCollision, shrines, travelTo, prayNear, guideRoute, buildStep: dt => updateBuild(dt), scene, DAY, terrainAt, groundAt, ridgeAt, blocked, pathLine, camera, CAM_OFFSET, get koda() { return koda; }, get zora() { return zora; }, get mission() { return mission; },
     enemies, npcs, get state() { return state; }, save: () => save, blockers, keys, input, cardContinue, pause, resume, drawBigMap, pathNext, stick, FOCUS, beat, songTime, boost, get lastSafe() { return lastSafe; }, fightFoe, get camZoom() { return camZoom; }, attack, jump, action, objectiveTarget, get health() { return health; }, get music() { return music; },
     makeActor, horses, mount, dismount, nearHorse, critters, placeThing, staticModel: n => staticModel(n),
     sim(seconds) { let t = performance.now(); for (let i = 0; i < seconds * 30; i++) { t += 33; tick(1 / 30, t); } } };
@@ -6830,6 +6841,15 @@ if ($("style")) (() => {
 const LIFE_KEY = "gill.life";
 let life = (() => { try { return JSON.parse(localStorage.getItem(LIFE_KEY)) || {}; } catch (e) { return {}; } })();
 life = Object.assign({ mode: "survival", items: { seeds_maize: 3, seeds_pumpkin: 2, seeds_carrot: 2 }, sel: 0, chests: {}, plots: [], digs: {}, pet: null, spawn: null, paint: "#c0392b" }, life);
+/* Money: signed in to Feelz Machine, it's your Feelz credits (the ones Feelz Run pays out),
+   kept on your account. Playing without signing in, the city keeps a wallet on this device. */
+let myUid = null;
+// Until the account side of houses and jobs is switched on, the wallet stays on this device.
+let serverHomes = true;
+const missingFn = e => !!(e && (e.code === "PGRST202" || /Could not find the function/i.test(e.message || "")));
+const online = () => typeof invOnline !== "undefined" && invOnline && ONLINE && serverHomes;
+const wallet = () => online() ? credits : (life.coins || 0);
+const money = n => `${n} cr`;
 function lifeSave() { try { localStorage.setItem(LIFE_KEY, JSON.stringify(life)); } catch (e) { /* private mode */ } }
 const creative = () => life.mode === "creative";
 
@@ -6901,7 +6921,7 @@ function drawHotbar() {
   const show = state === "play" && mission && mission.def.free;
   bar.classList.toggle("hidden", !show);
   if (!show) return;
-  bar.innerHTML = HOTBAR.map((k, i) => `<button data-i="${i}" class="${i === life.sel ? "on" : ""} ${have(k) ? "" : "off"}" title="${ITEMS[k][0]}">${k === "seeds" ? ITEMS[seedKind() || "seeds_maize"][1] : ITEMS[k][1]}${!["hand", "axe", "pickaxe", "shovel", "hoe", "rod", "brush"].includes(k) && !creative() ? `<i>${count(k)}</i>` : ""}</button>`).join("") + `<button class="mode" title="Backpack, crafting and jobs">BAG · R${life.coins || 0}</button>`;
+  bar.innerHTML = HOTBAR.map((k, i) => `<button data-i="${i}" class="${i === life.sel ? "on" : ""} ${have(k) ? "" : "off"}" title="${ITEMS[k][0]}">${k === "seeds" ? ITEMS[seedKind() || "seeds_maize"][1] : ITEMS[k][1]}${!["hand", "axe", "pickaxe", "shovel", "hoe", "rod", "brush"].includes(k) && !creative() ? `<i>${count(k)}</i>` : ""}</button>`).join("") + `<button class="mode" title="Backpack, crafting, jobs and houses">BAG · ${money(wallet())}</button>`;
 }
 let packChest = null;
 function openPack(chestKey) {
@@ -6928,7 +6948,7 @@ function drawPack() {
     <h3>CRAFT</h3><div class="pack-row">${recipes}</div>
     <h3>SEEDS TO PLANT</h3><div class="pack-row">${seeds}</div>
     <h3>PAINT COLOUR</h3><div class="pack-row">${paints}</div>
-    <h3>JOBS ${job ? "· NOW: " + JOBS[job.kind].name.toUpperCase() : ""}</h3><div class="pack-row">${Object.entries(JOBS).map(([k, j]) => `<button data-job="${k}" class="${job && job.kind === k ? "on" : ""}" title="${j.about}">${j.icon} ${j.name} <small>R${j.pay}</small></button>`).join("")}${job ? `<button data-quit="1">Drop this job</button>` : ""}</div>
+    <h3>JOBS ${job ? "· NOW: " + JOBS[job.kind].name.toUpperCase() : ""}</h3><div class="pack-row">${Object.entries(JOBS).map(([k, j]) => `<button data-job="${k}" class="${job && job.kind === k ? "on" : ""}" title="${j.about}">${j.icon} ${j.name} <small>${money(j.pay)}</small></button>`).join("")}${job ? `<button data-quit="1">Drop this job</button>` : ""}</div>
     ${housesOpen || !life.home ? housesHTML() : ""}
     <h3>HOME</h3><div class="pack-row">${life.home ? `<button data-home="1">\u{1F3E0} Go home</button><button data-homeshow="1">Show me the way</button>` : ""}<button data-houses="1">Houses for sale</button></div>
     <h3>HOW YOU PLAY</h3><div class="pack-row"><button data-mode="survival" class="${life.mode === "survival" ? "on" : ""}">Survival: gather everything yourself</button><button data-mode="creative" class="${life.mode === "creative" ? "on" : ""}">Creative: build with anything, no harm</button></div>`;
@@ -7319,7 +7339,7 @@ async function settleHome() {
   if (!koda) return;
   if (!life.home) {
     // A welcome grant, once, so the cheapest house is within reach on day one.
-    if (!life.granted) { life.granted = true; life.coins = (life.coins || 0) + 150; lifeSave(); }
+    if (!online() && !life.granted) { life.granted = true; life.coins = (life.coins || 0) + 1200; lifeSave(); }   // the same welcome the server gives signed-in players
     setTimeout(() => { if (!life.home) { pushMsg("task", "Welcome to the city. Pick your first house: three are for sale near you.", 8); openHouses(); } }, 2500);
   }
   // Give it an inside (once per visit: the city's own copy of it has none).
@@ -7331,7 +7351,7 @@ async function settleHome() {
   }
 }
 // Houses for sale: three different kinds near you, each with its price. Buy one with your rand.
-const HOUSE_PRICE = { rdp: 120, matchbox: 150, tuscan: 600, "dt": 900 };
+const HOUSE_PRICE = { rdp: 1200, matchbox: 1500, tuscan: 6000 };   // the server's own prices match these
 const HOUSE_NAME = { rdp: "RDP house", matchbox: "Matchbox house", tuscan: "Tuscan villa", dt: "City apartment" };
 let houseOffer = null, housesOpen = false;
 function houseOptions() {
@@ -7347,16 +7367,21 @@ function houseOptions() {
 function openHouses() { housesOpen = true; openPack(); }
 function housesHTML() {
   const opts = houseOptions();
-  return `<h3>HOUSES FOR SALE \u00b7 YOU HAVE R${life.coins || 0}</h3><div class="pack-row">${opts.map((o, i) => { const p = HOUSE_PRICE[o.kind] || 200, dist = Math.round(Math.hypot(o.c.b.x - koda.pos.x, o.c.b.z - koda.pos.z));
-    return `<span class="it"><b>${HOUSE_NAME[o.kind] || "House"}</b> in ${o.place} \u00b7 ${dist} m away \u00b7 R${p}</span><button data-see="${i}">See it</button><button data-buy="${i}" ${(life.coins || 0) >= p ? "" : "disabled"}>Buy for R${p}</button>`; }).join("")}</div>
-    <p style="opacity:.7;font-size:12px;margin:4px 0 0">Work jobs from the BAG to earn more rand. ${life.home ? "Buying a new house moves you out of your old one." : ""}</p>`;
+  return `<h3>HOUSES FOR SALE \u00b7 YOU HAVE ${money(wallet())}</h3><div class="pack-row">${opts.map((o, i) => { const p = HOUSE_PRICE[o.kind] || 1500, dist = Math.round(Math.hypot(o.c.b.x - koda.pos.x, o.c.b.z - koda.pos.z));
+    return `<span class="it"><b>${HOUSE_NAME[o.kind] || "House"}</b> in ${o.place} \u00b7 ${dist} m away \u00b7 ${money(p)}</span><button data-see="${i}">See it</button><button data-buy="${i}" ${wallet() >= p ? "" : "disabled"}>Buy for ${money(p)}</button>`; }).join("")}</div>
+    <p style="opacity:.7;font-size:12px;margin:4px 0 0">Work jobs from the BAG to earn more credits. ${life.home ? "Buying a new house moves you out of your old one." : ""}</p>`;
 }
-function buyHouse(i) {
-  const o = houseOptions()[i]; if (!o) return; const p = HOUSE_PRICE[o.kind] || 200;
-  if ((life.coins || 0) < p) { toast("Not enough rand yet. Take a job from the BAG.", 3); return; }
+async function buyHouse(i) {
+  const o = houseOptions()[i]; if (!o) return; const p = HOUSE_PRICE[o.kind] || 1500;
+  if (wallet() < p) { toast("Not enough credits yet. Take a job from the BAG.", 3); return; }
+  if (online()) {
+    const { data, error } = await ONLINE.rpc("gill_buy_home", { p_home: o.c.id, p_kind: o.kind });
+    if (error || !data) { toast(error && /Not enough/.test(error.message) ? "Not enough credits yet." : "Couldn't buy it just now. Try again.", 3); return; }
+    credits = data.credits; drawInventory();
+  } else life.coins -= p;
   // Moving out: the old house goes back to being a closed city house.
   const old = homeMade(); if (old && old.rec.interior && old.city === undefined) { const rec = Object.assign({}, old.rec, { interior: false }); unmakePiece(old); placed.splice(placed.indexOf(old), 1); makePiece(rec).then(m => placed.push(m)); }
-  life.coins -= p; life.home = o.c.id; const d = homeDoor(); if (d) life.spawn = { x: d.x, z: d.z }; lifeSave(); houseOffer = null; housesOpen = false;
+  life.home = o.c.id; const d = homeDoor(); if (d) life.spawn = { x: d.x, z: d.z }; lifeSave(); houseOffer = null; housesOpen = false;
   closePack(); sfxUnlock();
   pushMsg("note", `It's yours: a ${(HOUSE_NAME[o.kind] || "house").toLowerCase()} in ${o.place}. Walk in through the door. BAG, then Go home, brings you back any time.`, 9);
   settleHome(); homeShowUntil = performance.now() + 60000;
@@ -7377,7 +7402,9 @@ function ownedMarks() {
   const out = [];
   const d = typeof homeDoor === "function" && life.home ? homeDoor() : null;
   if (d) out.push({ x: d.x, z: d.z, col: "#7fe39a", label: "HOME", r: 5 });
-  if (myHorse && horses.includes(myHorse)) out.push({ x: myHorse.pos.x, z: myHorse.pos.z, col: "#c98a4a", label: "YOUR HORSE" });
+  const mine = life.ownedHorse ? horses.find(h => h.key === life.ownedHorse) : null;
+  if (mine) out.push({ x: mine.pos.x, z: mine.pos.z, col: "#c98a4a", label: "YOUR HORSE" });
+  if (typeof coop !== "undefined" && coop.bounties) for (const [id] of coop.bounties) { const o = coop.others.get(id); if (o) out.push({ x: o.root.position.x, z: o.root.position.z, col: "#ff3b30", label: "BOUNTY", r: 5 }); }
   if (LIFE.pet && LIFE.pet.root) out.push({ x: LIFE.pet.root.position.x, z: LIFE.pet.root.position.z, col: "#ffb3d1", label: "PET", r: 3 });
   if (job && job.kind === "taxi" && taxiMesh) out.push({ x: taxiMesh.position.x, z: taxiMesh.position.z, col: "#7fe3ff", label: "TAXI" });
   return out;
@@ -7420,6 +7447,11 @@ async function lifeStart() {
     addCleanWater();
     for (const p of life.plots) drawPlot(p);
     await placeAnimals();
+  }
+  // Signed in: your house, credits and record come from your account.
+  if (ONLINE && !invOnline) { try { await refreshInv(); } catch (e) { /* signed out */ } }
+  if (online()) {
+    try { const { data, error } = await ONLINE.rpc("gill_home"); if (missingFn(error)) serverHomes = false; if (data) { credits = data.credits; myUid = data.uid; life.demerits = data.demerits || 0; if (data.home) { life.home = data.home; houseOffer = null; } drawInventory(); drawHotbar(); } } catch (e) { /* plays on with what's on this device */ }
   }
   await settleHome();
   if (life.spawn && koda) { koda.pos.set(life.spawn.x, groundAt(life.spawn.x, life.spawn.z), life.spawn.z); updateCamera(0, true); }
@@ -7514,12 +7546,12 @@ function seatWalker(w, s) {
    Spaza till, hover-taxi, food delivery, building for a neighbour, farming, and pet sitting. */
 life.coins = life.coins || 0;
 const JOBS = {
-  till:    { name: "Spaza shop till", icon: "🛒", pay: 5, about: "Serve 6 customers at a spaza shop." },
-  taxi:    { name: "Hover-taxi driver", icon: "🚐", pay: 30, about: "Pick up a passenger and get them across town." },
-  food:    { name: "Food delivery", icon: "🍔", pay: 25, about: "Collect an order from a stall, deliver it hot." },
+  till:    { name: "Spaza shop till", icon: "🛒", pay: 30, about: "Serve 6 customers at a spaza shop." },
+  taxi:    { name: "Hover-taxi driver", icon: "🚐", pay: 45, about: "Pick up a passenger and get them across town." },
+  food:    { name: "Food delivery", icon: "🍔", pay: 35, about: "Collect an order from a stall, deliver it hot." },
   build:   { name: "Builder for neighbours", icon: "🧱", pay: 40, about: "Build 4 pieces by a neighbour's house." },
   farm:    { name: "Farmer", icon: "🌽", pay: 35, about: "Grow and bring 3 crops to the market." },
-  petsit:  { name: "Pet sitter", icon: "🐕", pay: 20, about: "Walk a neighbour's dog to 3 spots and back." }
+  petsit:  { name: "Pet sitter", icon: "🐕", pay: 25, about: "Walk a neighbour's dog to 3 spots and back." }
 };
 let job = null;   // { kind, step, at: {x, z}, ... }
 function pickSpot(filter, near = 9999) {
@@ -7566,9 +7598,15 @@ function endJob(quiet) {
   if (!quiet) toast("Job dropped.", 2);
   job = null; closeTill();
 }
-function pay(kind, extra = 0) {
-  const n = JOBS[kind].pay + extra; life.coins += n; lifeSave(); drawHotbar(); sfxUnlock();
-  pushMsg("note", `Paid R${n} for ${JOBS[kind].name.toLowerCase()}. You have R${life.coins}.`, 5);
+async function pay(kind, extra = 0) {
+  let n = JOBS[kind].pay;   // the same pay the server gives
+  if (online()) {
+    const { data, error } = await ONLINE.rpc("gill_job_pay", { p_job: kind });
+    if (error || !data) { pushMsg("note", error && /enough work/.test(error.message) ? "That's enough work for today. Come back tomorrow." : "The job's done, but the pay didn't go through. Try the next one.", 5); return; }
+    n = data.pay; credits = data.credits; drawInventory();
+  } else { life.coins += n; lifeSave(); }
+  drawHotbar(); sfxUnlock();
+  pushMsg("note", `Paid ${money(n)} for ${JOBS[kind].name.toLowerCase()}. You have ${money(wallet())}.`, 5);
 }
 function lifeTarget() {
   if (!job && homeShowUntil && performance.now() < homeShowUntil) { const d = homeDoor(seeHouse || life.home); if (d && Math.hypot(d.x - koda.pos.x, d.z - koda.pos.z) > 4) return { x: d.x, z: d.z, label: seeHouse ? "FOR SALE" : "HOME" }; homeShowUntil = 0; seeHouse = null; }
@@ -7640,9 +7678,9 @@ function nextCustomer() {
 }
 function tillAnswer(g) {
   if (!job || job.kind !== "till" || isNaN(g)) return;
-  if (g === job.want) { job.served++; sfxUnlock(); popText("+R5"); life.coins += 5; lifeSave(); drawHotbar(); }
+  if (g === job.want) { job.served++; sfxUnlock(); popText("SERVED"); }
   else { sfxHit(false); popText("WRONG ITEM"); }
-  if (job.served >= 6) { closeTill(); pushMsg("note", `Shift done. You earned R30 at the till. You have R${life.coins}.`, 5); job = null; return; }
+  if (job.served >= 6) { closeTill(); job = null; pay("till"); return; }
   nextCustomer();
 }
 // The hover-taxi: Koda drives it, hovering a little over the road.
@@ -7665,6 +7703,99 @@ function updateTaxi(dt) {
   koda.root.visible = false;
   taxiMesh.position.set(koda.pos.x, koda.pos.y + 0.55 + Math.sin(performance.now() / 300) * 0.06, koda.pos.z);
   taxiMesh.rotation.y = angleLerp(taxiMesh.rotation.y, koda.yaw + Math.PI / 2, Math.min(1, dt * 6));
+}
+
+/* ---------- what's yours, theft and bounties (playing together) ----------
+   The horse you ride and leave is yours: everyone in the room knows it (it travels with you).
+   Ride off on another player's horse and that's theft: a bounty goes on you, bigger each time
+   you've stolen before, and anyone in the room can take you down for it. A thief takes 12 hits
+   before they're caught, so it's a proper fight; the thief can hit back. Caught, the thief pays
+   the bounty from their own credits to whoever caught them, and goes home on foot. */
+let myBounty = life.bounty || null;   // { id, reward, owner, ownerName, hp }
+const BOUNTY_HP = 12;
+function lifeMounted(h) {
+  if (!coop.ch) { life.ownedHorse = h.key; lifeSave(); return; }
+  let ownerId = null, owner = null;
+  try { for (const [id, v] of Object.entries(coop.ch.presenceState())) if (id !== coop.id && v[0] && v[0].horse === h.key) { ownerId = id; owner = v[0]; } } catch (e) {}
+  if (!owner) { life.ownedHorse = h.key; lifeSave(); coop.ch.track(coopMeta()); return; }
+  startTheft(ownerId, owner);
+}
+async function startTheft(ownerId, owner) {
+  let reward = 500 + 250 * Math.min(10, life.demerits || 0), id = null;
+  if (online() && owner.uid) {
+    try { const { data } = await ONLINE.rpc("gill_bounty_open", { p_owner: owner.uid, p_what: "horse" }); if (data) { reward = data.reward; id = data.id; life.demerits = data.demerits; } } catch (e) {}
+  } else life.demerits = (life.demerits || 0) + 1;
+  myBounty = { id, reward, owner: ownerId, ownerName: owner.name || "someone", hp: BOUNTY_HP };
+  life.bounty = myBounty; lifeSave();
+  pushMsg("task", `You took ${myBounty.ownerName}'s horse. There's a ${money(reward)} bounty on you now. Anyone can come for it.`, 8);
+  bountyAnnounce();
+}
+function bountyAnnounce() {
+  if (!myBounty || !coop.ch) return;
+  coop.ch.send({ type: "broadcast", event: "bounty", payload: { thief: coop.id, name: coopName(), reward: myBounty.reward, ownerName: myBounty.ownerName } });
+}
+function bountyHeard(m) {
+  const fresh = !coop.bounties.has(m.thief);
+  coop.bounties.set(m.thief, m);
+  const o = coop.others.get(m.thief); if (o && o.ring) o.ring.material.color.set(0xff3b30);
+  if (fresh) pushMsg("task", `BOUNTY: ${m.name} stole ${m.ownerName === coopName() ? "your" : m.ownerName + "'s"} horse. Take them down for ${money(m.reward)}. They're red on the map.`, 9);
+}
+// Swinging at another player: only a thief, or, if you're the thief, anyone coming for you.
+function pvpStrike() {
+  if (!coop.ch || !koda) return false;
+  const f = forward(koda); let best = null, bd = 2.4;
+  for (const [id, o] of coop.others) {
+    if (!coop.bounties.has(id) && !myBounty) continue;
+    const dx = o.root.position.x - koda.pos.x, dz = o.root.position.z - koda.pos.z, d = Math.hypot(dx, dz);
+    if (d < bd && (dx * f.x + dz * f.y) / (d || 1) > 0.3) { bd = d; best = id; }
+  }
+  if (!best) return false;
+  koda.play(koda.has("punch") ? "punch" : "kick", { once: true, speed: 1.3 }); attackLock = 0.45; sfxHit(false);
+  coop.ch.send({ type: "broadcast", event: "pvp", payload: { to: best, from: coop.id } });
+  popText(coop.bounties.has(best) ? "HIT" : "BACK OFF");
+  return true;
+}
+let pvpCool = 0;
+function pvpHit(from) {
+  if (performance.now() < pvpCool) return;
+  pvpCool = performance.now() + 450;
+  if (myBounty) {
+    myBounty.hp--; life.bounty = myBounty; lifeSave(); sfxHit(true); shake = Math.max(shake || 0, 0.25);
+    if (koda.riding && myBounty.hp <= BOUNTY_HP - 4) dismount(true); else koda.play("hurt", { once: true });
+    popText(myBounty.hp > 0 ? `${myBounty.hp} LEFT` : "CAUGHT");
+    if (myBounty.hp <= 0) caught(from);
+  } else if (coop.bounties.has(from)) hurtKoda(1);   // the thief hits back
+}
+async function caught(by) {
+  const b = myBounty; myBounty = null; life.bounty = null; lifeSave();
+  let paid = Math.min(b.reward, wallet());
+  const who = coopWho(by);
+  if (online() && b.id && who && who.uid) {
+    try { const { data } = await ONLINE.rpc("gill_bounty_settle", { p_id: b.id, p_by: who.uid }); paid = data ? data.paid : 0; await refreshInv(); } catch (e) { paid = 0; }
+  } else { life.coins = Math.max(0, (life.coins || 0) - paid); lifeSave(); }
+  coop.ch && coop.ch.send({ type: "broadcast", event: "caught", payload: { thief: coop.id, by, paid, online: !!(online() && b.id) } });
+  if (koda.riding) dismount(true);
+  pushMsg("note", `Caught. You paid ${money(paid)} to ${(who && who.name) || "the one who caught you"}. Back home on foot.`, 7);
+  setTimeout(goHome, 1500);
+  drawHotbar();
+}
+function caughtHeard(m) {
+  coop.bounties.delete(m.thief);
+  const o = coop.others.get(m.thief); if (o && o.ring) o.ring.material.color.set(o.colour || 0xf2b544);
+  const thief = coopWho(m.thief);
+  if (m.by === coop.id) {
+    if (m.online) refreshInv().then(drawHotbar); else { life.coins = (life.coins || 0) + m.paid; lifeSave(); drawHotbar(); }
+    pushMsg("note", `Bounty claimed: ${money(m.paid)} from ${(thief && thief.name) || "the thief"}.`, 7); sfxUnlock();
+  } else pushMsg("note", `${(thief && thief.name) || "The thief"} was caught.`, 4);
+}
+// Someone else riding: their horse moves with them on your screen, and nobody else can get on it.
+function coopRide(id, o) {
+  const h = o.rh ? horses.find(q => q.key === o.rh) : null;
+  if (o.horse && o.horse !== h) { o.horse.remoteBy = null; o.horse.v = 0; o.horse = null; if (o.a) seat(o.a, false); }
+  if (!h || !o.a) return;
+  if (!o.horse) { o.horse = h; h.remoteBy = id; h.hitched = false; seat(o.a, true); }
+  if (koda && koda.riding === h) dismount(true);   // they took it from under you
+  h.pos.set(o.root.position.x, groundAt(o.root.position.x, o.root.position.z), o.root.position.z); h.yaw = o.yaw;
 }
 
 // test hooks
