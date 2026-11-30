@@ -296,7 +296,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .view-btn:hover { border-color: #ffd27a; }
 
 /* Build mode */
-body.building .hud-zone, body.building .hud-objective, body.building #timer, body.building #beat, body.building #pauseBtn, body.building #btnView,
+body.building .hud-zone, body.building .hud-objective, body.building #timer, body.building #beat, body.building #pauseBtn,
 body.building #hearts, body.building #mixer, body.building #race, body.building #tip, body.building #cover, body.building #touch .tbtn:not(#btnJump) { display: none !important; }
 .build { position: fixed; left: 50%; bottom: max(10px, env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(920px, calc(100vw - 24px)); z-index: 30;
   background: rgba(0, 0, 0,.88); border: 1px solid rgba(255,255,255,.14); border-radius: 16px; padding: 10px; display: flex; flex-direction: column; gap: 8px; font-family: Inter, system-ui, sans-serif; color: #ece8f4; }
@@ -486,3 +486,6 @@ body.no-build #buildBtn, body.no-build #worldsBtn, body.no-build #btnBuildHud { 
 /* Title buttons: one line each, text in the middle */
 #title .title-buttons { flex-wrap: wrap; }
 #title .title-buttons button, #title .title-buttons a { display: inline-flex; align-items: center; justify-content: center; text-align: center; white-space: nowrap; border-radius: 999px; min-height: 0; line-height: 1.15; }
+
+.padhint { font-size: 12px; color: rgba(255,255,255,.55); margin: 6px 0 0; }
+.padhint.on { color: #7fe39a; }

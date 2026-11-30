@@ -179,7 +179,12 @@ const OWN_MODELS = new Set(["dt-large", "dt-medium", "dt-small", "d-cactus", "d-
 // Made for the real places in Meshy: they keep their own colours (no district tint).
 const OWN_LOOK = new Set(["matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "station"]);
 function staticModel(name) {
-  if (!staticCache[name]) staticCache[name] = loadGLB((OWN_MODELS.has(name) ? "models/world/" : MODELS + "world/") + name + ".glb").then(g => g.scene).catch(() => null);
+  if (!staticCache[name]) staticCache[name] = loadGLB((OWN_MODELS.has(name) ? "models/world/" : MODELS + "world/") + name + ".glb").then(g => {
+    // Sharper walls at an angle, less shimmer: anisotropic filtering on every texture.
+    const an = Math.min(phone ? 2 : 8, renderer.capabilities.getMaxAnisotropy());
+    g.scene.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap"]) if (m[k] && m[k].anisotropy !== an) { m[k].anisotropy = an; m[k].needsUpdate = true; } });
+    return g.scene;
+  }).catch(() => null);
   return staticCache[name];
 }
 
@@ -473,6 +478,18 @@ const tmpTint = new THREE.Color();
 // Buildings out past the fog are hidden, so the whole city costs only what's near.
 const FAR_CULL = [];
 const HOME_MODELS = new Set(["matchbox", "rdp", "spaza"]);
+// Move a spot to the nearest place where nothing of it lies on a road (rings out to 70 metres).
+function clearOfRoads(b, r, maxD = 70, shrink = true, fits = () => true) {
+  if (!onRoad(b.x, b.z, r)) return true;
+  for (let d = 2; d <= maxD; d += 2) for (let k = 0; k < 16; k++) {
+    const a = k / 16 * Math.PI * 2, x = b.x + Math.cos(a) * d, z = b.z + Math.sin(a) * d;
+    if (!onRoad(x, z, r) && !onRiver(x, z, r) && fits(x, z, r)) { b.x = x; b.z = z; return true; }
+  }
+  if (!shrink) return false;
+  // No room that big here: shrink it to fit the block it's on.
+  for (let s = 0.9; s > 0.45; s -= 0.1) if (!onRoad(b.x, b.z, r * s)) { b.foot *= s; b.h *= s; return true; }
+  return false;
+}
 async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = false, freeYaw = false) {
   if (!force && (ridgeAt(x, z) > 0.3 || ridgeAt(x - 8, z - 8) > 0.6 || ridgeAt(x + 8, z + 8) > 0.6 || ridgeAt(x - 8, z + 8) > 0.6 || ridgeAt(x + 8, z - 8) > 0.6)) return;
   const src = await staticModel(name);
@@ -583,14 +600,25 @@ async function buildCity(onProgress) {
       const STYLE_SET = { township: ["matchbox"], rdp: ["rdp"], tuscan: ["tuscan"], maboneng: set, cbd: DISTRICT_BUILDINGS.uc || set, suburb: set, hatfield: set, pretoria: DISTRICT_BUILDINGS.uc || set, mall: set };
       const pickR = () => { const ss = STYLE_SET[real.style] || set; return ss[Math.floor(r() * ss.length)]; };
       let kodaDone = q.id !== "q01";
+      // Landmarks first: each moves off any street it would sit across, staying inside its own
+      // place (built smaller if it must), and the ordinary houses where it lands make way for it.
+      for (const b of real.buildings) if (b.landmark && !b.cleared) {
+        b.cleared = true;
+        const inPlace = (x, z, rr) => x - rr > q.x0 && x + rr < q.x0 + q.w && z - rr > q.z0 && z + rr < q.z0 + q.d;
+        if (!clearOfRoads(b, b.foot / 2 + 1.5, 60, false, inPlace)) for (let s = 0.85; s > 0.4; s -= 0.15) { const o = { x: b.x, z: b.z }; if (clearOfRoads(o, (b.foot * s) / 2 + 1.5, 60, false, inPlace)) { b.x = o.x; b.z = o.z; b.foot *= s; b.h *= s; break; } }
+        for (const c of real.buildings) if (c !== b && !c.landmark && Math.hypot(c.x - b.x, c.z - b.z) < b.foot / 2 + (c.foot || 10) / 2 * 0.8) c.skip = true;
+      }
       for (const b of real.buildings) {
         const model = b.model || pickR();
         if (!kodaDone && b.model === "matchbox") { kodaDone = true; jobs.push(() => placeBuilding("kodas-building", b.x, b.z, b.yaw, 12, 16, true, true)); continue; }
         if (b.room) continue;   // the walk-in building here comes from clues.js
         // Each city building is remembered by its place and number, so the builder can move it.
         const id = "city:" + q.id + ":" + real.buildings.indexOf(b);
+        if (b.skip) continue;
+        // No building across a street: one that overlaps a road moves a few metres off it, or isn't built.
+        if (!b.landmark && !clearOfRoads(b, Math.min(b.w || b.foot, b.d || b.foot) / 2 - 0.3, 10, false)) continue;
         if (model === "dt") { jobs.push(async () => { const d = await downtownBuilding(q.id, b.x, b.z, b.yaw, b.w, b.d, b.fl, b.fam, b.x * 7 + b.z); if (d) CITY.push({ id, b, dt: d }); }); continue; }
-        jobs.push(async () => { const blk = await placeBuilding(model, b.x, b.z, b.yaw, b.h, b.foot, !!b.landmark, true); if (blk) CITY.push({ id, b, blk }); });
+        jobs.push(async () => { const blk = await placeBuilding(model, b.x, b.z, b.yaw, model === "spaza" ? Math.min(b.h, 3.4) : b.h, model === "spaza" ? Math.min(b.foot, 7) : b.foot, !!b.landmark, true); if (blk) CITY.push({ id, b, blk }); });
       }
       for (const e of real.extras) jobs.push(() => e.model === "jacaranda" ? placeTree(e) : placeBuilding(e.model, e.x, e.z, e.yaw, e.h, e.model === "taxi" ? 5.5 : 9, true, true));
       continue;
@@ -786,7 +814,7 @@ function buildProps() {
     // Crates, barriers and bins go up against the buildings, the way a real street keeps them,
     // never left out in the open.
     const cx = q.x0 + q.w / 2, cz = q.z0 + q.d / 2, want = Math.round(q.w * q.d / 900);
-    const byWall = (x, z) => nearBlocks(x, z, 3.2).some(b => b.building && x > b.minX - 3.2 && x < b.maxX + 3.2 && z > b.minZ - 3.2 && z < b.maxZ + 3.2);
+    const byWall = (x, z) => nearBlocks(x, z, 1.8).some(b => b.building && x > b.minX - 1.8 && x < b.maxX + 1.8 && z > b.minZ - 1.8 && z < b.maxZ + 1.8);
     let placed = 0;
     for (let tries = 0; tries < want * 30 && placed < want; tries++) {
       const x = q.x0 + 10 + r() * (q.w - 20), z = q.z0 + 10 + r() * (q.d - 20);
@@ -807,7 +835,7 @@ function buildProps() {
     const [ax, az] = road.points[k], [bx, bz] = road.points[k + 1], L = Math.hypot(bx - ax, bz - az);
     const nx = -(bz - az) / L, nz = (bx - ax) / L;
     for (let s = 30; s < L - 10; s += 90 + r() * 40) {
-      const side = r() < 0.5 ? -1 : 1, off = road.width / 2 + 2.2;
+      const side = r() < 0.5 ? -1 : 1, off = road.width / 2 + 0.9;   // right up against the kerb
       const x = ax + (bx - ax) * s / L + nx * off * side, z = az + (bz - az) * s / L + nz * off * side;
       if (!inZone(x, z, 2)) addProp(PROPS[Math.floor(r() * PROPS.length)], x, z, Math.abs(nx) > Math.abs(nz));
     }
@@ -949,6 +977,9 @@ function updateAwnings() {
 const fadedNow = new Set();
 function updateOcclusion() {
   if (!koda) return;
+  // Buildings no longer fade: the camera comes in front of them instead (see updateCamera).
+  for (const b of fadedNow) { b.faded = false; for (const m of b.mats) { m.transparent = false; m.opacity = 1; m.depthWrite = true; m.needsUpdate = true; } }
+  fadedNow.clear(); return;
   const ax = camera.position.x, az = camera.position.z, bx = koda.pos.x, bz = koda.pos.z, ky = koda.pos.y;
   const hit = new Set(), dx = bx - ax, dz = bz - az;
   for (const b of inBox(Math.min(ax, bx) - 1, Math.min(az, bz) - 1, Math.max(ax, bx) + 1, Math.max(az, bz) + 1)) {
@@ -1285,7 +1316,15 @@ class Actor {
       if (/^(run|sprint)$/.test(name)) armSwing(this.model, ARM_SWING);
       if (!/^(punch|kick|takedown|hit|ko|alert|flykick|jump|spinkick)$/.test(name)) armClear(this.model, /^crouch/.test(name));
     }
-    if (this.seated) { seatPose(this.model); this.model.position.y = this.baseY + this.seated.lift; this.model.position.z = -0.12; }
+    if (this.seated) {
+      seatPose(this.model, MOUNT_POSE[this.seated.kind] || MOUNT_POSE.horse);
+      // Riding: he rises and falls with the horse's stride, leans in when it gallops, and sways a little.
+      const v = this.seated.v || 0, t = performance.now() / 1000, gal = v > 6;
+      const bob = v > 0.3 ? Math.abs(Math.sin(t * (gal ? 8.5 : 5.5))) * Math.min(gal ? 0.11 : 0.06, 0.012 + v * 0.006) : Math.sin(t * 1.3) * 0.006;
+      this.model.position.y = this.baseY + this.seated.lift + bob; this.model.position.z = -0.12;
+      this.model.rotation.x = (this.model.rotation.x || 0) + ((gal ? 0.22 : v > 0.3 ? 0.08 : 0) + (v > 0.3 ? Math.sin(t * (gal ? 8.5 : 5.5)) * 0.03 : 0) - (this.model.rotation.x || 0)) * 0.2;
+      this.model.rotation.z = v > 0.3 ? Math.sin(t * (gal ? 4.25 : 2.75)) * 0.03 : 0;
+    } else if (this.model.rotation.x || this.model.rotation.z) { this.model.rotation.x = 0; this.model.rotation.z = 0; }
   }
 }
 // The moves were downloaded with wide arm space so the arms clear his jacket. That reads a little
@@ -1552,10 +1591,25 @@ function padMenu(id, x, z, mag, pressA) {
 }
 /* Game controllers: left stick or d-pad moves, A jumps, X hits, Y is the action,
    B sneaks, RT sprints, Start pauses. A carries on from a card. */
+/* Read every connected controller and merge them. Some PCs list another device first
+   (a Stream Dock, a wheel, a virtual pad from Steam or DS4Windows), and that one never moves,
+   so taking just the first would leave the real Xbox pad unheard. */
+function getPad() {
+  let list = [];
+  try { list = [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter(q => q && q.connected); } catch (e) {}
+  if (!list.length) return null;
+  if (list.length === 1) return list[0];
+  const nb = Math.max(...list.map(q => q.buttons.length)), na = Math.max(...list.map(q => q.axes.length));
+  const buttons = [], axes = [];
+  for (let i = 0; i < nb; i++) { let v = 0, p = false; for (const q of list) { const bt = q.buttons[i]; if (bt) { v = Math.max(v, bt.value || 0); p = p || bt.pressed; } } buttons.push({ value: v, pressed: p }); }
+  for (let i = 0; i < na; i++) { let v = 0; for (const q of list) { const a = q.axes[i] || 0; if (Math.abs(a) > Math.abs(v) && Math.abs(a) < 1.01) v = a; } axes.push(v); }
+  const best = list.find(q => /xbox|xinput|045e/i.test(q.id)) || list.find(q => q.mapping === "standard") || list[0];
+  return { id: best.id, mapping: best.mapping, connected: true, buttons, axes };
+}
+addEventListener("gamepadconnected", e => { try { const ph = $("padHint"); if (ph) { ph.textContent = "Controller ready. D-pad or stick to move round, A to pick."; ph.classList.add("on"); } toast("Controller ready: " + (/xbox|xinput|045e/i.test(e.gamepad.id) ? "Xbox controller" : e.gamepad.id.replace(/\(.*$/, "").slice(0, 40)), 3); } catch (er) {} });
 const pad = { x: 0, z: 0, mag: 0, prev: [] };
 function pollPad() {
-  const list = navigator.getGamepads ? navigator.getGamepads() : [];
-  const g = [...list].find(q => q && q.connected);
+  const g = getPad();
   pad.x = 0; pad.z = 0; pad.mag = 0; pad.rx = 0; pad.ry = 0;
   if (!g) return;
   const btn = i => !!(g.buttons[i] && (g.buttons[i].pressed || g.buttons[i].value > 0.5));
@@ -2291,6 +2345,7 @@ function updateDrones(dt, now) {
   for (const d of drones) {
     const tgt = d.route[d.leg];
     const dx = tgt.x - d.x, dz = tgt.y - d.z, dd = Math.hypot(dx, dz);
+    if (performance.now() < calmUntil) d.meter = 0;
     if (d.spotted > 0) d.spotted -= dt;
     else if (dd < 0.5) d.leg = (d.leg + 1) % d.route.length;
     else { d.x += dx / dd * d.speed * dt; d.z += dz / dd * d.speed * dt; }
@@ -3058,6 +3113,7 @@ function updateQuads(dt, now) {
 
 /* ---------- where to go next ---------- */
 function currentTarget() {
+  { const lt = lifeTarget(); if (lt) return lt; }
   if (escape) return { x: escape.exit.x, z: escape.exit.y, label: "EXIT" };
   if (zora && zora.waiting) return { x: zora.pos.x, z: zora.pos.z, label: "ZORA" };
   if (race) { const t = FOCUS.race.target(race.qd); if (t) return t; }
@@ -3378,6 +3434,7 @@ function updateKoda(dt) {
   if (boost.on && !sneaking) speed = 13;
   if (koda.pushing) speed = Math.min(speed, 2.4);
   speed *= water;
+  if (lifeDriving()) speed = input.mag ? 16 * input.mag : 0;   // the hover-taxi
   // Running and you pull the stick the other way: a proper turn on the spot.
   const want = Math.atan2(input.x, input.z);
   if (speed > 5 && koda.moving && koda.has("turn180") && Math.abs(angleLerp(0, want - koda.yaw, 1)) > 2.5) {
@@ -3690,7 +3747,10 @@ function pickAttacker() {
   for (const e of enemies) { if (e.state !== "alert") continue; const d = dist2(e.a.pos, koda.pos); if (d < bd) { bd = d; best = e; } }
   attacker = best;
 }
+let calmUntil = 0;   // after building, the guards leave you be for a few seconds
+function calmGuards(ms) { calmUntil = performance.now() + ms; for (const e of enemies) if (e.state === "alert" || e.state === "suspicious") { e.state = "patrol"; e.meter = 0; } if (typeof attacker !== "undefined") attacker = null; }
 function updateEnemies(dt) {
+  const calm = performance.now() < calmUntil;
   anySeen = false; anySus = false; swingGap = Math.max(0, swingGap - dt);
   pickAttacker();
   for (const e of enemies) {
@@ -3728,7 +3788,7 @@ function updateEnemies(dt) {
     // Once he's after you he looks all round, further: break his line of sight (round a corner,
     // behind a wall, over the river) and stay out of it for a few seconds to lose him, like GTA.
     const chasing = e.state === "alert" && d < 18;
-    const sees = (inCone || heard || d < 1.3 || chasing) && sightClear(a.pos.x, a.pos.z, koda.pos.x, koda.pos.z, false, koda.sneaking ? 0.75 : 1.35);
+    const sees = !calm && (inCone || heard || d < 1.3 || chasing) && sightClear(a.pos.x, a.pos.z, koda.pos.x, koda.pos.z, false, koda.sneaking ? 0.75 : 1.35);
     e.sees = sees;
 
     if (e.state !== "alert") {
@@ -4289,6 +4349,7 @@ function drawRadar(dt) {
   }
   for (const d of drones) dot(d.x, d.z, 3, d.spotted > 0 ? "#ff5a46" : "#fff1a8");
   for (const sh of shrines) dot(sh.x, sh.z, 3.5, save.shrines && save.shrines[sh.q.id] ? "#ffd27a" : "#8a8578");
+  for (const o of ownedMarks()) dot(o.x, o.z, o.r || 4, o.col);   // your house, your horse, your pet
   // The way to go, along the roads, like a GTA route.
   if (guidePath && guidePath.length) {
     const line = [{ x: koda.pos.x, z: koda.pos.z }, ...guidePath];
@@ -4422,6 +4483,7 @@ function drawBigMap() {
   };
   for (const sh of shrines) { const lit = save.shrines && save.shrines[sh.q.id]; g.fillStyle = lit ? "#ffd27a" : "#55524a"; g.strokeStyle = "#000"; g.lineWidth = 2 * dpr; g.beginPath(); g.arc(X(sh.x), Z(sh.z), 6 * dpr, 0, 7); g.fill(); g.stroke(); }
   if (zora && zora.waiting) pin(zora.pos.x, zora.pos.z, "#d58cff", "ZORA");
+  for (const o of ownedMarks()) pin(o.x, o.z, o.col, o.label);
   if (escape) pin(escape.exit.x, escape.exit.y, "#ffd27a", "EXIT");
   if (t) { g.save(); g.translate(X(t.x), Z(t.z)); g.rotate(Math.PI / 4); g.fillStyle = "#ffd27a"; g.strokeStyle = "#000"; g.lineWidth = 2 * dpr; g.fillRect(-8 * dpr, -8 * dpr, 16 * dpr, 16 * dpr); g.strokeRect(-8 * dpr, -8 * dpr, 16 * dpr, 16 * dpr); g.restore(); }
   // Koda, pointing the way he faces.
@@ -4565,8 +4627,29 @@ function updateCamera(dt, snap) {
     const floor = terrainAt(px, pz) + 0.9;
     if (py < floor) want.y += (floor - py) / s;
   }
+  // Buildings stay solid. If one stands between the camera and Koda, the camera comes in front of
+  // it, like GTA; and when he's inside one, the camera stays in the room with him.
+  let pulled = false;
+  {
+    const T = new THREE.Vector3(koda.pos.x, koda.pos.y + 1.4, koda.pos.z), D = want.clone().sub(T);
+    let lim = 1;
+    for (const bk of inBox(Math.min(T.x, want.x) - 1, Math.min(T.z, want.z) - 1, Math.max(T.x, want.x) + 1, Math.max(T.z, want.z) + 1)) {
+      if (bk.mud || bk.walk || bk.prop || bk.bridge || bk.top - bk.base < 2.5) continue;
+      const inside = T.x > bk.minX && T.x < bk.maxX && T.z > bk.minZ && T.z < bk.maxZ && T.y < bk.top, e = inside ? -0.35 : 0.25;
+      let t0 = -Infinity, t1 = Infinity, ok = true;
+      for (const [p, d, mn, mx] of [[T.x, D.x, bk.minX - e, bk.maxX + e], [T.y, D.y, bk.base, bk.top + (inside ? -0.3 : 0.3)], [T.z, D.z, bk.minZ - e, bk.maxZ + e]]) {
+        if (Math.abs(d) < 1e-6) { if (p < mn || p > mx) { ok = false; break; } continue; }
+        let ta = (mn - p) / d, tb = (mx - p) / d; if (ta > tb) [ta, tb] = [tb, ta];
+        t0 = Math.max(t0, ta); t1 = Math.min(t1, tb); if (t0 > t1) { ok = false; break; }
+      }
+      if (!ok || t1 < 0 || t0 > 1) continue;
+      lim = Math.min(lim, inside ? t1 : t0 - 0.04);   // inside it: up to its far wall; outside: in front of it
+    }
+    lim = Math.max(0.12, lim);
+    if (lim < 1) { want.copy(T).addScaledVector(D, lim); pulled = true; }
+  }
   const fov = cam.view === 2 ? 17 : 42; if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
-  if (snap) camera.position.copy(want); else camera.position.lerp(want, Math.min(1, dt * (isFollow() ? 8 : 5)));
+  if (snap) camera.position.copy(want); else camera.position.lerp(want, Math.min(1, dt * (pulled ? 18 : isFollow() ? 8 : 5)));
   camera.lookAt(camera.position.clone().sub(camOff));
   if (cam.view === 2) { scene.fog.near = Math.max(scene.fog.near, 52 * cam.zoom + 15); scene.fog.far = Math.max(scene.fog.far, 52 * cam.zoom + 90); }
   if (themeState.roll) camera.rotation.z += themeState.roll;
@@ -4608,6 +4691,7 @@ function frame(now) {
   if (state === "play" || state === "build") updateCoop(real);
   if ((frame.n = (frame.n || 0) + 1) % 30 === 0) { showHudBuild(); showRoomButtons(); }
   if (state === "build") { updateSway(now); updateAmbient(real); updateFlyers(real); updateHorses(real); }
+  if ((state === "play" || state === "build") && koda) updatePeople(real);
   if (!window.GILL_NORENDER) renderer.render(scene, camera);
 }
 // Time left on the song. Red for the last 20 seconds.
@@ -4832,6 +4916,17 @@ const lampPoleMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1f, metalness:
 
 // Everything you can place. w, d, h in metres.
 const ENFORCER_NAMES = { sentinel: "Sentinel", guard: "Guard", "street-warden": "Street warden", hunter: "Hunter", handler: "Handler", gilded: "Gilded" };
+// Townsfolk with a job, for the People pieces.
+const ROLES = {
+  vendor: { name: "Vendor", lines: ["Fresh vetkoek! Two for R5.", "Mangoes, sweet ones, come see.", "Airtime, sweets, cooldrink. What you need?"] },
+  realtor: { name: "Estate agent", lines: ["Looking for a place? There's a lovely RDP on this street.", "Every player gets a starter house. Ask me where yours is.", "This block's going up in value, trust me."] },
+  barber: { name: "Barber", lines: ["Chiskop or a fade? Sit down, sit down.", "Best cuts in the township, ask anyone."] },
+  mechanic: { name: "Mechanic", lines: ["That hover-taxi's making a funny noise again.", "Bring me scrap metal, I'll make it worth your while."] },
+  marshal: { name: "Taxi marshal", lines: ["Town, town, town! Full in two minutes.", "Queue here for the hover-taxi."] },
+  musician: { name: "Street musician", lines: ["This one's for Zora.", "Drop a coin if it moves you."] },
+  elder: { name: "Elder", lines: ["Before the Veil fell, this whole street sang.", "Good intentions last longest, my child."] },
+  guard: { name: "Security guard", lines: ["Move along, nothing to see.", "I keep this block safe. Mostly."] }
+};
 const PIECES = [
   ...BUILDINGS.map(m => ({ kind: "building", model: m, name: { tenement: "Tenement", hostel: "Hostel", "kodas-building": "Koda's building" }[m] || m.toUpperCase(), cat: "Buildings", w: 20, d: 20, h: 16 })),
   { kind: "clue", name: "Clue spot", cat: "Story", w: 1, d: 1, h: 1.2 },
@@ -4867,6 +4962,11 @@ const PIECES = [
   { kind: "tile", name: "Paving", cat: "Ground", w: 2, d: 2, h: 0.12, mat: "stone", cost: { stone: 1 } },
   { kind: "tile", name: "Glass road", cat: "Ground", w: 2, d: 2, h: 0.12, mat: "glassroad", cost: { sand: 2 } },
   { kind: "tile", name: "Water", cat: "Ground", w: 2, d: 2, h: 0.12, mat: "water", cost: { stone: 1 } },
+  // Roads: six-metre tiles that snap end to end. Turn the lined one to change its direction.
+  { kind: "tile", name: "Road", cat: "Roads", w: 6, d: 6, h: 0.05, mat: "road", grid: 6, cost: { stone: 2 } },
+  { kind: "tile", name: "Plain road", cat: "Roads", w: 6, d: 6, h: 0.05, mat: "tar", grid: 6, cost: { stone: 2 } },
+  { kind: "tile", name: "Crossing", cat: "Roads", w: 6, d: 6, h: 0.05, mat: "zebra", grid: 6, cost: { stone: 2 } },
+  { kind: "tile", name: "Pavement", cat: "Roads", w: 2, d: 2, h: 0.14, mat: "pavement", cost: { stone: 1 } },
   // The F.I.L.L. kit: real stonework, doors, windows and roofs that snap together.
   { kind: "kit", model: "k-corner", name: "Cut stone", cat: "Walls", w: 1, d: 1, h: 1, grid: 1, stack: true, cost: { stone: 2 } },
   { kind: "kit", model: "k-wall", name: "Stone wall", cat: "Walls", w: 2, d: 1, h: 1.2, grid: 1, stack: true, cost: { stone: 3 } },
@@ -4922,11 +5022,26 @@ const PIECES = [
   { kind: "kit", model: "carwreck", name: "Car wreck", cat: "Wreckage", w: 4, d: 2, h: 1.5, grid: 0.5, uniform: true, walk: true, cost: { metal: 2 } },
   { kind: "kit", model: "cat", name: "Cat (sitting)", cat: "Animals", w: 0.3, d: 0.45, h: 0.42, grid: 0.25, uniform: true, pass: true, critter: true },
   { kind: "kit", model: "cat2", name: "Cat (resting)", cat: "Animals", w: 0.3, d: 0.55, h: 0.25, grid: 0.25, uniform: true, pass: true, critter: true },
+  // People: stand one where they work, facing the way you turn them. Walk up and press ACTION to talk.
+  ...Object.entries(ROLES).map(([k, r]) => ({ kind: "person", model: k, name: r.name, cat: "People", w: 0.8, d: 0.8, h: 1.8 })),
   // Animals: a horse to ride, or a rail with horses tied to it.
   { kind: "horse", name: "Horse", cat: "Animals", w: 0.8, d: 2.4, h: 2.2 },
   { kind: "hitch", name: "Hitched horses", cat: "Animals", w: 4, d: 3.6, h: 2.2, cost: { wood: 3 } }
 ];
+function roadTex(kind) {
+  const c = document.createElement("canvas"); c.width = c.height = 256; const g = c.getContext("2d");
+  g.fillStyle = kind === "pavement" ? "#9a958c" : "#2b2b2e"; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1600; i++) { const v = Math.random() * 40 - 20; g.fillStyle = `rgba(${128 + v},${128 + v},${128 + v},.08)`; g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2); }
+  if (kind === "road") { g.fillStyle = "#e8c45a"; for (let y = 8; y < 256; y += 64) g.fillRect(124, y, 8, 34); }
+  if (kind === "zebra") { g.fillStyle = "#ece8e0"; for (let x = 16; x < 256; x += 44) g.fillRect(x, 40, 24, 176); }
+  if (kind === "pavement") { g.strokeStyle = "rgba(0,0,0,.25)"; g.lineWidth = 3; g.strokeRect(2, 2, 252, 252); g.beginPath(); g.moveTo(128, 0); g.lineTo(128, 256); g.moveTo(0, 128); g.lineTo(256, 128); g.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
 const BLOCK_MATS = {
+  road: new THREE.MeshStandardMaterial({ map: roadTex("road"), roughness: 0.9 }),
+  tar: new THREE.MeshStandardMaterial({ map: roadTex("tar"), roughness: 0.9 }),
+  zebra: new THREE.MeshStandardMaterial({ map: roadTex("zebra"), roughness: 0.9 }),
+  pavement: new THREE.MeshStandardMaterial({ map: roadTex("pavement"), roughness: 0.95 }),
   wood: new THREE.MeshStandardMaterial({ color: 0x9a6a3c, roughness: 0.85 }),
   stone: new THREE.MeshStandardMaterial({ color: 0x8d8a85, roughness: 0.95, flatShading: true }),
   brick: new THREE.MeshStandardMaterial({ color: 0xa4503a, roughness: 0.9 }),
@@ -4938,7 +5053,7 @@ const BLOCK_MATS = {
   glassroad: new THREE.MeshStandardMaterial({ color: 0x7fb3aa, roughness: 0.18, metalness: 0.25 }),
   water: new THREE.MeshStandardMaterial({ color: 0x3f8fb5, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.85 })
 };
-const pieceDef = rec => PIECES.find(p => p.kind === rec.kind && (rec.kind === "store" ? p.name === rec.label || p.sells === rec.sells : (rec.kind !== "building" && rec.kind !== "kit" && rec.kind !== "enforcer") || p.model === rec.model) && (rec.kind !== "block" && rec.kind !== "tile" || p.name === rec.label)) || PIECES.find(p => p.kind === rec.kind);
+const pieceDef = rec => PIECES.find(p => p.kind === rec.kind && (rec.kind === "store" ? p.name === rec.label || p.sells === rec.sells : (rec.kind !== "building" && rec.kind !== "kit" && rec.kind !== "enforcer" && rec.kind !== "person") || p.model === rec.model) && (rec.kind !== "block" && rec.kind !== "tile" || p.name === rec.label)) || PIECES.find(p => p.kind === rec.kind);
 
 // Stairs: a slope you walk up. Height at (x, z) on them.
 function rampTop(b, x, z) {
@@ -5008,6 +5123,15 @@ async function makePiece(rec) {
       a.pos.set(x, base, z); a.face(rec.rot || 0, 1); if (mounted) { seat(a, true); made.horse.rider = a; }
       a.play(a.has("fight_idle") ? "fight_idle" : "walk"); a.update(0.01); a.root.visible = !hidden; scene.add(a.root); made.meshes.push(a.root); made.actor = a;
     }).catch(() => null);
+  } else if (rec.kind === "person") {
+    // Someone at their post: a townsperson standing where you put them, facing the way you turned them.
+    const look = TOWNSFOLK[Math.abs(Math.round(x * 7 + z * 13)) % TOWNSFOLK.length];
+    makeActor("townsfolk/" + look + ".glb", 1.65).then(a => {
+      if (!a || made.gone) return;
+      a.pos.set(x, base, z); a.face(rec.rot || 0, 1); a.play("idle"); a.update(0.01); scene.add(a.root); made.meshes.push(a.root); made.actor = a;
+      people.push({ a, made, role: rec.model, yaw: rec.rot || 0 });
+    }).catch(() => null);
+    block({ walk: false, low: false });
   } else if (rec.kind === "horse") {
     made.horse = makeHorse(x, z, rec.rot || 0, { coat: HORSE_COATS[Math.abs(Math.round(x * 3 + z)) % HORSE_COATS.length], cloth: HORSE_CLOTHS[Math.abs(Math.round(x + z * 5)) % HORSE_CLOTHS.length], owner: "piece" });
   } else if (rec.kind === "hitch") {
@@ -5017,6 +5141,7 @@ async function makePiece(rec) {
   } else if (rec.kind === "block" || rec.kind === "tile") {
     let bm = BLOCK_MATS[(def && def.mat) || "stone"] || BLOCK_MATS.stone;
     if (rec.kind === "block" && /^#/.test(rec.model || "")) { bm = bm.clone(); bm.color.set(rec.model); }   // painted
+    if ((def.mat === "road" || def.mat === "zebra") && turn % 2) { if (!BLOCK_MATS[def.mat + "90"]) { const t = BLOCK_MATS[def.mat].map.clone(); t.center.set(0.5, 0.5); t.rotation = Math.PI / 2; t.needsUpdate = true; BLOCK_MATS[def.mat + "90"] = new THREE.MeshStandardMaterial({ map: t, roughness: 0.9 }); } bm = BLOCK_MATS[def.mat + "90"]; }
     const m = box(bm, w, h, d);
     if (rec.kind === "tile") m.castShadow = false;
     block({ walk: true, low: rec.kind === "tile" || h <= 1 });
@@ -5144,7 +5269,7 @@ const CLUE_MADE = [];   // clue spot pieces, saved or from clues.js
 async function seedClues() {
   const moved = new Set(placed.filter(p => p.rec.kind === "clue" || p.rec.interior).map(p => p.rec.label));
   const all = window.GILL_CLUES || {};
-  for (const r of all.rooms || []) if (!moved.has(r.id)) placed.push(await makePiece({ kind: "building", model: r.model, label: r.id, x: r.x, z: r.z, rot: 0, w: r.w, d: r.d, h: r.h, interior: true, door: r.door, y: null }));
+  for (const r0 of all.rooms || []) if (!moved.has(r0.id)) { const r = Object.assign({}, r0); clearOfRoads(r, Math.max(r.w, r.d) / 2 + 1, 40, false); placed.push(await makePiece({ kind: "building", model: r.model, label: r.id, x: r.x, z: r.z, rot: 0, w: r.w, d: r.d, h: r.h, interior: true, door: r.door, y: null })); }
   for (const id in all) if (id !== "rooms") for (const s of all[id]) if (!moved.has(s.id)) placed.push(await makePiece({ kind: "clue", label: s.id, x: s.x, z: s.z, rot: 0, w: 1, d: 1, h: 1.2, interior: false, y: null }));
 }
 const placed = [];   // pieces from Feelz Machine and the ones placed this visit
@@ -5175,7 +5300,7 @@ function startBuild() {
   if (phone) $("touch").classList.remove("hidden");
   // From free roam, building pauses the roam and Done comes back to it.
   B.roam = mission && mission.def.free ? mission : null;
-  mission = null; state = "build"; B.on = true;
+  mission = null; state = "build"; B.on = true; calmGuards(6000);
   applyTheme(null, 0, true); if (!B.roam) { DAY.hour = 14; updateDayNight(0); }
   if (!koda.parent) scene.add(koda.root);
   koda.pos.y = groundAt(koda.pos.x, koda.pos.z);
@@ -5203,10 +5328,12 @@ function showBuildGrid(x, y, z) {
     lotLines = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x7fe39a, transparent: true, opacity: 0.7 }));
     scene.add(lotLines);
   }
-  buildGrid.visible = lotLines.visible = true;
+  buildGrid.visible = false;   // no grid on the ground: just the lot outlines, and only while a building is in hand
+  const hp = handPiece(); lotLines.visible = !!(hp && hp.kind === "building");
   buildGrid.position.set(Math.round(x / 10) * 10, y + 0.08, Math.round(z / 10) * 10);
 }
 function stopBuild() {
+  calmGuards(6000);
   if (buildGrid) buildGrid.visible = lotLines.visible = false;
   B.on = false; if (B.ghost) { scene.remove(B.ghost); B.ghost = null; B.ghostKey = ""; }
   if (B.pick) { scene.remove(B.pick); B.pick = null; }
@@ -5216,7 +5343,7 @@ function stopBuild() {
 }
 function renderBuildBar() {
   $("buildCats").innerHTML = catList().map(c => `<button class="bcat${c === B.cat ? " on" : ""}" data-c="${c}">${c}</button>`).join("");
-  $("buildItems").innerHTML = catPieces().map((p, i) => `<button class="bitem${i === B.i ? " on" : ""}" data-i="${i}">${p.kind === "building" && p.model ? `<img src="thumbs/${p.model}.webp" alt="" onerror="this.remove()">` : p.model && p.kind !== "enforcer" ? `<img src="thumbs/${p.model}.webp" alt="" onerror="this.replaceWith(Object.assign(document.createElement('i'), { textContent: '■' }))">` : `<i>${{ Cover: "▣", Climb: "☰", Nature: "♣", Blocks: "◼", Ground: "▦", Enforcers: "☗", Stores: "$", Animals: "♞", Street: "▥", Wreckage: "✕" }[p.cat] || "■"}</i>`}<span>${p.name}</span></button>`).join("");
+  $("buildItems").innerHTML = catPieces().map((p, i) => `<button class="bitem${i === B.i ? " on" : ""}" data-i="${i}">${p.kind === "building" && p.model ? `<img src="thumbs/${p.model}.webp" alt="" onerror="this.remove()">` : p.model && p.kind !== "enforcer" ? `<img src="thumbs/${p.model}.webp" alt="" onerror="this.replaceWith(Object.assign(document.createElement('i'), { textContent: '■' }))">` : `<i>${{ Cover: "▣", Climb: "☰", Nature: "♣", Blocks: "◼", Ground: "▦", Enforcers: "☗", Stores: "$", Animals: "♞", Street: "▥", Wreckage: "✕", Roads: "▬", People: "☺" }[p.cat] || "■"}</i>`}<span>${p.name}</span></button>`).join("");
   $("buildName").textContent = (catPieces()[B.i] || {}).name || "";
 }
 // How many pieces sit in one row of the bar, so up and down on the d-pad move a row.
@@ -5301,6 +5428,17 @@ function updateBuild(dt) {
   const mg = mouseGround();
   let x, z;
   if (mg) { x = mg.x; z = mg.z; }
+  // Blocks and tiles: point at a block you've put down to stack on it (its top) or build out
+  // from its side, Minecraft style, instead of aiming through it at the ground behind.
+  if (mg && (p.kind === "block" || p.kind === "tile" || p.stack) && !B.carry) {
+    const blocksNear = placed.filter(m => (m.rec.kind === "block" || m.rec.kind === "tile" || m.rec.y != null) && Math.hypot(m.rec.x - koda.pos.x, m.rec.z - koda.pos.z) < 60);
+    const hits = raycaster.intersectObjects(blocksNear.flatMap(m => m.meshes.filter(Boolean)), true);
+    if (hits.length && hits[0].face) {
+      const h = hits[0], n = h.face.normal.clone().transformDirection(h.object.matrixWorld);
+      if (n.y > 0.7) { x = h.point.x - n.x * 0.01; z = h.point.z - n.z * 0.01; }
+      else { x = h.point.x + n.x * 0.5; z = h.point.z + n.z * 0.5; }
+    }
+  }
   else { const f = forward(koda), reach = Math.max(w, d) / 2 + 1.6; x = koda.pos.x + f.x * reach; z = koda.pos.z + f.y * reach; }
   // Blocks snap to a one-metre grid and stack on what's below; tiles to two metres; the rest to half metres.
   const grid = p.grid || (p.kind === "block" ? 1 : p.kind === "tile" ? 2 : 0.5);
@@ -5409,17 +5547,53 @@ async function buildToggleInterior() {
   const table = saveTable();
   if (ONLINE && table && rec.id) { const { error } = await ONLINE.from(table).update(table === "gill_world_pieces" ? { interior: rec.interior, door: rec.door, updated_at: new Date().toISOString() } : { interior: rec.interior, door: rec.door }).eq("id", rec.id); $("buildSave").textContent = error ? "Couldn't save that. Try again." : "Saved"; }
 }
+// Right click: bin what you're carrying, or take away what's under the mouse:
+// a placed piece, or a crate, barrier, bin or stall of the city's own.
+function buildRightClick() {
+  if (B.carry) { B.carry = null; B.ghostKey = ""; popText("BINNED"); return; }
+  const m = pieceUnderMouse();
+  if (m && !m.city) { buildRemove(m); return; }
+  const s = sceneryUnderMouse();
+  if (s) { removeScenery(s, true); sfxHit(false); popText("REMOVED"); return; }
+  if (m) popText("PICK IT UP TO MOVE IT");
+}
+function sceneryUnderMouse() {
+  if (!B.mouse) return null;
+  _ndc.set(B.mouse.x / innerWidth * 2 - 1, -(B.mouse.y / innerHeight) * 2 + 1);
+  raycaster.setFromCamera(_ndc, camera);
+  const list = blockers.filter(bk => bk.prop && bk.mesh && bk.mesh.parent && Math.hypot((bk.minX + bk.maxX) / 2 - koda.pos.x, (bk.minZ + bk.maxZ) / 2 - koda.pos.z) < 90);
+  const hits = raycaster.intersectObjects(list.map(bk => bk.mesh), true);
+  if (!hits.length) return null;
+  let o = hits[0].object; while (o) { const bk = list.find(q => q.mesh === o); if (bk) return bk; o = o.parent; }
+  return null;
+}
+const goneKey = bk => Math.round((bk.minX + bk.maxX) / 2) + "," + Math.round((bk.minZ + bk.maxZ) / 2);
+function removeScenery(bk, remember) {
+  if (bk.mesh.parent) bk.mesh.parent.remove(bk.mesh);
+  const i = blockers.indexOf(bk); if (i >= 0) { blockers.splice(i, 1); navMark(bk); }
+  const cx = (bk.minX + bk.maxX) / 2, cz = (bk.minZ + bk.maxZ) / 2;
+  for (let k = stalls.length - 1; k >= 0; k--) if (Math.hypot(stalls[k].x - cx, stalls[k].z - cz) < 4) stalls.splice(k, 1);
+  if (remember) { try { const g = JSON.parse(localStorage.getItem("gill.gone") || "[]"); g.push(goneKey(bk)); localStorage.setItem("gill.gone", JSON.stringify(g)); } catch (e) {} }
+}
+// What you've taken away stays gone next time.
+function applyGone() {
+  let g = []; try { g = JSON.parse(localStorage.getItem("gill.gone") || "[]"); } catch (e) {}
+  if (!g.length) return; const set = new Set(g);
+  for (const bk of blockers.filter(q => q.prop && q.mesh)) if (set.has(goneKey(bk))) removeScenery(bk, false);
+}
 function buildTurn() { B.rot = (B.rot + Math.PI / 2) % (Math.PI * 2); }
 function buildUndo() { const m = B.undo.pop(); if (m && placed.includes(m)) buildRemove(m); }
 // Mouse in build mode: the copy follows the cursor; click a piece to pick it up and move it,
-// click again to put it down; right click turns it.
+// click again to put it down; right click takes it away (R turns it).
 addEventListener("pointermove", e => { if (state === "build" && e.pointerType === "mouse") B.mouse = { x: e.clientX, y: e.clientY, t: performance.now() }; });
 addEventListener("pointerdown", e => {
   if (state !== "build" || e.pointerType !== "mouse" || e.target !== renderer.domElement) return;
   B.mouse = { x: e.clientX, y: e.clientY, t: performance.now() };
-  if (e.button === 2) { buildTurn(); return; }
+  if (e.button === 2) { buildRightClick(); return; }
   if (e.button !== 0) return;
-  if (!B.carry && B.near && pieceUnderMouse() === B.near) buildPickUp(B.near); else buildPlace();
+  // Holding a block or tile, clicking one you've put down stacks onto it (Minecraft style); otherwise a click on a piece picks it up.
+  const hp = handPiece(), stacking = hp && (hp.kind === "block" || hp.kind === "tile" || hp.stack);
+  if (!B.carry && !stacking && B.near && pieceUnderMouse() === B.near) buildPickUp(B.near); else buildPlace();
 });
 addEventListener("contextmenu", e => { if (state === "build") e.preventDefault(); });
 (function buildControls() {
@@ -5713,7 +5887,8 @@ function updateFlyers(dt) {
    Each horse is one mesh on its own little skeleton, built here from simple shapes, and it
    walks, trots and gallops with its legs in a real horse's order. */
 const horses = [];
-const HORSE_SEAT = 1.6;   // the saddle, above the ground
+let HORSE_SEAT = 1.6;
+let myHorse = null;   // the saddle, above the ground
 // Bay, chestnut, black, dapple grey, palomino, dark bay, liver chestnut: kept deep enough to read against the sand.
 const HORSE_COATS = [0x5a3018, 0x7a3a1c, 0x1e1813, 0x6a655e, 0x9a7440, 0x3a2212, 0x5e3a22];
 const HORSE_CLOTHS = [0x2f5d8a, 0x8a6a2f, 0x3f6a34, 0x6a2f5d, 0x2f2f2f];
@@ -5825,25 +6000,39 @@ function updateHorses(dt) {
     // Speed measured from how far it really moved, so the legs never slide.
     const moved = dt > 0 ? Math.hypot(h.pos.x - h.last.x, h.pos.z - h.last.z) / dt : 0;
     h.last.copy(h.pos);
-    h.v += (Math.min(moved, 14) - h.v) * Math.min(1, dt * 8);
+    h.v += (Math.min(moved, 22) - h.v) * Math.min(1, dt * 8);
     h.root.position.copy(h.pos); h.root.rotation.y = h.yaw;
     poseHorse(h, dt);
   }
 }
 // A rider's pose: thighs out and forward over the saddle, knees bent, hands on the reins.
-function seatPose(root) {
+/* How Koda sits on each thing he rides. Tweak these per vehicle (hover-bike, taxi seat, bus...):
+   spread  how far apart the knees go (radians, each side)
+   thigh   how far the thighs come forward;  shin  how far the knees bend back
+   reach   hands forward (0 to 1);  together  upper arms turned in, bringing the hands close
+   reins   straps from his hands to the horse's head */
+const MOUNT_POSE = {
+  horse: { spread: 0.2, thigh: -1.25, shin: 1.35, reach: 0.8, together: 0.45, reins: true }
+};
+function seatPose(root, pose = MOUNT_POSE.horse) {
   if (!root.userData.seat) root.userData.seat = ["UpLeg", "Leg"].map(part => ["Left", "Right"].map(sd => { let f = null; root.traverse(o => { if (!f && o.isBone && new RegExp("mixamorig:?" + sd + part + "$").test(o.name)) f = o; }); return f; }));
   root.updateMatrixWorld(true);
   root.getWorldQuaternion(_ai.rq);
   const across = new THREE.Vector3(1, 0, 0).applyQuaternion(_ai.rq).normalize(), ahead = new THREE.Vector3(0, 0, 1).applyQuaternion(_ai.rq).normalize();
   const turn = (bone, axis, ang) => { if (!bone) return; bone.parent.getWorldQuaternion(_ai.pq); _ai.q.setFromAxisAngle(axis, ang); bone.quaternion.premultiply(_ai.pq.clone().invert().multiply(_ai.q).multiply(_ai.pq)); bone.updateMatrixWorld(true); };
   const [thighs, shins] = root.userData.seat;
-  thighs.forEach((b, i) => { turn(b, ahead, (i === 0 ? 1 : -1) * 0.42); turn(b, across, -1.35); });
-  shins.forEach(b => turn(b, across, 1.45));
-  armsReach(root, 0.55);
+  thighs.forEach((b, i) => { turn(b, ahead, (i === 0 ? 1 : -1) * pose.spread); turn(b, across, pose.thigh); });
+  shins.forEach(b => turn(b, across, pose.shin));
+  armsReach(root, pose.reach);
+  // Hands in close together over the horse's neck, as if holding the reins.
+  if (pose.together) {
+    if (!root.userData.uppers) root.userData.uppers = ["Left", "Right"].map(sd => { let f = null; root.traverse(o => { if (!f && o.isBone && new RegExp("mixamorig:?" + sd + "Arm$").test(o.name)) f = o; }); return f; });
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(_ai.rq).normalize();
+    root.userData.uppers.forEach((bn, i) => turn(bn, up, (i === 0 ? -1 : 1) * pose.together));
+  }
 }
 function seat(a, on) {
-  a.seated = on ? { lift: HORSE_SEAT - (a.hipsH || 0.95) + 0.02 } : null;
+  a.seated = on ? { kind: "horse", lift: HORSE_SEAT - (a.hipsH || 0.95) + 0.02 } : null;
   if (!on) { a.model.position.y = a.baseY; a.model.position.z = 0; }
 }
 // Koda gets on and off.
@@ -5854,14 +6043,33 @@ function nearHorse(r = 2.6) {
 }
 function mount(h) {
   koda.pushing = null; input.sneak = false; $("btnSneak").classList.remove("on");
-  h.hitched = false; h.rider = koda; koda.riding = h; h.v = 0;
+  h.hitched = false; h.rider = koda; koda.riding = h; h.v = 0; myHorse = h;   // the horse you ride is yours until you take another
   koda.pos.set(h.pos.x, groundAt(h.pos.x, h.pos.z), h.pos.z); koda.face(h.yaw, 1);
   seat(koda, true); koda.play("idle", { fade: 0.1 });
   if (!save.rodeOnce) { save.rodeOnce = true; writeSave(); toast("Riding. Push further to trot, all the way (or Shift / RT) to gallop. ACTION or JUMP to get off.", 4); }
 }
+// The reins: a strap from each hand to the horse's bit, redrawn every frame.
+const reinMat = new THREE.LineBasicMaterial({ color: 0x3a2414 });
+let reins = null;
+function updateReins() {
+  const h = koda.riding;
+  if (!h || !(MOUNT_POSE[(koda.seated || {}).kind] || {}).reins) { if (reins) reins.visible = false; return; }
+  if (!reins) { reins = new THREE.Line(new THREE.BufferGeometry().setFromPoints([0, 0, 0, 0, 0].map(() => new THREE.Vector3())), reinMat); reins.frustumCulled = false; scene.add(reins); }
+  const find = (root, re, key) => { if (!root.userData[key]) root.traverse(o => { if (!root.userData[key] && o.isBone && re.test(o.name)) root.userData[key] = o; }); return root.userData[key]; };
+  const lh = find(koda.model, /mixamorig:?LeftHand$/, "lhand"), rh = find(koda.model, /mixamorig:?RightHand$/, "rhand");
+  const head = h.q ? find(h.q.root, /^Head$/, "hhead") : null;
+  if (!lh || !rh) { reins.visible = false; return; }
+  const L = lh.getWorldPosition(new THREE.Vector3()), Rr = rh.getWorldPosition(new THREE.Vector3());
+  const bit = head ? head.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(h.pos.x + Math.sin(h.yaw) * 1.1, HORSE_SEAT + 0.3, h.pos.z + Math.cos(h.yaw) * 1.1);
+  const fx = Math.sin(h.yaw), fz = Math.cos(h.yaw), sx = Math.cos(h.yaw), sz = -Math.sin(h.yaw);
+  const bl = bit.clone().add(new THREE.Vector3(fx * 0.15 + sx * 0.1, -0.12, fz * 0.15 + sz * 0.1)), br = bit.clone().add(new THREE.Vector3(fx * 0.15 - sx * 0.1, -0.12, fz * 0.15 - sz * 0.1));
+  const mid = L.clone().lerp(Rr, 0.5); mid.y -= 0.12;   // the loop of strap sags between his hands
+  const p = reins.geometry.attributes.position; [bl, L, mid, Rr, br].forEach((v, i) => p.setXYZ(i, v.x, v.y, v.z)); p.needsUpdate = true;
+  reins.visible = true;
+}
 function dismount(knocked = false) {
   const h = koda.riding; if (!h) return;
-  koda.riding = null; h.rider = null; h.v = 0; seat(koda, false);
+  koda.riding = null; h.rider = null; h.v = 0; seat(koda, false); updateReins();
   const sx = Math.cos(koda.yaw), sz = -Math.sin(koda.yaw);   // off to his left
   const s = freeSpot(koda.pos.x + sx * 1.1, koda.pos.z + sz * 1.1, 0.5);
   koda.pos.set(s.x, groundAt(s.x, s.z), s.z);
@@ -5870,10 +6078,12 @@ function dismount(knocked = false) {
 }
 function ride(dt) {
   const h = koda.riding;
-  const gallop = input.mag > 0.93 || boost.on;
-  const target = !input.mag ? 0 : input.mag < 0.55 ? 1.8 : gallop ? 10.5 : 5.2;
-  h.cmd = (h.cmd || 0) + (target - (h.cmd || 0)) * Math.min(1, dt * (target > (h.cmd || 0) ? 1.5 : 2.8));
-  if (input.mag) koda.face(Math.atan2(input.x, input.z), Math.min(1, dt * (h.cmd > 6 ? 2.2 : 3.6)));
+  // Walk, canter and gallop: a horse is far quicker than Koda on foot (he runs at 6.8).
+  // Shift, a full stick or RT gallops.
+  const gallop = input.mag > 0.93 || boost.on || (pad.mag && pad.mag >= 0.99);
+  const target = !input.mag ? 0 : input.mag < 0.55 ? 3 : gallop ? 19 : 11;
+  h.cmd = (h.cmd || 0) + (target - (h.cmd || 0)) * Math.min(1, dt * (target > (h.cmd || 0) ? 2.2 : 3));
+  if (input.mag) koda.face(Math.atan2(input.x, input.z), Math.min(1, dt * (h.cmd > 12 ? 2.4 : 3.8)));
   if (h.cmd > 0.05) {
     const bx = koda.pos.x, bz = koda.pos.z;
     moveWithCollision(koda.pos, Math.sin(koda.yaw) * h.cmd * dt, Math.cos(koda.yaw) * h.cmd * dt, 0.6, true);
@@ -5883,9 +6093,11 @@ function ride(dt) {
   const g = groundAt(koda.pos.x, koda.pos.z);
   if (g === MUD || swimming()) { dismount(); air = { vy: 0, speed: 0, kick: false, fall: true }; return; }
   koda.pos.y = g;
+  if (koda.seated) koda.seated.v = h.v || h.cmd;
   koda.moving = h.cmd > 0.3; koda.sprinting = h.cmd > 7; koda.sneaking = false; koda.inCover = null;
   koda.play("idle");
   koda.update(dt);
+  updateReins();
 }
 // Enforcers on horseback.
 function riderOff(e) {
@@ -5974,11 +6186,13 @@ async function updateAmbient(dt) {
     if (p.job === "walk") {
       if (p.wait > 0) { p.wait -= dt; a.play("idle"); }
       else {
-        if (!p.to) { const s = freeSpot(p.q.x0 + 8 + Math.random() * (p.q.w - 16), p.q.z0 + 8 + Math.random() * (p.q.d - 16), 0.8); p.to = s; }
+        if (!p.to) { for (let t = 0; t < 12; t++) { const s = freeSpot(p.q.x0 + 8 + Math.random() * (p.q.w - 16), p.q.z0 + 8 + Math.random() * (p.q.d - 16), 0.8); if (!onRoad(s.x, s.z, 1)) { p.to = s; break; } } if (!p.to) { p.wait = 2; continue; } }
         const dx = p.to.x - a.pos.x, dz = p.to.z - a.pos.z, d = Math.hypot(dx, dz);
         if (d < 0.8) { p.to = null; p.wait = 2 + Math.random() * 5; }
         else {
           const before = a.pos.x + a.pos.z;
+          // People keep to the blocks and pavements: a step into the street turns them back.
+          if (onRoad(a.pos.x + dx / d * 0.6, a.pos.z + dz / d * 0.6, 0.2)) { p.to = null; p.wait = 1 + Math.random() * 2; a.play("idle"); a.update(dt); continue; }
           moveWithCollision(a.pos, dx / d * 1.3 * dt, dz / d * 1.3 * dt, 0.4);
           a.pos.y = floorAt(a.pos.x, a.pos.z);
           a.face(Math.atan2(dx, dz), Math.min(1, dt * 5)); a.play("walk");
@@ -5990,7 +6204,20 @@ async function updateAmbient(dt) {
     a.update(dt);
   }
 }
+// People placed at their posts: they face their way, turn to you when you come close, and say their piece.
+const people = [];
+function updatePeople(dt) {
+  for (let i = people.length - 1; i >= 0; i--) {
+    const p = people[i]; if (p.made.gone) { people.splice(i, 1); continue; }
+    const d = koda ? Math.hypot(p.a.pos.x - koda.pos.x, p.a.pos.z - koda.pos.z) : 99;
+    if (d > 70) continue;
+    if (d < 3) p.a.faceTo(koda.pos.x, koda.pos.z, Math.min(1, dt * 3)); else p.a.face(p.yaw, Math.min(1, dt * 2));
+    p.a.update(dt);
+  }
+}
 function talkToAmbient() {
+  const pp = koda && people.find(p => !p.made.gone && dist2(p.a.pos, koda.pos) < 2.8);
+  if (pp) { const r = ROLES[pp.role] || ROLES.vendor; pp.a.faceTo(koda.pos.x, koda.pos.z); pushMsg("note", `${r.name}: "${r.lines[Math.floor(Math.random() * r.lines.length)]}"`, 4); if (pp.role === "realtor" && typeof lifeHomeHint === "function") lifeHomeHint(); return true; }
   const p = ambient.find(p => dist2(p.a.pos, koda.pos) < 2.8);
   if (!p) return false;
   p.a.faceTo(koda.pos.x, koda.pos.z);
@@ -6061,14 +6288,18 @@ $("pauseTravel") && $("pauseTravel").addEventListener("click", e => { const b = 
    pieces anyone places show up for the whole room (an admin's are also kept in the city).
    Runs over Feelz Machine's live connection, so it works on the real site. */
 const COOP_COLOURS = [0xf2b544, 0x5ad1ff, 0xff5a8a, 0x7fe39a, 0xb16cd9, 0xff8a3c];
-const coop = { ch: null, code: "", id: Math.random().toString(36).slice(2, 10), colour: 0, others: new Map(), sendT: 0, pieces: [] };
+const coop = { present: 0, ch: null, code: "", id: Math.random().toString(36).slice(2, 10), colour: 0, others: new Map(), sendT: 0, pieces: [] };
 try { coop.colour = +(localStorage.getItem("gill.coopColour") || 0) % COOP_COLOURS.length; } catch (e) { /* no storage */ }
 function coopName() { return ["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][coop.colour]; }
+// Who's in the room comes from the room's own list, so it counts people still on the start screen too.
+const coopCount = () => Math.max(coop.present, coop.others.size);
 function coopRender() {
   $("coopColours").innerHTML = COOP_COLOURS.map((c, i) => `<button class="${i === coop.colour ? "on" : ""}" data-i="${i}" style="background:${hexCol(c)}" aria-label="${["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][i]}"></button>`).join("");
-  $("coopStatus").innerHTML = coop.ch ? `In room${"<big>" + coop.code + "</big>"}${coop.others.size} other${coop.others.size === 1 ? "" : "s"} here` : (ONLINE ? "" : "Playing together works on feelzmachine.com.");
+  $("coopStatus").innerHTML = coop.ch ? `In room${"<big>" + coop.code + (coop.shard > 1 ? " " + coop.shard : "") + "</big>"}${coopCount()} other${coopCount() === 1 ? "" : "s"} here` : (ONLINE ? "" : "Playing together works on feelzmachine.com.");
   $("coopPill").classList.toggle("hidden", !coop.ch);
-  $("coopPill").textContent = coop.ch ? `ROOM ${coop.code} · ${coop.others.size + 1}` : "";
+  $("coopPill").textContent = coop.ch ? `ROOM ${coop.code}${coop.shard > 1 ? " " + coop.shard : ""} · ${coopCount() + 1}` : "";
+  $("coopClose").textContent = coop.ch && state === "title" ? "Start playing together" : "Done";
+  $("coopClose").classList.toggle("primary", !!(coop.ch && state === "title"));
   showBuildBtn();
 }
 function nameTag(text, colour) {
@@ -6078,13 +6309,16 @@ function nameTag(text, colour) {
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true }));
   sp.scale.set(1.6, 0.4, 1); sp.renderOrder = 5; return sp;
 }
-async function coopJoin(code) {
+// A full room spills over: once ROOM_MAX are in, the next to arrive gets the room's next copy
+// (ABCD, then ABCD 2, ABCD 3...), so a crowd never overloads one city.
+const ROOM_MAX = 8;
+async function coopJoin(code, shard = 1) {
   code = (code || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
   if (!ONLINE) { coopRender(); return; }
   if (code.length !== 4) { $("coopStatus").textContent = "A room code is four letters."; return; }
   await coopLeave();
-  coop.code = code;
-  const ch = ONLINE.channel("gill-room-" + code, { config: { broadcast: { self: false }, presence: { key: coop.id } } });
+  coop.code = code; coop.shard = shard; coop.joinedAt = Date.now(); coop.checked = false;
+  const ch = ONLINE.channel("gill-room-" + code + (shard > 1 ? "-" + shard : ""), { config: { broadcast: { self: false }, presence: { key: coop.id } } });
   ch.on("broadcast", { event: "pos" }, ({ payload: m }) => coopPos(m));
   voiceWire(ch);
   ch.on("broadcast", { event: "piece" }, ({ payload: m }) => coopPiece(m.rec, false));
@@ -6095,9 +6329,23 @@ async function coopJoin(code) {
     const list = coop.pieces.map(p => p.rec).concat(worldMade.filter(m => !coop.pieces.some(p => p.made === m)).map(m => m.rec));
     if (key !== coop.id && list.length) ch.send({ type: "broadcast", event: "pieces", payload: { to: key, list } });
   });
+  ch.on("presence", { event: "sync" }, () => {
+    let st = {}; try { st = ch.presenceState(); } catch (e) {}
+    const all = Object.entries(st).map(([k, v]) => ({ k, at: (v[0] && v[0].at) || 0 }));
+    coop.present = Math.max(0, all.length - 1);
+    // Too many here: the latest arrivals move on to the next copy of the room.
+    if (!coop.checked && all.some(p => p.k === coop.id)) {
+      coop.checked = true;
+      all.sort((a, b) => a.at - b.at || (a.k < b.k ? -1 : 1));
+      if (all.findIndex(p => p.k === coop.id) >= ROOM_MAX && shard < 50) { toast(`Room ${code} is full. Opening the next one.`, 2.5); setTimeout(() => coopJoin(code, shard + 1), 50); return; }
+    }
+    coopRender();
+  });
+  // Whoever presses Start brings everyone still on the start screen into the city with them.
+  ch.on("broadcast", { event: "start" }, () => { if (state === "title" && !$("playBtn").disabled) { $("coop").classList.add("hidden"); startFreeRoam(); } });
   ch.on("presence", { event: "leave" }, ({ key }) => { const o = coop.others.get(key); if (o) { scene.remove(o.root); coop.others.delete(key); coopRender(); } });
   voiceCheck();
-  ch.subscribe(async st => { if (st === "SUBSCRIBED") { await ch.track({ colour: coop.colour }); coopRender(); toast(`You're in room ${code}. Share the code to play together.`, 3); } });
+  ch.subscribe(async st => { if (st === "SUBSCRIBED") { await ch.track({ colour: coop.colour, at: coop.joinedAt }); coopRender(); toast(`You're in room ${code}. Share the code to play together.`, 3); } });
   coop.ch = ch;
   coopRender();
 }
@@ -6105,7 +6353,7 @@ async function coopLeave() {
   if (!coop.ch) return;
   try { await coop.ch.unsubscribe(); } catch (e) { /* gone already */ }
   if (voice.on) await voiceToggle();
-  coop.ch = null; coop.code = "";
+  coop.ch = null; coop.code = ""; coop.present = 0;
   for (const o of coop.others.values()) scene.remove(o.root);
   coop.others.clear();
   for (const p of coop.pieces) if (!p.rec.id && !worldMade.includes(p.made)) { unmakePiece(p.made); if (placed.includes(p.made)) placed.splice(placed.indexOf(p.made), 1); }
@@ -6167,8 +6415,15 @@ function coopUnpiece(key) {
 }
 (function coopControls() {
   $("coopBtn").addEventListener("click", () => { $("coop").classList.remove("hidden"); coopRender(); });
-  $("coopClose").addEventListener("click", () => $("coop").classList.add("hidden"));
-  $("coopColours").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; coop.colour = +b.dataset.i; try { localStorage.setItem("gill.coopColour", coop.colour); } catch (er) { /* no storage */ } if (coop.ch) coop.ch.track({ colour: coop.colour }); coopRender(); });
+  $("coopClose").addEventListener("click", () => {
+    $("coop").classList.add("hidden");
+    if (coop.ch && state === "title") {
+      if ($("playBtn").disabled) { toast("The city's still loading. One moment.", 2); $("coop").classList.remove("hidden"); return; }
+      coop.ch.send({ type: "broadcast", event: "start", payload: {} });
+      startFreeRoam();
+    }
+  });
+  $("coopColours").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; coop.colour = +b.dataset.i; try { localStorage.setItem("gill.coopColour", coop.colour); } catch (er) { /* no storage */ } if (coop.ch) coop.ch.track({ colour: coop.colour, at: coop.joinedAt }); coopRender(); });
   $("coopMake").addEventListener("click", () => { const L = "ABCDEFGHJKMNPQRSTUVWXYZ"; let c = ""; for (let i = 0; i < 4; i++) c += L[Math.floor(Math.random() * L.length)]; coopJoin(c); });
   $("coopJoin").addEventListener("click", () => coopJoin($("coopCode").value));
   $("coopCode").addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter") coopJoin($("coopCode").value); });
@@ -6547,6 +6802,7 @@ if ($("style")) (() => {
   buildNav();
   buildRoadNet();
   $("loading").textContent = "Adding the city's own pieces…";
+  applyGone();
   await loadPieces();
   await seedClues();
   cityPieces();
@@ -6557,7 +6813,7 @@ if ($("style")) (() => {
   $("playBtn").disabled = false;
   toTitle();
   window.GILL_FLOATS = () => floats; window.GILL_DRONES = () => drones;
-  window.GILL = { FAR_CULL, CLUE_MADE, critters, give: (k, n) => { inv[k] = (inv[k] || 0) + n; drawInventory(); }, startMission, currentTarget, startBuild, B, buildPick, buildPlace, buildPickUp, placedCount: () => placed.length, inv: () => Object.assign({}, inv), dustCount: () => dust.pool.filter(p => p.life > 0).length, flyerCount: () => flyers.length, zones: S.quadrants, ambientCount: () => ambient.map(p => p.job).join(","), moveWithCollision, shrines, travelTo, prayNear, guideRoute, buildStep: dt => updateBuild(dt), scene, DAY, terrainAt, groundAt, ridgeAt, blocked, pathLine, camera, CAM_OFFSET, get koda() { return koda; }, get zora() { return zora; }, get mission() { return mission; },
+  window.GILL = { horses, blockers, camera, setView, FAR_CULL, CLUE_MADE, critters, give: (k, n) => { inv[k] = (inv[k] || 0) + n; drawInventory(); }, startMission, currentTarget, startBuild, B, buildPick, buildPlace, buildPickUp, placedCount: () => placed.length, inv: () => Object.assign({}, inv), dustCount: () => dust.pool.filter(p => p.life > 0).length, flyerCount: () => flyers.length, zones: S.quadrants, ambientCount: () => ambient.map(p => p.job).join(","), moveWithCollision, shrines, travelTo, prayNear, guideRoute, buildStep: dt => updateBuild(dt), scene, DAY, terrainAt, groundAt, ridgeAt, blocked, pathLine, camera, CAM_OFFSET, get koda() { return koda; }, get zora() { return zora; }, get mission() { return mission; },
     enemies, npcs, get state() { return state; }, save: () => save, blockers, keys, input, cardContinue, pause, resume, drawBigMap, pathNext, stick, FOCUS, beat, songTime, boost, get lastSafe() { return lastSafe; }, fightFoe, get camZoom() { return camZoom; }, attack, jump, action, objectiveTarget, get health() { return health; }, get music() { return music; },
     makeActor, horses, mount, dismount, nearHorse, critters, placeThing, staticModel: n => staticModel(n),
     sim(seconds) { let t = performance.now(); for (let i = 0; i < seconds * 30; i++) { t += 33; tick(1 / 30, t); } } };
@@ -6645,7 +6901,7 @@ function drawHotbar() {
   const show = state === "play" && mission && mission.def.free;
   bar.classList.toggle("hidden", !show);
   if (!show) return;
-  bar.innerHTML = HOTBAR.map((k, i) => `<button data-i="${i}" class="${i === life.sel ? "on" : ""} ${have(k) ? "" : "off"}" title="${ITEMS[k][0]}">${k === "seeds" ? ITEMS[seedKind() || "seeds_maize"][1] : ITEMS[k][1]}${!["hand", "axe", "pickaxe", "shovel", "hoe", "rod", "brush"].includes(k) && !creative() ? `<i>${count(k)}</i>` : ""}</button>`).join("") + `<button class="mode" title="Backpack and crafting">BAG</button>`;
+  bar.innerHTML = HOTBAR.map((k, i) => `<button data-i="${i}" class="${i === life.sel ? "on" : ""} ${have(k) ? "" : "off"}" title="${ITEMS[k][0]}">${k === "seeds" ? ITEMS[seedKind() || "seeds_maize"][1] : ITEMS[k][1]}${!["hand", "axe", "pickaxe", "shovel", "hoe", "rod", "brush"].includes(k) && !creative() ? `<i>${count(k)}</i>` : ""}</button>`).join("") + `<button class="mode" title="Backpack, crafting and jobs">BAG · R${life.coins || 0}</button>`;
 }
 let packChest = null;
 function openPack(chestKey) {
@@ -6654,7 +6910,7 @@ function openPack(chestKey) {
   if (state === "play") { state = "paused"; life.packPaused = true; }
   drawPack();
 }
-function closePack() { $("pack").classList.add("hidden"); if (life.packPaused) { life.packPaused = false; state = "play"; lastT = performance.now(); } drawHotbar(); }
+function closePack() { housesOpen = false; $("pack").classList.add("hidden"); if (life.packPaused) { life.packPaused = false; state = "play"; lastT = performance.now(); } drawHotbar(); }
 function drawPack() {
   const mats = MATS.map(m => `<span class="it">${({ wood: "🪵", stone: "🪨", sand: "⏳", metal: "⚙️", glass: "💎" })[m]} ${m} ${creative() ? "∞" : inv[m] || 0}</span>`).join("");
   const items = Object.keys(life.items).filter(k => life.items[k] > 0 && ITEMS[k]).map(k => `<span class="it">${ITEMS[k][1]} ${ITEMS[k][0]} ×${life.items[k]}</span>`).join("") || `<span class="it">Nothing yet. Gather, farm and fish to fill it.</span>`;
@@ -6672,6 +6928,9 @@ function drawPack() {
     <h3>CRAFT</h3><div class="pack-row">${recipes}</div>
     <h3>SEEDS TO PLANT</h3><div class="pack-row">${seeds}</div>
     <h3>PAINT COLOUR</h3><div class="pack-row">${paints}</div>
+    <h3>JOBS ${job ? "· NOW: " + JOBS[job.kind].name.toUpperCase() : ""}</h3><div class="pack-row">${Object.entries(JOBS).map(([k, j]) => `<button data-job="${k}" class="${job && job.kind === k ? "on" : ""}" title="${j.about}">${j.icon} ${j.name} <small>R${j.pay}</small></button>`).join("")}${job ? `<button data-quit="1">Drop this job</button>` : ""}</div>
+    ${housesOpen || !life.home ? housesHTML() : ""}
+    <h3>HOME</h3><div class="pack-row">${life.home ? `<button data-home="1">\u{1F3E0} Go home</button><button data-homeshow="1">Show me the way</button>` : ""}<button data-houses="1">Houses for sale</button></div>
     <h3>HOW YOU PLAY</h3><div class="pack-row"><button data-mode="survival" class="${life.mode === "survival" ? "on" : ""}">Survival: gather everything yourself</button><button data-mode="creative" class="${life.mode === "creative" ? "on" : ""}">Creative: build with anything, no harm</button></div>`;
 }
 function packClick(e) {
@@ -6684,6 +6943,13 @@ function packClick(e) {
       for (const [k, n] of Object.entries(r.need)) { if (MATS.includes(k)) inv[k] -= n; else life.items[k] -= n; } saveInv(); drawInventory(); }
     giveItem(r.make); sfxUnlock(); popText("+1 " + ITEMS[r.make][0].toUpperCase());
   }
+  if (d.houses) { housesOpen = true; drawPack(); return; }
+  if (d.buy) { buyHouse(+d.buy); return; }
+  if (d.see) { const o = houseOptions()[+d.see]; if (o) { seeHouse = o.c.id; homeShowUntil = performance.now() + 60000; closePack(); pushMsg("task", "Follow the gold marker to have a look. Open the BAG to buy it.", 6); } return; }
+  if (d.home) { goHome(); return; }
+  if (d.homeshow) { lifeHomeHint(); closePack(); return; }
+  if (d.job) { startJob(d.job); return; }
+  if (d.quit) { endJob(); }
   if (d.seed) { life.seed = d.seed; }
   if (d.paint) { life.paint = d.paint; }
   if (d.mode) { life.mode = d.mode; toast(creative() ? "Creative: build with anything, nothing can hurt you." : "Survival: gather and craft what you need.", 3); drawInventory(); }
@@ -6703,7 +6969,7 @@ addEventListener("keydown", e => {
 // Controller: d-pad left/right (or a quick tap of LB/RB) changes what he holds, d-pad down opens the backpack.
 const lifePad = { prev: [], held: [0, 0] };
 function lifePadPoll(dt) {
-  const g = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find(q => q && q.connected); if (!g) return;
+  const g = getPad(); if (!g) return;
   const btn = i => !!(g.buttons[i] && g.buttons[i].pressed), press = i => btn(i) && !lifePad.prev[i];
   const packOpen = !$("pack").classList.contains("hidden");
   if (packOpen) { if (press(1) || press(9)) closePack(); }
@@ -6992,24 +7258,47 @@ async function placeAnimals() {
   await Promise.all(jobs);
 }
 // The ridden horses get Quaternius' horse, moving with its own walk and gallop.
+// The saddle sits on the real horse's back: the highest point of its body over the middle.
+let seatMeasured = false;
+function measureSeat(a) {
+  a.root.updateMatrixWorld(true);
+  const pts = [], v = new THREE.Vector3(), inv = new THREE.Matrix4().copy((a.root.parent || a.root).matrixWorld).invert();
+  a.root.traverse(o => {
+    if (!o.isMesh) return; const pos = o.geometry.attributes.position; if (!pos) return;
+    if (o.isSkinnedMesh) o.skeleton.update();
+    for (let i = 0; i < pos.count; i += 3) { v.fromBufferAttribute(pos, i); if (o.isSkinnedMesh) o.applyBoneTransform(i, v); v.applyMatrix4(o.matrixWorld).applyMatrix4(inv); pts.push(v.x, v.y, v.z); }
+  });
+  if (!pts.length) return;
+  let mnx = 1e9, mxx = -1e9, mnz = 1e9, mxz = -1e9;
+  for (let i = 0; i < pts.length; i += 3) { mnx = Math.min(mnx, pts[i]); mxx = Math.max(mxx, pts[i]); mnz = Math.min(mnz, pts[i + 2]); mxz = Math.max(mxz, pts[i + 2]); }
+  const lenX = mxx - mnx > mxz - mnz, cx = (mnx + mxx) / 2, cz = (mnz + mxz) / 2, L = Math.max(mxx - mnx, mxz - mnz);
+  let top = 0;
+  for (let i = 0; i < pts.length; i += 3) { const along = lenX ? pts[i] - cx : pts[i + 2] - cz, across = lenX ? pts[i + 2] - cz : pts[i] - cx; if (Math.abs(along) < L * 0.08 && Math.abs(across) < L * 0.06) top = Math.max(top, pts[i + 1]); }
+  if (top > 0.6 && top < 2.6) HORSE_SEAT = top + 0.04;
+  for (const h of horses) if (h.rider) seat(h.rider, true);
+  if (koda && koda.riding) seat(koda, true);
+}
 function dressHorse(h) {
   spawnAnimal(Math.random() < 0.4 ? "horse_white" : "horse", 0, 0).then(a => {
     if (!a) return;
     LIFE.animals.splice(LIFE.animals.indexOf(a), 1); FAR_CULL.splice(FAR_CULL.indexOf(a.root), 1); scene.remove(a.root);
     a.root.position.set(0, 0, 0); a.root.rotation.y = 0; h.root.add(a.root); h.mesh.visible = false; h.q = a;
+    if (!seatMeasured) { seatMeasured = true; measureSeat(a); }
+    if (h.rider) seat(h.rider, true);
   });
 }
 function horseAnim(h, dt) {
   const a = h.q; if (!a) return;
   a.mixer.update(dt);
   const v = h.v || 0;
-  if (v < 0.3) playA(a, h.graze > 0 && a.clips.Eating ? "Eating" : "Idle"); else if (v < 4.5) playA(a, "Walk", v / 1.7); else playA(a, "Gallop", v / 7.5);
+  if (v < 0.3) playA(a, h.graze > 0 && a.clips.Eating ? "Eating" : "Idle"); else if (v < 6) playA(a, "Walk", Math.min(2.2, v / 1.7)); else playA(a, "Gallop", v / 11);
 }
 
 /* ---------- every frame ---------- */
 function lifeTick(dt) {
   lifePadPoll(dt);
   updateWalkers(dt);
+  updateJob(dt); updateTaxi(dt);
   { const bar = $("hotbar"), show = state === "play" && mission && mission.def.free; if (bar && bar.classList.contains("hidden") === !!show) drawHotbar(); }
   if (!koda) return;
   updateAnimals(dt);
@@ -7021,6 +7310,106 @@ function lifeTick(dt) {
     else if (fishing.bite && fishing.t <= 0) { fishing = null; popText("IT GOT AWAY"); }
   }
 }
+/* ---------- your starter house ----------
+   Everyone who comes into the city gets a house of their own: a matchbox or RDP house near
+   where they arrive, with an inside to walk into. Friends in a room each get a different one. */
+let homeShowUntil = 0, seeHouse = null;
+function homeMade() { return life.home ? placed.find(m => m.rec.label === life.home && !m.gone) : null; }
+async function settleHome() {
+  if (!koda) return;
+  if (!life.home) {
+    // A welcome grant, once, so the cheapest house is within reach on day one.
+    if (!life.granted) { life.granted = true; life.coins = (life.coins || 0) + 150; lifeSave(); }
+    setTimeout(() => { if (!life.home) { pushMsg("task", "Welcome to the city. Pick your first house: three are for sale near you.", 8); openHouses(); } }, 2500);
+  }
+  // Give it an inside (once per visit: the city's own copy of it has none).
+  const m = homeMade();
+  if (m && !m.rec.interior) {
+    const rec = Object.assign({}, m.rec, { interior: true, door: m.rec.rot || 0 });
+    unmakePiece(m); placed.splice(placed.indexOf(m), 1);
+    placed.push(await makePiece(rec));
+  }
+}
+// Houses for sale: three different kinds near you, each with its price. Buy one with your rand.
+const HOUSE_PRICE = { rdp: 120, matchbox: 150, tuscan: 600, "dt": 900 };
+const HOUSE_NAME = { rdp: "RDP house", matchbox: "Matchbox house", tuscan: "Tuscan villa", dt: "City apartment" };
+let houseOffer = null, housesOpen = false;
+function houseOptions() {
+  if (houseOffer && houseOffer.every(o => CITY.includes(o.c))) return houseOffer;
+  const near = c => Math.hypot(c.b.x - koda.pos.x, c.b.z - koda.pos.z);
+  const kinds = ["rdp", "matchbox", "tuscan"], out = [];
+  for (const k of kinds) { const list = CITY.filter(c => c.b.model === k && !c.dt).sort((a, b) => near(a) - near(b)); if (list.length) out.push(list[Math.floor(Math.random() * Math.min(4, list.length))]); }
+  // Fewer than three kinds about: fill up with more of the nearest.
+  for (const c of CITY.filter(c => HOME_MODELS.has(c.b.model) && c.b.model !== "spaza" && !c.dt).sort((a, b) => near(a) - near(b))) { if (out.length >= 3) break; if (!out.includes(c)) out.push(c); }
+  houseOffer = out.slice(0, 3).map(c => ({ c, kind: c.dt ? "dt" : c.b.model, place: (S.quadrants.find(q => c.b.x >= q.x0 && c.b.x <= q.x0 + q.w && c.b.z >= q.z0 && c.b.z <= q.z0 + q.d) || {}).name || "the city" }));
+  return houseOffer;
+}
+function openHouses() { housesOpen = true; openPack(); }
+function housesHTML() {
+  const opts = houseOptions();
+  return `<h3>HOUSES FOR SALE \u00b7 YOU HAVE R${life.coins || 0}</h3><div class="pack-row">${opts.map((o, i) => { const p = HOUSE_PRICE[o.kind] || 200, dist = Math.round(Math.hypot(o.c.b.x - koda.pos.x, o.c.b.z - koda.pos.z));
+    return `<span class="it"><b>${HOUSE_NAME[o.kind] || "House"}</b> in ${o.place} \u00b7 ${dist} m away \u00b7 R${p}</span><button data-see="${i}">See it</button><button data-buy="${i}" ${(life.coins || 0) >= p ? "" : "disabled"}>Buy for R${p}</button>`; }).join("")}</div>
+    <p style="opacity:.7;font-size:12px;margin:4px 0 0">Work jobs from the BAG to earn more rand. ${life.home ? "Buying a new house moves you out of your old one." : ""}</p>`;
+}
+function buyHouse(i) {
+  const o = houseOptions()[i]; if (!o) return; const p = HOUSE_PRICE[o.kind] || 200;
+  if ((life.coins || 0) < p) { toast("Not enough rand yet. Take a job from the BAG.", 3); return; }
+  // Moving out: the old house goes back to being a closed city house.
+  const old = homeMade(); if (old && old.rec.interior && old.city === undefined) { const rec = Object.assign({}, old.rec, { interior: false }); unmakePiece(old); placed.splice(placed.indexOf(old), 1); makePiece(rec).then(m => placed.push(m)); }
+  life.coins -= p; life.home = o.c.id; const d = homeDoor(); if (d) life.spawn = { x: d.x, z: d.z }; lifeSave(); houseOffer = null; housesOpen = false;
+  closePack(); sfxUnlock();
+  pushMsg("note", `It's yours: a ${(HOUSE_NAME[o.kind] || "house").toLowerCase()} in ${o.place}. Walk in through the door. BAG, then Go home, brings you back any time.`, 9);
+  settleHome(); homeShowUntil = performance.now() + 60000;
+}
+function homeDoor(id = life.home) {
+  const c = CITY.find(q => q.id === id); if (!c) return null;
+  const b = c.b, r = (b.d || b.foot || 10) / 2 + 2;
+  return { x: b.x + Math.sin(b.yaw) * r, z: b.z + Math.cos(b.yaw) * r };
+}
+function goHome() {
+  const d = homeDoor(); if (!d || !koda) return;
+  if (koda.riding) dismount();
+  const s = freeSpot(d.x, d.z, 0.5); koda.pos.set(s.x, groundAt(s.x, s.z), s.z); lastSafe.copy(koda.pos); updateCamera(0, true); closePack();
+  pushMsg("note", "Home.", 2);
+}
+// What's yours, for the map: your house, the horse you ride, the pet you tamed.
+function ownedMarks() {
+  const out = [];
+  const d = typeof homeDoor === "function" && life.home ? homeDoor() : null;
+  if (d) out.push({ x: d.x, z: d.z, col: "#7fe39a", label: "HOME", r: 5 });
+  if (myHorse && horses.includes(myHorse)) out.push({ x: myHorse.pos.x, z: myHorse.pos.z, col: "#c98a4a", label: "YOUR HORSE" });
+  if (LIFE.pet && LIFE.pet.root) out.push({ x: LIFE.pet.root.position.x, z: LIFE.pet.root.position.z, col: "#ffb3d1", label: "PET", r: 3 });
+  if (job && job.kind === "taxi" && taxiMesh) out.push({ x: taxiMesh.position.x, z: taxiMesh.position.z, col: "#7fe3ff", label: "TAXI" });
+  return out;
+}
+function lifeHomeHint() { if (!life.home) { openHouses(); return; } seeHouse = null; const d = homeDoor(); if (d) pushMsg("task", "Your house is marked HOME on the way. Follow the gold marker.", 6); if (d) homeShowUntil = performance.now() + 60000; }
+/* ---------- clean water in the well-off places ----------
+   The Tuscan estates, the suburbs, Hatfield and the mall get swimming pools behind the houses
+   and a fountain on the square. The townships make do with the river. */
+const RICH = ["tuscan", "suburb", "hatfield", "mall"];
+const poolWater = new THREE.MeshStandardMaterial({ color: 0x39b6d8, roughness: 0.05, metalness: 0.25, transparent: true, opacity: 0.9, emissive: 0x0a3a48, emissiveIntensity: 0.35 });
+const poolRim = new THREE.MeshStandardMaterial({ color: 0xe8e2d4, roughness: 0.8 });
+function addCleanWater() {
+  const REALS = window.GILL_REAL || {};
+  for (const q of S.quadrants) {
+    const real = REALS[q.id]; if (!real || !RICH.includes(real.style)) continue;
+    const cx = q.x0 + q.w / 2, cz = q.z0 + q.d / 2;
+    placeThing("fountain", cx, cz, 0, 7, { walk: true }).catch(() => null);
+    let n = 0;
+    for (const c of CITY) {
+      if (n >= 6 || c.b.x < q.x0 || c.b.x > q.x0 + q.w || c.b.z < q.z0 || c.b.z > q.z0 + q.d) continue;
+      const b = c.b, back = (b.d || b.foot || 12) / 2 + 3.4, px = b.x - Math.sin(b.yaw) * back, pz = b.z - Math.cos(b.yaw) * back;
+      if (onRoad(px, pz, 4) || onRiver(px, pz, 4) || blocked(px, pz, 2.6)) continue;
+      const y = terrainAt(px, pz), g = new THREE.Group(); g.position.set(px, y, pz); g.rotation.y = b.yaw;
+      const rim = new THREE.Mesh(new THREE.BoxGeometry(7, 0.3, 4.4), poolRim); rim.position.y = 0.15; rim.receiveShadow = true;
+      const water = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 3.6), poolWater); water.rotation.x = -Math.PI / 2; water.position.y = 0.31;
+      g.add(rim, water); scene.add(g); FAR_CULL.push(g);
+      const hw = Math.abs(Math.cos(b.yaw)) * 3.5 + Math.abs(Math.sin(b.yaw)) * 2.2, hd = Math.abs(Math.sin(b.yaw)) * 3.5 + Math.abs(Math.cos(b.yaw)) * 2.2;
+      const blk = { minX: px - hw, maxX: px + hw, minZ: pz - hd, maxZ: pz + hd, top: y + 0.3, base: y, walk: true, low: true, mats: [], pool: true };
+      blockers.push(blk); navMark(blk); n++;
+    }
+  }
+}
 // Free roam starting: plots, dug ground, the bed you slept in, and your pet.
 let lifeStarted = false;
 async function lifeStart() {
@@ -7028,9 +7417,11 @@ async function lifeStart() {
   if (!lifeStarted) {
     lifeStarted = true;
     restoreDigs();
+    addCleanWater();
     for (const p of life.plots) drawPlot(p);
     await placeAnimals();
   }
+  await settleHome();
   if (life.spawn && koda) { koda.pos.set(life.spawn.x, groundAt(life.spawn.x, life.spawn.z), life.spawn.z); updateCamera(0, true); }
   if (life.pet && !LIFE.pet && koda) {
     const a = await spawnAnimal(life.pet, koda.pos.x - 1.5, koda.pos.z - 1.5, { pet: true, speed: 3 });
@@ -7061,23 +7452,40 @@ async function updateWalkers(dt) {
     const s = pavementNear(koda.pos.x, koda.pos.z, 15, 70);
     if (s) {
       const a = await makeActor("townsfolk/" + TOWNSFOLK[Math.floor(Math.random() * TOWNSFOLK.length)] + ".glb", 1.6 + Math.random() * 0.15).catch(() => null);
-      if (a) { a.pos.set(s.x, groundAt(s.x, s.z), s.z); scene.add(a.root); a.play("walk"); WALKERS.push({ a, dx: s.dir[0], dz: s.dir[1], speed: 1.1 + Math.random() * 0.4, wait: 0 }); }
+      if (a) { scene.add(a.root); a.play("walk"); const w = { a, speed: 1.1 + Math.random() * 0.4, wait: 0 }; seatWalker(w, s); WALKERS.push(w); }
     }
     walkersBusy = false;
   }
   for (const w of WALKERS) {
     const a = w.a, d = Math.hypot(a.pos.x - koda.pos.x, a.pos.z - koda.pos.z);
-    if (d > 95) { const s = pavementNear(koda.pos.x, koda.pos.z, 30, 70); if (s) { a.pos.set(s.x, groundAt(s.x, s.z), s.z); w.dx = s.dir[0]; w.dz = s.dir[1]; } continue; }
+    if (d > 95) { const s = pavementNear(koda.pos.x, koda.pos.z, 30, 70); if (s) seatWalker(w, s); continue; }
     a.root.visible = d < 80;
     if (w.wait > 0) { w.wait -= dt; a.play("idle"); a.update(dt); continue; }
-    const before = a.pos.x + a.pos.z;
-    moveWithCollision(a.pos, w.dx * w.speed * dt, w.dz * w.speed * dt, 0.35);
-    a.pos.y = floorAt(a.pos.x, a.pos.z);
-    a.face(Math.atan2(w.dx, w.dz), Math.min(1, dt * 4)); a.play("walk");
-    if (Math.abs(a.pos.x + a.pos.z - before) < 0.001 || onRoad(a.pos.x, a.pos.z, 0)) { w.dx = -w.dx; w.dz = -w.dz; w.wait = 1 + Math.random() * 3; }
-    else if (Math.random() < dt * 0.04) w.wait = 2 + Math.random() * 4;   // stop for a moment, look about
+    // Along the pavement beside the road, round its bends; at the end of the road, turn back.
+    w.s += w.dir * w.speed * dt;
+    let seg = walkerSeg(w);
+    if (w.s > seg.L) { if (w.k + 2 < w.road.points.length) { w.k++; w.s -= seg.L; } else { w.s = seg.L; w.dir = -1; w.wait = 1 + Math.random() * 2; } }
+    else if (w.s < 0) { if (w.k > 0) { w.k--; w.s += walkerSeg(w).L; } else { w.s = 0; w.dir = 1; w.wait = 1 + Math.random() * 2; } }
+    seg = walkerSeg(w);
+    const off = w.road.width / 2 + 1.6, px = seg.ax + seg.ux * w.s + seg.nx * off * w.side, pz = seg.az + seg.uz * w.s + seg.nz * off * w.side;
+    // Something in the way (a stall, a crate, a wall) or another street crossing here: turn round.
+    if (blocked(px, pz, 0.35)) { w.dir = -w.dir; w.wait = 0.8 + Math.random() * 2; a.update(dt); continue; }
+    a.pos.set(px, floorAt(px, pz), pz);
+    a.face(Math.atan2(seg.ux * w.dir, seg.uz * w.dir), Math.min(1, dt * 4)); a.play("walk");
+    if (Math.random() < dt * 0.04) w.wait = 2 + Math.random() * 4;   // stop for a moment, look about
     a.update(dt);
   }
+}
+function walkerSeg(w) {
+  const [ax, az] = w.road.points[w.k], [bx, bz] = w.road.points[w.k + 1], L = Math.max(0.01, Math.hypot(bx - ax, bz - az)), ux = (bx - ax) / L, uz = (bz - az) / L;
+  return { ax, az, L, ux, uz, nx: -uz, nz: ux };
+}
+function seatWalker(w, s) {
+  w.road = s.road; w.k = s.k; const seg = walkerSeg(w);
+  w.side = (s.nx * seg.nx + s.nz * seg.nz) > 0 ? 1 : -1;
+  w.s = (s.x - s.nx * (w.road.width / 2 + 1.6) - seg.ax) * seg.ux + (s.z - s.nz * (w.road.width / 2 + 1.6) - seg.az) * seg.uz;
+  w.s = Math.max(0, Math.min(seg.L, w.s)); w.dir = (s.dir[0] * seg.ux + s.dir[1] * seg.uz) > 0 ? 1 : -1; w.wait = 0;
+  w.a.pos.set(s.x, floorAt(s.x, s.z), s.z);
 }
 
 /* ---------- volume: two sliders in the pause menu, music and sounds ---------- */
@@ -7101,5 +7509,163 @@ async function updateWalkers(dt) {
   };
   vm.addEventListener("input", apply); vs.addEventListener("input", () => { apply(); if (music.ac) sfxHit(false); });
 })();
+/* ---------- Koda's jobs: work in the city for rand ----------
+   Pick a job from the backpack. A gold marker shows where to go; finish it and you're paid.
+   Spaza till, hover-taxi, food delivery, building for a neighbour, farming, and pet sitting. */
+life.coins = life.coins || 0;
+const JOBS = {
+  till:    { name: "Spaza shop till", icon: "🛒", pay: 5, about: "Serve 6 customers at a spaza shop." },
+  taxi:    { name: "Hover-taxi driver", icon: "🚐", pay: 30, about: "Pick up a passenger and get them across town." },
+  food:    { name: "Food delivery", icon: "🍔", pay: 25, about: "Collect an order from a stall, deliver it hot." },
+  build:   { name: "Builder for neighbours", icon: "🧱", pay: 40, about: "Build 4 pieces by a neighbour's house." },
+  farm:    { name: "Farmer", icon: "🌽", pay: 35, about: "Grow and bring 3 crops to the market." },
+  petsit:  { name: "Pet sitter", icon: "🐕", pay: 20, about: "Walk a neighbour's dog to 3 spots and back." }
+};
+let job = null;   // { kind, step, at: {x, z}, ... }
+function pickSpot(filter, near = 9999) {
+  const c = koda.pos, list = filter();
+  list.sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z));
+  const ok = list.filter(p => Math.hypot(p.x - c.x, p.z - c.z) < near);
+  return (ok.length ? ok : list)[Math.floor(Math.random() * Math.min(3, (ok.length ? ok : list).length))] || null;
+}
+const placeSpot = q => ({ x: q.x0 + q.w / 2, z: q.z0 + q.d / 2 + 8, name: q.name });
+function doorOf(b) { return { x: b.x + Math.sin(b.yaw) * ((b.d || b.foot || 10) / 2 + 2), z: b.z + Math.cos(b.yaw) * ((b.d || b.foot || 10) / 2 + 2) }; }
+function startJob(kind) {
+  endJob(true);
+  if (kind === "till") {
+    const sp = pickSpot(() => CITY.filter(c => c.b.model === "spaza").map(c => Object.assign(doorOf(c.b), { b: c.b })), 200);
+    if (!sp) { toast("No spaza shops near. Try Vilakazi Street or Cosmos City.", 3); return; }
+    job = { kind, step: "go", at: sp, served: 0, say: "Get to the spaza shop and take over the till." };
+  } else if (kind === "taxi") {
+    const from = pickSpot(() => S.quadrants.map(placeSpot), 150), to = pickSpot(() => S.quadrants.filter(q => Math.hypot(placeSpot(q).x - from.x, placeSpot(q).z - from.z) > 150).map(placeSpot));
+    job = { kind, step: "go", at: from, to, say: `Your hover-taxi is waiting. Pick up a passenger in ${from.name}.`, left: 0 };
+    driveOn();
+  } else if (kind === "food") {
+    const st = pickSpot(() => stalls.map(s => ({ x: s.x + Math.sin(s.yaw) * 2.6, z: s.z + Math.cos(s.yaw) * 2.6, q: s.q })), 160);
+    const homes = CITY.filter(c => ["matchbox", "rdp"].includes(c.b.model)).map(c => Object.assign(doorOf(c.b), { b: c.b }));
+    const to = homes.length ? homes[Math.floor(Math.random() * homes.length)] : placeSpot(S.quadrants[0]);
+    job = { kind, step: "go", at: st, to, say: "An order's ready at the food stall. Collect it." };
+  } else if (kind === "build") {
+    const homes = CITY.filter(c => ["matchbox", "rdp"].includes(c.b.model)).map(c => Object.assign(doorOf(c.b), { b: c.b }));
+    const h = pickSpot(() => homes, 200) || placeSpot(S.quadrants[0]);
+    job = { kind, step: "go", at: h, base: placed.length, say: "A neighbour wants a wall, a bench, anything solid: build 4 pieces by their house (press BUILD there)." };
+  } else if (kind === "farm") {
+    const st = pickSpot(() => stalls.map(s => ({ x: s.x + Math.sin(s.yaw) * 2.6, z: s.z + Math.cos(s.yaw) * 2.6 })), 9999);
+    job = { kind, step: "grow", at: st, say: "Grow 3 crops (hoe a plot, plant, wait, pick), then bring them to the market stall." };
+  } else if (kind === "petsit") {
+    const h = pickSpot(() => CITY.filter(c => ["matchbox", "rdp"].includes(c.b.model)).map(c => Object.assign(doorOf(c.b), { b: c.b })), 200) || placeSpot(S.quadrants[0]);
+    job = { kind, step: "go", at: h, home: h, n: 0, say: "A neighbour needs their dog walked. Collect it from their door." };
+  }
+  if (job) { pushMsg("task", JOBS[kind].icon + " " + job.say, 9); closePack(); }
+}
+function endJob(quiet) {
+  if (!job) return;
+  if (job.dog) { scene.remove(job.dog.root); LIFE.animals.splice(LIFE.animals.indexOf(job.dog), 1); }
+  if (job.kind === "taxi") driveOff();
+  if (job.walkers) for (const a of job.walkers) scene.remove(a.root);
+  if (!quiet) toast("Job dropped.", 2);
+  job = null; closeTill();
+}
+function pay(kind, extra = 0) {
+  const n = JOBS[kind].pay + extra; life.coins += n; lifeSave(); drawHotbar(); sfxUnlock();
+  pushMsg("note", `Paid R${n} for ${JOBS[kind].name.toLowerCase()}. You have R${life.coins}.`, 5);
+}
+function lifeTarget() {
+  if (!job && homeShowUntil && performance.now() < homeShowUntil) { const d = homeDoor(seeHouse || life.home); if (d && Math.hypot(d.x - koda.pos.x, d.z - koda.pos.z) > 4) return { x: d.x, z: d.z, label: seeHouse ? "FOR SALE" : "HOME" }; homeShowUntil = 0; seeHouse = null; }
+  if (!job || !job.at) return null;
+  const labels = { till: "SPAZA", taxi: job.step === "drop" ? "DROP OFF" : "PASSENGER", food: job.step === "deliver" ? "DELIVER" : "PICK UP ORDER", build: "BUILD HERE", farm: "MARKET", petsit: job.step === "back" ? "HOME" : job.step === "walk" ? "WALK HERE" : "COLLECT DOG" };
+  return { x: job.at.x, z: job.at.z, label: labels[job.kind] || "JOB" };
+}
+function updateJob(dt) {
+  if (!job || !koda) return;
+  const d = Math.hypot(job.at.x - koda.pos.x, job.at.z - koda.pos.z), here = d < 3.2;
+  if (job.kind === "till" && job.step === "go" && here) { job.step = "serve"; openTill(); }
+  if (job.kind === "taxi") {
+    if (job.step === "go" && here) { job.step = "drop"; job.at = job.to; job.left = 90; pushMsg("task", `Passenger in. Get them to ${job.to.name} in 90 seconds.`, 8); }
+    else if (job.step === "drop") {
+      job.left -= dt; setTimerText(Math.ceil(job.left));
+      if (here) { pay("taxi", Math.max(0, Math.round(job.left / 3))); endJob(true); }
+      else if (job.left <= 0) { toast("The passenger got out and walked. No fare.", 3); endJob(true); }
+    }
+  }
+  if (job.kind === "food") {
+    if (job.step === "go" && here) { job.step = "deliver"; job.at = job.to; job.left = 75; pushMsg("task", "Order collected. Deliver it while it's hot: 75 seconds.", 7); }
+    else if (job.step === "deliver") { job.left -= dt; setTimerText(Math.ceil(job.left)); if (here) { pay("food", Math.max(0, Math.round(job.left / 5))); endJob(true); } else if (job.left <= 0) { toast("It went cold. They cancelled.", 3); endJob(true); } }
+  }
+  if (job.kind === "build") {
+    const n = placed.slice(job.base).filter(m => Math.hypot(m.rec.x - job.at.x, m.rec.z - job.at.z) < 12).length;
+    if (n !== job.n) { job.n = n; if (n < 4) popText(`${n}/4 BUILT`); }
+    if (n >= 4) { pay("build"); pushMsg("note", "The neighbour loves it.", 4); endJob(true); }
+  }
+  if (job.kind === "farm") {
+    const have3 = ["maize", "pumpkin", "carrot"].reduce((s, k) => s + (life.items[k] || 0), 0) >= 3;
+    if (job.step === "grow" && have3) { job.step = "sell"; pushMsg("task", "You've got 3 crops. Take them to the market stall.", 6); }
+    if (job.step === "sell" && here) { let left = 3; for (const k of ["maize", "pumpkin", "carrot"]) while (left > 0 && (life.items[k] || 0) > 0) { life.items[k]--; left--; } pay("farm"); endJob(true); }
+  }
+  if (job.kind === "petsit") {
+    if (job.step === "go" && here && !job.busy) {
+      job.busy = true;
+      spawnAnimal(Math.random() < 0.5 ? "husky" : "shibainu", koda.pos.x + 1, koda.pos.z + 1, { pet: true, speed: 3 }).then(a => {
+        if (!job) { if (a) scene.remove(a.root); return; }
+        job.dog = a; job.step = "walk"; job.n = 0; job.at = pickSpot(() => S.quadrants.map(placeSpot), 140); pushMsg("task", "Walk the dog. 3 spots, then home.", 6);
+      });
+    } else if (job.step === "walk" && here) {
+      job.n++; if (job.n >= 3) { job.step = "back"; job.at = job.home; pushMsg("task", "Good walk. Take the dog home.", 5); }
+      else { job.at = pickSpot(() => S.quadrants.map(placeSpot).filter(p => Math.hypot(p.x - koda.pos.x, p.z - koda.pos.z) > 40), 160); popText(`SPOT ${job.n}/3`); }
+    } else if (job.step === "back" && here) { pay("petsit"); endJob(true); }
+  }
+}
+function setTimerText(s) { const t = $("timer"); if (t) { t.style.display = "inline-block"; t.textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); } }
+// The spaza till: a customer asks, you hand over the right thing.
+const TILL_GOODS = [["Bread", "🍞"], ["Milk", "🥛"], ["Airtime", "📱"], ["Sweets", "🍬"], ["Cooldrink", "🥤"], ["Eggs", "🥚"], ["Maize meal", "🌾"], ["Candles", "🕯️"]];
+function openTill() {
+  let p = $("till");
+  if (!p) {
+    p = document.createElement("div"); p.id = "till";
+    p.style.cssText = "position:absolute;left:50%;top:18%;transform:translateX(-50%);z-index:44;background:rgba(10,10,12,.92);border:1px solid rgba(242,181,68,.45);border-radius:18px;padding:16px 18px;color:#ece8f4;min-width:300px;text-align:center;pointer-events:auto";
+    document.body.appendChild(p);
+    p.addEventListener("click", e => { const b = e.target.closest("button"); if (b) tillAnswer(+b.dataset.g); });
+    addEventListener("keydown", e => { if ($("till") && $("till").style.display !== "none" && /^Digit[1-4]$/.test(e.code)) tillAnswer(+(($("till").querySelectorAll("button")[+e.code.slice(5) - 1] || {}).dataset || {}).g); });
+  }
+  p.style.display = "block"; nextCustomer();
+}
+function closeTill() { const p = $("till"); if (p) p.style.display = "none"; }
+function nextCustomer() {
+  const want = Math.floor(Math.random() * TILL_GOODS.length), opts = new Set([want]);
+  while (opts.size < 4) opts.add(Math.floor(Math.random() * TILL_GOODS.length));
+  job.want = want;
+  $("till").innerHTML = `<div style="font-size:11px;letter-spacing:.18em;color:#f2b544;font-weight:800">SPAZA TILL · CUSTOMER ${job.served + 1}/6</div>
+    <p style="font-size:17px;margin:10px 0 12px">“${["Eish, I need", "Can I get", "Just", "Sharp, give me"][Math.floor(Math.random() * 4)]} ${TILL_GOODS[want][0].toLowerCase()}, please.”</p>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${[...opts].sort(() => Math.random() - 0.5).map((g, i) => `<button data-g="${g}" style="padding:12px;border-radius:12px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);color:#fff;font-weight:700;font-size:15px">${i + 1}. ${TILL_GOODS[g][1]} ${TILL_GOODS[g][0]}</button>`).join("")}</div>`;
+}
+function tillAnswer(g) {
+  if (!job || job.kind !== "till" || isNaN(g)) return;
+  if (g === job.want) { job.served++; sfxUnlock(); popText("+R5"); life.coins += 5; lifeSave(); drawHotbar(); }
+  else { sfxHit(false); popText("WRONG ITEM"); }
+  if (job.served >= 6) { closeTill(); pushMsg("note", `Shift done. You earned R30 at the till. You have R${life.coins}.`, 5); job = null; return; }
+  nextCustomer();
+}
+// The hover-taxi: Koda drives it, hovering a little over the road.
+let taxiMesh = null;
+function driveOn() {
+  staticModel("taxi").then(src => {
+    if (!src || !job || job.kind !== "taxi") return;
+    taxiMesh = src.clone(true); const box = new THREE.Box3().setFromObject(taxiMesh), k = 5.2 / Math.max(box.max.x - box.min.x, box.max.z - box.min.z);
+    taxiMesh.scale.setScalar(k); const g = new THREE.Group(); const b2 = new THREE.Box3().setFromObject(taxiMesh); taxiMesh.position.y = -b2.min.y;
+    g.add(taxiMesh);
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 5), new THREE.MeshBasicMaterial({ color: 0x7fe3ff, transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending }));
+    glow.rotation.x = -Math.PI / 2; glow.position.y = -0.35; g.add(glow);
+    taxiMesh = g; scene.add(g);
+  });
+}
+function driveOff() { if (taxiMesh) scene.remove(taxiMesh); taxiMesh = null; if (koda) koda.root.visible = true; }
+const lifeDriving = () => !!(job && job.kind === "taxi" && taxiMesh);
+function updateTaxi(dt) {
+  if (!lifeDriving()) return;
+  koda.root.visible = false;
+  taxiMesh.position.set(koda.pos.x, koda.pos.y + 0.55 + Math.sin(performance.now() / 300) * 0.06, koda.pos.z);
+  taxiMesh.rotation.y = angleLerp(taxiMesh.rotation.y, koda.yaw + Math.PI / 2, Math.min(1, dt * 6));
+}
+
 // test hooks
-window.GILL_LIFE = { get life() { return life; }, LIFE, lifeAction, openPack, closePack, dig, giveItem, drawHotbar, packClick, WALKERS };
+window.GILL_LIFE = { get life() { return life; }, LIFE, lifeAction, openPack, closePack, dig, giveItem, drawHotbar, packClick, WALKERS, startJob, endJob, get job() { return job; }, tillAnswer, lifeDriving };
