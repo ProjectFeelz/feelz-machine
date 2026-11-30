@@ -4504,7 +4504,8 @@ function updateCamera(dt, snap) {
     const ty = terrainAt(koda.pos.x, koda.pos.z) + Math.max(0, kUp()) + (sh ? 1.45 : 1.5);
     camTarget.set(koda.pos.x + fx * 2.2 - (sh ? fz * 0.55 : 0), ty, koda.pos.z + fz * 2.2 + (sh ? fx * 0.55 : 0));
     // Up and down on the right stick tilt the camera over him, or down to his shoulder.
-    const el = (sh ? 0.1 : 0.19) + cam.pitch, reach = Math.hypot(dist + 2.2, sh ? 0.6 : 1.3);
+    // Building: the camera rises over him, so what you've just put down never blocks the view.
+    const el = (sh ? 0.1 : 0.19) + cam.pitch + (state === "build" ? 0.42 : 0), reach = Math.hypot(dist + 2.2, sh ? 0.6 : 1.3) * (state === "build" ? 1.35 : 1);
     camOff.set(-fx * reach * Math.cos(el), reach * Math.sin(el), -fz * reach * Math.cos(el));
     // Don't sit inside a hill or a building behind him.
     const cx = camTarget.x + camOff.x, cz = camTarget.z + camOff.z;

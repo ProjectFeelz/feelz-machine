@@ -458,3 +458,14 @@ a.exit-link { display: inline-flex; align-items: center; justify-content: center
 /* Upright phones: the game turns sideways (turn.js) */
 html.turned body { position: fixed; left: 0; top: 0; width: 100vh; height: 100vw; transform-origin: top left; transform: rotate(90deg) translateY(-100%); }
 html.turned .turn { display: none !important; }
+
+/* Koda's style */
+#style { z-index: 40; background: transparent; justify-content: flex-end; }
+.style-card { max-width: 380px; margin-right: 4vw; background: rgba(8, 8, 10, .82); }
+.style-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
+.style-grid button { padding: 10px 6px; border-radius: 12px; background: rgba(255,255,255,.06); border: 1px solid var(--line); font-weight: 700; font-size: 13px; }
+.style-grid button.on { background: rgba(242,181,68,.2); border-color: #f2b544; color: #ffd27a; }
+.style-grid button.sel { outline: 2px solid #fff; }
+.style-colours { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.style-colours button { width: 34px; height: 34px; border-radius: 50%; border: 3px solid transparent; cursor: pointer; }
+.style-colours button.on { border-color: #fff; }
