@@ -66,12 +66,12 @@ window.GILL_STORY = {
     { id: "q04", name: "Randburg",     grid: [3, 0], focus: "race",    tint: 0x5e6b4f, district: "mc" },
     { id: "q05", name: "Hatfield",   grid: [3, 1], focus: "sneak",   tint: 0x4f5e6b, district: "mc" },
     { id: "q06", name: "Union Buildings", grid: [2, 1], focus: "fight",   tint: 0x6b4848, district: "uc" },
-    { id: "q07", name: "Montecasino",   grid: [1, 1], focus: "explore", tint: 0x5f5a6e, district: "rc" },
-    { id: "q08", name: "Orlando Towers",   grid: [0, 1], focus: "fight",   tint: 0x4f4f5e, district: "lc" },
+    { id: "q07", name: "Monte Sole",   grid: [1, 1], focus: "explore", tint: 0x5f5a6e, district: "rc" },
+    { id: "q08", name: "The Twin Stacks",   grid: [0, 1], focus: "fight",   tint: 0x4f4f5e, district: "lc" },
     { id: "q09", name: "Cosmos City",    grid: [0, 2], focus: "sneak",   tint: 0x6e6248, district: "lc" },
-    { id: "q10", name: "Carlton Centre",   grid: [1, 2], focus: "race",    tint: 0x48606b, district: "mc" },
-    { id: "q11", name: "Lukasrand Tower",     grid: [2, 2], focus: "fight",   tint: 0x5a486e, district: "uc" },
-    { id: "q12", name: "Mall of Africa",     grid: [3, 2], focus: "explore", tint: 0x6b3f3f, district: "de" }
+    { id: "q10", name: "Fifty Tower",   grid: [1, 2], focus: "race",    tint: 0x48606b, district: "mc" },
+    { id: "q11", name: "Old Ridge Tower",     grid: [2, 2], focus: "fight",   tint: 0x5a486e, district: "uc" },
+    { id: "q12", name: "Mall of the Sun",     grid: [3, 2], focus: "explore", tint: 0x6b3f3f, district: "de" }
   ],
 
   // The placeholder parts, until a mission has real stems.
