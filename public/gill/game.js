@@ -184,6 +184,7 @@ function staticModel(name) {
     // Sharper walls at an angle, less shimmer: anisotropic filtering on every texture.
     const an = Math.min(phone ? 2 : 8, renderer.capabilities.getMaxAnisotropy());
     g.scene.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap"]) if (m[k] && m[k].anisotropy !== an) { m[k].anisotropy = an; m[k].needsUpdate = true; } });
+    dressAds(name, g.scene);   // billboards and bus shelters carry ads
     return g.scene;
   }).catch(() => null);
   return staticCache[name];
@@ -1585,7 +1586,7 @@ const stick = { id: null, x: 0, z: 0, mag: 0 };
   const tap = (id, fn) => $(id).addEventListener("pointerdown", e => { e.preventDefault(); if (state === "play") fn(); });
   tap("btnAttack", attack); tap("btnAction", action); tap("btnSneak", toggleSneak); tap("btnJump", jump);
   const hold = (id, key) => { const b = $(id); b.addEventListener("pointerdown", e => { e.preventDefault(); input[key] = true; }); for (const ev of ["pointerup", "pointercancel", "pointerleave"]) b.addEventListener(ev, () => { input[key] = false; }); };
-  hold("btnAction", "touchAction"); hold("btnBoost", "boostHeld");
+  hold("btnAction", "touchAction"); hold("btnBoost", "boostHeld"); hold("btnJump", "jumpHeld");
 })();
 /* Menus with a controller: the d-pad or left stick moves a highlight between the buttons on
    screen, A presses the highlighted one. With nothing highlighted yet, A presses the main
@@ -1697,7 +1698,7 @@ function pollPad() {
   }
   if ((state === "play" || state === "build") && press(8)) setView(cam.view + 1);
   pad.rx = g.axes[2] || 0; pad.ry = g.axes[3] || 0;
-  pad.action = btn(3); pad.boost = state === "play" && btn(6);
+  pad.action = btn(3); pad.jumpHeld = state === "play" && btn(0); pad.boost = state === "play" && btn(6);
   // LB and RB, held: zoom the camera out and in.
   pad.zoom = (btn(4) ? 1 : 0) - (btn(5) ? 1 : 0);
   pad.prev = g.buttons.map((b, i) => btn(i));
@@ -3423,7 +3424,7 @@ function updateKoda(dt) {
   // In the air: a jump arc. You can steer while airborne, and land on anything you clear.
   if (air) {
     air.t = (air.t || 0) + dt;
-    air.vy -= 22 * dt; koda.pos.y += air.vy * dt;
+    air.vy -= 22 * dt; jetAir(dt); koda.pos.y += air.vy * dt;
     let mx = 0, mz = 0;
     if (air.vault) { const f = forward(koda); mx = f.x; mz = f.y; }
     else if (air.back) { mx = air.back.x; mz = air.back.z; }
@@ -4758,7 +4759,7 @@ function frame(now) {
   if ((frame.n = (frame.n || 0) + 1) % 30 === 0) { showHudBuild(); showRoomButtons(); }
   if (state === "build") { updateSway(now); updateAmbient(real); updateFlyers(real); updateHorses(real); }
   if ((state === "play" || state === "build") && koda) updatePeople(real);
-  skyTick(real); carsTick(real);
+  skyTick(real); carsTick(real); adsTick(); jetTick(real);
   if (!window.GILL_NORENDER) renderer.render(scene, camera);
 }
 // Time left on the song. Red for the last 20 seconds.
@@ -6451,7 +6452,7 @@ async function coopPos(m) {
     const tag = nameTag(["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][m.c % 6], COOP_COLOURS[m.c % COOP_COLOURS.length]); tag.position.y = 2.15; o.root.add(tag);
     o.root.position.set(m.x, m.y, m.z); o.loading = false; coopRender();
   }
-  o.tx = m.x; o.ty = m.y; o.tz = m.z; o.yaw = m.yaw; o.anim = m.an; o.rh = m.rh || null; o.pk = m.pk || null; o.seen = performance.now();
+  o.tx = m.x; o.ty = m.y; o.tz = m.z; o.yaw = m.yaw; o.anim = m.an; o.rh = m.rh || null; o.pk = m.pk || null; o.seen = performance.now(); coopGear(o, m);
 }
 function updateCoop(dt) {
   if (!coop.ch) return;
@@ -6459,7 +6460,7 @@ function updateCoop(dt) {
   if (coop.sendT <= 0 && koda) {
     coop.sendT = 0.12;
     const an = koda.current ? koda.current.getClip().name : "idle";
-    coop.ch.send({ type: "broadcast", event: "pos", payload: { id: coop.id, c: coop.colour, x: +koda.pos.x.toFixed(2), y: +koda.pos.y.toFixed(2), z: +koda.pos.z.toFixed(2), yaw: +koda.yaw.toFixed(2), an, rh: koda.riding ? koda.riding.key : null, pk: LIFE.pet ? LIFE.pet.kind : null } });
+    coop.ch.send({ type: "broadcast", event: "pos", payload: { id: coop.id, c: coop.colour, x: +koda.pos.x.toFixed(2), y: +koda.pos.y.toFixed(2), z: +koda.pos.z.toFixed(2), yaw: +koda.yaw.toFixed(2), an, rh: koda.riding ? koda.riding.key : null, pk: LIFE.pet ? LIFE.pet.kind : null, gr: gearSig(), jf: jet.on ? 1 : 0 } });
   }
   for (const [id, o] of coop.others) {
     if (!o.a) continue;
@@ -6780,74 +6781,6 @@ function showRoomButtons() {
   $("btnVoice").classList.toggle("hidden", !(inRoom && voice.ok));
   document.body.classList.toggle("roam", !!(mission && mission.def.free));
 }
-
-/* ---------- Koda's style: gear the player puts on him ----------
-   Everyone plays Koda; what makes him theirs is what he wears. Each piece hangs off one of his
-   bones, so it moves with him. Kept on this device with the rest of the save. */
-const GEAR = {
-  cap:        { name: "Cap",         bone: "Head" },
-  headphones: { name: "Headphones",  bone: "Head" },
-  shades:     { name: "Shades",      bone: "Head" },
-  chain:      { name: "Chain",       bone: "Spine2" },
-  crystal:    { name: "Sun crystal", bone: "Spine2" },
-  backpack:   { name: "Backpack",    bone: "Spine1" },
-  scarf:      { name: "Scarf",       bone: "Neck" },
-  bands:      { name: "Wristbands",  bone: "Hand" },
-  kneepads:   { name: "Knee pads",   bone: "Leg" }
-};
-const GEAR_COLOURS = ["#f2b544", "#ffffff", "#ff5a46", "#3b82f6", "#7fe39a", "#d58cff", "#ff9ad5", "#222222"];
-function gearMesh(kind, col) {
-  const mat = new THREE.MeshStandardMaterial({ color: col, roughness: kind === "chain" ? 0.25 : 0.6, metalness: kind === "chain" ? 0.9 : 0.1 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.2, metalness: 0.4 });
-  const g = new THREE.Group(), add = (geo, m, x, y, z, rx = 0, ry = 0, rz = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.castShadow = true; g.add(o); return o; };
-  if (kind === "cap") { add(new THREE.SphereGeometry(0.108, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), mat, 0, 0.13, 0.01); add(new THREE.BoxGeometry(0.17, 0.012, 0.11), mat, 0, 0.135, 0.12); }
-  if (kind === "headphones") { add(new THREE.TorusGeometry(0.115, 0.012, 8, 24, Math.PI), mat, 0, 0.1, 0); for (const s of [-1, 1]) add(new THREE.CylinderGeometry(0.045, 0.045, 0.035, 16), mat, s * 0.11, 0.08, 0, 0, 0, Math.PI / 2); }
-  if (kind === "shades") { for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.06, 0.035, 0.01), kind === "shades" ? new THREE.MeshStandardMaterial({ color: col, roughness: 0.1, metalness: 0.6 }) : dark, s * 0.037, 0.085, 0.105); add(new THREE.BoxGeometry(0.16, 0.008, 0.008), dark, 0, 0.098, 0.105); }
-  if (kind === "chain") add(new THREE.TorusGeometry(0.085, 0.007, 6, 28), mat, 0, 0.1, 0.06, Math.PI / 2.6, 0, 0);
-  if (kind === "crystal") { add(new THREE.TorusGeometry(0.08, 0.004, 6, 24), new THREE.MeshStandardMaterial({ color: 0x8a6a2a, metalness: 0.8, roughness: 0.3 }), 0, 0.11, 0.06, Math.PI / 2.6, 0, 0); add(new THREE.OctahedronGeometry(0.025), new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.4 }), 0, 0.03, 0.12); }
-  if (kind === "backpack") { add(new THREE.BoxGeometry(0.26, 0.32, 0.11), mat, 0, 0.04, -0.17); add(new THREE.BoxGeometry(0.2, 0.12, 0.04), mat, 0, -0.03, -0.24); }
-  if (kind === "scarf") add(new THREE.TorusGeometry(0.075, 0.03, 8, 20), mat, 0, 0.04, 0.01, Math.PI / 2, 0, 0);
-  if (kind === "bands") add(new THREE.TorusGeometry(0.04, 0.014, 8, 16), mat, 0, 0.0, 0, Math.PI / 2, 0, 0);
-  if (kind === "kneepads") add(new THREE.SphereGeometry(0.06, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), mat, 0, 0.0, 0.05, Math.PI / 2, 0, 0);
-  return g;
-}
-// Off until the gear has proper models that match the characters (Meshy or downloaded).
-const GEAR_READY = false;
-function applyGear(actor, gear) {
-  if (!actor || !GEAR_READY) return;
-  for (const o of actor.gearMeshes || []) if (o.parent) o.parent.remove(o);
-  actor.gearMeshes = [];
-  actor.root.updateMatrixWorld(true);
-  const bones = {}; actor.root.traverse(o => { if (o.isBone) bones[boneKey(o.name)] = o; });
-  for (const kind in gear || {}) {
-    const col = gear[kind]; if (!col || !GEAR[kind]) continue;
-    const at = GEAR[kind].bone === "Hand" ? ["LeftHand", "RightHand"] : GEAR[kind].bone === "Leg" ? ["LeftLeg", "RightLeg"] : [GEAR[kind].bone];
-    for (const name of at) {
-      const bone = bones[name]; if (!bone) continue;
-      // in metres, whatever size the bone itself is drawn at
-      const hold = new THREE.Group(), ws = bone.getWorldScale(new THREE.Vector3()).x / actor.root.getWorldScale(new THREE.Vector3()).x;
-      hold.scale.setScalar(1 / Math.max(1e-4, bone.getWorldScale(new THREE.Vector3()).x)); hold.add(gearMesh(kind, col));
-      bone.add(hold); actor.gearMeshes.push(hold);
-    }
-  }
-}
-if ($("style")) (() => {
-  let pick = "cap";
-  const draw = () => {
-    const gear = save.gear || {};
-    $("styleGrid").innerHTML = Object.entries(GEAR).map(([k, v]) => `<button data-k="${k}" class="${gear[k] ? "on" : ""} ${k === pick ? "sel" : ""}">${v.name}</button>`).join("");
-    $("styleColours").innerHTML = GEAR_COLOURS.map(c => `<button data-c="${c}" style="background:${c}" class="${gear[pick] === c ? "on" : ""}" aria-label="colour"></button>`).join("") + `<button data-c="" style="background:transparent;border-color:var(--line)" aria-label="take it off">×</button>`;
-  };
-  const set = (k, c) => { save.gear = Object.assign({}, save.gear || {}, { [k]: c || null }); writeSave(); applyGear(koda, save.gear); draw(); };
-  $("styleGrid").addEventListener("click", e => { const k = e.target.dataset && e.target.dataset.k; if (!k) return; const g = save.gear || {}; if (pick === k) set(k, g[k] ? null : GEAR_COLOURS[0]); else { pick = k; if (!g[k]) set(k, GEAR_COLOURS[0]); else draw(); } });
-  $("styleColours").addEventListener("click", e => { const c = e.target.dataset && e.target.dataset.c; if (c === undefined) return; set(pick, c); });
-  $("styleBtn").addEventListener("click", () => {
-    $("style").classList.remove("hidden"); $("title").classList.add("hidden"); draw();
-    // a close look at him while you dress him
-    if (koda) { const f = forward(koda); window.GILL_NOCAM = true; camera.position.set(koda.pos.x + f.x * 2.6 - f.y * 1.2, koda.pos.y + 1.4, koda.pos.z + f.y * 2.6 + f.x * 1.2); camera.lookAt(koda.pos.x, koda.pos.y + 1.0, koda.pos.z); }
-  });
-  $("styleDone").addEventListener("click", () => { $("style").classList.add("hidden"); if (state === "title") $("title").classList.remove("hidden"); window.GILL_NOCAM = false; if (koda) updateCamera(0, true); });
-})();
 
 /* ---------- boot ---------- */
 (async function boot() {
@@ -8200,6 +8133,16 @@ const CAR_KINDS = [
   { m: "v-corolla", len: 4.3, name: "family sedan" }
 ];
 const HOVER = 0.85;
+// Every car its own paint: light bodies take a colour, coloured ones turn round the wheel.
+// Taxis are mostly the white you know.
+const CAR_PAINTS = ["#f4f4f2", "#e9e9e6", "#c0c3c8", "#8c9097", "#3a3d42", "#141518", "#b3121c", "#e0452b", "#1e3a8a", "#2f6fd6",
+  "#0f5132", "#2e7d32", "#f2b544", "#ffd84d", "#6b2b7a", "#d1c3a1", "#7d1d2c", "#38bdf8", "#ff7a1a", "#5c3d2e", "#ff5d8f", "#14b8a6"];
+function paintCar(m, kind) {
+  const taxiWhite = kind.m === "v-quantum" && Math.random() < 0.6;
+  const tint = taxiWhite ? "#f4f4f2" : CAR_PAINTS[Math.floor(Math.random() * CAR_PAINTS.length)];
+  const hue = taxiWhite ? 0 : (Math.random() * 2 - 1) * Math.PI;
+  m.traverse(o => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(x => tintMaterial(x, { tint, hue, lo: 0.42, hi: 0.72 })) : tintMaterial(o.material, { tint, hue, lo: 0.42, hi: 0.72 }); });
+}
 const glowMat = new THREE.MeshBasicMaterial({ color: 0x5fe8ff, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending });
 async function makeCar(kind) {
   const src = await staticModel(kind.m); if (!src) return null;
@@ -8209,6 +8152,7 @@ async function makeCar(kind) {
   m.scale.setScalar(k); if (alongX) m.rotation.y = Math.PI / 2;
   const b2 = new THREE.Box3().setFromObject(m), c = b2.getCenter(new THREE.Vector3());
   m.position.set(-c.x, -b2.min.y, -c.z);
+  paintCar(m, kind);
   m.traverse(o => { if (o.isMesh) { o.castShadow = !phone; } });
   const body = new THREE.Group(); body.add(m);
   const g = new THREE.Group(); g.add(body);
@@ -8326,3 +8270,357 @@ function carsTick(dt) {
   for (const c of PARKED_CARS) if (Math.hypot(c.x - koda.pos.x, c.z - koda.pos.z) < 90) hoverPose(c, dt, c.x, c.z, c.yaw, 0);
 }
 window.GILL_CARS = { TRAFFIC, PARKED_CARS, carAction, get driving() { return driving; } };
+
+/* ---------- ads: billboards and bus shelters carry Feelz Machine ads, as in Feelz Run ----------
+   A billboard's two faces are tri-vision boards: the slats turn one after another to the next ad.
+   A bus shelter's end panel is a lit poster box, outside and in. Every board starts on its own ad,
+   worked out from where it stands, so a street of them never flips in step. One shared material
+   per kind does all of it in the shader, so a city full of boards costs next to nothing. */
+const ADS = [
+  { label: "", big: "FEELZ MACHINE", small: "MUSIC FROM INDEPENDENT ARTISTS", logo: true },
+  { label: "ARTISTS", big: "0% COMMISSION", small: "UPLOAD YOUR MUSIC AT FEELZMACHINE.COM" },
+  { label: "LISTENERS", big: "STREAM G.I.L.L.", small: "BIG FEELZ, THE FULL ALBUM AT FEELZMACHINE.COM" },
+  { label: "FEELZ GAMES", big: "PLAY FEELZ RUN", small: "FREE AT FEELZMACHINE.COM" }
+];
+const adLogo = new Image(); adLogo.src = "../run/assets/feelz-machine-logo.png";
+function paintAd(g, X, Y, W, H, ad, i, tall) {
+  const bg = g.createLinearGradient(0, Y, 0, Y + H);
+  bg.addColorStop(0, i === 1 ? "#1d1606" : i === 3 ? "#0f1420" : "#15171b"); bg.addColorStop(1, "#08090b");
+  g.fillStyle = bg; g.fillRect(X, Y, W, H);
+  g.strokeStyle = "#c79a4d"; g.lineWidth = Math.max(4, W * 0.008); g.strokeRect(X + 8, Y + 8, W - 16, H - 16);
+  const room = W * 0.84, x = X + W / 2;
+  const fit = (text, weight, size, family) => {
+    let fs = size; g.font = `${weight} ${fs}px ${family}`;
+    while (fs > 6 && g.measureText(text).width > room) { fs -= 1; g.font = `${weight} ${fs}px ${family}`; }
+    return fs;
+  };
+  const BIG = "Impact, 'Arial Narrow', 'Arial Black', sans-serif", SMALL = "Inter, Arial, sans-serif";
+  let top = Y;
+  if (ad.logo && adLogo.complete && adLogo.naturalWidth) {
+    const sz = H * (tall ? 0.3 : 0.42);
+    g.drawImage(adLogo, x - sz / 2, Y + H * (tall ? 0.14 : 0.08), sz, sz);
+    top = Y + H * (tall ? 0.32 : 0.25);
+  }
+  g.textBaseline = "middle"; g.textAlign = "center";
+  const labelSize = ad.label ? fit(ad.label, 800, H * (tall ? 0.08 : 0.15), BIG) : 0;
+  const bigSize = fit(ad.big, 900, H * (tall ? 0.2 : ad.logo ? 0.26 : 0.36), BIG);
+  const small = tall ? ad.small.replace(" AT ", "\n") : ad.small, lines = small.split("\n");
+  const smallSize = Math.min(...lines.map(l => fit(l, 700, H * (tall ? 0.06 : 0.12), SMALL)));
+  const total = labelSize + bigSize + smallSize * lines.length * 1.25;
+  let y = top + (Y + H - top) / 2 - total / 2;
+  if (ad.label) { g.font = `800 ${labelSize}px ${BIG}`; g.fillStyle = "#f1ca78"; g.fillText(ad.label, x, y + labelSize / 2); y += labelSize; }
+  g.font = `900 ${bigSize}px ${BIG}`;
+  const gold = g.createLinearGradient(0, y, 0, y + bigSize);
+  gold.addColorStop(0, "#fff3c8"); gold.addColorStop(0.5, "#f5b942"); gold.addColorStop(1, "#b8741a");
+  g.fillStyle = i === 0 ? "#ffffff" : gold; g.fillText(ad.big, x, y + bigSize / 2); y += bigSize;
+  g.font = `700 ${smallSize}px ${SMALL}`; g.fillStyle = "#d8d4cc";
+  for (const l of lines) { g.fillText(l, x, y + smallSize * 0.7); y += smallSize * 1.25; }
+}
+// All the ads stacked in one picture; the shader picks the one it wants.
+function adAtlas(W, H, tall) {
+  const c = document.createElement("canvas"); c.width = W; c.height = H * ADS.length;
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(phone ? 2 : 8, renderer.capabilities.getMaxAnisotropy());
+  const paint = () => { const g = c.getContext("2d"); ADS.forEach((ad, i) => paintAd(g, 0, i * H, W, H, ad, i, tall)); tex.needsUpdate = true; };
+  paint(); adLogo.addEventListener("load", paint);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(paint);
+  return tex;
+}
+const ADS_U = { uTime: { value: 0 } };
+function adMaterial(tex, slats, hold) {
+  return new THREE.ShaderMaterial({
+    fog: true,
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { atlas: { value: null }, N: { value: ADS.length }, S: { value: slats }, HOLD: { value: hold }, glow: { value: 1.25 } }]),
+    vertexShader: `
+      varying vec2 vUv; varying float vSeed;
+      #include <fog_pars_vertex>
+      void main() {
+        vUv = uv;
+        vec4 o = modelMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        vSeed = fract(sin(dot(floor(o.xz * 0.5), vec2(12.9898, 78.233))) * 43758.5453);
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `
+      uniform sampler2D atlas; uniform float uTime, N, S, HOLD, glow;
+      varying vec2 vUv; varying float vSeed;
+      #include <common>
+      #include <fog_pars_fragment>
+      void main() {
+        float FLIP = 0.55, STAG = 0.05, cyc = HOLD + FLIP + STAG * S;
+        float t = uTime + vSeed * cyc * N;
+        float idx = mod(floor(t / cyc), N), nxt = mod(idx + 1.0, N), lt = mod(t, cyc);
+        float si = floor(vUv.x * S), p = clamp((lt - HOLD - si * STAG) / FLIP, 0.0, 1.0);
+        float c = cos(p * PI), k = c >= 0.0 ? idx : nxt, sc = max(abs(c), 0.001);
+        float gx = (fract(vUv.x * S) - 0.5) / sc + 0.5;
+        vec3 col = vec3(0.015);
+        if (gx >= 0.0 && gx <= 1.0) {
+          vec2 auv = vec2((si + gx) / S, (N - k - 1.0 + clamp(vUv.y, 0.004, 0.996)) / N);
+          col = texture2D(atlas, auv).rgb * (1.0 - 0.55 * (1.0 - sc));
+        }
+        // lit from below, as in Feelz Run
+        col += vec3(0.95, 0.79, 0.47) * 0.06 * (1.0 - vUv.y);
+        gl_FragColor = vec4(col * glow, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+  });
+}
+let boardMat = null, posterMat = null;
+function adMats() {
+  if (boardMat) return;
+  boardMat = adMaterial(null, phone ? 8 : 14, 4.2); boardMat.uniforms.atlas.value = adAtlas(1024, 466, false); boardMat.uniforms.uTime = ADS_U.uTime;
+  posterMat = adMaterial(null, 1, 6.5); posterMat.uniforms.atlas.value = adAtlas(512, 624, true); posterMat.uniforms.uTime = ADS_U.uTime;
+}
+// Where the faces are on each model, in the model's own units (measured off the models).
+const AD_FACES = {
+  billboard: [
+    { w: 0.78, h: 0.355, x: 0, y: 0.1025, z: -0.1245, ry: Math.PI, mat: "board" },
+    { w: 0.78, h: 0.355, x: 0, y: 0.1025, z: 0.1145, ry: 0, mat: "board" }
+  ],
+  busstop: [
+    { w: 0.64, h: 0.78, x: -0.873, y: -0.01, z: 0.015, ry: -Math.PI / 2, mat: "poster" },
+    { w: 0.64, h: 0.78, x: -0.827, y: -0.01, z: 0.015, ry: Math.PI / 2, mat: "poster" }
+  ]
+};
+// Called once on each model as it loads, so every copy of it carries the ads.
+function dressAds(name, root) {
+  const faces = AD_FACES[name]; if (!faces || root.userData.ads) return;
+  adMats(); root.userData.ads = true;
+  for (const f of faces) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(f.w, f.h), f.mat === "board" ? boardMat : posterMat);
+    m.position.set(f.x, f.y, f.z); m.rotation.y = f.ry; m.userData.ad = true;
+    root.add(m);
+  }
+}
+function adsTick() { ADS_U.uTime.value = performance.now() / 1000; }
+window.GILL_ADS = { ADS, AD_FACES, get boardMat() { return boardMat; } };
+
+/* ---------- Koda's style: gear the player puts on him ----------
+   Everyone plays Koda; what makes him theirs is what he wears. Each piece is a model fitted to
+   his own head or back from where his skin actually sits, and hangs off that bone, so it moves
+   with him. Every piece comes in any colour and four finishes, so no two Kodas look the same.
+   The jetpack is earned: every mission done and every prayer point lit. Kept with the save, and
+   friends in the same room see what you wear (and see you fly). */
+const GEAR = {
+  cap:        { name: "Cap",        bone: "Head",   region: ["Head"] },
+  headphones: { name: "Headphones", bone: "Head",   region: ["Head"] },
+  chain:      { name: "Chain",      bone: "Spine2", region: ["Spine1", "Spine2"], metal: true },
+  backpack:   { name: "Backpack",   bone: "Spine2", region: ["Spine1", "Spine2"] },
+  jetpack:    { name: "Jetpack",    bone: "Spine2", region: ["Spine1", "Spine2"], earned: true }
+};
+const GEAR_COLOURS = [
+  "#ffffff", "#e9e4da", "#b9bcc2", "#6b6f78", "#2b2d33", "#111111",
+  "#f2b544", "#ffd84d", "#ff9f1c", "#ff6b35", "#ff3b30", "#c1121f",
+  "#ff5d8f", "#ff9ad5", "#d58cff", "#8b5cf6", "#5b2a86", "#3a0ca3",
+  "#1d4ed8", "#3b82f6", "#38bdf8", "#22d3ee", "#14b8a6", "#0f766e",
+  "#7fe39a", "#22c55e", "#4d7c0f", "#a3e635", "#8d6e4f", "#5c3d2e"
+];
+const GEAR_METALS = ["#f5c04a", "#ffe08a", "#d9dde3", "#e8a08a", "#7a7f88", "#2a2a2e", "#bfe9ff"];
+const GEAR_FINISH = { matte: "Matte", gloss: "Gloss", metal: "Metal", glow: "Glow" };
+// "#rrggbb" or "#rrggbb|finish"
+const gearParse = v => { if (!v) return null; const [c, f] = String(v).split("|"); return { c, f: GEAR_FINISH[f] ? f : "gloss" }; };
+
+/* Tinting: light, unsaturated parts of a texture take the colour (keeping the texture's shading);
+   dark parts, straps and soles stay as they are. "all" retints everything by its brightness,
+   for metal. Hue turns the saturated parts round the colour wheel (cars). One shader for all. */
+function tintMaterial(mat, { tint = "#ffffff", amt = 1, all = false, hue = 0, glow = 0, lo = 0.25, hi = 0.6 } = {}) {
+  const m = mat.clone();
+  const u = { uTint: { value: new THREE.Color(tint) }, uAmt: { value: amt }, uAll: { value: all ? 1 : 0 }, uHue: { value: hue }, uGlow: { value: glow }, uLo: { value: lo }, uHi: { value: hi } };
+  m.userData.tint = u;
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, u);
+    sh.fragmentShader = "uniform vec3 uTint; uniform float uAmt, uAll, uHue, uGlow, uLo, uHi;\n" + sh.fragmentShader
+      .replace("#include <map_fragment>", `#include <map_fragment>
+        float tL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+        float tMx = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), tMn = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+        float tSat = (tMx - tMn) / max(tMx, 0.001);
+        if (uHue != 0.0) {   // turn the saturated colours round the wheel
+          vec3 yiq = mat3(0.299, 0.596, 0.211, 0.587, -0.274, -0.523, 0.114, -0.322, 0.312) * diffuseColor.rgb;
+          float h = atan(yiq.z, yiq.y) + uHue, ch = length(yiq.yz);
+          vec3 rot = mat3(1.0, 1.0, 1.0, 0.956, -0.272, -1.106, 0.621, -0.647, 1.703) * vec3(yiq.x, ch * cos(h), ch * sin(h));
+          diffuseColor.rgb = mix(diffuseColor.rgb, max(rot, 0.0), smoothstep(0.2, 0.45, tSat));
+        }
+        float tW = uAll > 0.5 ? 1.0 : smoothstep(uLo, uHi, tL) * (1.0 - smoothstep(0.18, 0.4, tSat));
+        vec3 tC = uAll > 0.5 ? uTint * (0.25 + 1.1 * tL) : uTint * (0.3 + 0.85 * tL);
+        diffuseColor.rgb = mix(diffuseColor.rgb, tC, tW * uAmt);`)
+      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+        totalEmissiveRadiance += uTint * tW * uGlow;`);
+  };
+  m.customProgramCacheKey = () => "gill-tint";
+  return m;
+}
+function finishMaterial(mat, f) {
+  if (!mat.isMeshStandardMaterial) return;
+  if (f === "matte") { mat.roughness = 1; mat.metalness = 0; }
+  if (f === "gloss") { mat.roughness = 0.45; mat.metalness = 0.05; }
+  if (f === "metal") { mat.roughness = 0.3; mat.metalness = 1; mat.roughnessMap = null; }
+  if (f === "glow") { mat.roughness = 0.5; mat.metalness = 0.1; mat.userData.tint.uGlow.value = 0.9; }
+}
+
+const gearSrc = {};
+const gearModel = k => gearSrc[k] || (gearSrc[k] = loadGLB("models/gear/" + k + ".glb").then(g => g.scene).catch(() => null));
+
+// Where his skin sits around a set of bones, in the space the skeleton was bound in.
+function boneRegion(actor, names) {
+  const box = new THREE.Box3(), v = new THREE.Vector3(), want = new Set(names);
+  actor.root.traverse(o => {
+    if (!o.isSkinnedMesh) return;
+    const sk = o.skeleton, idx = new Set(sk.bones.map((b, i) => want.has(boneKey(b.name)) ? i : -1).filter(i => i >= 0));
+    if (!idx.size) return;
+    const P = o.geometry.attributes.position, SI = o.geometry.attributes.skinIndex, SW = o.geometry.attributes.skinWeight;
+    for (let i = 0; i < P.count; i++) {
+      let best = -1, bw = 0;
+      for (let j = 0; j < 4; j++) { const w = SW.getComponent(i, j); if (w > bw) { bw = w; best = SI.getComponent(i, j); } }
+      if (!idx.has(best)) continue;
+      v.fromBufferAttribute(P, i).applyMatrix4(o.bindMatrix); box.expandByPoint(v);
+    }
+  });
+  return box.isEmpty() ? null : box;
+}
+// The bone itself and how to get from bind space into it.
+function boneBind(actor, name) {
+  let out = null;
+  actor.root.traverse(o => { if (out || !o.isSkinnedMesh) return; const i = o.skeleton.bones.findIndex(b => boneKey(b.name) === name); if (i >= 0) out = { bone: o.skeleton.bones[i], inv: o.skeleton.boneInverses[i] }; });
+  return out;
+}
+// Each piece's place, worked out from the region it sits on (bind space: up is +y, he faces +z).
+function gearPlace(kind, R, M) {
+  const r = R.getSize(new THREE.Vector3()), c = R.getCenter(new THREE.Vector3()), m = M.getSize(new THREE.Vector3());
+  let s = 1, rx = 0, ry = 0, x = c.x, y = c.y, z = c.z;
+  if (kind === "cap") { s = r.x * 1.07 / m.x; y = R.max.y - m.y * s * 0.4; z = c.z + r.z * 0.1; }
+  if (kind === "headphones") { s = r.x * 1.24 / m.x; y = R.max.y - m.y * s * 0.47; z = c.z - r.z * 0.04; }
+  if (kind === "chain") { s = r.x * 0.55 / m.x; rx = 0.95; y = R.max.y - r.y * 0.1; z = c.z + r.z * 0.12; }
+  if (kind === "backpack") { s = r.x * 0.78 / m.x; ry = Math.PI; y = c.y - r.y * 0.04; z = R.min.z - m.z * s * 0.3; }
+  if (kind === "jetpack") { s = r.x * 1.22 / m.x; y = c.y - r.y * 0.02; z = R.min.z - m.z * s * 0.32; }
+  return { s, rx, ry, x, y, z };
+}
+async function gearPiece(actor, kind, val) {
+  const src = await gearModel(kind), g = gearParse(val); if (!src || !g) return null;
+  const def = GEAR[kind], bb = boneBind(actor, def.bone), R = boneRegion(actor, def.region); if (!bb || !R) return null;
+  const m = src.clone(true);
+  m.traverse(o => { if (o.isMesh) { o.material = tintMaterial(o.material, { tint: g.c, all: !!def.metal, glow: 0 }); finishMaterial(o.material, def.metal && g.f === "gloss" ? "metal" : g.f); o.castShadow = true; } });
+  const M = new THREE.Box3().setFromObject(src), mc = M.getCenter(new THREE.Vector3());
+  const p = gearPlace(kind, R, M);
+  // model centred, turned, scaled, moved into place in bind space, then into the bone's own space
+  const inner = new THREE.Group(); m.position.copy(mc).multiplyScalar(-1); inner.add(m);
+  inner.rotation.set(p.rx, p.ry, 0); inner.scale.setScalar(p.s); inner.position.set(p.x, p.y, p.z);
+  const hold = new THREE.Group(); hold.matrixAutoUpdate = false; hold.matrix.copy(bb.inv); hold.add(inner);
+  hold.userData.kind = kind;
+  if (kind === "jetpack") {   // two flames under the nozzles, sized by how hard it's pushing
+    const box = new THREE.Box3().setFromObject(src), sz = box.getSize(new THREE.Vector3());
+    hold.userData.flames = [-1, 1].map(sd => {
+      const f = new THREE.Group();
+      const outer = new THREE.Mesh(new THREE.ConeGeometry(sz.x * 0.11, sz.y * 0.5, 12, 1, true), new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false }));
+      const core = new THREE.Mesh(new THREE.ConeGeometry(sz.x * 0.055, sz.y * 0.32, 10, 1, true), new THREE.MeshBasicMaterial({ color: 0x9ff3ff, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }));
+      outer.rotation.x = core.rotation.x = Math.PI; outer.position.y = -sz.y * 0.25; core.position.y = -sz.y * 0.16;
+      f.add(outer, core); f.position.set(mc.x + sd * sz.x * 0.3, box.min.y, mc.z); f.scale.setScalar(0.001);
+      m.add(f); return f;
+    });
+  }
+  bb.bone.add(hold); hold.updateMatrixWorld(true);
+  return hold;
+}
+async function applyGear(actor, gear) {
+  if (!actor) return;
+  const token = (actor.gearToken = (actor.gearToken || 0) + 1);
+  const made = [];
+  for (const kind in gear || {}) { if (!GEAR[kind] || !gear[kind]) continue; if (GEAR[kind].earned && actor === koda && !jetUnlocked()) continue; const h = await gearPiece(actor, kind, gear[kind]); if (h) made.push(h); }
+  if (token !== actor.gearToken) { for (const h of made) h.parent && h.parent.remove(h); return; }   // a newer change won
+  for (const o of actor.gearMeshes || []) if (o.parent) o.parent.remove(o);
+  actor.gearMeshes = made;
+}
+const gearSig = () => JSON.stringify(save.gear || {});
+
+/* ---------- the jetpack ---------- */
+function jetProgress() {
+  const all = (S.missions || []).length, done = (S.missions || []).filter((_, i) => save.best && save.best[i]).length;
+  const sh = typeof shrines !== "undefined" ? shrines.length : 0, lit = sh ? shrines.filter(s => save.shrines && save.shrines[s.q.id]).length : 0;
+  return { all, done, sh, lit };
+}
+function jetUnlocked() {
+  if (canBuild || save.jetpack) return true;
+  const p = jetProgress();
+  if (save.finished && p.all && p.done >= p.all && p.sh && p.lit >= p.sh) { save.jetpack = true; writeSave(); toast("Every mission done, every prayer point lit. The jetpack is yours: Koda's style.", 5); return true; }
+  return false;
+}
+const jet = { on: false, power: 0, fuel: 1 };
+const wearingJet = () => !!(save.gear && save.gear.jetpack && jetUnlocked());
+const jumpHeld = () => keys.has("Space") || !!pad.jumpHeld || !!input.jumpHeld;
+// In the air with it on: hold jump to climb, let go to drift down slowly. Free roam only.
+function jetAir(dt) {
+  jet.on = false;
+  if (!wearingJet() || !(mission && mission.def.free) || koda.riding || carDriving()) return;
+  const h = koda.pos.y - groundAt(koda.pos.x, koda.pos.z);
+  if (jumpHeld() && jet.fuel > 0 && h < 60) {
+    jet.on = true; air.vy = Math.min(8, air.vy + 34 * dt); jet.fuel = Math.max(0, jet.fuel - dt / 9);
+    air.speed = Math.max(air.speed, boost.on ? 16 : 10); air.t = Math.max(air.t || 0, 0.2);
+  } else if (air.vy < -5) air.vy += (-5 - air.vy) * Math.min(1, dt * 3);   // hover-glide down
+}
+function jetFlames(actor, on, dt) {
+  for (const h of actor.gearMeshes || []) for (const f of h.userData.flames || []) {
+    const want = on ? 1 + Math.sin(performance.now() / 40 + f.position.x * 50) * 0.15 : 0.001;
+    f.scale.setScalar(f.scale.x + (want - f.scale.x) * Math.min(1, dt * 14));
+  }
+}
+function jetTick(dt) {
+  if (!koda) return;
+  if (!air || !jet.on) jet.on = false;
+  if (!air) jet.fuel = Math.min(1, jet.fuel + dt / 3);
+  jetFlames(koda, jet.on, dt);
+  if (typeof coop !== "undefined") for (const [, o] of coop.others) if (o.a) jetFlames(o.a, !!o.jf, dt);
+}
+// A friend's gear and flame, from what they send.
+function coopGear(o, m) {
+  o.jf = m.jf || 0;
+  if (!o.a || !m.gr || m.gr === o.gr) return;
+  o.gr = m.gr; let g = {}; try { g = JSON.parse(m.gr); } catch (e) { return; }
+  applyGear(o.a, g);
+}
+
+/* ---------- the style panel ---------- */
+if ($("style")) (() => {
+  let pick = "cap";
+  const draw = () => {
+    const gear = save.gear || {}, cur = gearParse(gear[pick]);
+    $("styleGrid").innerHTML = Object.entries(GEAR).map(([k, v]) => {
+      const locked = v.earned && !jetUnlocked();
+      return `<button data-k="${k}" class="${gear[k] ? "on" : ""} ${k === pick ? "sel" : ""} ${locked ? "locked" : ""}">${locked ? "🔒 " : ""}${v.name}</button>`;
+    }).join("");
+    const def = GEAR[pick], locked = def.earned && !jetUnlocked();
+    if (locked) {
+      const p = jetProgress();
+      $("styleColours").innerHTML = `<p class="style-lock">Earned, not bought. Finish every mission (${p.done}/${p.all || "?"}) and light every prayer point (${p.lit}/${p.sh || "?"}) to fly.</p>`;
+      $("styleFinish").innerHTML = ""; return;
+    }
+    const list = def.metal ? GEAR_METALS.concat(GEAR_COLOURS) : GEAR_COLOURS;
+    $("styleColours").innerHTML = list.map(c => `<button data-c="${c}" style="background:${c}" class="${cur && cur.c === c ? "on" : ""}" aria-label="colour ${c}"></button>`).join("")
+      + `<label class="style-pick" title="Any colour"><input type="color" id="stylePick" value="${cur ? cur.c : "#ffffff"}"><span>+</span></label>`
+      + `<button data-c="" class="off" aria-label="take it off">×</button>`;
+    $("styleFinish").innerHTML = cur ? Object.entries(GEAR_FINISH).map(([f, n]) => `<button data-f="${f}" class="${cur.f === f ? "on" : ""}">${n}</button>`).join("") : "";
+  };
+  const set = (k, v) => { save.gear = Object.assign({}, save.gear || {}, { [k]: v || null }); writeSave(); applyGear(koda, save.gear); draw(); };
+  const firstColour = k => GEAR[k].metal ? GEAR_METALS[0] : GEAR_COLOURS[Math.floor(Math.random() * GEAR_COLOURS.length)];
+  $("styleGrid").addEventListener("click", e => {
+    const b = e.target.closest("button"), k = b && b.dataset.k; if (!k) return; const g = save.gear || {};
+    if (GEAR[k].earned && !jetUnlocked()) { pick = k; draw(); return; }
+    if (pick === k) set(k, g[k] ? null : firstColour(k)); else { pick = k; if (!g[k]) set(k, firstColour(k)); else draw(); }
+  });
+  $("styleColours").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b || b.dataset.c === undefined) return;
+    const cur = gearParse((save.gear || {})[pick]); set(pick, b.dataset.c ? b.dataset.c + "|" + (cur ? cur.f : "gloss") : null);
+  });
+  $("styleColours").addEventListener("input", e => { if (e.target.id !== "stylePick") return; const cur = gearParse((save.gear || {})[pick]); save.gear = Object.assign({}, save.gear || {}, { [pick]: e.target.value + "|" + (cur ? cur.f : "gloss") }); writeSave(); clearTimeout(draw.t); draw.t = setTimeout(() => applyGear(koda, save.gear), 120); });
+  $("styleColours").addEventListener("change", e => { if (e.target.id === "stylePick") draw(); });
+  $("styleFinish").addEventListener("click", e => { const b = e.target.closest("button"), f = b && b.dataset.f; if (!f) return; const cur = gearParse((save.gear || {})[pick]); if (cur) set(pick, cur.c + "|" + f); });
+  $("styleBtn").addEventListener("click", () => {
+    $("style").classList.remove("hidden"); $("title").classList.add("hidden"); draw();
+    // a close look at him while you dress him
+    if (koda) { const f = forward(koda); window.GILL_NOCAM = true; camera.position.set(koda.pos.x + f.x * 2.6 - f.y * 1.2, koda.pos.y + 1.4, koda.pos.z + f.y * 2.6 + f.x * 1.2); camera.lookAt(koda.pos.x, koda.pos.y + 1.0, koda.pos.z); }
+  });
+  $("styleDone").addEventListener("click", () => { $("style").classList.add("hidden"); if (state === "title") $("title").classList.remove("hidden"); window.GILL_NOCAM = false; if (koda) updateCamera(0, true); });
+})();
+window.GILL_GEAR = { GEAR, applyGear, jet, jetUnlocked, gearPiece, boneRegion, tintMaterial };

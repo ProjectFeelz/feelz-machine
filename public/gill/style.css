@@ -482,7 +482,17 @@ a.exit-link { display: inline-flex; align-items: center; justify-content: center
 body.building .msgs { top: auto; bottom: calc(16px + var(--sab)); right: auto; left: 50%; transform: translateX(-50%); }
 /* Phones without a controller: no build buttons (they come back when a controller connects) */
 body.no-build #buildBtn, body.no-build #worldsBtn, body.no-build #btnBuildHud { display: none !important; }
-#styleBtn { display: none !important; }   /* back once the gear has real models */
+.style-card { max-height: 86vh; overflow-y: auto; }
+.style-grid button.locked { opacity: .7; border-style: dashed; }
+.style-colours button { width: 30px; height: 30px; }
+.style-colours button.off { background: transparent; border-color: var(--line); color: #ece8f4; }
+.style-pick { position: relative; width: 30px; height: 30px; border-radius: 50%; overflow: hidden; cursor: pointer; background: conic-gradient(#ff3b30, #ffd84d, #22c55e, #22d3ee, #3b82f6, #d58cff, #ff3b30); display: grid; place-items: center; }
+.style-pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.style-pick span { font-weight: 900; color: #fff; text-shadow: 0 1px 3px #000; pointer-events: none; }
+.style-finish { display: flex; gap: 6px; margin-bottom: 12px; }
+.style-finish button { flex: 1; padding: 8px 4px; border-radius: 10px; background: rgba(255,255,255,.06); border: 1px solid var(--line); font-weight: 700; font-size: 12px; }
+.style-finish button.on { background: rgba(242,181,68,.2); border-color: #f2b544; color: #ffd27a; }
+.style-lock { font-size: 13px; line-height: 1.45; color: #d8d4cc; margin: 0; }
 /* Title buttons: one line each, text in the middle */
 #title .title-buttons { flex-wrap: wrap; }
 #title .title-buttons button, #title .title-buttons a { display: inline-flex; align-items: center; justify-content: center; text-align: center; white-space: nowrap; border-radius: 999px; min-height: 0; line-height: 1.15; }
