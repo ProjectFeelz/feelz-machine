@@ -398,7 +398,7 @@ function buildGround() {
   // Roads are worn tar with concrete kerbs, the same as any Joburg street.
   const roadMat = new THREE.MeshStandardMaterial({ color: 0x8a8a8e, map: asphalt, roughness: 0.8, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   window.GILL_GROUND = { roadMat };   // the weather wets it
-  const kerbMat = new THREE.MeshStandardMaterial({ color: 0xa8a39c, map: SAND.map, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 });
+  const kerbMat = new THREE.MeshStandardMaterial({ color: 0xa8a39c, map: SAND.map, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });   // under the road (-4), so far off the road still wins
   const dash = (() => { const c = document.createElement("canvas"); c.width = 8; c.height = 64; const g = c.getContext("2d"); g.fillStyle = "#f2d27a"; g.fillRect(2, 0, 4, 34); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t; })();
   const dashMat = new THREE.MeshBasicMaterial({ map: dash, transparent: true, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, depthWrite: false });
   for (const r of WD.roads) {
@@ -6951,6 +6951,7 @@ function drawPack() {
     <h3>PAINT COLOUR</h3><div class="pack-row">${paints}</div>
     <h3>JOBS ${job ? "· NOW: " + JOBS[job.kind].name.toUpperCase() : ""}</h3><div class="pack-row">${Object.entries(JOBS).map(([k, j]) => `<button data-job="${k}" class="${job && job.kind === k ? "on" : ""}" title="${j.about}">${j.icon} ${j.name} <small>${money(j.pay)}</small></button>`).join("")}${job ? `<button data-quit="1">Drop this job</button>` : ""}</div>
     ${housesOpen || !life.home ? housesHTML() : ""}
+    ${carStoreHTML()}
     <h3>HOME</h3><div class="pack-row">${life.home ? `<button data-home="1">\u{1F3E0} Go home</button><button data-homeshow="1">Show me the way</button>` : ""}<button data-houses="1">Houses for sale</button></div>
     <h3>HOW YOU PLAY</h3><div class="pack-row"><button data-mode="survival" class="${life.mode === "survival" ? "on" : ""}">Survival: gather everything yourself</button><button data-mode="creative" class="${life.mode === "creative" ? "on" : ""}">Creative: build with anything, no harm</button></div>`;
 }
@@ -6964,6 +6965,7 @@ function packClick(e) {
       for (const [k, n] of Object.entries(r.need)) { if (MATS.includes(k)) inv[k] -= n; else life.items[k] -= n; } saveInv(); drawInventory(); }
     giveItem(r.make); sfxUnlock(); popText("+1 " + ITEMS[r.make][0].toUpperCase());
   }
+  if (carPackClick(d)) return;
   if (d.houses) { housesOpen = true; drawPack(); return; }
   if (d.buy) { buyHouse(+d.buy); return; }
   if (d.see) { const o = houseOptions()[+d.see]; if (o) { seeHouse = o.c.id; homeShowUntil = performance.now() + 60000; closePack(); pushMsg("task", "Follow the gold marker to have a look. Open the BAG to buy it.", 6); } return; }
@@ -8137,14 +8139,22 @@ const HOVER = 0.85;
 // Taxis are mostly the white you know.
 const CAR_PAINTS = ["#f4f4f2", "#e9e9e6", "#c0c3c8", "#8c9097", "#3a3d42", "#141518", "#b3121c", "#e0452b", "#1e3a8a", "#2f6fd6",
   "#0f5132", "#2e7d32", "#f2b544", "#ffd84d", "#6b2b7a", "#d1c3a1", "#7d1d2c", "#38bdf8", "#ff7a1a", "#5c3d2e", "#ff5d8f", "#14b8a6"];
-function paintCar(m, kind) {
-  const taxiWhite = kind.m === "v-quantum" && Math.random() < 0.6;
-  const tint = taxiWhite ? "#f4f4f2" : CAR_PAINTS[Math.floor(Math.random() * CAR_PAINTS.length)];
-  const hue = taxiWhite ? 0 : (Math.random() * 2 - 1) * Math.PI;
+function paintCar(m, kind, paint) {
+  const taxiWhite = !paint && kind.m === "v-quantum" && Math.random() < 0.6;
+  const tint = paint || (taxiWhite ? "#f4f4f2" : CAR_PAINTS[Math.floor(Math.random() * CAR_PAINTS.length)]);
+  const hue = paint || taxiWhite ? 0 : (Math.random() * 2 - 1) * Math.PI;
   m.traverse(o => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(x => tintMaterial(x, { tint, hue, lo: 0.42, hi: 0.72 })) : tintMaterial(o.material, { tint, hue, lo: 0.42, hi: 0.72 }); });
 }
-const glowMat = new THREE.MeshBasicMaterial({ color: 0x5fe8ff, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending });
-async function makeCar(kind) {
+// The thruster glow on the road: a soft round pool of light, not a sheet.
+const glowTex = (() => {
+  const c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d");
+  const r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  r.addColorStop(0, "rgba(255,255,255,1)"); r.addColorStop(0.35, "rgba(255,255,255,0.55)"); r.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+const glowMat = new THREE.MeshBasicMaterial({ color: 0x5fe8ff, map: glowTex, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 });
+async function makeCar(kind, paint) {
   const src = await staticModel(kind.m); if (!src) return null;
   const m = src.clone(true), box = new THREE.Box3().setFromObject(m), size = box.getSize(new THREE.Vector3());
   // Meshy made them nose towards -x; turned so the nose points along +z, the way Koda faces.
@@ -8152,7 +8162,7 @@ async function makeCar(kind) {
   m.scale.setScalar(k); if (alongX) m.rotation.y = Math.PI / 2;
   const b2 = new THREE.Box3().setFromObject(m), c = b2.getCenter(new THREE.Vector3());
   m.position.set(-c.x, -b2.min.y, -c.z);
-  paintCar(m, kind);
+  paintCar(m, kind, paint);
   m.traverse(o => { if (o.isMesh) { o.castShadow = !phone; } });
   const body = new THREE.Group(); body.add(m);
   const g = new THREE.Group(); g.add(body);
@@ -8182,7 +8192,8 @@ function roadSpotNear(x, z, rMin, rMax) {
     const rd = WD.roads[Math.floor(Math.random() * WD.roads.length)], k = Math.floor(Math.random() * (rd.points.length - 1));
     const [ax, az] = rd.points[k], [bx, bz] = rd.points[k + 1], L = Math.hypot(bx - ax, bz - az); if (L < 10) continue;
     const s = Math.random() * L, px = ax + (bx - ax) * s / L, pz = az + (bz - az) * s / L, d = Math.hypot(px - x, pz - z);
-    if (d > rMin && d < rMax) return { rd, k, s, dir: Math.random() < 0.5 ? 1 : -1 };
+    // never on top of another car
+    if (d > rMin && d < rMax && !TRAFFIC.some(c => Math.hypot(c.g.position.x - px, c.g.position.z - pz) < 14)) return { rd, k, s, dir: Math.random() < 0.5 ? 1 : -1 };
   }
   return null;
 }
@@ -8207,7 +8218,16 @@ async function updateTraffic(dt) {
     // Stop for Koda (or anyone) standing in front.
     const fx = ux * c.dir, fz = uz * c.dir, ahead = (koda.pos.x - x) * fx + (koda.pos.z - z) * fz, side = Math.abs((koda.pos.x - x) * fz - (koda.pos.z - z) * fx);
     const blockedAhead = ahead > 0 && ahead < 7 && side < 1.8 && !lifeDriving();
-    const want = blockedAhead ? 0 : c.speed;
+    // Keep a gap to the car in front in the same lane: ease off, then stop short of it.
+    let gap = Infinity, frontV = 0;
+    for (const o of TRAFFIC) {
+      if (o === c || !o.g.visible) continue;
+      const ox = o.g.position.x - x, oz = o.g.position.z - z, a = ox * fx + oz * fz, sd = Math.abs(ox * fz - oz * fx);
+      if (a > 0 && a < 16 && sd < 2.4 && a < gap) { gap = a; frontV = o.v || 0; }
+    }
+    if (driving) { const ox = koda.pos.x - x, oz = koda.pos.z - z, a = ox * fx + oz * fz; if (a > 0 && a < 16 && Math.abs(ox * fz - oz * fx) < 2.4 && a < gap) { gap = a; frontV = 0; } }
+    let want = blockedAhead ? 0 : c.speed;
+    if (gap < 7) want = 0; else if (gap < 16) want = Math.min(want, frontV + (gap - 7) * 0.8);
     const v = c.v + (want - c.v) * Math.min(1, dt * (want < c.v ? 4 : 1.2));
     c.s += v * dt * c.dir;
     if (c.s > L) { if (c.k + 2 < c.rd.points.length) { c.k++; c.s -= L; } else { c.s = L; c.dir = -1; } }
@@ -8229,7 +8249,7 @@ async function makeParked() {
   }
   if (life.myCar) {   // the car you left last time is where you left it
     const k = CAR_KINDS.find(q => q.m === life.myCar.m);
-    if (k) { const c = await makeCar(k); if (c) { c.x = life.myCar.x; c.z = life.myCar.z; c.yaw = life.myCar.yaw || 0; c.mine = true; hoverPose(c, 0.016, c.x, c.z, c.yaw, 0); PARKED_CARS.push(c); } }
+    if (k) { const c = await makeCar(k, life.myCar.paint); if (c) { c.paint = life.myCar.paint; c.x = life.myCar.x; c.z = life.myCar.z; c.yaw = life.myCar.yaw || 0; c.mine = true; hoverPose(c, 0.016, c.x, c.z, c.yaw, 0); PARKED_CARS.push(c); } }
   }
 }
 function carNear(r = 3.2) {
@@ -8249,7 +8269,7 @@ function carAction() {
 function leaveCar() {
   const c = driving; if (!c) return; driving = null;
   c.x = koda.pos.x; c.z = koda.pos.z; c.mine = true; PARKED_CARS.push(c);
-  life.myCar = { m: c.kind.m, x: +c.x.toFixed(1), z: +c.z.toFixed(1), yaw: +c.yaw.toFixed(2) }; lifeSave();
+  life.myCar = { m: c.kind.m, paint: c.paint || null, x: +c.x.toFixed(1), z: +c.z.toFixed(1), yaw: +c.yaw.toFixed(2) }; lifeSave();
   const side = { x: koda.pos.x + Math.cos(c.yaw) * 2.2, z: koda.pos.z - Math.sin(c.yaw) * 2.2 }, s = freeSpot(side.x, side.z, 0.5);
   koda.pos.set(s.x, groundAt(s.x, s.z), s.z); koda.root.visible = true;
   pushMsg("note", "Parked. It's on your map.", 3);
@@ -8270,6 +8290,58 @@ function carsTick(dt) {
   for (const c of PARKED_CARS) if (Math.hypot(c.x - koda.pos.x, c.z - koda.pos.z) < 90) hoverPose(c, dt, c.x, c.z, c.yaw, 0);
 }
 window.GILL_CARS = { TRAFFIC, PARKED_CARS, carAction, get driving() { return driving; } };
+
+/* ---------- the vehicle store ----------
+   Buy a car of your own with credits, in the paint you pick. Bought cars live in your garage
+   (your Feelz Machine account when signed in, this device otherwise): call one to wherever you
+   stand from the BAG. The prices are the server's; these only show them. */
+const CAR_PRICE = { "v-citi": 2500, "v-jetta": 3000, "v-polo": 3500, "v-corolla": 3500, "v-golf": 4000, "v-kombi": 5000, "v-quantum": 6000 };
+const STORE_PAINTS = ["#f4f4f2", "#c0c3c8", "#141518", "#b3121c", "#e0452b", "#ff7a1a", "#ffd84d", "#2e7d32", "#14b8a6", "#38bdf8", "#1e3a8a", "#6b2b7a", "#ff5d8f", "#d1c3a1"];
+let storeOpen = false;
+function garage() { return life.garage || (life.garage = []); }
+function carStoreHTML() {
+  const paint = life.carPaint || STORE_PAINTS[0];
+  const mine = garage().map((g, i) => { const k = CAR_KINDS.find(q => q.m === g.m); return k ? `<span class="it"><i style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${g.paint};vertical-align:-1px"></i> ${k.name}</span><button data-callcar="${i}">Call it here</button>` : ""; }).join("");
+  return `<h3>MY GARAGE</h3><div class="pack-row">${mine || `<span class="it">No car of your own yet.</span>`}<button data-carstore="1">${storeOpen ? "Close the vehicle store" : "Vehicle store"}</button></div>
+    ${storeOpen ? `<h3>VEHICLE STORE \u00b7 YOU HAVE ${money(wallet())}</h3>
+    <div class="pack-row">${STORE_PAINTS.map(c => `<button class="sw ${paint === c ? "on" : ""}" data-carpaint="${c}" style="background:${c}" aria-label="paint"></button>`).join("")}</div>
+    <div class="pack-row">${CAR_KINDS.map(k => `<button data-buycar="${k.m}" ${wallet() >= CAR_PRICE[k.m] ? "" : "disabled"}>${k.name} <small>${money(CAR_PRICE[k.m])}</small></button>`).join("")}</div>
+    <p style="opacity:.7;font-size:12px;margin:4px 0 0">Pick a paint, then a car. It arrives next to you.</p>` : ""}`;
+}
+async function loadGarage() {
+  if (!online()) return;
+  try { const { data, error } = await ONLINE.from("gill_cars").select("kind, paint").order("bought_at"); if (!error && data) { life.garage = data.map(r => ({ m: r.kind, paint: r.paint })); lifeSave(); } } catch (e) { /* the device copy stands */ }
+}
+async function buyCar(m) {
+  const k = CAR_KINDS.find(q => q.m === m), price = CAR_PRICE[m], paint = life.carPaint || STORE_PAINTS[0]; if (!k) return;
+  if (wallet() < price) { toast("Not enough credits yet. Take a job from the BAG.", 3); return; }
+  if (online()) {
+    const { data, error } = await ONLINE.rpc("gill_buy_car", { p_kind: m, p_paint: paint });
+    if (error || !data) { toast(error && /Not enough/.test(error.message) ? "Not enough credits yet." : missingFn(error) ? "The vehicle store opens soon." : "Couldn't buy it just now. Try again.", 3); return; }
+    credits = data.credits; drawInventory();
+  } else life.coins -= price;
+  garage().push({ m, paint }); lifeSave(); storeOpen = false;
+  sfxUnlock(); await callCar(garage().length - 1);
+  pushMsg("note", `Your ${k.name} is here. Walk up and press ACTION to drive.`, 6);
+}
+async function callCar(i) {
+  const g = garage()[i], k = g && CAR_KINDS.find(q => q.m === g.m); if (!k || !koda) return;
+  // one of your cars out at a time: the last one goes back to the garage
+  for (let j = PARKED_CARS.length - 1; j >= 0; j--) if (PARKED_CARS[j].mine) { scene.remove(PARKED_CARS[j].g); PARKED_CARS.splice(j, 1); }
+  const c = await makeCar(k, g.paint); if (!c) return;
+  const f = forward(koda), s = freeSpot(koda.pos.x + f.y * 3.2, koda.pos.z - f.x * 3.2, 1.5);
+  c.paint = g.paint; c.x = s.x; c.z = s.z; c.yaw = koda.yaw; c.mine = true; hoverPose(c, 0.016, c.x, c.z, c.yaw, 0); PARKED_CARS.push(c);
+  life.myCar = { m: k.m, paint: g.paint, x: +c.x.toFixed(1), z: +c.z.toFixed(1), yaw: +c.yaw.toFixed(2) }; lifeSave();
+  closePack();
+}
+// The BAG's clicks for the store (called from packClick).
+function carPackClick(d) {
+  if (d.carstore) { storeOpen = !storeOpen; if (storeOpen) loadGarage().then(() => drawPack()); return true; }
+  if (d.carpaint) { life.carPaint = d.carpaint; lifeSave(); drawPack(); return true; }
+  if (d.buycar) { buyCar(d.buycar); return true; }
+  if (d.callcar) { callCar(+d.callcar); return true; }
+  return false;
+}
 
 /* ---------- ads: billboards and bus shelters carry Feelz Machine ads, as in Feelz Run ----------
    A billboard's two faces are tri-vision boards: the slats turn one after another to the next ad.
