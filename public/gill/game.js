@@ -23,7 +23,7 @@ const $ = id => document.getElementById(id);
 const phone = !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
 
 // The rebuilt city first (made in Meshy, clean and lived in), then the older Feelz Run blocks.
-const BUILDINGS = ["matchbox", "rdp", "spaza", "flats", "townhouse", "cafe", "church", "taxirank", "filling", "warehouse", "tuscan", "tenement", "hostel", "kodas-building", "lc-b1", "lc-b2", "lc-b4", "lc-b5", "lc-b6", "lc-b7",
+const BUILDINGS = ["matchbox", "rdp", "spaza", "flats", "townhouse", "cafe", "church", "taxirank", "filling", "warehouse", "tuscan", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco", "tenement", "hostel", "kodas-building", "lc-b1", "lc-b2", "lc-b4", "lc-b5", "lc-b6", "lc-b7",
   "mc-b2", "mc-b4", "mc-b6", "mc-b7", "mc-b8", "rc-b1", "rc-b3", "rc-b4", "rc-b5", "uc-b1", "uc-b2", "uc-b3", "uc-b4",
   "de-b1", "de-b3", "de-b4"];
 const ENEMIES = { sentinel: 2.1, guard: 1.85, "street-warden": 1.9, hunter: 1.85, handler: 1.9, gilded: 2.0 };
@@ -176,9 +176,9 @@ const OWN_MODELS = new Set(["dt-large", "dt-medium", "dt-small", "d-cactus", "d-
   "k-corner", "k-pillar", "k-wall", "k-win-open", "k-win-closed", "k-win-half", "k-roof-flat", "k-roof-gentle", "k-roof-steep", "k-switchback", "k-walkway", "k-lift", "k-washpost",
   "obelisk", "climbtower", "checkpoint", "veilheart",
   "pump", "lampfall", "trafficfall", "carwreck", "cat", "cat2", "busstop", "watertank", "produce", "dish", "phonebox", "barrels", "planter",
-  "matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-polo", "v-golf", "v-jetta", "v-citi", "v-corolla"]);
+  "matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-polo", "v-golf", "v-jetta", "v-citi", "v-corolla", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco"]);
 // Made for the real places in Meshy: they keep their own colours (no district tint).
-const OWN_LOOK = new Set(["matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "station", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-polo", "v-golf", "v-jetta", "v-citi", "v-corolla"]);
+const OWN_LOOK = new Set(["matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "station", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-polo", "v-golf", "v-jetta", "v-citi", "v-corolla", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco"]);
 function staticModel(name) {
   if (!staticCache[name]) staticCache[name] = loadGLB((OWN_MODELS.has(name) ? "models/world/" : MODELS + "world/") + name + ".glb").then(g => {
     // Sharper walls at an angle, less shimmer: anisotropic filtering on every texture.
@@ -292,8 +292,10 @@ function groundTexture(kind) {
 const districtOf = q => q.district || "mc";
 // Buildings by district, from the Feelz Run kits.
 const DISTRICT_BUILDINGS = {
-  lc: ["tenement", "hostel", "kodas-building", "lc-b1", "lc-b2", "lc-b4", "lc-b5", "lc-b6", "lc-b7", "tenement2", "hostel2"],
-  mc: ["mc-b2", "mc-b3", "mc-b4", "mc-b6", "mc-b7", "mc-b8", "station", "lockup"],
+  // The Lower City is face brick and plaster, the way Soweto and Alex look: its own flats, taverns,
+  // hostels and rows of houses, drawn from photographs of the real thing.
+  lc: ["lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "kodas-building", "lc-flats", "lc-rows", "tenement2", "hostel2"],
+  mc: ["mc-apt5", "mc-deco", "mc-b3", "mc-apt5", "mc-b2", "mc-b4", "mc-deco", "station", "lockup"],
   uc: ["uc-b1", "uc-b2", "uc-b3", "uc-b4", "uc-b5", "skydeck"],
   rc: ["rc-b1", "rc-b3", "rc-b4", "rc-b5", "uc-b5"],
   de: ["de-b1", "de-b2", "de-b3", "de-b4", "shelter"]
@@ -396,11 +398,11 @@ function buildGround() {
   // Roads, with a dashed centre line.
   const asphalt = groundTexture("asphalt"); asphalt.repeat.set(1, 1);
   // Roads are worn tar with concrete kerbs, the same as any Joburg street.
-  const roadMat = new THREE.MeshStandardMaterial({ color: 0x8a8a8e, map: asphalt, roughness: 0.8, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  const roadMat = new THREE.MeshStandardMaterial({ color: 0x8a8a8e, map: asphalt, roughness: 0.8, metalness: 0, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
   window.GILL_GROUND = { roadMat };   // the weather wets it
   const kerbMat = new THREE.MeshStandardMaterial({ color: 0xa8a39c, map: SAND.map, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });   // under the road (-4), so far off the road still wins
   const dash = (() => { const c = document.createElement("canvas"); c.width = 8; c.height = 64; const g = c.getContext("2d"); g.fillStyle = "#f2d27a"; g.fillRect(2, 0, 4, 34); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t; })();
-  const dashMat = new THREE.MeshBasicMaterial({ map: dash, transparent: true, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, depthWrite: false });
+  const dashMat = new THREE.MeshBasicMaterial({ map: dash, transparent: true, polygonOffset: true, polygonOffsetFactor: -9, polygonOffsetUnits: -9, depthWrite: false });
   for (const r of WD.roads) {
     // Laid right on the land, so feet stand on the road, not in it.
     ribbon(r.points, r.width + 1.2, 0.03, kerbMat);
@@ -420,6 +422,7 @@ function buildGround() {
     const k = 1.2 + rr() * 2.2 + h * 0.15;
     Sv.set(k * (0.8 + rr() * 0.6), k * (0.6 + rr() * 0.6), k * (0.8 + rr() * 0.6)); E.set(rr() * 3, rr() * 3, rr() * 3); Qr.setFromEuler(E);
     Pv.set(x, terrainAt(x, z) - k * 0.25, z); M.compose(Pv, Qr, Sv); rocks.setMatrixAt(i, M);
+    CAM_ROCKS.push({ x, z, y: terrainAt(x, z) - k * 0.25, r: k * 1.05 });   // the camera keeps out of them
   });
   rocks.castShadow = true; rocks.receiveShadow = true; scene.add(rocks);
   // Lamps along every road, lit at night.
@@ -495,7 +498,11 @@ function clearOfRoads(b, r, maxD = 70, shrink = true, fits = () => true) {
   for (let s = 0.9; s > 0.45; s -= 0.1) if (!onRoad(b.x, b.z, r * s)) { b.foot *= s; b.h *= s; return true; }
   return false;
 }
+// Real heights for the buildings that have a set number of floors, so a two storey tavern
+// never comes out the size of an office block when a street asks for something tall.
+const NATURAL_H = { "lc-flats": 10.5, "lc-tavern": 7.5, "lc-hostel": 7.5, "lc-rows": 7, "mc-apt5": 17, "mc-deco": 21 };
 async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = false, freeYaw = false) {
+  if (NATURAL_H[name]) height = Math.min(height, NATURAL_H[name] * (0.92 + ((x * 7 + z * 13) % 1 + 1) % 1 * 0.16));
   if (!force && (ridgeAt(x, z) > 0.3 || ridgeAt(x - 8, z - 8) > 0.6 || ridgeAt(x + 8, z + 8) > 0.6 || ridgeAt(x - 8, z + 8) > 0.6 || ridgeAt(x + 8, z - 8) > 0.6)) return;
   const src = await staticModel(name);
   if (!src) return;
@@ -905,6 +912,8 @@ const floatMat = new THREE.MeshStandardMaterial({ map: woodTexture(), roughness:
 const deckMat = new THREE.MeshStandardMaterial({ color: 0x6b6259, roughness: 0.85 });
 const causewayMat = new THREE.MeshStandardMaterial({ color: 0x7fb3aa, roughness: 0.18, metalness: 0.25, emissive: 0x0b2320, emissiveIntensity: 0.6 });
 const kerbStoneMat = new THREE.MeshStandardMaterial({ color: 0xd8c49c, roughness: 0.9 });
+// Boulders the camera must never sit inside (they are not walls for Koda, so they are not blockers).
+const CAM_ROCKS = [];
 function buildRivers() {
   for (const [x0, z0, x1, z1] of WD.river) {
     const w = x1 - x0, d = z1 - z0, along = d > w ? "z" : "x";
@@ -1552,6 +1561,10 @@ addEventListener("keydown", e => {
   if (e.code === "Escape" || e.code === "KeyP") pause();
 });
 addEventListener("keyup", e => keys.delete(e.code));
+// A key let go while the game didn't have focus (alt-tab, a popup, the taskbar) never sends its
+// keyup, so the game would think it's still held and Koda would keep walking. Forget them all.
+addEventListener("blur", () => keys.clear());
+document.addEventListener("visibilitychange", () => { if (document.hidden) keys.clear(); });
 // Alt is the walk key: stop the browser using it to jump to its menu.
 addEventListener("keydown", e => { if (e.key === "Alt" && state === "play") e.preventDefault(); });
 addEventListener("keyup", e => { if (e.key === "Alt" && state === "play") e.preventDefault(); });
@@ -1592,10 +1605,21 @@ const stick = { id: null, x: 0, z: 0, mag: 0 };
    screen, A presses the highlighted one. With nothing highlighted yet, A presses the main
    button (Play, Start, Next, Resume). */
 const MENU_OF = { title: "title", card: "card", score: "score", paused: "pause" };
-const menuId = () => $("style") && !$("style").classList.contains("hidden") ? "style" : state === "title" && !$("coop").classList.contains("hidden") ? "coop" : state === "title" && !$("worlds").classList.contains("hidden") ? "worlds" : MENU_OF[state];
+const shown = id => $(id) && !$(id).classList.contains("hidden");
+// The overlay on top decides where the controller goes: the bag, the style panel, the room and
+// worlds panels, then the screen for the current state.
+const menuId = () => shown("pack") ? "pack" : shown("style") ? "style" : shown("coop") ? "coop" : shown("worlds") ? "worlds" : MENU_OF[state];
+// B on a controller: closes whatever overlay is open.
+function padBack(menu) {
+  if (menu === "pack") { closePack(); return true; }
+  if (menu === "style") { $("styleDone").click(); return true; }
+  if (menu === "coop") { $("coop").classList.add("hidden"); return true; }
+  if (menu === "worlds") { $("worlds").classList.add("hidden"); return true; }
+  return false;
+}
 const padNav = { dir: "", t: 0, el: null, last: 0 };
 function menuButtons(id) {
-  return [...$(id).querySelectorAll("button, a.exit-link")].filter(b => !b.disabled && b.offsetParent !== null && !b.closest(".hidden"));
+  return [...$(id).querySelectorAll("button, a.exit-link, input[type=range]")].filter(b => !b.disabled && b.offsetParent !== null && !b.closest(".hidden"));
 }
 function padFocus(b) {
   if (padNav.el) padNav.el.classList.remove("padfocus");
@@ -1611,6 +1635,12 @@ function padMenu(id, x, z, mag, pressA) {
   const now = performance.now();
   const dir = mag > 0.5 ? (Math.abs(x) > Math.abs(z) ? (x > 0 ? "r" : "l") : (z > 0 ? "d" : "u")) : "";
   // A fresh push moves at once; holding it repeats after a short wait.
+  if (dir && (dir === "l" || dir === "r") && padNav.el && padNav.el.type === "range" && (dir !== padNav.dir || now - padNav.t > 90)) {
+    const r = padNav.el, st = (+r.max - +r.min) / 20;
+    r.value = String(Math.min(+r.max, Math.max(+r.min, +r.value + (dir === "r" ? st : -st))));
+    r.dispatchEvent(new Event("input", { bubbles: true })); r.dispatchEvent(new Event("change", { bubbles: true }));
+    padNav.t = now; padNav.dir = dir; return;
+  }
   if (dir && (dir !== padNav.dir || now - padNav.t > (padNav.rep ? 140 : 380))) {
     padNav.rep = dir === padNav.dir; padNav.t = now;
     if (!padNav.el) padFocus(list.find(b => b.classList.contains("primary")) || list[0]);
@@ -1661,13 +1691,21 @@ function pollPad() {
   if (!g) return;
   const btn = i => !!(g.buttons[i] && (g.buttons[i].pressed || g.buttons[i].value > 0.5));
   let x = g.axes[0] || 0, z = g.axes[1] || 0;
+  const press = i => btn(i) && !pad.prev[i];
+  const menu = menuId();
+  // In a menu the d-pad always moves round the buttons, whatever mode the game is in.
+  if (menu) {
+    let mx = x, mz = z;
+    if (btn(14)) mx = -1; if (btn(15)) mx = 1; if (btn(12)) mz = -1; if (btn(13)) mz = 1;
+    padMenu(menu, mx, mz, Math.hypot(mx, mz), press(0));
+    if (press(1) && padBack(menu)) { pad.prev = g.buttons.map((b, i) => btn(i)); return; }
+    if (["pack", "style", "coop", "worlds"].includes(menu)) { pad.prev = g.buttons.map((b, i) => btn(i)); return; }
+  }
   // In build mode the d-pad picks pieces, so only the stick walks.
   if (state !== "build" && !(mission && mission.def.free)) { if (btn(14)) x = -1; if (btn(15)) x = 1; if (btn(12)) z = -1; if (btn(13)) z = 1; }
   const m = Math.hypot(x, z);
-  if (m > 0.22) { pad.x = x / m; pad.z = z / m; pad.mag = state !== "build" && (btn(7) || btn(10)) ? 1 : Math.min(0.9, m); }
-  const press = i => btn(i) && !pad.prev[i];
-  const menu = menuId();
-  if (menu) padMenu(menu, x, z, m, press(0));
+  // A dead zone big enough for a worn stick: letting go always means stop.
+  if (m > 0.28) { pad.x = x / m; pad.z = z / m; pad.mag = state !== "build" && (btn(7) || btn(10)) ? 1 : Math.min(0.9, (m - 0.28) / 0.72 + 0.15); }
   if (state === "title") { if (press(9) && !$("playBtn").disabled) $("playBtn").click(); }
   else if (state === "card") { if (press(9) || press(2)) cardContinue(); }
   else if (state === "paused") { if (press(9) || press(1)) resume(); }
@@ -1732,7 +1770,12 @@ function setView(i, forArena = false) {
   if (state === "play" || state === "build") popText(VIEWS[cam.view].toUpperCase() + " VIEW");
   if (koda) updateCamera(0, true);
 }
-addEventListener("wheel", e => { if ((state === "play" || state === "build") && e.target === renderer.domElement) cam.zoom = clamp(cam.zoom * (e.deltaY > 0 ? 1.1 : 1 / 1.1), 0.45, 2.2); }, { passive: true });
+addEventListener("wheel", e => {
+  if (!((state === "play" || state === "build") && e.target === renderer.domElement)) return;
+  // Building, Shift and the wheel turn the piece a little at a time.
+  if (state === "build" && e.shiftKey) { B.rot = ((B.rot + (e.deltaY > 0 ? 1 : -1) * Math.PI / 12) + Math.PI * 2) % (Math.PI * 2); return; }
+  cam.zoom = clamp(cam.zoom * (e.deltaY > 0 ? 1.1 : 1 / 1.1), 0.45, 2.2);
+}, { passive: true });
 // Close view: drag anywhere on the game (not on a button) to look round.
 (() => {
   let drag = null;
@@ -3396,10 +3439,22 @@ function startSink() {
   sfxHit(false);
   tip("mud");
 }
+// A watchdog for stuck moves: on the ground, not climbing or sinking, a fall, swim or flail that
+// keeps playing for more than a second means something left him in it. Put him back on his feet.
+let stuckT = 0;
+function unstick(dt) {
+  const clip = koda.current ? koda.current.getClip().name : "";
+  const odd = /^(fall|swim|tread|hurt)$/.test(clip) && !air && !koda.sinking && !koda.climb && !swimming();
+  stuckT = odd ? stuckT + dt : 0;
+  if (stuckT > 1.2) { stuckT = 0; koda.held = 1; koda.play(input.mag ? "run" : "idle", { fade: 0.2 }); }
+  // In the air for ages with ground just below him: land.
+  if (air && (air.t || 0) > 4) { const g = groundAt(koda.pos.x, koda.pos.z); if (g !== MUD && koda.pos.y - g < 1.2) { koda.pos.y = g; air = null; koda.play("idle", { fade: 0.2 }); } }
+}
 function updateKoda(dt) {
   readInput();
   invuln = Math.max(0, invuln - dt);
   if (koda.riding) { ride(dt); return; }
+  unstick(dt);
   // In the mud: he goes under and comes back up on the bank he jumped from.
   if (koda.sinking) {
     koda.sinking.t -= dt; koda.pos.y -= dt * 1.4;
@@ -3529,7 +3584,7 @@ function keepApart() {
     if (share > 0) moveWithCollision(o, -nx * gap * share, -nz * gap * share, 0.4);
   };
   for (const e of enemies) if (e.state !== "ko" && e.a.root.parent) push(e.a.pos, 0.72, 0);
-  for (const n of npcs) if (n.a && n.a.root.parent) push(n.a.pos, 0.75, 0.3);
+  for (const n of npcs) if (n.a && n.a.root.parent) push(n.a.pos, 0.75, 0);   // people in a mission stand their ground: you go round them
   for (const p of ambient) push(p.a.pos, 0.75, p.job === "sell" ? 0 : 0.5);
   for (const o of coop.others.values()) if (o.a) push(o.root.position, 0.8, 0);
   if (zora && zora.root.parent) push(zora.pos, 0.75, 1);
@@ -4634,7 +4689,8 @@ function updateCamera(dt, snap) {
   else camTarget.set(koda.pos.x + Math.sin(koda.yaw) * lead, terrainAt(koda.pos.x, koda.pos.z) + 0.8 + Math.max(0, kUp()) * 0.7, koda.pos.z + Math.cos(koda.yaw) * lead);
   {
     // Slow and steady: a full push turns about 50 degrees a second, and it eases in and out.
-    const wantYaw = -stickCurve(pad.rx || 0) * 0.85, wantPitch = stickCurve(pad.ry || 0) * 0.4;
+    const sens = save.camSpeed || 1;   // set in the pause menu: Camera speed
+    const wantYaw = -stickCurve(pad.rx || 0) * 0.85 * sens, wantPitch = stickCurve(pad.ry || 0) * 0.4 * sens;
     cam.yawV += (wantYaw - cam.yawV) * Math.min(1, dt * 3.5);
     cam.pitchV += (wantPitch - cam.pitchV) * Math.min(1, dt * 3.5);
     // Zoom: LB and RB on a controller, - and = on the keyboard, the mouse wheel.
@@ -4683,41 +4739,61 @@ function updateCamera(dt, snap) {
     const floor = terrainAt(px, pz) + 0.9;
     if (py < floor) want.y += (floor - py) / s;
   }
-  // Buildings stay solid. If one stands between the camera and Koda, the camera comes in front of
-  // it, like GTA; and when he's inside one, the camera stays in the room with him.
-  let pulled = false;
+  // Buildings and big things stay solid. If one stands between the camera and Koda, the camera
+  // glides in front of it, like GTA; when he's inside one, it stays in the room with him. Every
+  // change is eased, in and out, so the view never cuts: in quickly enough not to see through a
+  // wall, back out slowly once the way is clear.
+  let lim = 1;
+  const T = new THREE.Vector3(koda.pos.x, koda.pos.y + 1.4, koda.pos.z), D = want.clone().sub(T);
   {
-    const T = new THREE.Vector3(koda.pos.x, koda.pos.y + 1.4, koda.pos.z), D = want.clone().sub(T);
-    let lim = 1;
     for (const bk of inBox(Math.min(T.x, want.x) - 1, Math.min(T.z, want.z) - 1, Math.max(T.x, want.x) + 1, Math.max(T.z, want.z) + 1)) {
-      // Only real buildings: not awnings, props, walkways or the bounding box round a porch he's standing in.
-      if (!(bk.building || bk.interior) || bk.top - bk.base < 2.5) continue;
+      // Buildings, and anything else big enough to hide him: containers, towers, billboards. Not
+      // awnings, low walls, walkways, mud or the bounding box round a porch he's standing in.
+      const h = bk.top - bk.base, big = h >= 3 && Math.min(bk.maxX - bk.minX, bk.maxZ - bk.minZ) >= 1.5;
+      if (bk.mud || bk.rail || bk.pool || !((bk.building || bk.interior) ? h >= 2.5 : big)) continue;
       const within = T.x > bk.minX && T.x < bk.maxX && T.z > bk.minZ && T.z < bk.maxZ && T.y < bk.top;
       if (within && bk !== insideB) continue;
       const inside = within, e = inside ? -0.35 : 0.25;
       let t0 = -Infinity, t1 = Infinity, ok = true;
-      for (const [p, d, mn, mx] of [[T.x, D.x, bk.minX - e, bk.maxX + e], [T.y, D.y, bk.base, bk.top + (inside ? -0.3 : 0.3)], [T.z, D.z, bk.minZ - e, bk.maxZ + e]]) {
-        if (Math.abs(d) < 1e-6) { if (p < mn || p > mx) { ok = false; break; } continue; }
-        let ta = (mn - p) / d, tb = (mx - p) / d; if (ta > tb) [ta, tb] = [tb, ta];
+      for (const [pp, d, mn, mx] of [[T.x, D.x, bk.minX - e, bk.maxX + e], [T.y, D.y, bk.base, bk.top + (inside ? -0.3 : 0.3)], [T.z, D.z, bk.minZ - e, bk.maxZ + e]]) {
+        if (Math.abs(d) < 1e-6) { if (pp < mn || pp > mx) { ok = false; break; } continue; }
+        let ta = (mn - pp) / d, tb = (mx - pp) / d; if (ta > tb) [ta, tb] = [tb, ta];
         t0 = Math.max(t0, ta); t1 = Math.min(t1, tb); if (t0 > t1) { ok = false; break; }
       }
       if (!ok || t1 < 0 || t0 > 1) continue;
       lim = Math.min(lim, inside ? t1 : t0 - 0.04);   // inside it: up to its far wall; outside: in front of it
     }
-    if (lim < 1) {
-      // Never closer than 1.8 m to his head: any nearer and the camera would cut into him.
-      // If the wall leaves less room than that, the camera rises over him and looks down instead.
-      const len = D.length() || 1, minT = Math.min(1, 1.8 / len);
-      if (lim >= minT) want.copy(T).addScaledVector(D, lim);
-      else { want.copy(T).addScaledVector(D, Math.max(0.05, lim)); want.y = Math.max(want.y, T.y + 1.9); }
-      pulled = true;
+    // Boulders on the ridges: never inside one.
+    if (typeof CAM_ROCKS !== "undefined") for (const r of CAM_ROCKS) {
+      if (Math.abs(r.x - T.x) > 40 || Math.abs(r.z - T.z) > 40) continue;
+      const ox = T.x - r.x, oy = T.y - r.y, oz = T.z - r.z, a = D.lengthSq(), b = 2 * (ox * D.x + oy * D.y + oz * D.z), c = ox * ox + oy * oy + oz * oz - r.r * r.r;
+      const disc = b * b - 4 * a * c; if (disc < 0 || a < 1e-6) continue;
+      const t = (-b - Math.sqrt(disc)) / (2 * a); if (t > 0 && t < 1) lim = Math.min(lim, t - 0.05);
     }
   }
-  // Close in (pulled in front of a wall), the near clip comes closer so nothing near the lens is cut away.
-  { const nr = pulled ? 0.25 : 0.9; if (camera.near !== nr) { camera.near = nr; camera.updateProjectionMatrix(); } }
+  // Ease toward what's wanted: in at about a fifth of a second, out over a second or so.
+  if (cam.pull === undefined || snap) { cam.pull = lim; cam.blend = lim < 0.98 ? 1 : 0; cam.rise = 0; }
+  cam.pull += (lim - cam.pull) * Math.min(1, dt * (lim < cam.pull ? 14 : 2.2));
+  if (cam.pull > lim) cam.pull = Math.max(lim, cam.pull - dt * 6);   // never left behind a wall
+  const len = D.length() || 1, minT = Math.min(1, 1.8 / len);
+  // If the wall leaves less than 1.8 m from his head, the camera rises over him instead, smoothly.
+  const wantRise = cam.pull < minT ? 1.9 : 0;
+  cam.rise += (wantRise - cam.rise) * Math.min(1, dt * 4);
+  const pulled = cam.pull < 0.98;
+  cam.blend += ((pulled ? 1 : 0) - cam.blend) * Math.min(1, dt * 3);
+  if (cam.pull < 0.999) {
+    want.copy(T).addScaledVector(D, Math.max(0.05, Math.max(cam.pull, Math.min(minT, cam.pull + 0.25))));
+    want.y = Math.max(want.y, T.y + cam.rise);
+  }
+  // Close in, the near clip comes closer so nothing near the lens is cut away.
+  { const nr = cam.blend > 0.25 ? 0.25 : 0.9; if (camera.near !== nr) { camera.near = nr; camera.updateProjectionMatrix(); } }
   const fov = cam.view === 2 ? 17 : 42; if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
-  if (snap) camera.position.copy(want); else camera.position.lerp(want, Math.min(1, dt * (pulled ? 18 : isFollow() ? 8 : 5)));
-  if (pulled) camera.lookAt(koda.pos.x, koda.pos.y + 1.2, koda.pos.z); else camera.lookAt(camera.position.clone().sub(camOff));
+  if (snap) camera.position.copy(want); else camera.position.lerp(want, Math.min(1, dt * (isFollow() ? 9 : 5)));
+  // Where it looks: past him as usual, easing over to his head while the camera is close in.
+  {
+    const normal = camera.position.clone().sub(camOff), head = new THREE.Vector3(koda.pos.x, koda.pos.y + 1.2, koda.pos.z);
+    camera.lookAt(normal.lerp(head, cam.blend));
+  }
   if (cam.view === 2) { scene.fog.near = Math.max(scene.fog.near, 52 * cam.zoom + 15); scene.fog.far = Math.max(scene.fog.far, 52 * cam.zoom + 90); }
   if (themeState.roll) camera.rotation.z += themeState.roll;
   if (shake > 0) { shake = Math.max(0, shake - dt); camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake * 0.6; }
@@ -4752,6 +4828,8 @@ function frame(now) {
     if (real > 0.05) { tick(real / 2, now); tick(real / 2, now); } else tick(real, now);
   } else if (state === "build" && koda) {
     updateBuild(real);
+  } else if (koda && shown("style")) {
+    koda.update(real);   // standing for the style panel, not frozen mid-step
   } else if (koda && (state === "card" || state === "score")) {
     koda.update(real); if (zora) zora.update(real);
   }
@@ -4759,6 +4837,10 @@ function frame(now) {
   if ((frame.n = (frame.n || 0) + 1) % 30 === 0) { showHudBuild(); showRoomButtons(); }
   if (state === "build") { updateSway(now); updateAmbient(real); updateFlyers(real); updateHorses(real); }
   if ((state === "play" || state === "build") && koda) updatePeople(real);
+  // A bad number anywhere (a divide by zero) would leave Koda or the camera nowhere, and the screen
+  // shows only sky. Catch it and put them back where they last stood.
+  if (koda && (!isFinite(koda.pos.x) || !isFinite(koda.pos.y) || !isFinite(koda.pos.z))) { koda.pos.copy(lastSafe); air = null; if (koda.pos.y !== koda.pos.y) koda.pos.y = groundAt(koda.pos.x, koda.pos.z); updateCamera(0, true); }
+  if (koda && (!isFinite(camera.position.x) || !isFinite(camera.position.y) || !isFinite(camera.position.z))) { cam.pull = undefined; updateCamera(0, true); }
   skyTick(real); carsTick(real); adsTick(); jetTick(real);
   if (!window.GILL_NORENDER) renderer.render(scene, camera);
 }
@@ -4985,7 +5067,7 @@ const lampPoleMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1f, metalness:
 // Everything you can place. w, d, h in metres.
 const ENFORCER_NAMES = { sentinel: "Sentinel", guard: "Guard", "street-warden": "Street warden", hunter: "Hunter", handler: "Handler", gilded: "Gilded" };
 // Real-life sizes for the rebuilt city's buildings in the builder (metres: footprint and height).
-const BUILD_SIZE = { matchbox: { w: 11, h: 5.5 }, rdp: { w: 10, h: 5 }, spaza: { w: 7, h: 3.4 }, flats: { w: 14, h: 13 }, townhouse: { w: 13, h: 8 }, cafe: { w: 11, h: 9 }, church: { w: 12, h: 11 }, taxirank: { w: 18, h: 4.5 }, filling: { w: 20, h: 6 }, warehouse: { w: 18, h: 14 }, tuscan: { w: 18, h: 12 } };
+const BUILD_SIZE = { matchbox: { w: 11, h: 5.5 }, rdp: { w: 10, h: 5 }, spaza: { w: 7, h: 3.4 }, flats: { w: 14, h: 13 }, townhouse: { w: 13, h: 8 }, cafe: { w: 11, h: 9 }, church: { w: 12, h: 11 }, taxirank: { w: 18, h: 4.5 }, filling: { w: 20, h: 6 }, warehouse: { w: 18, h: 14 }, tuscan: { w: 18, h: 12 }, "lc-flats": { w: 14, h: 10.5 }, "lc-tavern": { w: 10, h: 7.5 }, "lc-hostel": { w: 20, h: 7.5 }, "lc-rows": { w: 22, h: 7 }, "mc-apt5": { w: 13, h: 17 }, "mc-deco": { w: 15, h: 21 } };
 // Townsfolk with a job, for the People pieces.
 const ROLES = {
   vendor: { name: "Vendor", lines: ["Fresh vetkoek! Two for R5.", "Mangoes, sweet ones, come see.", "Airtime, sweets, cooldrink. What you need?"] },
@@ -4998,7 +5080,7 @@ const ROLES = {
   guard: { name: "Security guard", lines: ["Move along, nothing to see.", "I keep this block safe. Mostly."] }
 };
 const PIECES = [
-  ...BUILDINGS.map(m => { const s = BUILD_SIZE[m] || { w: 20, h: 16 }; return { kind: "building", model: m, name: { tenement: "Tenement", hostel: "Hostel", "kodas-building": "Koda's building", matchbox: "Matchbox house", rdp: "RDP house", spaza: "Spaza shop", flats: "Block of flats", townhouse: "Townhouse", cafe: "Corner cafe", church: "Church", taxirank: "Taxi rank", filling: "Filling station", warehouse: "Brick warehouse", tuscan: "Tuscan villa" }[m] || m.toUpperCase(), cat: "Buildings", w: s.w, d: s.d || s.w, h: s.h }; }),
+  ...BUILDINGS.map(m => { const s = BUILD_SIZE[m] || { w: 20, h: 16 }; return { kind: "building", model: m, name: { tenement: "Tenement", hostel: "Hostel", "kodas-building": "Koda's building", matchbox: "Matchbox house", rdp: "RDP house", spaza: "Spaza shop", flats: "Block of flats", townhouse: "Townhouse", cafe: "Corner cafe", church: "Church", taxirank: "Taxi rank", filling: "Filling station", warehouse: "Brick warehouse", tuscan: "Tuscan villa", "lc-flats": "Face brick flats", "lc-tavern": "Corner tavern", "lc-hostel": "Hostel block", "lc-rows": "Row houses", "mc-apt5": "Apartment block", "mc-deco": "Art deco block" }[m] || m.toUpperCase(), cat: "Buildings", w: s.w, d: s.d || s.w, h: s.h }; }),
   { kind: "clue", name: "Clue spot", cat: "Story", w: 1, d: 1, h: 1.2 },
   { kind: "crate", name: "Crate", cat: "Cover", w: 1.1, d: 1.1, h: 0.95, prop: "crate" },
   { kind: "stack", name: "Crate stack", cat: "Cover", w: 1.2, d: 1.2, h: 2, prop: "stack" },
@@ -5660,6 +5742,7 @@ addEventListener("pointerdown", e => {
   if (state !== "build" || e.pointerType !== "mouse" || e.target !== renderer.domElement) return;
   B.mouse = { x: e.clientX, y: e.clientY, t: performance.now() };
   if (e.button === 2) { buildRightClick(); return; }
+  if (e.button === 1) { e.preventDefault(); buildTurn(); return; }   // middle click (the wheel) turns it
   if (e.button !== 0) return;
   // Holding a block or tile, clicking one you've put down stacks onto it (Minecraft style); otherwise a click on a piece picks it up.
   const hp = handPiece(), stacking = hp && (hp.kind === "block" || hp.kind === "tile" || hp.stack);
@@ -5722,34 +5805,65 @@ async function placeThing(name, x, z, yaw, size, { h = null, solid = true, walk 
   scene.add(m);
   const bb = new THREE.Box3().setFromObject(m);
   let blk = null;
-  if (solid) { blk = { minX: bb.min.x, maxX: bb.max.x, minZ: bb.min.z, maxZ: bb.max.z, top: bb.max.y, base, walk, low, mesh: m, mats: [], faded: false, prop: name }; blockers.push(blk); }
+  if (solid) {
+    // Some props stand on legs: only the legs block. A billboard is a panel high on two posts, so you
+    // walk under it; a water tank on its tower, a bus shelter you can walk into.
+    const LEGS = { billboard: 0.22, watertank: 0.3, busstop: 0 };
+    let x0 = bb.min.x, x1 = bb.max.x, z0 = bb.min.z, z1 = bb.max.z, top = bb.max.y, low2 = low;
+    if (name in LEGS) {
+      const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, k = LEGS[name];
+      if (name === "billboard") {   // the base beam only, a step you can cross
+        const along = (x1 - x0) > (z1 - z0);
+        if (along) { z0 = cz - 0.35; z1 = cz + 0.35; } else { x0 = cx - 0.35; x1 = cx + 0.35; }
+        top = base + 0.45; low2 = true;
+      } else if (k > 0) { x0 = cx - (cx - x0) * k * 2; x1 = cx + (x1 - cx) * k * 2; z0 = cz - (cz - z0) * k * 2; z1 = cz + (z1 - cz) * k * 2; }
+    }
+    if (name !== "busstop") { blk = { minX: x0, maxX: x1, minZ: z0, maxZ: z1, top, base, walk: walk || name === "billboard", low: low2, mesh: m, mats: [], faded: false, prop: name }; blockers.push(blk); }
+  }
   return { m, b: blk, x, z };
 }
 // A tree that sways: a trunk and a few overlapping leaf clumps, each its own green.
-function addTree(x, z, h, r) {
+// Trees from the nature kit: five leafy kinds and five twisted ones (the dry places get the twisted
+// ones, like thorn trees), each a different shape, scaled to the height asked for.
+const NATURE = {};
+const natureModel = n => NATURE[n] || (NATURE[n] = loadGLB("models/nature/" + n + ".glb").then(g => {
+  g.scene.traverse(o => { if (o.isMesh) { o.castShadow = !phone; o.receiveShadow = true; for (const m of [].concat(o.material)) if (m.map && m.transparent) { m.alphaTest = 0.4; m.transparent = false; } } });
+  return g.scene;
+}).catch(() => null));
+async function natureAt(name, x, z, h, yaw) {
+  const src = await natureModel(name); if (!src) return null;
+  const g = src.clone(true), box = new THREE.Box3().setFromObject(g), sz = box.getSize(new THREE.Vector3());
+  g.scale.setScalar(h / Math.max(0.01, sz.y)); g.rotation.y = yaw;
+  const base = terrainAt(x, z); g.position.set(x, base - box.min.y * g.scale.y, z);
+  scene.add(g); FAR_CULL.push(g);
+  return g;
+}
+async function addTree(x, z, h, r, dry) {
   if (onRoad(x, z, 2) || onRiver(x, z, 3) || ridgeAt(x, z) > 0.3 || blocked(x, z, 1.2)) return;
-  const g = new THREE.Group(), base = terrainAt(x, z);
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * h / 6, 0.3 * h / 6, h * 0.6, 7), barkMat); trunk.position.y = h * 0.3; trunk.castShadow = true; g.add(trunk);
-  const n = 3 + Math.floor(r() * 3);
-  for (let i = 0; i < n; i++) {
-    const s = h * (0.2 + r() * 0.14), a = r() * Math.PI * 2, d = h * 0.12 * r();
-    const blob = new THREE.Mesh(new THREE.IcosahedronGeometry(s, 1), leafMats[Math.floor(r() * leafMats.length)]);
-    blob.position.set(Math.cos(a) * d, h * (0.62 + r() * 0.22), Math.sin(a) * d); blob.castShadow = true; g.add(blob);
-  }
-  g.position.set(x, base, z); scene.add(g);
+  const kind = (dry ? "twistedtree_" : "commontree_") + (1 + Math.floor(r() * 5));
+  const base = terrainAt(x, z);
   blockers.push({ minX: x - 0.35, maxX: x + 0.35, minZ: z - 0.35, maxZ: z + 0.35, top: base + h, base, mats: [] });
-  swayers.push({ g, ph: r() * 6.28, amp: 0.025 + r() * 0.02 });
+  const g = await natureAt(kind, x, z, h, r() * 6.28);
+  if (g) { g.userData.tree = true; swayers.push({ g, ph: r() * 6.28, amp: 0.02 + r() * 0.015 }); }
 }
 // A flower bed: a low bush with flowers dotted over it.
 function addBed(x, z, w, r) {
   if (onRoad(x, z, w) || onRiver(x, z, 2) || ridgeAt(x, z) > 0.3 || blocked(x, z, w * 0.6)) return;
-  const g = new THREE.Group(), base = terrainAt(x, z);
-  const bush = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), leafMats[Math.floor(r() * leafMats.length)]); bush.scale.set(w / 2, 0.5, w / 3); bush.position.y = 0.35; bush.castShadow = true; g.add(bush);
-  const fm = flowerMats[Math.floor(r() * flowerMats.length)];
-  for (let i = 0; i < 9; i++) { const f = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 4), fm); f.position.set((r() - 0.5) * w * 0.85, 0.7 + r() * 0.15, (r() - 0.5) * w * 0.55); g.add(f); }
-  g.position.set(x, base, z); scene.add(g);
-  blockers.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - w / 3, maxZ: z + w / 3, top: base + 0.8, base, walk: true, low: true, mats: [] });
-  swayers.push({ g, ph: r() * 6.28, amp: 0.012 });
+  const kinds = ["bush_common_flowers", "bush_common", "flower_3_group", "flower_4_group", "fern_1", "plant_7"];
+  return natureAt(kinds[Math.floor(r() * kinds.length)], x, z, 0.8 + r() * 0.7 + w * 0.15, r() * 6.28);
+}
+// Green places get greenery scattered through them: bushes, flowers, ferns and young trees, kept
+// off the roads and out of buildings. More of it in the leafy suburbs.
+async function scatterGreenery() {
+  const REALS = window.GILL_REAL || {}, r = rng(4242), jobs = [];
+  for (const q of S.quadrants) {
+    const style = (REALS[q.id] || {}).style, green = districtOf(q) === "rc" || ["tuscan", "suburb", "hatfield", "mall"].includes(style);
+    const dry = districtOf(q) === "de" || districtOf(q) === "lc" || ["township", "rdp"].includes(style);
+    const nBed = green ? 34 : 10, nTree = green ? 14 : dry ? 6 : 5;
+    for (let i = 0; i < nBed; i++) { const x = q.x0 + 4 + r() * (q.w - 8), z = q.z0 + 4 + r() * (q.d - 8); jobs.push(Promise.resolve(addBed(x, z, 1.5 + r(), r))); }
+    for (let i = 0; i < nTree; i++) { const x = q.x0 + 6 + r() * (q.w - 12), z = q.z0 + 6 + r() * (q.d - 12); jobs.push(Promise.resolve(addTree(x, z, 5 + r() * 5, r, dry))); }
+  }
+  await Promise.all(jobs);
 }
 // Dust: running on sand kicks up little clouds at his feet.
 const dust = { pool: [], t: 0, tex: null };
@@ -5861,9 +5975,10 @@ async function buildTownPlan() {
     // Street cats: one sat up, one curled, somewhere quiet.
     for (let i = 0; i < 2; i++) { const a = r() * Math.PI * 2, d = 10 + r() * 16; jobs.push(placeThing(i ? "cat2" : "cat", cx + Math.cos(a) * d, cz + Math.sin(a) * d, r() * 6, 0.4, { h: i ? 0.25 : 0.42, solid: false }).then(t => { if (t) critters.push({ m: t.m, base: t.m.scale.y, ph: r() * 6 }); })); }
     // A few palms and shrubs out in the dry places too, so nowhere is bare.
-    if (dist === "de" || dist === "lc") for (let i = 0; i < 3; i++) { const a = r() * Math.PI * 2, d = 20 + r() * 18; jobs.push(Promise.resolve(addTree(cx + Math.cos(a) * d, cz + Math.sin(a) * d, 4 + r() * 2, r))); }
+    if (dist === "de" || dist === "lc") for (let i = 0; i < 3; i++) { const a = r() * Math.PI * 2, d = 20 + r() * 18; jobs.push(Promise.resolve(addTree(cx + Math.cos(a) * d, cz + Math.sin(a) * d, 4 + r() * 2, r, true))); }
   }
   await Promise.all(jobs);
+  await scatterGreenery();
   await placeWild();
   // Wreckage left by the Veil: toppled masts and chimneys, split containers, scrap. Gather metal from it.
   const dr = rng(777);
@@ -5891,6 +6006,7 @@ async function buildTownPlan() {
     const src = await staticModel(name); if (!src) continue;
     const m = src.clone(true), box = new THREE.Box3().setFromObject(m), sz = box.getSize(new THREE.Vector3());
     m.scale.setScalar(size / Math.max(sz.x, sz.z));
+    m.rotation.y = Math.PI / 2;   // made nose towards -x: turned so it flies nose first along +z
     const c = new THREE.Box3().setFromObject(m).getCenter(new THREE.Vector3()); m.position.sub(c);
     const g = new THREE.Group(); g.add(m); m.traverse(o => { if (o.isMesh) o.castShadow = true; }); scene.add(g);
     const q = S.quadrants[Math.floor(fr() * S.quadrants.length)];
@@ -6160,6 +6276,12 @@ function ride(dt) {
     moveWithCollision(koda.pos, Math.sin(koda.yaw) * h.cmd * dt, Math.cos(koda.yaw) * h.cmd * dt, 0.6, true);
     const got = Math.hypot(koda.pos.x - bx, koda.pos.z - bz) / dt;
     if (got < h.cmd * 0.4) h.cmd = Math.max(got, h.cmd * 0.6);   // walked into something: pull up
+    // Wedged (mounted inside a rail or fence and can't go any way): step clear of it.
+    h.stuckT = target > 0 && got < 0.3 ? (h.stuckT || 0) + dt : 0;
+    if (h.stuckT > 0.8) { h.stuckT = 0; const sp = freeSpot(koda.pos.x, koda.pos.z, 1.3); koda.pos.x = sp.x; koda.pos.z = sp.z; }
+  } else if (target > 0) {
+    h.stuckT = (h.stuckT || 0) + dt;
+    if (h.stuckT > 0.8) { h.stuckT = 0; h.cmd = 1; const sp = freeSpot(koda.pos.x, koda.pos.z, 1.3); koda.pos.x = sp.x; koda.pos.z = sp.z; }
   }
   const g = groundAt(koda.pos.x, koda.pos.z);
   if (g === MUD || swimming()) { dismount(); air = { vy: 0, speed: 0, kick: false, fall: true }; return; }
@@ -6236,6 +6358,9 @@ function spawnRoadRiders() {
    The place Koda is in comes alive: a seller behind every stall and people walking
    between spots, stopping to stand a while. Only nearby places are filled, to keep it smooth. */
 const ambient = [];   // { a, job: "sell" | "walk", q, to, wait, line }
+const HAILERS = new Set();   // people at the kerb waving down a taxi; a passing minibus taxi stops for them
+// A taxi that stopped for someone: they get in and are gone for a while.
+function boardTaxi(p) { HAILERS.delete(p); p.mode = null; p.wait = 0; p.gone = 40 + Math.random() * 60; p.a.root.visible = false; }
 const SELLER_LINES = ["Fresh bread, still warm.", "Two for one, today only.", "You look hungry. Sit, eat.", "Best spice on the street.", "Mind the Veil wardens. They don't pay.", "Music's back on the radio. Good sign."];
 let ambientQ = null, ambientBusy = false;
 async function updateAmbient(dt) {
@@ -6243,6 +6368,7 @@ async function updateAmbient(dt) {
   if (q !== ambientQ && !ambientBusy) {
     ambientBusy = true; ambientQ = q;
     for (const p of ambient.splice(0)) scene.remove(p.a.root);
+    HAILERS.clear();
     if (q) {
       const r = rng(q.id.charCodeAt(2) * 77 + Math.floor(performance.now() / 60000));
       const jobs = [];
@@ -6255,15 +6381,36 @@ async function updateAmbient(dt) {
   for (const p of ambient) {
     const a = p.a;
     if (p.job === "walk") {
-      if (p.wait > 0) { p.wait -= dt; a.play("idle"); }
+      // Away in a taxi: back in a while somewhere else in the place, as if home from the shops.
+      if (p.gone) { p.gone -= dt; if (p.gone <= 0) { p.gone = 0; const sp = freeSpot(p.q.x0 + 10 + Math.random() * (p.q.w - 20), p.q.z0 + 10 + Math.random() * (p.q.d - 20), 0.8); a.pos.set(sp.x, floorAt(sp.x, sp.z), sp.z); a.root.visible = true; p.mode = null; } continue; }
+      if (p.wait > 0) {
+        p.wait -= dt; a.play("idle");
+        if (p.mode === "shop" && p.stall) a.faceTo(p.stall.x, p.stall.z, Math.min(1, dt * 4));
+        if (p.mode === "hail" && p.wait <= 0) { p.mode = null; HAILERS.delete(p); }   // gave up and walked
+      }
       else {
-        if (!p.to) { for (let t = 0; t < 12; t++) { const s = freeSpot(p.q.x0 + 8 + Math.random() * (p.q.w - 16), p.q.z0 + 8 + Math.random() * (p.q.d - 16), 0.8); if (!onRoad(s.x, s.z, 1)) { p.to = s; break; } } if (!p.to) { p.wait = 2; continue; } }
+        if (!p.to) {
+          // A day in the place: off to buy something at a stall, to the kerb for a taxi, or a walk.
+          const roll = Math.random(), myStalls = stalls.filter(st => st.q === p.q);
+          if (roll < 0.35 && myStalls.length) { const st = myStalls[Math.floor(Math.random() * myStalls.length)]; p.stall = st; p.mode = "shop"; p.to = freeSpot(st.x + Math.sin(st.yaw) * 1.8, st.z + Math.cos(st.yaw) * 1.8, 0.5); }
+          else if (roll < 0.6 && typeof NET !== "undefined" && NET.edges.length) {
+            for (let t = 0; t < 20 && !p.to; t++) { const e = NET.edges[Math.floor(Math.random() * NET.edges.length)], sp = edgeAt(e, Math.random() * e.len), off = e.width / 2 + 1.1, kx = sp.x - sp.uz * off, kz = sp.z + sp.ux * off; if (kx > p.q.x0 && kx < p.q.x0 + p.q.w && kz > p.q.z0 && kz < p.q.z0 + p.q.d && !blocked(kx, kz, 0.6)) { p.to = { x: kx, z: kz }; p.mode = "hail"; p.kerbYaw = Math.atan2(sp.uz, -sp.ux); } }
+          }
+          if (!p.to) { p.mode = null; for (let t = 0; t < 12; t++) { const s = freeSpot(p.q.x0 + 8 + Math.random() * (p.q.w - 16), p.q.z0 + 8 + Math.random() * (p.q.d - 16), 0.8); if (!onRoad(s.x, s.z, 1)) { p.to = s; break; } } }
+          if (!p.to) { p.wait = 2; continue; }
+        }
         const dx = p.to.x - a.pos.x, dz = p.to.z - a.pos.z, d = Math.hypot(dx, dz);
-        if (d < 0.8) { p.to = null; p.wait = 2 + Math.random() * 5; }
+        if (d < 0.8) {
+          p.to = null;
+          if (p.mode === "shop") { p.wait = 4 + Math.random() * 4; const seller = ambient.find(o => o.job === "sell" && Math.hypot(o.a.pos.x - p.stall.x, o.a.pos.z - p.stall.z) < 3); if (seller) seller.a.faceTo(a.pos.x, a.pos.z); }
+          else if (p.mode === "hail") { p.wait = 25 + Math.random() * 20; a.face(p.kerbYaw, 1); HAILERS.add(p); }
+          else p.wait = 2 + Math.random() * 5;
+        }
         else {
           const before = a.pos.x + a.pos.z;
-          // People keep to the blocks and pavements: a step into the street turns them back.
-          if (onRoad(a.pos.x + dx / d * 0.6, a.pos.z + dz / d * 0.6, 0.2)) { p.to = null; p.wait = 1 + Math.random() * 2; a.play("idle"); a.update(dt); continue; }
+          // People keep to the blocks and pavements: a step into the street turns them back
+          // (except the last step to the kerb, for someone waiting on a taxi).
+          if (!(p.mode === "hail" && d < 3) && onRoad(a.pos.x + dx / d * 0.6, a.pos.z + dz / d * 0.6, 0.2)) { p.to = null; p.wait = 1 + Math.random() * 2; a.play("idle"); a.update(dt); continue; }
           moveWithCollision(a.pos, dx / d * 1.3 * dt, dz / d * 1.3 * dt, 0.4);
           a.pos.y = floorAt(a.pos.x, a.pos.z);
           a.face(Math.atan2(dx, dz), Math.min(1, dt * 5)); a.play("walk");
@@ -6495,6 +6642,7 @@ function coopUnpiece(key) {
 }
 (function coopControls() {
   $("coopBtn").addEventListener("click", () => { $("coop").classList.remove("hidden"); coopRender(); });
+  $("coopX").addEventListener("click", () => $("coop").classList.add("hidden"));
   $("coopClose").addEventListener("click", () => {
     $("coop").classList.add("hidden");
     if (coop.ch && state === "title") {
@@ -6627,7 +6775,7 @@ function drawInventory() {
 const gather = { t: 0, what: null };
 function gatherable() {
   const x = koda.pos.x, z = koda.pos.z;
-  if (swayers.some(sw => sw.g.children.length > 2 && Math.hypot(sw.g.position.x - x, sw.g.position.z - z) < 2.4) || placed.some(m => (m.rec.kind === "tree" || m.rec.kind === "palm") && Math.hypot(m.rec.x - x, m.rec.z - z) < 2.2)) return "wood";
+  if (swayers.some(sw => (sw.g.userData.tree || sw.g.children.length > 2) && Math.hypot(sw.g.position.x - x, sw.g.position.z - z) < 2.4) || placed.some(m => (m.rec.kind === "tree" || m.rec.kind === "palm") && Math.hypot(m.rec.x - x, m.rec.z - z) < 2.2)) return "wood";
   if (nearBlocks(x, z, 2.5).some(b => b.prop === "debris")) return "metal";
   if (ridgeAt(x, z) > 0.2 || nearBlocks(x, z, 2).some(b => b.prop === "rocks") || placed.some(m => (m.rec.kind === "rock" || m.rec.kind === "boulder") && Math.hypot(m.rec.x - x, m.rec.z - z) < 3.5)) return "stone";
   if (onSand(x, z)) return "sand";
@@ -7425,7 +7573,7 @@ function lifeHomeHint() { if (!life.home) { openHouses(); return; } seeHouse = n
    The Tuscan estates, the suburbs, Hatfield and the mall get swimming pools behind the houses
    and a fountain on the square. The townships make do with the river. */
 const RICH = ["tuscan", "suburb", "hatfield", "mall"];
-const poolWater = new THREE.MeshStandardMaterial({ color: 0x39b6d8, roughness: 0.05, metalness: 0.25, transparent: true, opacity: 0.9, emissive: 0x0a3a48, emissiveIntensity: 0.35 });
+const poolWater = new THREE.MeshStandardMaterial({ color: 0x39b6d8, roughness: 0.05, metalness: 0.25, transparent: true, opacity: 0.55, depthWrite: false, emissive: 0x0a3a48, emissiveIntensity: 0.35 });
 const poolRim = new THREE.MeshStandardMaterial({ color: 0xe8e2d4, roughness: 0.8 });
 function addCleanWater() {
   const REALS = window.GILL_REAL || {};
@@ -7439,12 +7587,14 @@ function addCleanWater() {
       const b = c.b, back = (b.d || b.foot || 12) / 2 + 3.4, px = b.x - Math.sin(b.yaw) * back, pz = b.z - Math.cos(b.yaw) * back;
       if (onRoad(px, pz, 4) || onRiver(px, pz, 4) || blocked(px, pz, 2.6)) continue;
       const y = terrainAt(px, pz), g = new THREE.Group(); g.position.set(px, y, pz); g.rotation.y = b.yaw;
-      const rim = new THREE.Mesh(new THREE.BoxGeometry(7, 0.3, 4.4), poolRim); rim.position.y = 0.15; rim.receiveShadow = true;
-      const water = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 3.6), poolWater); water.rotation.x = -Math.PI / 2; water.position.y = 0.31;
-      g.add(rim, water); scene.add(g); FAR_CULL.push(g);
-      const hw = Math.abs(Math.cos(b.yaw)) * 3.5 + Math.abs(Math.sin(b.yaw)) * 2.2, hd = Math.abs(Math.sin(b.yaw)) * 3.5 + Math.abs(Math.cos(b.yaw)) * 2.2;
-      const blk = { minX: px - hw, maxX: px + hw, minZ: pz - hd, maxZ: pz + hd, top: y + 0.3, base: y, walk: true, low: true, mats: [], pool: true };
-      blockers.push(blk); navMark(blk); n++;
+      // A low coping round the edge and water at knee height: he wades in, he doesn't stand on it.
+      for (const [w, d, x, z] of [[7, 0.4, 0, -2], [7, 0.4, 0, 2], [0.4, 4.4, -3.3, 0], [0.4, 4.4, 3.3, 0]]) {
+        const rim = new THREE.Mesh(new THREE.BoxGeometry(w, 0.35, d), poolRim); rim.position.set(x, 0.175, z); rim.receiveShadow = true; g.add(rim);
+      }
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 3.6), new THREE.MeshStandardMaterial({ color: 0x7fd3e6, roughness: 0.6 })); floor.rotation.x = -Math.PI / 2; floor.position.y = 0.03;
+      const water = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 3.6), poolWater); water.rotation.x = -Math.PI / 2; water.position.y = 0.5;
+      g.add(floor, water); scene.add(g); FAR_CULL.push(g);
+      n++;
     }
   }
 }
@@ -7536,7 +7686,7 @@ function seatWalker(w, s) {
   const host = $("pauseBtns"); if (!host) return;
   const box = document.createElement("div");
   box.className = "vol";
-  box.innerHTML = `<label>Music <input type="range" min="0" max="100" id="volMusic"></label><label>Sounds <input type="range" min="0" max="100" id="volSfx"></label>`;
+  box.innerHTML = `<label>Music <input type="range" min="0" max="100" id="volMusic"></label><label>Sounds <input type="range" min="0" max="100" id="volSfx"></label><label title="How fast the right stick turns the camera">Camera speed <input type="range" min="20" max="250" id="camSpeed"></label>`;
   host.parentNode.insertBefore(box, host.nextSibling);
   const css = document.createElement("style");
   css.textContent = `.vol { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; margin: 8px 0; font-size: 12px; font-weight: 700; color: #ece8f4; pointer-events: auto; }
@@ -7551,6 +7701,9 @@ function seatWalker(w, s) {
     if (music.sfx) music.sfx.gain.value = save.vol.sfx;
   };
   vm.addEventListener("input", apply); vs.addEventListener("input", () => { apply(); if (music.ac) sfxHit(false); });
+  // The right stick's turning speed, dialled to taste: 20% to 250% of the standard.
+  const cs = $("camSpeed"); cs.value = Math.round((save.camSpeed || 1) * 100);
+  cs.addEventListener("input", () => { save.camSpeed = cs.value / 100; writeSave(); });
 })();
 /* ---------- Koda's jobs: work in the city for rand ----------
    Pick a job from the backpack. A gold marker shows where to go; finish it and you're paid.
@@ -7983,7 +8136,7 @@ grassMat.onBeforeCompile = sh => {
   sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vTip;")
     .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= mix(0.72, 1.18, vTip);");
 };
-const GRASS_WILD = phone ? 4000 : 14000, GRASS_TILE = phone ? 1500 : 4000;
+const GRASS_WILD = phone ? 9000 : 40000, GRASS_TILE = phone ? 1500 : 4000;
 const grassWild = new THREE.InstancedMesh(tuftGeo, grassMat, GRASS_WILD), grassTiles = new THREE.InstancedMesh(tuftGeo, grassMat, GRASS_TILE);
 grassWild.count = 0; grassTiles.count = 0; grassWild.frustumCulled = grassTiles.frustumCulled = false;
 scene.add(grassWild, grassTiles);
@@ -7992,11 +8145,16 @@ let grassTileKey = "", grassAt = null, GREENS = null;
 // fixed grid with a little jitter, so they stay put as you walk and the field moves with you.
 function plantGrass() {
   const REALS = window.GILL_REAL || {};
-  if (!GREENS) GREENS = S.quadrants.filter(q => districtOf(q) === "rc" || (REALS[q.id] && ["tuscan", "suburb", "hatfield"].includes(REALS[q.id].style)));
+  if (!GREENS) {
+    GREENS = S.quadrants.filter(q => districtOf(q) === "rc" || (REALS[q.id] && ["tuscan", "suburb", "hatfield"].includes(REALS[q.id].style)));
+    // The green places are lawn underneath, not paving, so the grass grows out of grass.
+    const lawn = BLOCK_MATS.grass.map && BLOCK_MATS.grass.map.clone();
+    if (lawn && typeof pads !== "undefined") for (const q of GREENS) { const pd = pads[q.id]; if (!pd) continue; const t = lawn.clone(); t.needsUpdate = true; t.repeat.set(q.w / 3, q.d / 3); pd.mat.map = t; pd.mat.normalMap = null; pd.mat.color.set(0xb8c99a); pd.base = pd.mat.color.clone(); pd.mat.needsUpdate = true; }
+  }
   const c = koda ? koda.pos : camera.position;
-  if (grassAt && Math.hypot(c.x - grassAt.x, c.z - grassAt.z) < 6) return;
+  if (grassAt && Math.hypot(c.x - grassAt.x, c.z - grassAt.z) < 5) return;
   grassAt = { x: c.x, z: c.z };
-  const R = phone ? 26 : 40, step = phone ? 0.75 : 0.62, near = GREENS.filter(q => c.x > q.x0 - R && c.x < q.x0 + q.w + R && c.z > q.z0 - R && c.z < q.z0 + q.d + R);
+  const R = phone ? 24 : 36, step = phone ? 0.5 : 0.36, near = GREENS.filter(q => c.x > q.x0 - R && c.x < q.x0 + q.w + R && c.z > q.z0 - R && c.z < q.z0 + q.d + R);
   // Only the road pieces near here, so laying the meadow is quick.
   const segs = [];
   for (const rd of WD.roads) for (let k = 0; k + 1 < rd.points.length; k++) {
@@ -8011,7 +8169,7 @@ function plantGrass() {
     const x = gx * step + (f - 0.5) * step, z = gz * step + (f2 - 0.5) * step;
     if (Math.hypot(x - c.x, z - c.z) > R || !near.some(q => x > q.x0 && x < q.x0 + q.w && z > q.z0 && z < q.z0 + q.d)) continue;
     if (onRd(x, z) || blocked(x, z, 0.3)) continue;
-    const s = 0.22 + f3 * 0.26;
+    const s = 0.3 + f3 * 0.38;
     _v.set(x, terrainAt(x, z) + 0.02, z); _q.setFromAxisAngle(_s.set(0, 1, 0), f * 6.28); _s.set(s * 1.3, s * (0.8 + f2 * 0.6), s * 1.3);
     _m4.compose(_v, _q, _s); grassWild.setMatrixAt(n++, _m4);
   }
@@ -8184,68 +8342,274 @@ function hoverPose(car, dt, x, z, yaw, v) {
   car.glow.material.opacity = 0.22 + Math.min(0.25, v * 0.015);
 }
 
-// Traffic: cars driving the roads near you, on the left as in South Africa.
-const TRAFFIC = [], TRAFFIC_N = phone ? 6 : 14;
-let trafficBusy = false;
-function roadSpotNear(x, z, rMin, rMax) {
-  for (let t = 0; t < 40; t++) {
-    const rd = WD.roads[Math.floor(Math.random() * WD.roads.length)], k = Math.floor(Math.random() * (rd.points.length - 1));
-    const [ax, az] = rd.points[k], [bx, bz] = rd.points[k + 1], L = Math.hypot(bx - ax, bz - az); if (L < 10) continue;
-    const s = Math.random() * L, px = ax + (bx - ax) * s / L, pz = az + (bz - az) * s / L, d = Math.hypot(px - x, pz - z);
-    // never on top of another car
-    if (d > rMin && d < rMax && !TRAFFIC.some(c => Math.hypot(c.g.position.x - px, c.g.position.z - pz) < 14)) return { rd, k, s, dir: Math.random() < 0.5 ? 1 : -1 };
+/* ---------- the road network ----------
+   The streets as a graph: every place two roads meet (a crossing, or one road ending on another)
+   is a junction, and the road between two junctions is one stretch. Cars drive stretch to stretch
+   and choose a way at each junction, so they go all over the city, not up and down one street.
+   Built from whatever roads exist when traffic starts, so roads laid later are part of it too
+   (it rebuilds itself when the road count changes). */
+const NET = { nodes: [], edges: [], sig: "" };
+function buildTrafficNet() {
+  const roads = WD.roads, sig = roads.length + ":" + roads.reduce((n, r) => n + r.points.length, 0);
+  if (sig === NET.sig) return; NET.sig = sig;
+  const segs = [];
+  roads.forEach((r, ri) => { for (let k = 0; k + 1 < r.points.length; k++) segs.push({ ri, k, a: r.points[k], b: r.points[k + 1] }); });
+  const cuts = roads.map(r => r.points.map(() => new Set()));   // cuts[road][seg] = fractions along it
+  const addCut = (sg, t) => cuts[sg.ri][sg.k].add(Math.round(Math.min(1, Math.max(0, t)) * 1000) / 1000);
+  // Crossings between roads.
+  for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
+    const A = segs[i], B = segs[j]; if (A.ri === B.ri) continue;
+    const [ax, az] = A.a, [bx, bz] = A.b, [cx, cz] = B.a, [dx, dz] = B.b;
+    const den = (bx - ax) * (dz - cz) - (bz - az) * (dx - cx); if (Math.abs(den) < 1e-6) continue;
+    const t = ((cx - ax) * (dz - cz) - (cz - az) * (dx - cx)) / den, u = ((cx - ax) * (bz - az) - (cz - az) * (bx - ax)) / den;
+    if (t >= -0.02 && t <= 1.02 && u >= -0.02 && u <= 1.02) { addCut(A, t); addCut(B, u); }
   }
-  return null;
-}
-function placeOnRoad(c, spot) {
-  c.rd = spot.rd; c.k = spot.k; c.s = spot.s; c.dir = spot.dir; c.speed = 8 + Math.random() * 6; c.wait = 0;
-}
-async function updateTraffic(dt) {
-  if (!koda || !(state === "play" && mission && mission.def.free)) { for (const c of TRAFFIC) c.g.visible = false; return; }
-  if (TRAFFIC.length < TRAFFIC_N && !trafficBusy) {
-    trafficBusy = true;
-    const spot = roadSpotNear(koda.pos.x, koda.pos.z, 30, 110);
-    if (spot) { const c = await makeCar(CAR_KINDS[Math.floor(Math.random() * CAR_KINDS.length)]); if (c) { placeOnRoad(c, spot); TRAFFIC.push(c); } }
-    trafficBusy = false;
-  }
-  for (const c of TRAFFIC) {
-    c.g.visible = true;
-    const [ax, az] = c.rd.points[c.k], [bx, bz] = c.rd.points[c.k + 1], L = Math.max(0.01, Math.hypot(bx - ax, bz - az)), ux = (bx - ax) / L, uz = (bz - az) / L;
-    const lane = c.rd.width / 4, lx = -uz * c.dir * -lane, lz = ux * c.dir * -lane;   // keep left
-    let x = ax + ux * c.s + lx, z = az + uz * c.s + lz;
-    const d = Math.hypot(x - koda.pos.x, z - koda.pos.z);
-    if (d > 140) { const sp = roadSpotNear(koda.pos.x, koda.pos.z, 50, 110); if (sp) placeOnRoad(c, sp); continue; }
-    // Stop for Koda (or anyone) standing in front.
-    const fx = ux * c.dir, fz = uz * c.dir, ahead = (koda.pos.x - x) * fx + (koda.pos.z - z) * fz, side = Math.abs((koda.pos.x - x) * fz - (koda.pos.z - z) * fx);
-    const blockedAhead = ahead > 0 && ahead < 7 && side < 1.8 && !lifeDriving();
-    // Keep a gap to the car in front in the same lane: ease off, then stop short of it.
-    let gap = Infinity, frontV = 0;
-    for (const o of TRAFFIC) {
-      if (o === c || !o.g.visible) continue;
-      const ox = o.g.position.x - x, oz = o.g.position.z - z, a = ox * fx + oz * fz, sd = Math.abs(ox * fz - oz * fx);
-      if (a > 0 && a < 16 && sd < 2.4 && a < gap) { gap = a; frontV = o.v || 0; }
+  // A road that ends on (or just short of) another road joins it there.
+  roads.forEach((r, ri) => [0, r.points.length - 1].forEach(k => {
+    const [px, pz] = r.points[k];
+    for (const B of segs) {
+      if (B.ri === ri) continue;
+      const [ax, az] = B.a, [bx, bz] = B.b, vx = bx - ax, vz = bz - az, L2 = vx * vx + vz * vz || 1;
+      const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / L2));
+      if (Math.hypot(ax + vx * t - px, az + vz * t - pz) < Math.max(4, roads[B.ri].width / 2 + 2)) addCut(B, t);
     }
-    if (driving) { const ox = koda.pos.x - x, oz = koda.pos.z - z, a = ox * fx + oz * fz; if (a > 0 && a < 16 && Math.abs(ox * fz - oz * fx) < 2.4 && a < gap) { gap = a; frontV = 0; } }
-    let want = blockedAhead ? 0 : c.speed;
-    if (gap < 7) want = 0; else if (gap < 16) want = Math.min(want, frontV + (gap - 7) * 0.8);
-    const v = c.v + (want - c.v) * Math.min(1, dt * (want < c.v ? 4 : 1.2));
-    c.s += v * dt * c.dir;
-    if (c.s > L) { if (c.k + 2 < c.rd.points.length) { c.k++; c.s -= L; } else { c.s = L; c.dir = -1; } }
-    else if (c.s < 0) { if (c.k > 0) { c.k--; c.s += Math.hypot(c.rd.points[c.k + 1][0] - c.rd.points[c.k][0], c.rd.points[c.k + 1][1] - c.rd.points[c.k][1]); } else { c.s = 0; c.dir = 1; } }
-    hoverPose(c, dt, x, z, Math.atan2(fx, fz), v);
+  }));
+  const nodes = [], edges = [];
+  const nodeAt = (x, z) => { for (const n of nodes) if (Math.hypot(n.x - x, n.z - z) < 4) return n; const n = { x, z, ends: [], id: nodes.length }; nodes.push(n); return n; };
+  roads.forEach((r, ri) => {
+    // Walk the road, cutting it into stretches at each junction.
+    const P = r.points; let cur = [P[0].slice()], start = nodeAt(P[0][0], P[0][1]);
+    for (let k = 0; k + 1 < P.length; k++) {
+      const [ax, az] = P[k], [bx, bz] = P[k + 1];
+      for (const t of [...cuts[ri][k]].sort((a, b) => a - b)) {
+        const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+        if (t < 0.001 && k === 0) { start = nodeAt(x, z); cur = [[x, z]]; continue; }
+        cur.push([x, z]);
+        const end = nodeAt(x, z);
+        if (cur.length > 1 && (end !== start || cur.length > 2)) edges.push({ pts: cur, n0: start, n1: end, width: r.width });
+        start = end; cur = [[x, z]];
+      }
+      cur.push([bx, bz]);
+    }
+    const end = nodeAt(P[P.length - 1][0], P[P.length - 1][1]);
+    if (cur.length > 1) edges.push({ pts: cur, n0: start, n1: end, width: r.width });
+  });
+  for (const e of edges) {
+    e.cum = [0]; for (let i = 1; i < e.pts.length; i++) e.cum.push(e.cum[i - 1] + Math.hypot(e.pts[i][0] - e.pts[i - 1][0], e.pts[i][1] - e.pts[i - 1][1]));
+    e.len = e.cum[e.cum.length - 1];
+    if (e.len < 2) continue;
+    e.n0.ends.push({ e, at: 0 }); e.n1.ends.push({ e, at: 1 });
+  }
+  NET.nodes = nodes; NET.edges = edges.filter(e => e.len >= 2);
+  // Junctions where three or more ways meet get traffic lights. Each light has two groups of
+  // directions: the road one way, and the road across it.
+  for (const n of nodes) {
+    n.lit = n.ends.length >= 3;
+    if (!n.lit) continue;
+    const ang = n.ends.map(en => { const [px, pz] = en.at === 0 ? en.e.pts[1] : en.e.pts[en.e.pts.length - 2]; return Math.atan2(px - n.x, pz - n.z); });
+    n.axis = ang[0]; n.phase = (n.id * 7.3) % 40;
+  }
+}
+// Where on a stretch: position and heading at distance s, driving in direction dir.
+function edgeAt(e, s) {
+  s = Math.max(0, Math.min(e.len, s));
+  let i = 1; while (i < e.cum.length - 1 && e.cum[i] < s) i++;
+  const [ax, az] = e.pts[i - 1], [bx, bz] = e.pts[i], L = e.cum[i] - e.cum[i - 1] || 1, t = (s - e.cum[i - 1]) / L;
+  return { x: ax + (bx - ax) * t, z: az + (bz - az) * t, ux: (bx - ax) / L, uz: (bz - az) / L };
+}
+/* ---------- traffic lights ----------
+   Green one way, then amber, a moment of red both ways, then green the other way. Longer greens
+   for the main way in the morning and evening rush, shorter cycles late at night. */
+function lightCycle() {
+  const h = typeof DAY !== "undefined" ? DAY.hour : 12;
+  const rush = (h >= 6.5 && h < 9) || (h >= 16 && h < 18.5), night = h >= 22 || h < 5;
+  const g0 = rush ? 26 : night ? 9 : 16, g1 = rush ? 12 : night ? 9 : 14;
+  return { g0, g1, amber: 3, clear: 2, total: g0 + g1 + 2 * (3 + 2) };
+}
+// The colour a driver arriving along angle `a` sees at junction n: "g", "a" or "r".
+function lightFor(n, a) {
+  const C = lightCycle(), t = (performance.now() / 1000 + n.phase) % C.total;
+  const d = Math.abs(((a - n.axis) % Math.PI + Math.PI * 1.5) % Math.PI - Math.PI / 2);   // 0 = same road as axis
+  const mine = d > Math.PI / 4 ? 0 : 1;
+  const start = mine === 0 ? 0 : C.g0 + C.amber + C.clear, g = mine === 0 ? C.g0 : C.g1;
+  const u = (t - start + C.total) % C.total;
+  return u < g ? "g" : u < g + C.amber ? "a" : "r";
+}
+// The lights themselves, on a pole at each corner, built near you and kept lit to match.
+const LIGHTS = [];
+const lampMats = { r: [0x3a0b0b, 0xff2a1a], a: [0x3a2a08, 0xffb21a], g: [0x0b2a12, 0x2aff6a] };
+function makeLightHead() {
+  const g = new THREE.Group();
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 3.4, 8), new THREE.MeshStandardMaterial({ color: 0x202226, metalness: 0.6, roughness: 0.4 }));
+  pole.position.y = 1.7; g.add(pole);
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.95, 0.28), new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.5 }));
+  box.position.y = 3.2; g.add(box);
+  g.userData.lamps = {};
+  ["r", "a", "g"].forEach((c, i) => {
+    const m = new THREE.MeshStandardMaterial({ color: lampMats[c][0], emissive: lampMats[c][1], emissiveIntensity: 0 });
+    const l = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), m); l.position.set(0, 3.5 - i * 0.29, 0.15); g.add(l);
+    g.userData.lamps[c] = m;
+  });
+  return g;
+}
+function updateLights() {
+  if (!koda) return;
+  for (const n of NET.nodes) {
+    if (!n.lit) continue;
+    const near = Math.hypot(n.x - koda.pos.x, n.z - koda.pos.z) < 130;
+    if (near && !n.heads) {
+      n.heads = n.ends.map(en => {
+        const [px, pz] = en.at === 0 ? en.e.pts[1] : en.e.pts[en.e.pts.length - 2];
+        const a = Math.atan2(px - n.x, pz - n.z), w = en.e.width / 2 + 1.2;
+        // On the driver's left as they arrive (cars keep left), a few metres back from the junction.
+        const ix = n.x + Math.sin(a) * 6 - Math.cos(a) * w, iz = n.z + Math.cos(a) * 6 + Math.sin(a) * w;
+        const h = makeLightHead(); h.position.set(ix, terrainAt(ix, iz), iz); h.rotation.y = a;
+        scene.add(h); LIGHTS.push(h);
+        return { h, a: a + Math.PI };   // drivers come towards the junction, against a
+      });
+    }
+    if (!n.heads) continue;
+    for (const hd of n.heads) {
+      hd.h.visible = near; if (!near) continue;
+      const c = lightFor(n, hd.a);
+      for (const k of ["r", "a", "g"]) hd.h.userData.lamps[k].emissiveIntensity = k === c ? 2.2 : 0;
+    }
   }
 }
 
-// Parked cars, and driving one.
+// Traffic: cars driving the network near you, on the left as in South Africa.
+const TRAFFIC = [], TRAFFIC_N = phone ? 6 : 12;
+let trafficBusy = false;
+function spotOnNet(x, z, rMin, rMax) {
+  // only the stretches that come within reach: across a whole city, a random pick would almost never land near him
+  const near = NET.edges.filter(e => e.len >= 20 && Math.hypot((e.n0.x + e.n1.x) / 2 - x, (e.n0.z + e.n1.z) / 2 - z) < rMax + e.len / 2);
+  if (!near.length) return null;
+  for (let t = 0; t < 50; t++) {
+    const e = near[Math.floor(Math.random() * near.length)];
+    const s = 8 + Math.random() * (e.len - 16), p = edgeAt(e, s), d = Math.hypot(p.x - x, p.z - z);
+    if (d < rMin || d > rMax) continue;
+    // never on top of another car: at least 30 m from any on the same stretch, 12 m from any at all
+    if (TRAFFIC.some(c => c.e && Math.hypot(c.g.position.x - p.x, c.g.position.z - p.z) < (c.e === e ? 30 : 12))) continue;
+    return { e, s, dir: Math.random() < 0.5 ? 1 : -1 };
+  }
+  return null;
+}
+function placeOnNet(c, sp) { c.e = sp.e; c.s = sp.s; c.dir = sp.dir; c.speed = 8 + Math.random() * 5; c.v = 0; c.wait = 0; }
+// At the end of a stretch: choose the next one, mostly straight on, sometimes a turn.
+function nextEdge(c) {
+  const node = c.dir > 0 ? c.e.n1 : c.e.n0, inA = Math.atan2(...(() => { const p = edgeAt(c.e, c.dir > 0 ? c.e.len : 0); return [p.ux * c.dir, p.uz * c.dir]; })());
+  const opts = node.ends.filter(en => en.e !== c.e).map(en => {
+    const dir = en.at === 0 ? 1 : -1, p = edgeAt(en.e, en.at === 0 ? 0.5 : en.e.len - 0.5), a = Math.atan2(p.ux * dir, p.uz * dir);
+    const turn = Math.abs(Math.atan2(Math.sin(a - inA), Math.cos(a - inA)));
+    return { en, dir, w: turn < 0.5 ? 3 : turn < 2.2 ? 1.2 : 0.2 };
+  });
+  if (!opts.length) { c.dir = -c.dir; return; }   // a dead end: turn round
+  let r = Math.random() * opts.reduce((n, o) => n + o.w, 0), pick = opts[0];
+  for (const o of opts) { r -= o.w; if (r <= 0) { pick = o; break; } }
+  c.e = pick.en.e; c.dir = pick.dir; c.s = pick.dir > 0 ? 0 : c.e.len;
+}
+async function updateTraffic(dt) {
+  if (!koda || !(state === "play" && mission && mission.def.free)) { for (const c of TRAFFIC) c.g.visible = false; return; }
+  buildTrafficNet();
+  if (!NET.edges.length) return;
+  if (TRAFFIC.length < TRAFFIC_N && !trafficBusy) {
+    trafficBusy = true;
+    const sp = spotOnNet(koda.pos.x, koda.pos.z, 35, 120);
+    if (sp) { const c = await makeCar(CAR_KINDS[Math.floor(Math.random() * CAR_KINDS.length)]); if (c) { placeOnNet(c, sp); TRAFFIC.push(c); } }
+    trafficBusy = false;
+  }
+  for (const c of TRAFFIC) {
+    if (!c.e) continue;
+    c.g.visible = true;
+    const p = edgeAt(c.e, c.s), fx = p.ux * c.dir, fz = p.uz * c.dir;
+    const lane = c.e.width / 4;
+    const lx = fz * lane, lz = -fx * lane;   // keep left: the left of the way it's going
+    const cx = p.x + lx, cz = p.z + lz;
+    if (Math.hypot(cx - koda.pos.x, cz - koda.pos.z) > 160) { const sp = spotOnNet(koda.pos.x, koda.pos.z, 50, 120); if (sp) placeOnNet(c, sp); continue; }
+    let want = c.speed;
+    // Stop for Koda (or anyone) standing in front.
+    const ahead = (koda.pos.x - cx) * fx + (koda.pos.z - cz) * fz, side = Math.abs((koda.pos.x - cx) * fz - (koda.pos.z - cz) * fx);
+    if (ahead > 0 && ahead < 8 && side < 1.8 && !lifeDriving()) want = 0;
+    // A gap to the car in front in the same lane: ease off from 24 m, stop at 8 m.
+    let gap = Infinity, frontV = 0;
+    for (const o of TRAFFIC) {
+      if (o === c || !o.g.visible) continue;
+      const ox = o.g.position.x - cx, oz = o.g.position.z - cz, a = ox * fx + oz * fz, sd = Math.abs(ox * fz - oz * fx);
+      const same = Math.sin(o.yaw) * fx + Math.cos(o.yaw) * fz > 0.3;   // going the same way
+      if (a > 0 && a < 24 && sd < 2.2 && same && a < gap) { gap = a; frontV = o.v || 0; }
+    }
+    if (driving) { const ox = koda.pos.x - cx, oz = koda.pos.z - cz, a = ox * fx + oz * fz; if (a > 0 && a < 24 && Math.abs(ox * fz - oz * fx) < 2.2 && a < gap) { gap = a; frontV = 0; } }
+    if (gap < 8) want = 0; else if (gap < 24) want = Math.min(want, frontV + (gap - 8) * 0.6);
+    // A minibus taxi pulls in for anyone waiting at the kerb ahead, waits while they get in, then goes.
+    if (c.kind.m === "v-quantum" && typeof HAILERS !== "undefined") {
+      if (c.dwell > 0) { c.dwell -= dt; want = 0; }
+      else for (const hp of HAILERS) {
+        const ox = hp.a.pos.x - cx, oz = hp.a.pos.z - cz, a = ox * fx + oz * fz, sd = Math.abs(ox * fz - oz * fx);
+        if (a > -1 && a < 22 && sd < c.e.width / 2 + 3) {
+          want = Math.min(want, a <= 1.5 ? 0 : Math.sqrt(2 * 3 * a));
+          if (a <= 2 && c.v < 0.6) { boardTaxi(hp); c.dwell = 2.5; }
+          break;
+        }
+      }
+    }
+    // The lights at the junction ahead.
+    const node = c.dir > 0 ? c.e.n1 : c.e.n0, left = c.dir > 0 ? c.e.len - c.s : c.s;
+    if (node.lit && left < 40) {
+      const col = lightFor(node, Math.atan2(fx, fz)), stopAt = left - 7;
+      if ((col === "r" || (col === "a" && stopAt > 3)) && stopAt > -1) want = Math.min(want, stopAt <= 0.4 ? 0 : Math.sqrt(2 * 3.5 * stopAt));
+      else if (left < 14) want = Math.min(want, 7);   // slow for the turn
+    }
+    const v = c.v + (want - c.v) * Math.min(1, dt * (want < c.v ? 3.5 : 0.9));
+    c.s += v * dt * c.dir;
+    if (c.s > c.e.len || c.s < 0) { const over = c.s > c.e.len ? c.s - c.e.len : -c.s; nextEdge(c); c.s += over * c.dir; }
+    hoverPose(c, dt, cx, cz, Math.atan2(fx, fz), v);
+  }
+  updateLights();
+}
+
+/* ---------- parking ----------
+   Cars park in marked bays beside the road, off the lanes, never in a fence, a garden or the
+   middle of the veld. Taxis wait at the rank. The car you left stays where you left it. */
 const PARKED_CARS = [];
 let parkedMade = false, driving = null;
+const bayTex = (() => {
+  const c = document.createElement("canvas"); c.width = 64; c.height = 128; const g = c.getContext("2d");
+  g.fillStyle = "#2b2c30"; g.fillRect(0, 0, 64, 128); g.strokeStyle = "#e9e6dc"; g.lineWidth = 4; g.strokeRect(3, 3, 58, 122);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+const bayMat = new THREE.MeshStandardMaterial({ map: bayTex, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -7, polygonOffsetUnits: -7 });
+function parkingBays(max) {
+  const out = [], r = rng(777);
+  for (const e of NET.edges) {
+    if (e.width < 7 || e.len < 40) continue;
+    for (let s = 18; s < e.len - 18 && out.length < max; s += 32 + r() * 30) {
+      if (r() < 0.45) continue;
+      const p = edgeAt(e, s), side = r() < 0.5 ? 1 : -1, off = e.width / 2 + 1.7;
+      const x = p.x - p.uz * off * side, z = p.z + p.ux * off * side;
+      if (onRiver(x, z, 3) || blocked(x, z, 2.3) || NET.nodes.some(n => n.ends.length >= 3 && Math.hypot(n.x - x, n.z - z) < 16) || out.some(b => Math.hypot(b.x - x, b.z - z) < 7)) continue;
+      out.push({ x, z, yaw: Math.atan2(p.ux, p.uz) + (side > 0 ? 0 : Math.PI) });
+    }
+  }
+  return out;
+}
 async function makeParked() {
   if (parkedMade) return; parkedMade = true;
+  buildTrafficNet();
   let i = 0;
+  // Taxis at the rank: only the ones that really stand by a road.
   for (const p of PARKED) {
-    const c = await makeCar(CAR_KINDS[i++ % CAR_KINDS.length]); if (!c) continue;
-    c.home = p; c.x = p.x; c.z = p.z; c.yaw = p.yaw; hoverPose(c, 0.016, p.x, p.z, p.yaw, 0);
-    PARKED_CARS.push(c);
+    const nearRoad = NET.edges.some(e => { for (let s = 0; s < e.len; s += 4) { const q = edgeAt(e, s); if (Math.hypot(q.x - p.x, q.z - p.z) < e.width / 2 + 6) return true; } return false; });
+    if (!nearRoad || blocked(p.x, p.z, 2)) continue;
+    const c = await makeCar(CAR_KINDS[0]); if (!c) continue;   // the rank is for minibus taxis
+    c.home = p; c.x = p.x; c.z = p.z; c.yaw = p.yaw; hoverPose(c, 0.016, p.x, p.z, p.yaw, 0); PARKED_CARS.push(c);
+  }
+  // Bays along the streets, each with its marked pad.
+  for (const b of parkingBays(phone ? 10 : 26)) {
+    const pad = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 5.4), bayMat); pad.rotation.set(-Math.PI / 2, 0, b.yaw); pad.position.set(b.x, terrainAt(b.x, b.z) + 0.04, b.z);
+    pad.receiveShadow = true; scene.add(pad); FAR_CULL.push(pad);
+    if (Math.random() < 0.3) continue;   // some bays stand empty
+    const c = await makeCar(CAR_KINDS[1 + (i++ % (CAR_KINDS.length - 1))]); if (!c) continue;
+    c.x = b.x; c.z = b.z; c.yaw = b.yaw; hoverPose(c, 0.016, b.x, b.z, b.yaw, 0); PARKED_CARS.push(c);
   }
   if (life.myCar) {   // the car you left last time is where you left it
     const k = CAR_KINDS.find(q => q.m === life.myCar.m);
@@ -8289,7 +8653,7 @@ function carsTick(dt) {
   // parked ones idle on their thrusters
   for (const c of PARKED_CARS) if (Math.hypot(c.x - koda.pos.x, c.z - koda.pos.z) < 90) hoverPose(c, dt, c.x, c.z, c.yaw, 0);
 }
-window.GILL_CARS = { TRAFFIC, PARKED_CARS, carAction, get driving() { return driving; } };
+window.GILL_CARS = { TRAFFIC, PARKED_CARS, NET, carAction, lightFor, get driving() { return driving; } };
 
 /* ---------- the vehicle store ----------
    Buy a car of your own with credits, in the paint you pick. Bought cars live in your garage
@@ -8478,13 +8842,16 @@ window.GILL_ADS = { ADS, AD_FACES, get boardMat() { return boardMat; } };
    The jetpack is earned: every mission done and every prayer point lit. Kept with the save, and
    friends in the same room see what you wear (and see you fly). */
 const GEAR = {
-  cap:        { name: "Cap",        bone: "Head",   region: ["Head"] },
-  headphones: { name: "Headphones", bone: "Head",   region: ["Head"] },
+  cap:        { name: "Cap",        bone: "Head",   region: ["Head"], slot: "top" },
+  headphones: { name: "Headphones", bone: "Head",   region: ["Head"], slot: "top" },
   shades:     { name: "Shades",     bone: "Head",   region: ["Head"] },
   scarf:      { name: "Scarf",      bone: "Spine2", region: ["Neck", "Spine2"], all: true },
   chain:      { name: "Chain",      bone: "Spine2", region: ["Spine1", "Spine2"], metal: true },
   backpack:   { name: "Backpack",   bone: "Spine2", region: ["Spine1", "Spine2"] },
-  jetpack:    { name: "Jetpack",    bone: "Spine2", region: ["Spine1", "Spine2"], earned: true }
+  jetpack:    { name: "Jetpack",    bone: "Spine2", region: ["Spine1", "Spine2"], earned: true },
+  // A pair: the model holds both, one goes on each side.
+  wristbands: { name: "Wristbands", bone: "ForeArm", region: ["ForeArm"], toward: "Hand", pair: true },
+  kneepads:   { name: "Kneepads",   bone: "Leg",     region: ["Leg"],     toward: "Foot", pair: true }
 };
 const GEAR_COLOURS = [
   "#ffffff", "#e9e4da", "#b9bcc2", "#6b6f78", "#2b2d33", "#111111",
@@ -8574,8 +8941,60 @@ function gearPlace(kind, R, M) {
   if (kind === "jetpack") { s = r.x * 1.22 / m.x; y = c.y - r.y * 0.02; z = R.min.z - m.z * s * 0.32; }
   return { s, rx, ry, x, y, z };
 }
+// One of a pair: the triangles on one side of the model, as a model of its own.
+function gearHalf(src, side) {
+  src.updateMatrixWorld(true);
+  const all = new THREE.Box3().setFromObject(src), mid = (all.min.x + all.max.x) / 2;
+  const out = src.clone(true), v = new THREE.Vector3();
+  const meshes = []; out.traverse(o => { if (o.isMesh) meshes.push(o); });
+  out.updateMatrixWorld(true);
+  for (const o of meshes) {
+    const g = o.geometry, P = g.attributes.position, I = g.index, n = I ? I.count : P.count, keep = [];
+    for (let t = 0; t + 2 < n; t += 3) {
+      let x = 0;
+      for (let k = 0; k < 3; k++) { v.fromBufferAttribute(P, I ? I.getX(t + k) : t + k).applyMatrix4(o.matrixWorld); x += v.x; }
+      if ((x / 3 < mid) === (side < 0)) for (let k = 0; k < 3; k++) keep.push(I ? I.getX(t + k) : t + k);
+    }
+    const ng = g.clone(); ng.setIndex(keep); o.geometry = ng;
+  }
+  return out;
+}
+// A pair piece: fitted to the bone on each side, along the limb toward the next bone down.
+function gearPair(actor, kind, src, g) {
+  const def = GEAR[kind], holds = [];
+  for (const [side, sd] of [[-1, "Left"], [1, "Right"]]) {
+    const bb = boneBind(actor, sd + def.bone), R = boneRegion(actor, def.region.map(n => sd + n)), T = boneRegion(actor, [sd + def.toward]);
+    if (!bb || !R || !T) continue;
+    // The knee pads in the model stand one face on and one side on: both knees get the face-on one.
+    const half = gearHalf(src, kind === "kneepads" ? 1 : side);
+    half.traverse(o => { if (o.isMesh) { o.material = tintMaterial(o.material, { tint: g.c, all: kind === "kneepads", glow: 0 }); finishMaterial(o.material, g.f); o.castShadow = true; } });
+    const M = new THREE.Box3().setFromObject(half), m = M.getSize(new THREE.Vector3()), mc = M.getCenter(new THREE.Vector3());
+    const c = R.getCenter(new THREE.Vector3()), r = R.getSize(new THREE.Vector3());
+    const dir = T.getCenter(new THREE.Vector3()).sub(c).normalize();   // down the limb
+    const along = Math.abs(dir.x) * r.x + Math.abs(dir.y) * r.y + Math.abs(dir.z) * r.z;   // the limb's length
+    const thick = Math.max(r.x * (1 - Math.abs(dir.x)), r.y * (1 - Math.abs(dir.y)), r.z * (1 - Math.abs(dir.z)));
+    const inner = new THREE.Group(); half.position.copy(mc).multiplyScalar(-1); inner.add(half);
+    if (kind === "wristbands") {
+      // round the wrist, its hole along the arm
+      inner.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      inner.scale.setScalar(thick * 1.55 / Math.max(m.x, m.z));
+      inner.position.copy(c).addScaledVector(dir, along * 0.42);
+    } else {
+      // on the front of the knee, at the top of the shin
+      inner.scale.setScalar(thick * 1.05 / m.x);
+      inner.position.copy(c).addScaledVector(dir, -along * 0.36);
+      inner.position.z += thick * 0.32;
+    }
+    const hold = new THREE.Group(); hold.matrixAutoUpdate = false; hold.matrix.copy(bb.inv); hold.add(inner);
+    hold.userData.kind = kind;
+    bb.bone.add(hold); hold.updateMatrixWorld(true);
+    holds.push(hold);
+  }
+  return holds;
+}
 async function gearPiece(actor, kind, val) {
   const src = await gearModel(kind), g = gearParse(val); if (!src || !g) return null;
+  if (GEAR[kind].pair) return gearPair(actor, kind, src, g);
   const def = GEAR[kind], bb = boneBind(actor, def.bone), R = boneRegion(actor, def.region); if (!bb || !R) return null;
   const m = src.clone(true);
   m.traverse(o => { if (o.isMesh) { o.material = tintMaterial(o.material, { tint: g.c, all: !!(def.metal || def.all), glow: 0 }); finishMaterial(o.material, def.metal && g.f === "gloss" ? "metal" : g.f); o.castShadow = true; } });
@@ -8604,7 +9023,8 @@ async function applyGear(actor, gear) {
   if (!actor) return;
   const token = (actor.gearToken = (actor.gearToken || 0) + 1);
   const made = [];
-  for (const kind in gear || {}) { if (!GEAR[kind] || !gear[kind]) continue; if (GEAR[kind].earned && actor === koda && !jetUnlocked()) continue; const h = await gearPiece(actor, kind, gear[kind]); if (h) made.push(h); }
+  const usedSlot = {};
+  for (const kind in gear || {}) { if (!GEAR[kind] || !gear[kind]) continue; if (GEAR[kind].slot) { if (usedSlot[GEAR[kind].slot]) continue; usedSlot[GEAR[kind].slot] = true; } if (GEAR[kind].earned && actor === koda && !jetUnlocked()) continue; const h = await gearPiece(actor, kind, gear[kind]); if (Array.isArray(h)) made.push(...h); else if (h) made.push(h); }
   if (token !== actor.gearToken) { for (const h of made) h.parent && h.parent.remove(h); return; }   // a newer change won
   for (const o of actor.gearMeshes || []) if (o.parent) o.parent.remove(o);
   actor.gearMeshes = made;
@@ -8678,7 +9098,12 @@ if ($("style")) (() => {
       + `<button data-c="" class="off" aria-label="take it off">×</button>`;
     $("styleFinish").innerHTML = cur ? Object.entries(GEAR_FINISH).map(([f, n]) => `<button data-f="${f}" class="${cur.f === f ? "on" : ""}">${n}</button>`).join("") : "";
   };
-  const set = (k, v) => { save.gear = Object.assign({}, save.gear || {}, { [k]: v || null }); writeSave(); applyGear(koda, save.gear); draw(); };
+  // One thing on top of his head at a time: a cap or headphones, never both inside each other.
+  const set = (k, v) => {
+    const g = Object.assign({}, save.gear || {}, { [k]: v || null });
+    if (v && GEAR[k].slot) for (const o in GEAR) if (o !== k && GEAR[o].slot === GEAR[k].slot) g[o] = null;
+    save.gear = g; writeSave(); applyGear(koda, save.gear); draw();
+  };
   const firstColour = k => GEAR[k].metal ? GEAR_METALS[0] : GEAR_COLOURS[Math.floor(Math.random() * GEAR_COLOURS.length)];
   $("styleGrid").addEventListener("click", e => {
     const b = e.target.closest("button"), k = b && b.dataset.k; if (!k) return; const g = save.gear || {};
@@ -8694,6 +9119,8 @@ if ($("style")) (() => {
   $("styleFinish").addEventListener("click", e => { const b = e.target.closest("button"), f = b && b.dataset.f; if (!f) return; const cur = gearParse((save.gear || {})[pick]); if (cur) set(pick, cur.c + "|" + f); });
   $("styleBtn").addEventListener("click", () => {
     $("style").classList.remove("hidden"); $("title").classList.add("hidden"); draw();
+    // He stands up straight while you dress him, so every piece shows.
+    if (koda) { input.sneak = false; koda.sinking = null; koda.play("idle", { fade: 0.25 }); }
     // a close look at him while you dress him
     if (koda) { const f = forward(koda); window.GILL_NOCAM = true; camera.position.set(koda.pos.x + f.x * 2.6 - f.y * 1.2, koda.pos.y + 1.4, koda.pos.z + f.y * 2.6 + f.x * 1.2); camera.lookAt(koda.pos.x, koda.pos.y + 1.0, koda.pos.z); }
   });

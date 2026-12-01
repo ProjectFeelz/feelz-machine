@@ -499,3 +499,8 @@ body.no-build #buildBtn, body.no-build #worldsBtn, body.no-build #btnBuildHud { 
 
 .padhint { font-size: 12px; color: rgba(255,255,255,.55); margin: 6px 0 0; }
 .padhint.on { color: #7fe39a; }
+
+/* a close button on panels that need one (B on a controller does the same) */
+.coop-card { position: relative; }
+.card-x { position: absolute; top: 10px; right: 10px; width: 36px; height: 36px; min-width: 0; padding: 0; border-radius: 50%; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); color: #ece8f4; font-size: 22px; line-height: 1; cursor: pointer; }
+.card-x:hover, .card-x.padfocus { background: rgba(255,255,255,.18); }
