@@ -178,6 +178,55 @@ const OWN_MODELS = new Set(["dt-large", "dt-medium", "dt-small", "d-cactus", "d-
   "pump", "lampfall", "trafficfall", "carwreck", "cat", "cat2", "busstop", "watertank", "produce", "dish", "phonebox", "barrels", "planter",
   "matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-polo", "v-golf", "v-jetta", "v-citi", "v-corolla", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco"]);
 // Made for the real places in Meshy: they keep their own colours (no district tint).
+/* House paint: the walls take the colour, by the way they face. Anything upright and lit enough
+   (plaster, brick, wood) is painted, keeping its texture's shading; roofs, the ground and dark
+   window glass stay as they are. */
+// The colours a street of houses is painted in, the way township streets are: bright and every one different.
+const HOUSE_COLOURS = ["#f4efe6", "#f2d16b", "#f5a623", "#ef6f3c", "#e0474c", "#e94f8b", "#b06ad9", "#6c63ff", "#3a86ff", "#2fb7e8", "#2fb7a8", "#57c26a", "#a3c94f", "#c9a27a"];
+// Homes people paint. A house someone painted keeps its colour (kept on this device by where it stands).
+const PAINTABLE = new Set(["matchbox", "rdp", "spaza", "townhouse", "tuscan", "lc-rows", "lc-tavern"]);
+const HOUSE_PAINT = (() => { try { return JSON.parse(localStorage.getItem("gill.housepaint") || "{}"); } catch (e) { return {}; } })();
+const paintKey = (x, z) => Math.round(x) + "," + Math.round(z);
+function housePaintFor(name, x, z) {
+  const k = paintKey(x, z);
+  if (k in HOUSE_PAINT) return HOUSE_PAINT[k] || null;
+  const h = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
+  return h < 0.3 ? null : HOUSE_COLOURS[Math.floor(h * 9973) % HOUSE_COLOURS.length];   // some stay as built
+}
+// Paint a house that's already standing (or strip it back with null), and remember it.
+function repaintBuilding(blk, colour) {
+  if (!blk || !blk.mesh) return;
+  HOUSE_PAINT[blk.paintKey] = colour || "";
+  try { localStorage.setItem("gill.housepaint", JSON.stringify(HOUSE_PAINT)); } catch (e) {}
+  blk.mesh.traverse(o => {
+    if (!o.isMesh) return;
+    const base = o.userData.unpainted || o.material, i = blk.mats.indexOf(o.material);
+    const next = colour ? paintMaterial(base, colour) : base;
+    if (i >= 0) { next.transparent = o.material.transparent; next.opacity = o.material.opacity; blk.mats[i] = next; }
+    o.material = next;
+  });
+}
+function paintMaterial(mat, colour) {
+  const m = mat.clone();
+  const u = { uPaint: { value: new THREE.Color(colour) } };
+  m.userData.paint = u;
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, u);
+    sh.fragmentShader = "uniform vec3 uPaint;\n" + sh.fragmentShader.replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+      {
+        vec3 pW = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+        float pL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+        float pMx = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), pMn = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+        float pSat = (pMx - pMn) / max(pMx, 0.001);
+        float pWall = 1.0 - smoothstep(0.32, 0.5, abs(pW.y));
+        float pK = pWall * smoothstep(0.05, 0.14, pL) * (1.0 - smoothstep(0.75, 0.95, pSat));
+        diffuseColor.rgb = mix(diffuseColor.rgb, uPaint * (0.5 + 0.9 * pL), pK * 0.92);
+      }`);
+  };
+  m.customProgramCacheKey = () => "gill-paint";
+  return m;
+}
+
 const OWN_LOOK = new Set(["matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "station", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-polo", "v-golf", "v-jetta", "v-citi", "v-corolla", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco"]);
 function staticModel(name) {
   if (!staticCache[name]) staticCache[name] = loadGLB((OWN_MODELS.has(name) ? "models/world/" : MODELS + "world/") + name + ".glb").then(g => {
@@ -523,10 +572,12 @@ async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = fals
   let near = S.quadrants[0], nd = Infinity;
   for (const q of S.quadrants) { const d = Math.hypot(Math.max(0, q.x0 - x, x - q.x0 - q.w), Math.max(0, q.z0 - z, z - q.z0 - q.d)); if (d < nd) { nd = d; near = q; } }
   const tint = new THREE.Color(BUILDING_TINT[districtOf(near)] || 0xffffff);
+  const paint = PAINTABLE.has(name) ? housePaintFor(name, x, z) : null;
   m.traverse(o => {
     if (o.isMesh) {
       o.castShadow = true; o.receiveShadow = true;
       o.material = o.material.clone();
+      if (PAINTABLE.has(name)) { o.userData.unpainted = o.material; if (paint) o.material = paintMaterial(o.material, paint); }
       if (o.material.color && !OWN_LOOK.has(name)) {
         // Pull the colour toward the district's own: its grey level stays, the hue follows the district.
         const c = o.material.color, l = (c.r + c.g + c.b) / 3;
@@ -537,7 +588,7 @@ async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = fals
   });
   scene.add(m); FAR_CULL.push(m);
   const b = new THREE.Box3().setFromObject(m);
-  const blk = { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, base, mesh: m, mats, faded: false, building: name, cells: buildingCells(m, base, b) };
+  const blk = { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, base, mesh: m, mats, faded: false, building: name, cells: buildingCells(m, base, b), paintKey: PAINTABLE.has(name) ? paintKey(x, z) : null };
   blockers.push(blk);
   return blk;
 }
@@ -7015,11 +7066,12 @@ const RECIPES = [
   { make: "shovel", need: { wood: 2, metal: 1 }, note: "Digs the ground, gathers sand faster" },
   { make: "hoe", need: { wood: 2, stone: 1 }, note: "Turns ground into a farm plot" },
   { make: "rod", need: { wood: 3, metal: 1 }, note: "Fish in the river or any water" },
-  { make: "brush", need: { wood: 1, sand: 1 }, note: "Paints the blocks you build" },
+  { make: "brush", need: { wood: 1, sand: 1 }, note: "Paints the blocks you build and the walls of any house" },
   { make: "treat", need: { fish: 1 }, note: "Make friends with a stray dog" },
   { make: "treat", need: { carrot: 1 }, note: "Make friends with a stray dog" }
 ];
-const PAINTS = ["#c0392b", "#e67e22", "#f2b544", "#27ae60", "#2980b9", "#8e44ad", "#ecf0f1", "#2c3e50", "#a0522d", "#ff9ad5"];
+const PAINTS = ["#c0392b", "#e67e22", "#f2b544", "#27ae60", "#2980b9", "#8e44ad", "#ecf0f1", "#2c3e50", "#a0522d", "#ff9ad5",
+  "#f4efe6", "#f2d16b", "#ef6f3c", "#e94f8b", "#b06ad9", "#3a86ff", "#2fb7e8", "#2fb7a8", "#a3c94f", "#c9a27a"];
 const have = k => creative() || k === "hand" || (k === "seeds" ? seedKind() !== null : (life.items[k] || 0) > 0);
 const count = k => k === "seeds" ? ["seeds_maize", "seeds_pumpkin", "seeds_carrot"].reduce((s, q) => s + (life.items[q] || 0), 0) : (life.items[k] || 0);
 function seedKind() { const order = ["seeds_" + (life.seed || "maize"), "seeds_maize", "seeds_pumpkin", "seeds_carrot"]; for (const s of order) if (creative() || (life.items[s] || 0) > 0) return s; return null; }
@@ -7201,7 +7253,13 @@ function lifeAction() {
   }
   if (h === "brush") {
     const b = placed.filter(m => m.rec.kind === "block" && Math.hypot(m.rec.x - koda.pos.x, m.rec.z - koda.pos.z) < 2.8).sort((a, c) => Math.hypot(a.rec.x - s.x, a.rec.z - s.z) - Math.hypot(c.rec.x - s.x, c.rec.z - s.z))[0];
-    if (!b) { toast("Stand by a block to paint it.", 2); return true; }
+    if (!b) {
+      // No block here: a house wall. Any home can be painted, his own or the street's.
+      const out = (k) => Math.hypot(Math.max(k.minX - koda.pos.x, 0, koda.pos.x - k.maxX), Math.max(k.minZ - koda.pos.z, 0, koda.pos.z - k.maxZ));
+      const house = blockers.filter(k => k.paintKey && k.mesh && out(k) < 2.4).sort((a, c) => out(a) - out(c))[0];
+      if (!house) { toast("Stand by a block or a house wall to paint it. Pick the colour in the BAG.", 2.5); return true; }
+      repaintBuilding(house, life.paint); popText("PAINTED"); sfxUnlock(); return true;
+    }
     b.rec.model = life.paint; for (const m of b.meshes) if (m.material) { m.material = m.material.clone(); m.material.color.set(life.paint); }
     const table = typeof saveTable === "function" && saveTable(); if (table && b.rec.id && ONLINE) ONLINE.from(table).update({ model: life.paint }).eq("id", b.rec.id).then(() => {});
     popText("PAINTED"); return true;
@@ -8850,9 +8908,18 @@ const GEAR = {
   backpack:   { name: "Backpack",   bone: "Spine2", region: ["Spine1", "Spine2"] },
   jetpack:    { name: "Jetpack",    bone: "Spine2", region: ["Spine1", "Spine2"], earned: true },
   // A pair: the model holds both, one goes on each side.
-  wristbands: { name: "Wristbands", bone: "ForeArm", region: ["ForeArm"], toward: "Hand", pair: true },
-  kneepads:   { name: "Kneepads",   bone: "Leg",     region: ["Leg"],     toward: "Foot", pair: true }
+  wristbands: { name: "Wristbands", bone: "ForeArm", region: ["ForeArm"], toward: "Hand", pair: true, slot: "wrist" },
+  kneepads:   { name: "Kneepads",   bone: "Leg",     region: ["Leg"],     toward: "Foot", pair: true },
+  // Made here rather than modelled: simple shapes that take any colour cleanly.
+  beanie:     { name: "Beanie",     bone: "Head",    region: ["Head"], slot: "top", proc: true },
+  bucket:     { name: "Bucket hat", bone: "Head",    region: ["Head"], slot: "top", proc: true },
+  headband:   { name: "Headband",   bone: "Head",    region: ["Head"], proc: true },
+  specs:      { name: "Round specs", bone: "Head",   region: ["Head"], slot: "eyes", proc: true },
+  watch:      { name: "Watch",      bone: "ForeArm", region: ["ForeArm"], toward: "Hand", pair: true, sides: ["Left"], slot: "wrist", proc: true },
+  beads:      { name: "Beads",      bone: "ForeArm", region: ["ForeArm"], toward: "Hand", pair: true, sides: ["Right"], proc: true },
+  earrings:   { name: "Earrings",   bone: "Head",    region: ["Head"], proc: true, metal: true }
 };
+GEAR.shades.slot = "eyes";
 const GEAR_COLOURS = [
   "#ffffff", "#e9e4da", "#b9bcc2", "#6b6f78", "#2b2d33", "#111111",
   "#f2b544", "#ffd84d", "#ff9f1c", "#ff6b35", "#ff3b30", "#c1121f",
@@ -8903,7 +8970,49 @@ function finishMaterial(mat, f) {
 }
 
 const gearSrc = {};
-const gearModel = k => gearSrc[k] || (gearSrc[k] = loadGLB("models/gear/" + k + ".glb").then(g => g.scene).catch(() => null));
+const gearModel = k => gearSrc[k] || (gearSrc[k] = GEAR[k] && GEAR[k].proc ? Promise.resolve(procGear(k)) : loadGLB("models/gear/" + k + ".glb").then(g => g.scene).catch(() => null));
+// The pieces built from shapes. Sizes are rough: each is fitted to his head or wrist when worn.
+function procGear(k) {
+  const g = new THREE.Group();
+  const cloth = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
+  const hard = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0.1 });
+  const add = (geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); g.add(m); return m; };
+  if (k === "beanie") {
+    add(new THREE.SphereGeometry(0.5, 28, 16, 0, Math.PI * 2, 0, Math.PI / 2), cloth).scale.set(1.08, 1.6, 1.34);
+    add(new THREE.TorusGeometry(0.5, 0.075, 10, 32), cloth, 0, 0.03, 0, Math.PI / 2).scale.set(1, 1.08, 1);
+    add(new THREE.SphereGeometry(0.11, 12, 8), cloth, 0, 0.82, 0);
+  }
+  if (k === "bucket") {
+    add(new THREE.CylinderGeometry(0.4, 0.5, 0.4, 32, 1, true), cloth, 0, 0.2, 0);
+    add(new THREE.CircleGeometry(0.4, 32), cloth, 0, 0.4, 0, -Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.5, 0.78, 0.16, 32, 1, true), cloth, 0, -0.06, 0);
+    for (const m of g.children) m.material = cloth.clone(), m.material.side = THREE.DoubleSide;
+  }
+  if (k === "headband") add(new THREE.TorusGeometry(0.5, 0.04, 8, 36), cloth, 0, 0, 0, Math.PI / 2).scale.set(1, 1.12, 2.4);
+  if (k === "specs") {
+    for (const sd of [-1, 1]) {
+      add(new THREE.TorusGeometry(0.2, 0.02, 8, 28), hard, sd * 0.25, 0, 0);
+      const lens = add(new THREE.CircleGeometry(0.19, 24), new THREE.MeshStandardMaterial({ color: 0x9fc6e8, roughness: 0.05, metalness: 0.3, transparent: true, opacity: 0.25, depthWrite: false }), sd * 0.25, 0, -0.005);
+      lens.userData.keep = true;
+      add(new THREE.BoxGeometry(0.03, 0.03, 0.8), hard, sd * 0.46, 0.02, -0.4);
+    }
+    add(new THREE.CylinderGeometry(0.018, 0.018, 0.12, 6), hard, 0, 0.05, 0, 0, 0, Math.PI / 2);
+  }
+  if (k === "watch") {
+    add(new THREE.TorusGeometry(0.5, 0.09, 8, 32), cloth, 0, 0, 0, Math.PI / 2).scale.set(1, 1, 2.2);
+    add(new THREE.CylinderGeometry(0.22, 0.22, 0.12, 24), hard, 0, 0, 0.56, Math.PI / 2);
+    const face = add(new THREE.CircleGeometry(0.17, 24), new THREE.MeshStandardMaterial({ color: 0x101418, roughness: 0.2, metalness: 0.5 }), 0, 0, 0.625);
+    face.userData.keep = true;
+  }
+  if (k === "beads") {
+    const n = 16;
+    for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; add(new THREE.SphereGeometry(0.11, 10, 8), cloth, Math.cos(a) * 0.5, 0, Math.sin(a) * 0.5); }
+  }
+  if (k === "earrings") {
+    for (const sd of [-1, 1]) add(new THREE.TorusGeometry(0.09, 0.018, 8, 20), hard, sd * 0.5, 0, 0, 0, Math.PI / 2);
+  }
+  return g;
+}
 
 // Where his skin sits around a set of bones, in the space the skeleton was bound in.
 function boneRegion(actor, names) {
@@ -8939,6 +9048,11 @@ function gearPlace(kind, R, M) {
   if (kind === "chain") { s = r.x * 0.55 / m.x; rx = 0.95; y = R.max.y - r.y * 0.1; z = c.z + r.z * 0.12; }
   if (kind === "backpack") { s = r.x * 0.78 / m.x; ry = Math.PI; y = c.y - r.y * 0.04; z = R.min.z - m.z * s * 0.3; }
   if (kind === "jetpack") { s = r.x * 1.22 / m.x; y = c.y - r.y * 0.02; z = R.min.z - m.z * s * 0.32; }
+  if (kind === "beanie") { s = r.x * 1.16 / m.x; y = R.min.y + r.y * 0.52 + m.y * s * 0.5; z = c.z + r.z * 0.02; }
+  if (kind === "bucket") { s = r.x * 1.12 / (m.x * 0.64); y = R.max.y + r.y * 0.02 - m.y * s * 0.5; z = c.z - r.z * 0.02; }
+  if (kind === "headband") { s = r.x * 1.07 / m.x; y = R.max.y - r.y * 0.4; z = c.z - r.z * 0.02; }
+  if (kind === "specs") { s = r.x * 0.68 / m.x; y = R.min.y + r.y * 0.52; z = R.max.z - m.z * s * 0.5; }
+  if (kind === "earrings") { s = r.x * 1.08 / m.x; y = R.min.y + r.y * 0.42; z = c.z + r.z * 0.02; }
   return { s, rx, ry, x, y, z };
 }
 // One of a pair: the triangles on one side of the model, as a model of its own.
@@ -8962,22 +9076,22 @@ function gearHalf(src, side) {
 // A pair piece: fitted to the bone on each side, along the limb toward the next bone down.
 function gearPair(actor, kind, src, g) {
   const def = GEAR[kind], holds = [];
-  for (const [side, sd] of [[-1, "Left"], [1, "Right"]]) {
+  for (const [side, sd] of [[-1, "Left"], [1, "Right"]].filter(([, n]) => !def.sides || def.sides.includes(n))) {
     const bb = boneBind(actor, sd + def.bone), R = boneRegion(actor, def.region.map(n => sd + n)), T = boneRegion(actor, [sd + def.toward]);
     if (!bb || !R || !T) continue;
     // The knee pads in the model stand one face on and one side on: both knees get the face-on one.
-    const half = gearHalf(src, kind === "kneepads" ? 1 : side);
-    half.traverse(o => { if (o.isMesh) { o.material = tintMaterial(o.material, { tint: g.c, all: kind === "kneepads", glow: 0 }); finishMaterial(o.material, g.f); o.castShadow = true; } });
+    const half = def.proc ? src.clone(true) : gearHalf(src, kind === "kneepads" ? 1 : side);
+    half.traverse(o => { if (o.isMesh && !o.userData.keep) { o.material = tintMaterial(o.material, { tint: g.c, all: kind === "kneepads" || !!def.proc, glow: 0 }); finishMaterial(o.material, g.f); o.castShadow = true; } });
     const M = new THREE.Box3().setFromObject(half), m = M.getSize(new THREE.Vector3()), mc = M.getCenter(new THREE.Vector3());
     const c = R.getCenter(new THREE.Vector3()), r = R.getSize(new THREE.Vector3());
     const dir = T.getCenter(new THREE.Vector3()).sub(c).normalize();   // down the limb
     const along = Math.abs(dir.x) * r.x + Math.abs(dir.y) * r.y + Math.abs(dir.z) * r.z;   // the limb's length
     const thick = Math.max(r.x * (1 - Math.abs(dir.x)), r.y * (1 - Math.abs(dir.y)), r.z * (1 - Math.abs(dir.z)));
     const inner = new THREE.Group(); half.position.copy(mc).multiplyScalar(-1); inner.add(half);
-    if (kind === "wristbands") {
+    if (kind === "wristbands" || def.proc) {
       // round the wrist, its hole along the arm
       inner.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-      inner.scale.setScalar(thick * 1.55 / Math.max(m.x, m.z));
+      inner.scale.setScalar(thick * (kind === "wristbands" ? 1.55 : kind === "beads" ? 1.35 : 1.3) / Math.max(m.x, m.z));
       inner.position.copy(c).addScaledVector(dir, along * 0.42);
     } else {
       // on the front of the knee, at the top of the shin
@@ -8997,7 +9111,7 @@ async function gearPiece(actor, kind, val) {
   if (GEAR[kind].pair) return gearPair(actor, kind, src, g);
   const def = GEAR[kind], bb = boneBind(actor, def.bone), R = boneRegion(actor, def.region); if (!bb || !R) return null;
   const m = src.clone(true);
-  m.traverse(o => { if (o.isMesh) { o.material = tintMaterial(o.material, { tint: g.c, all: !!(def.metal || def.all), glow: 0 }); finishMaterial(o.material, def.metal && g.f === "gloss" ? "metal" : g.f); o.castShadow = true; } });
+  m.traverse(o => { if (o.isMesh && !o.userData.keep) { o.material = tintMaterial(o.material, { tint: g.c, all: !!(def.metal || def.all || def.proc), glow: 0 }); finishMaterial(o.material, def.metal && g.f === "gloss" ? "metal" : g.f); o.castShadow = true; } });
   const M = new THREE.Box3().setFromObject(src), mc = M.getCenter(new THREE.Vector3());
   const p = gearPlace(kind, R, M);
   // model centred, turned, scaled, moved into place in bind space, then into the bone's own space
