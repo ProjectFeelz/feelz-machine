@@ -22,7 +22,8 @@ const MODELS = "../run/assets/models/";
 const $ = id => document.getElementById(id);
 const phone = !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
 
-const BUILDINGS = ["tenement", "hostel", "kodas-building", "lc-b1", "lc-b2", "lc-b4", "lc-b5", "lc-b6", "lc-b7",
+// The rebuilt city first (made in Meshy, clean and lived in), then the older Feelz Run blocks.
+const BUILDINGS = ["matchbox", "rdp", "spaza", "flats", "townhouse", "cafe", "church", "taxirank", "filling", "warehouse", "tuscan", "tenement", "hostel", "kodas-building", "lc-b1", "lc-b2", "lc-b4", "lc-b5", "lc-b6", "lc-b7",
   "mc-b2", "mc-b4", "mc-b6", "mc-b7", "mc-b8", "rc-b1", "rc-b3", "rc-b4", "rc-b5", "uc-b1", "uc-b2", "uc-b3", "uc-b4",
   "de-b1", "de-b3", "de-b4"];
 const ENEMIES = { sentinel: 2.1, guard: 1.85, "street-warden": 1.9, hunter: 1.85, handler: 1.9, gilded: 2.0 };
@@ -175,9 +176,9 @@ const OWN_MODELS = new Set(["dt-large", "dt-medium", "dt-small", "d-cactus", "d-
   "k-corner", "k-pillar", "k-wall", "k-win-open", "k-win-closed", "k-win-half", "k-roof-flat", "k-roof-gentle", "k-roof-steep", "k-switchback", "k-walkway", "k-lift", "k-washpost",
   "obelisk", "climbtower", "checkpoint", "veilheart",
   "pump", "lampfall", "trafficfall", "carwreck", "cat", "cat2", "busstop", "watertank", "produce", "dish", "phonebox", "barrels", "planter",
-  "matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse"]);
+  "matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-polo", "v-golf", "v-jetta", "v-citi", "v-corolla"]);
 // Made for the real places in Meshy: they keep their own colours (no district tint).
-const OWN_LOOK = new Set(["matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "station"]);
+const OWN_LOOK = new Set(["matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "station", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-polo", "v-golf", "v-jetta", "v-citi", "v-corolla"]);
 function staticModel(name) {
   if (!staticCache[name]) staticCache[name] = loadGLB((OWN_MODELS.has(name) ? "models/world/" : MODELS + "world/") + name + ".glb").then(g => {
     // Sharper walls at an angle, less shimmer: anisotropic filtering on every texture.
@@ -479,6 +480,7 @@ const BUILDING_TINT = { lc: 0xc9a07a, mc: 0xa9a7a2, uc: 0xe2dccd, rc: 0x9fb08a, 
 const tmpTint = new THREE.Color();
 // Buildings out past the fog are hidden, so the whole city costs only what's near.
 const FAR_CULL = [];
+const PARKED = [];   // where the hover cars stand parked
 const HOME_MODELS = new Set(["matchbox", "rdp", "spaza"]);
 // Move a spot to the nearest place where nothing of it lies on a road (rings out to 70 metres).
 function clearOfRoads(b, r, maxD = 70, shrink = true, fits = () => true) {
@@ -622,6 +624,23 @@ async function buildCity(onProgress) {
         }
         real.buildings.push(...add);
       }
+      // The rebuilt city's own buildings, spread through the places by type:
+      // townships get a church, a filling station and a taxi rank on the square; the suburbs are
+      // townhouses; Maboneng's new blocks mix flats and cafes with the brick ones.
+      if (!real.rebuilt) {
+        real.rebuilt = true;
+        const S2 = { church: [12, 11], filling: [20, 6], flats: [13, 13], cafe: [10, 9], townhouse: [13, 8] };
+        const set2 = (b, m) => { b.model = m; b.foot = S2[m][0]; b.w = b.d = S2[m][0]; b.h = S2[m][1]; };
+        const homes = real.buildings.filter(b => !b.landmark && !b.room && ["matchbox", "rdp"].includes(b.model));
+        if (["township", "rdp"].includes(real.style)) {
+          if (homes[3]) set2(homes[3], "church");
+          if (homes[9]) set2(homes[9], "filling");
+          real.extras = (real.extras || []).concat([{ model: "taxirank", x: q.x0 + q.w / 2 + 9, z: q.z0 + q.d / 2 - 9, yaw: 0, h: 4.5, foot: 18 }]);
+        }
+        if (real.style === "suburb") for (const b of real.buildings) if (b.model === "dt" && (b.fl || 3) <= 3) set2(b, "townhouse");
+        if (real.style === "maboneng") real.buildings.filter(b => b.model === "dt").forEach((b, i) => { if (i % 3 === 0) set2(b, "flats"); else if (i % 3 === 1) set2(b, "cafe"); });
+        if (real.style === "hatfield") real.buildings.filter(b => b.model === "dt").forEach((b, i) => { if (i % 4 === 1) set2(b, "cafe"); });
+      }
       // Landmarks first: each moves off any street it would sit across, staying inside its own
       // place (built smaller if it must), and the ordinary houses where it lands make way for it.
       for (const b of real.buildings) if (b.landmark && !b.cleared) {
@@ -642,7 +661,12 @@ async function buildCity(onProgress) {
         if (model === "dt") { jobs.push(async () => { const d = await downtownBuilding(q.id, b.x, b.z, b.yaw, b.w, b.d, b.fl, b.fam, b.x * 7 + b.z); if (d) CITY.push({ id, b, dt: d }); }); continue; }
         jobs.push(async () => { const blk = await placeBuilding(model, b.x, b.z, b.yaw, model === "spaza" ? Math.min(b.h, 3.4) : b.h, model === "spaza" ? Math.min(b.foot, 7) : b.foot, !!b.landmark, true); if (blk) CITY.push({ id, b, blk }); });
       }
-      for (const e of real.extras) jobs.push(() => e.model === "jacaranda" ? placeTree(e) : placeBuilding(e.model, e.x, e.z, e.yaw, e.h, e.model === "taxi" ? 5.5 : 9, true, true));
+      for (const e of real.extras) {
+        // Parked minibuses become the hover cars, parked and ready to drive (see game_cars.js).
+        if (e.model === "taxi") { PARKED.push({ x: e.x, z: e.z, yaw: e.yaw, q: q.id }); continue; }
+        if (e.model === "taxirank") clearOfRoads(e, e.foot / 2, 30, false, (x, z, rr) => x - rr > q.x0 && x + rr < q.x0 + q.w && z - rr > q.z0 && z + rr < q.z0 + q.d);
+        jobs.push(() => e.model === "jacaranda" ? placeTree(e) : placeBuilding(e.model, e.x, e.z, e.yaw, e.h, e.foot || 9, true, true));
+      }
       continue;
     }
     const pick = () => set[Math.floor(r() * set.length)];
@@ -4634,7 +4658,9 @@ function updateCamera(dt, snap) {
     if (koda.moving && !cam.look && !foe) { const d = angleLerp(cam.heading, koda.yaw, 1) - cam.heading; if (Math.abs(d) < 2.4) cam.heading = angleLerp(cam.heading, koda.yaw, Math.min(1, dt * 0.45)); }
     // Shoulder: right behind his back, a little to the right, looking past his shoulder.
     const sh = cam.view === 3;
-    const dist = (sh ? 1.5 : 4.6 + (foe ? 0.8 : 0)) * cam.zoom, fx = Math.sin(cam.heading), fz = Math.cos(cam.heading);
+    // In a car the camera sits further back and a little higher, so you see the car and the road ahead.
+    const veh = typeof lifeDriving === "function" && lifeDriving() ? 1.9 : 1;
+    const dist = (sh ? 1.5 : 4.6 + (foe ? 0.8 : 0)) * cam.zoom * veh, fx = Math.sin(cam.heading), fz = Math.cos(cam.heading);
     const ty = terrainAt(koda.pos.x, koda.pos.z) + Math.max(0, kUp()) + (sh ? 1.45 : 1.5);
     camTarget.set(koda.pos.x + fx * 2.2 - (sh ? fz * 0.55 : 0), ty, koda.pos.z + fz * 2.2 + (sh ? fx * 0.55 : 0));
     // Up and down on the right stick tilt the camera over him, or down to his shoulder.
@@ -4732,7 +4758,7 @@ function frame(now) {
   if ((frame.n = (frame.n || 0) + 1) % 30 === 0) { showHudBuild(); showRoomButtons(); }
   if (state === "build") { updateSway(now); updateAmbient(real); updateFlyers(real); updateHorses(real); }
   if ((state === "play" || state === "build") && koda) updatePeople(real);
-  skyTick(real);
+  skyTick(real); carsTick(real);
   if (!window.GILL_NORENDER) renderer.render(scene, camera);
 }
 // Time left on the song. Red for the last 20 seconds.
@@ -4957,6 +4983,8 @@ const lampPoleMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1f, metalness:
 
 // Everything you can place. w, d, h in metres.
 const ENFORCER_NAMES = { sentinel: "Sentinel", guard: "Guard", "street-warden": "Street warden", hunter: "Hunter", handler: "Handler", gilded: "Gilded" };
+// Real-life sizes for the rebuilt city's buildings in the builder (metres: footprint and height).
+const BUILD_SIZE = { matchbox: { w: 11, h: 5.5 }, rdp: { w: 10, h: 5 }, spaza: { w: 7, h: 3.4 }, flats: { w: 14, h: 13 }, townhouse: { w: 13, h: 8 }, cafe: { w: 11, h: 9 }, church: { w: 12, h: 11 }, taxirank: { w: 18, h: 4.5 }, filling: { w: 20, h: 6 }, warehouse: { w: 18, h: 14 }, tuscan: { w: 18, h: 12 } };
 // Townsfolk with a job, for the People pieces.
 const ROLES = {
   vendor: { name: "Vendor", lines: ["Fresh vetkoek! Two for R5.", "Mangoes, sweet ones, come see.", "Airtime, sweets, cooldrink. What you need?"] },
@@ -4969,7 +4997,7 @@ const ROLES = {
   guard: { name: "Security guard", lines: ["Move along, nothing to see.", "I keep this block safe. Mostly."] }
 };
 const PIECES = [
-  ...BUILDINGS.map(m => ({ kind: "building", model: m, name: { tenement: "Tenement", hostel: "Hostel", "kodas-building": "Koda's building" }[m] || m.toUpperCase(), cat: "Buildings", w: 20, d: 20, h: 16 })),
+  ...BUILDINGS.map(m => { const s = BUILD_SIZE[m] || { w: 20, h: 16 }; return { kind: "building", model: m, name: { tenement: "Tenement", hostel: "Hostel", "kodas-building": "Koda's building", matchbox: "Matchbox house", rdp: "RDP house", spaza: "Spaza shop", flats: "Block of flats", townhouse: "Townhouse", cafe: "Corner cafe", church: "Church", taxirank: "Taxi rank", filling: "Filling station", warehouse: "Brick warehouse", tuscan: "Tuscan villa" }[m] || m.toUpperCase(), cat: "Buildings", w: s.w, d: s.d || s.w, h: s.h }; }),
   { kind: "clue", name: "Clue spot", cat: "Story", w: 1, d: 1, h: 1.2 },
   { kind: "crate", name: "Crate", cat: "Cover", w: 1.1, d: 1.1, h: 0.95, prop: "crate" },
   { kind: "stack", name: "Crate stack", cat: "Cover", w: 1.2, d: 1.2, h: 2, prop: "stack" },
@@ -7050,6 +7078,7 @@ function spotAhead(dist = 1.6) { const f = forward(koda); return { x: koda.pos.x
 const inPlace = (x, z) => S.quadrants.some(q => x >= q.x0 && x <= q.x0 + q.w && z >= q.z0 && z <= q.z0 + q.d);
 function lifeAction() {
   if (!(mission && mission.def.free)) return false;
+  if (carAction()) return true;   // get in (or out of) a hover car
   if (fishing && fishing.bite) { fishing = null; giveItem("fish"); popText("+1 FISH"); sfxUnlock(); return true; }
   // the things he built that do something
   const near = placed.filter(m => LIFE_USE.has(m.rec.kind) && Math.hypot(m.rec.x - koda.pos.x, m.rec.z - koda.pos.z) < Math.max(m.rec.w, m.rec.d) / 2 + 1.6)
@@ -7453,6 +7482,7 @@ function ownedMarks() {
   if (typeof coop !== "undefined" && coop.bounties) for (const [id] of coop.bounties) { const o = coop.others.get(id); if (o) out.push({ x: o.root.position.x, z: o.root.position.z, col: "#ff3b30", label: "BOUNTY", r: 5 }); }
   if (LIFE.pet && LIFE.pet.root) out.push({ x: LIFE.pet.root.position.x, z: LIFE.pet.root.position.z, col: "#ffb3d1", label: "PET", r: 3 });
   if (job && job.kind === "taxi" && taxiMesh) out.push({ x: taxiMesh.position.x, z: taxiMesh.position.z, col: "#7fe3ff", label: "TAXI" });
+  for (const c of (typeof PARKED_CARS !== "undefined" ? PARKED_CARS : [])) if (c.mine) out.push({ x: c.x, z: c.z, col: "#7fe3ff", label: "YOUR CAR" });
   return out;
 }
 function lifeHomeHint() { if (!life.home) { openHouses(); return; } seeHouse = null; const d = homeDoor(); if (d) pushMsg("task", "Your house is marked HOME on the way. Follow the gold marker.", 6); if (d) homeShowUntil = performance.now() + 60000; }
@@ -7731,24 +7761,21 @@ function tillAnswer(g) {
 }
 // The hover-taxi: Koda drives it, hovering a little over the road.
 let taxiMesh = null;
+let taxiCar = null;
 function driveOn() {
-  staticModel("taxi").then(src => {
-    if (!src || !job || job.kind !== "taxi") return;
-    taxiMesh = src.clone(true); const box = new THREE.Box3().setFromObject(taxiMesh), k = 5.2 / Math.max(box.max.x - box.min.x, box.max.z - box.min.z);
-    taxiMesh.scale.setScalar(k); const g = new THREE.Group(); const b2 = new THREE.Box3().setFromObject(taxiMesh); taxiMesh.position.y = -b2.min.y;
-    g.add(taxiMesh);
-    const glow = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 5), new THREE.MeshBasicMaterial({ color: 0x7fe3ff, transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending }));
-    glow.rotation.x = -Math.PI / 2; glow.position.y = -0.35; g.add(glow);
-    taxiMesh = g; scene.add(g);
+  makeCar(CAR_KINDS[0]).then(c => {
+    if (!c || !job || job.kind !== "taxi") { if (c) scene.remove(c.g); return; }
+    taxiCar = c; taxiMesh = c.g; c.yaw = koda.yaw;
   });
 }
-function driveOff() { if (taxiMesh) scene.remove(taxiMesh); taxiMesh = null; if (koda) koda.root.visible = true; }
-const lifeDriving = () => !!(job && job.kind === "taxi" && taxiMesh);
+function driveOff() { if (taxiMesh) scene.remove(taxiMesh); taxiMesh = null; taxiCar = null; if (koda) koda.root.visible = true; }
+const lifeDriving = () => !!(job && job.kind === "taxi" && taxiMesh) || carDriving();
 function updateTaxi(dt) {
-  if (!lifeDriving()) return;
+  if (!(job && job.kind === "taxi" && taxiCar)) return;
   koda.root.visible = false;
-  taxiMesh.position.set(koda.pos.x, koda.pos.y + 0.55 + Math.sin(performance.now() / 300) * 0.06, koda.pos.z);
-  taxiMesh.rotation.y = angleLerp(taxiMesh.rotation.y, koda.yaw + Math.PI / 2, Math.min(1, dt * 6));
+  const sp = taxiCar.lx == null ? 0 : Math.hypot(koda.pos.x - taxiCar.lx, koda.pos.z - taxiCar.lz) / Math.max(dt, 1e-3);
+  taxiCar.lx = koda.pos.x; taxiCar.lz = koda.pos.z;
+  hoverPose(taxiCar, dt, koda.pos.x, koda.pos.z, koda.yaw, sp);
 }
 
 /* ---------- what's yours, theft and bounties (playing together) ----------
@@ -8158,3 +8185,144 @@ function skyTick(dt) {
   if (cv.style.filter !== grade) cv.style.filter = grade;
 }
 window.GILL_SKY = { SKY, LIVE, grassWild, clouds };
+
+/* ---------- hover cars ----------
+   The city's cars are the ones people know, rebuilt to fly: the minibus taxi, the kombi, the
+   hot hatches, the old sedan, the classic hatch, the family sedan. They ride about a metre over
+   the road on glowing thrusters, bobbing gently, leaning into bends and dipping their noses as
+   they slow. Traffic drives the roads round wherever you are; parked ones stand by the kerbs,
+   and you can take one: walk up and press ACTION, ACTION again to get out where you are.
+   The last car you drove is yours, and it shows on the map. */
+const CAR_KINDS = [
+  { m: "v-quantum", len: 5.4, name: "minibus taxi" }, { m: "v-kombi", len: 4.7, name: "kombi" },
+  { m: "v-polo", len: 4.1, name: "hot hatch" }, { m: "v-golf", len: 4.3, name: "hatchback" },
+  { m: "v-jetta", len: 4.4, name: "classic sedan" }, { m: "v-citi", len: 3.8, name: "classic hatch" },
+  { m: "v-corolla", len: 4.3, name: "family sedan" }
+];
+const HOVER = 0.85;
+const glowMat = new THREE.MeshBasicMaterial({ color: 0x5fe8ff, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending });
+async function makeCar(kind) {
+  const src = await staticModel(kind.m); if (!src) return null;
+  const m = src.clone(true), box = new THREE.Box3().setFromObject(m), size = box.getSize(new THREE.Vector3());
+  // Meshy made them nose towards -x; turned so the nose points along +z, the way Koda faces.
+  const alongX = size.x > size.z, k = kind.len / Math.max(size.x, size.z);
+  m.scale.setScalar(k); if (alongX) m.rotation.y = Math.PI / 2;
+  const b2 = new THREE.Box3().setFromObject(m), c = b2.getCenter(new THREE.Vector3());
+  m.position.set(-c.x, -b2.min.y, -c.z);
+  m.traverse(o => { if (o.isMesh) { o.castShadow = !phone; } });
+  const body = new THREE.Group(); body.add(m);
+  const g = new THREE.Group(); g.add(body);
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(kind.len * 0.42, kind.len * 0.95), glowMat); glow.rotation.x = -Math.PI / 2; glow.position.y = -HOVER + 0.05; g.add(glow);
+  scene.add(g);
+  return { g, body, glow, kind, t: Math.random() * 10, v: 0, yaw: 0, roll: 0, pitch: 0 };
+}
+// Hover feel: bob, lean into turns, nose down when slowing.
+function hoverPose(car, dt, x, z, yaw, v) {
+  car.t += dt;
+  const dyaw = Math.atan2(Math.sin(yaw - car.yaw), Math.cos(yaw - car.yaw));
+  car.yaw += dyaw * Math.min(1, dt * 5);
+  const accel = (v - car.v) / Math.max(dt, 1e-3); car.v = v;
+  car.roll += (clamp(-dyaw * 3 * Math.min(1, v / 8), -0.25, 0.25) - car.roll) * Math.min(1, dt * 4);
+  car.pitch += (clamp(-accel * 0.012, -0.12, 0.12) - car.pitch) * Math.min(1, dt * 3);
+  const y = groundAt(x, z) + HOVER + Math.sin(car.t * 2.2) * 0.06;
+  car.g.position.set(x, y, z); car.g.rotation.set(0, car.yaw, 0);
+  car.body.rotation.set(car.pitch, 0, car.roll);
+  car.glow.material.opacity = 0.22 + Math.min(0.25, v * 0.015);
+}
+
+// Traffic: cars driving the roads near you, on the left as in South Africa.
+const TRAFFIC = [], TRAFFIC_N = phone ? 6 : 14;
+let trafficBusy = false;
+function roadSpotNear(x, z, rMin, rMax) {
+  for (let t = 0; t < 40; t++) {
+    const rd = WD.roads[Math.floor(Math.random() * WD.roads.length)], k = Math.floor(Math.random() * (rd.points.length - 1));
+    const [ax, az] = rd.points[k], [bx, bz] = rd.points[k + 1], L = Math.hypot(bx - ax, bz - az); if (L < 10) continue;
+    const s = Math.random() * L, px = ax + (bx - ax) * s / L, pz = az + (bz - az) * s / L, d = Math.hypot(px - x, pz - z);
+    if (d > rMin && d < rMax) return { rd, k, s, dir: Math.random() < 0.5 ? 1 : -1 };
+  }
+  return null;
+}
+function placeOnRoad(c, spot) {
+  c.rd = spot.rd; c.k = spot.k; c.s = spot.s; c.dir = spot.dir; c.speed = 8 + Math.random() * 6; c.wait = 0;
+}
+async function updateTraffic(dt) {
+  if (!koda || !(state === "play" && mission && mission.def.free)) { for (const c of TRAFFIC) c.g.visible = false; return; }
+  if (TRAFFIC.length < TRAFFIC_N && !trafficBusy) {
+    trafficBusy = true;
+    const spot = roadSpotNear(koda.pos.x, koda.pos.z, 30, 110);
+    if (spot) { const c = await makeCar(CAR_KINDS[Math.floor(Math.random() * CAR_KINDS.length)]); if (c) { placeOnRoad(c, spot); TRAFFIC.push(c); } }
+    trafficBusy = false;
+  }
+  for (const c of TRAFFIC) {
+    c.g.visible = true;
+    const [ax, az] = c.rd.points[c.k], [bx, bz] = c.rd.points[c.k + 1], L = Math.max(0.01, Math.hypot(bx - ax, bz - az)), ux = (bx - ax) / L, uz = (bz - az) / L;
+    const lane = c.rd.width / 4, lx = -uz * c.dir * -lane, lz = ux * c.dir * -lane;   // keep left
+    let x = ax + ux * c.s + lx, z = az + uz * c.s + lz;
+    const d = Math.hypot(x - koda.pos.x, z - koda.pos.z);
+    if (d > 140) { const sp = roadSpotNear(koda.pos.x, koda.pos.z, 50, 110); if (sp) placeOnRoad(c, sp); continue; }
+    // Stop for Koda (or anyone) standing in front.
+    const fx = ux * c.dir, fz = uz * c.dir, ahead = (koda.pos.x - x) * fx + (koda.pos.z - z) * fz, side = Math.abs((koda.pos.x - x) * fz - (koda.pos.z - z) * fx);
+    const blockedAhead = ahead > 0 && ahead < 7 && side < 1.8 && !lifeDriving();
+    const want = blockedAhead ? 0 : c.speed;
+    const v = c.v + (want - c.v) * Math.min(1, dt * (want < c.v ? 4 : 1.2));
+    c.s += v * dt * c.dir;
+    if (c.s > L) { if (c.k + 2 < c.rd.points.length) { c.k++; c.s -= L; } else { c.s = L; c.dir = -1; } }
+    else if (c.s < 0) { if (c.k > 0) { c.k--; c.s += Math.hypot(c.rd.points[c.k + 1][0] - c.rd.points[c.k][0], c.rd.points[c.k + 1][1] - c.rd.points[c.k][1]); } else { c.s = 0; c.dir = 1; } }
+    hoverPose(c, dt, x, z, Math.atan2(fx, fz), v);
+  }
+}
+
+// Parked cars, and driving one.
+const PARKED_CARS = [];
+let parkedMade = false, driving = null;
+async function makeParked() {
+  if (parkedMade) return; parkedMade = true;
+  let i = 0;
+  for (const p of PARKED) {
+    const c = await makeCar(CAR_KINDS[i++ % CAR_KINDS.length]); if (!c) continue;
+    c.home = p; c.x = p.x; c.z = p.z; c.yaw = p.yaw; hoverPose(c, 0.016, p.x, p.z, p.yaw, 0);
+    PARKED_CARS.push(c);
+  }
+  if (life.myCar) {   // the car you left last time is where you left it
+    const k = CAR_KINDS.find(q => q.m === life.myCar.m);
+    if (k) { const c = await makeCar(k); if (c) { c.x = life.myCar.x; c.z = life.myCar.z; c.yaw = life.myCar.yaw || 0; c.mine = true; hoverPose(c, 0.016, c.x, c.z, c.yaw, 0); PARKED_CARS.push(c); } }
+  }
+}
+function carNear(r = 3.2) {
+  let best = null, bd = r;
+  for (const c of PARKED_CARS) { const d = Math.hypot(c.x - koda.pos.x, c.z - koda.pos.z); if (d < bd) { bd = d; best = c; } }
+  return best;
+}
+function carAction() {
+  if (driving) { leaveCar(); return true; }
+  const c = carNear(); if (!c || koda.riding) return false;
+  driving = c; PARKED_CARS.splice(PARKED_CARS.indexOf(c), 1);
+  for (const o of PARKED_CARS) if (o.mine) o.mine = false;
+  koda.pos.set(c.x, groundAt(c.x, c.z), c.z); koda.face(c.yaw, 1);
+  pushMsg("note", `Driving the ${c.kind.name}. Full stick or Shift to go fast. ACTION to get out.`, 4);
+  return true;
+}
+function leaveCar() {
+  const c = driving; if (!c) return; driving = null;
+  c.x = koda.pos.x; c.z = koda.pos.z; c.mine = true; PARKED_CARS.push(c);
+  life.myCar = { m: c.kind.m, x: +c.x.toFixed(1), z: +c.z.toFixed(1), yaw: +c.yaw.toFixed(2) }; lifeSave();
+  const side = { x: koda.pos.x + Math.cos(c.yaw) * 2.2, z: koda.pos.z - Math.sin(c.yaw) * 2.2 }, s = freeSpot(side.x, side.z, 0.5);
+  koda.pos.set(s.x, groundAt(s.x, s.z), s.z); koda.root.visible = true;
+  pushMsg("note", "Parked. It's on your map.", 3);
+}
+function updateDriving(dt) {
+  if (!driving) return;
+  koda.root.visible = false;
+  const sp = Math.hypot(koda.pos.x - (driving.lx ?? koda.pos.x), koda.pos.z - (driving.lz ?? koda.pos.z)) / Math.max(dt, 1e-3);
+  driving.lx = koda.pos.x; driving.lz = koda.pos.z;
+  hoverPose(driving, dt, koda.pos.x, koda.pos.z, koda.yaw, sp);
+}
+const carDriving = () => !!driving;
+function carsTick(dt) {
+  if (!koda) return;
+  if (state === "play" && mission && mission.def.free) makeParked();
+  updateTraffic(dt); updateDriving(dt);
+  // parked ones idle on their thrusters
+  for (const c of PARKED_CARS) if (Math.hypot(c.x - koda.pos.x, c.z - koda.pos.z) < 90) hoverPose(c, dt, c.x, c.z, c.yaw, 0);
+}
+window.GILL_CARS = { TRAFFIC, PARKED_CARS, carAction, get driving() { return driving; } };
