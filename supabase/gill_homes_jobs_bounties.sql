@@ -1,6 +1,7 @@
 -- supabase/gill_homes_jobs_bounties.sql
 -- G.I.L.L.: houses bought with Feelz credits, jobs that pay credits, and bounties on horse thieves.
 -- Prices, pay and bounty sizes are all set here, never by the game.
+-- Open this file and copy it from here (not from chat), then run it as one block.
 
 create table if not exists public.gill_homes (
   user_id uuid primary key references auth.users(id) on delete cascade,
@@ -44,14 +45,15 @@ begin
   if auth.uid() is null then raise exception 'Sign in first.'; end if;
   p := public.game_ensure_player();
   insert into public.gill_homes (user_id) values (auth.uid()) on conflict (user_id) do nothing;
-  select * into h from public.gill_homes where user_id = auth.uid() for update;
+  perform 1 from public.gill_homes g where g.user_id = auth.uid() for update;
+  h := (select g from public.gill_homes g where g.user_id = auth.uid());
   if not h.welcomed then
     update public.game_players set credits = credits + 1200 where user_id = auth.uid();
     insert into public.game_credit_log (user_id, change, balance_after, reason) values (auth.uid(), 1200, p.credits + 1200, 'gill: welcome to the city');
     update public.gill_homes set welcomed = true where user_id = auth.uid();
     p.credits := p.credits + 1200;
   end if;
-  select count(*) into dem from public.gill_bounties where thief = auth.uid();
+  dem := (select count(*) from public.gill_bounties g where g.thief = auth.uid());
   return json_build_object('home', h.home_id, 'kind', h.kind, 'credits', p.credits, 'demerits', dem, 'uid', auth.uid());
 end $$;
 
@@ -81,9 +83,9 @@ begin
   if auth.uid() is null then raise exception 'Sign in first.'; end if;
   v_pay := case p_job when 'till' then 30 when 'taxi' then 45 when 'food' then 35 when 'build' then 40 when 'farm' then 35 when 'petsit' then 25 else null end;
   if v_pay is null then raise exception 'No such job.'; end if;
-  select max(l.created_at) into v_last from public.gill_job_pay_log l where l.user_id = auth.uid();
+  v_last := (select max(l.created_at) from public.gill_job_pay_log l where l.user_id = auth.uid());
   if v_last is not null and v_last > now() - interval '40 seconds' then raise exception 'Too quick.'; end if;
-  select coalesce(sum(l.pay), 0) into v_today from public.gill_job_pay_log l where l.user_id = auth.uid() and l.created_at > now() - interval '1 day';
+  v_today := (select coalesce(sum(l.pay), 0) from public.gill_job_pay_log l where l.user_id = auth.uid() and l.created_at > now() - interval '1 day');
   if v_today + v_pay > 3000 then raise exception 'That is enough work for today.'; end if;
   p := public.game_ensure_player();
   update public.game_players set credits = credits + v_pay where user_id = p.user_id;
@@ -99,9 +101,10 @@ declare v_dem int; v_reward int; v_id bigint;
 begin
   if auth.uid() is null then raise exception 'Sign in first.'; end if;
   if p_owner is null or p_owner = auth.uid() then raise exception 'That is yours.'; end if;
-  select count(*) into v_dem from public.gill_bounties where thief = auth.uid();
+  v_dem := (select count(*) from public.gill_bounties g where g.thief = auth.uid());
   v_reward := 500 + 250 * least(v_dem, 10);
-  insert into public.gill_bounties (thief, owner, what, reward) values (auth.uid(), p_owner, left(coalesce(p_what, 'horse'), 40), v_reward) returning id into v_id;
+  v_id := nextval(pg_get_serial_sequence('public.gill_bounties', 'id'));
+  insert into public.gill_bounties (id, thief, owner, what, reward) values (v_id, auth.uid(), p_owner, left(coalesce(p_what, 'horse'), 40), v_reward);
   return json_build_object('id', v_id, 'reward', v_reward, 'demerits', v_dem + 1);
 end $$;
 
@@ -111,14 +114,16 @@ language plpgsql security definer set search_path to 'public', 'pg_temp' as $$
 declare b public.gill_bounties; p public.game_players; v_amt int; v_cb int;
 begin
   if auth.uid() is null then raise exception 'Sign in first.'; end if;
-  select * into b from public.gill_bounties where id = p_id for update;
+  perform 1 from public.gill_bounties g where g.id = p_id for update;
+  b := (select g from public.gill_bounties g where g.id = p_id);
   if b.id is null or b.thief <> auth.uid() or b.status <> 'open' then raise exception 'No open bounty.'; end if;
   if p_by is null or p_by = b.thief then raise exception 'Someone else has to catch you.'; end if;
   p := public.game_ensure_player();
   v_amt := least(b.reward, greatest(p.credits, 0));
   update public.game_players set credits = credits - v_amt where user_id = b.thief;
   insert into public.game_credit_log (user_id, change, balance_after, reason) values (b.thief, -v_amt, p.credits - v_amt, 'gill: bounty paid');
-  update public.game_players set credits = credits + v_amt where user_id = p_by returning credits into v_cb;
+  update public.game_players set credits = credits + v_amt where user_id = p_by;
+  v_cb := (select gp.credits from public.game_players gp where gp.user_id = p_by);
   if v_cb is not null then insert into public.game_credit_log (user_id, change, balance_after, reason) values (p_by, v_amt, v_cb, 'gill: bounty claimed'); end if;
   update public.gill_bounties set status = 'claimed', claimed_by = p_by, paid = v_amt, settled_at = now() where id = b.id;
   return json_build_object('paid', v_amt);

@@ -211,7 +211,7 @@ try {
   pm.dispose();
 } catch (e) { /* lights only */ }
 
-const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.9, 220);   // near at 0.9 m: sharper depth, so surfaces don't flicker
+const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.9, 520);   // near at 0.9 m: sharper depth, so surfaces don't flicker
 const CAM_OFFSET = new THREE.Vector3(0, 11.5, 8.5);
 
 const hemi = new THREE.HemisphereLight(0xb9c8ff, 0x3a2a1c, 0.7);
@@ -364,7 +364,8 @@ function buildGround() {
   }
   geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3)); geo.setAttribute("sandy", new THREE.Float32BufferAttribute(sandy, 1)); geo.computeVertexNormals();
   const dirt = groundTexture("land"); dirt.repeat.set(W / 8, H / 8);
-  const landMat = new THREE.MeshStandardMaterial({ map: dirt, vertexColors: true, roughness: 0.95 });
+  // Pushed back a touch in the depth test, so roads and paving laid on it always win, near or far.
+  const landMat = new THREE.MeshStandardMaterial({ map: dirt, vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3 });
   // Out east the land turns to real photographed sand, blended in where the desert begins.
   landMat.onBeforeCompile = sh => {
     sh.uniforms.sandMap = { value: SAND.map };
@@ -382,8 +383,8 @@ function buildGround() {
     paving.repeat.set(q.w / tileM, q.d / tileM);
     const tint = (kind === "de" ? new THREE.Color(0xf0c8a8) : new THREE.Color(0xffffff)).multiplyScalar(kind === "uc" ? 0.78 : kind === "de" ? 0.9 : 0.95);
     const mat = kind === "de"
-      ? new THREE.MeshStandardMaterial({ color: tint, map: paving, normalMap: st.normalMap, roughnessMap: st.roughnessMap, roughness: 1, emissive: 0x000000 })
-      : new THREE.MeshStandardMaterial({ color: tint, map: paving, roughness: 0.85, emissive: 0x000000 });
+      ? new THREE.MeshStandardMaterial({ color: tint, map: paving, normalMap: st.normalMap, roughnessMap: st.roughnessMap, roughness: 1, emissive: 0x000000, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 1.5 })
+      : new THREE.MeshStandardMaterial({ color: tint, map: paving, roughness: 0.85, emissive: 0x000000, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 1.5 });
     if (st) { st.normalMap.repeat.copy(paving.repeat); st.roughnessMap.repeat.copy(paving.repeat); }
     const m = new THREE.Mesh(new THREE.PlaneGeometry(q.w, q.d), mat);
     m.rotation.x = -Math.PI / 2; m.position.set(q.x0 + q.w / 2, q.elev + 0.02, q.z0 + q.d / 2); m.receiveShadow = true;
@@ -394,6 +395,7 @@ function buildGround() {
   const asphalt = groundTexture("asphalt"); asphalt.repeat.set(1, 1);
   // Roads are worn tar with concrete kerbs, the same as any Joburg street.
   const roadMat = new THREE.MeshStandardMaterial({ color: 0x8a8a8e, map: asphalt, roughness: 0.8, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  window.GILL_GROUND = { roadMat };   // the weather wets it
   const kerbMat = new THREE.MeshStandardMaterial({ color: 0xa8a39c, map: SAND.map, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 });
   const dash = (() => { const c = document.createElement("canvas"); c.width = 8; c.height = 64; const g = c.getContext("2d"); g.fillStyle = "#f2d27a"; g.fillRect(2, 0, 4, 34); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t; })();
   const dashMat = new THREE.MeshBasicMaterial({ map: dash, transparent: true, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, depthWrite: false });
@@ -600,6 +602,26 @@ async function buildCity(onProgress) {
       const STYLE_SET = { township: ["matchbox"], rdp: ["rdp"], tuscan: ["tuscan"], maboneng: set, cbd: DISTRICT_BUILDINGS.uc || set, suburb: set, hatfield: set, pretoria: DISTRICT_BUILDINGS.uc || set, mall: set };
       const pickR = () => { const ss = STYLE_SET[real.style] || set; return ss[Math.floor(r() * ss.length)]; };
       let kodaDone = q.id !== "q01";
+      // A place with only a few buildings (Maboneng) fills its streets with brick and trim
+      // blocks of 3 to 7 floors, each facing its street, the way the real neighbourhood looks.
+      if (real.style === "maboneng" && !real.filled) {
+        real.filled = true;
+        const rr = rng(q.id.charCodeAt(1) * 977 + q.id.charCodeAt(2) * 131), cx = q.x0 + q.w / 2, cz = q.z0 + q.d / 2, add = [];
+        const clear = (x, z, r) => x - r > q.x0 + 2 && x + r < q.x0 + q.w - 2 && z - r > q.z0 + 2 && z + r < q.z0 + q.d - 2 && Math.hypot(x - cx, z - cz) > 10 + r
+          && !onRoad(x, z, r) && !onRiver(x, z, r + 2)
+          && !((window.GILL_CLUES || {})[q.id] || []).concat((window.GILL_CLUES || {}).rooms || []).some(s => Math.hypot(s.x - x, s.z - z) < r + (s.w ? Math.max(s.w, s.d) / 2 + 1 : 3.5))
+          && ![...real.buildings, ...add].some(c => Math.hypot(c.x - x, c.z - z) < r + Math.min(c.w || c.foot || 10, c.d || c.foot || 10) / 2 + 1.5);
+        for (const rd of WD.roads.filter(rd => rd.place === q.id)) for (let k = 0; k + 1 < rd.points.length && add.length < 22; k++) {
+          const [ax, az] = rd.points[k], [bx, bz] = rd.points[k + 1], L = Math.hypot(bx - ax, bz - az); if (L < 18) continue;
+          const ux = (bx - ax) / L, uz = (bz - az) / L, nx = -uz, nz = ux;
+          for (let t = 7; t < L - 7 && add.length < 22; t += 12) for (const side of [-1, 1]) {
+            const w = 11, d = 9, off = rd.width / 2 + 2 + d / 2, x = ax + ux * t + nx * off * side, z = az + uz * t + nz * off * side;
+            if (!clear(x, z, d / 2)) continue;
+            add.push({ x: +x.toFixed(1), z: +z.toFixed(1), yaw: Math.atan2(-nx * side, -nz * side), foot: w, w, d, model: "dt", fl: 3 + Math.floor(rr() * 5), fam: rr() < 0.7 ? "brick" : "trim" });
+          }
+        }
+        real.buildings.push(...add);
+      }
       // Landmarks first: each moves off any street it would sit across, staying inside its own
       // place (built smaller if it must), and the ordinary houses where it lands make way for it.
       for (const b of real.buildings) if (b.landmark && !b.cleared) {
@@ -1689,8 +1711,9 @@ addEventListener("wheel", e => { if ((state === "play" || state === "build") && 
 // Close view: drag anywhere on the game (not on a button) to look round.
 (() => {
   let drag = null;
-  addEventListener("pointerdown", e => { if (isFollow() && e.target === renderer.domElement && e.pointerId !== stick.id) drag = { id: e.pointerId, x: e.clientX }; });
-  addEventListener("pointermove", e => { if (drag && e.pointerId === drag.id) { cam.heading -= (e.clientX - drag.x) * 0.0035; cam.look = 4; drag.x = e.clientX; } });
+  // The drag sets where the camera is headed; the camera eases there, as smooth as the right stick.
+  addEventListener("pointerdown", e => { if (isFollow() && e.target === renderer.domElement && e.pointerId !== stick.id) drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
+  addEventListener("pointermove", e => { if (drag && e.pointerId === drag.id) { cam.pendYaw = (cam.pendYaw || 0) - (e.clientX - drag.x) * 0.0032; cam.pendPitch = (cam.pendPitch || 0) + (e.clientY - drag.y) * 0.0022; cam.look = 4; drag.x = e.clientX; drag.y = e.clientY; } });
   addEventListener("pointerup", e => { if (drag && e.pointerId === drag.id) drag = null; });
 })();
 function toggleSneak() { if (state === "play" && dodge()) return; input.sneak = !input.sneak; $("btnSneak").classList.toggle("on", input.sneak); }
@@ -4594,6 +4617,10 @@ function updateCamera(dt, snap) {
     cam.zoomV += (zin * 0.9 - cam.zoomV) * Math.min(1, dt * 8);
     if (Math.abs(cam.zoomV) > 0.005) cam.zoom = clamp(cam.zoom * Math.exp(cam.zoomV * dt), 0.45, 2.2);
     if (isFollow()) {
+      // Mouse or touch drag, eased in over a few frames.
+      const ek = Math.min(1, dt * 10);
+      if (cam.pendYaw) { const s = cam.pendYaw * ek; cam.heading += s; cam.pendYaw -= s; if (Math.abs(cam.pendYaw) < 1e-4) cam.pendYaw = 0; }
+      if (cam.pendPitch) { const s = cam.pendPitch * ek; cam.pitch = clamp(cam.pitch + s, -0.25, 0.9); cam.pendPitch -= s; if (Math.abs(cam.pendPitch) < 1e-4) cam.pendPitch = 0; }
       if (Math.abs(cam.yawV) > 0.01) { cam.heading += cam.yawV * dt; cam.look = 4; }
       if (Math.abs(cam.pitchV) > 0.01) cam.pitch = clamp(cam.pitch + cam.pitchV * dt, -0.25, 0.9);
     }
@@ -4636,8 +4663,11 @@ function updateCamera(dt, snap) {
     const T = new THREE.Vector3(koda.pos.x, koda.pos.y + 1.4, koda.pos.z), D = want.clone().sub(T);
     let lim = 1;
     for (const bk of inBox(Math.min(T.x, want.x) - 1, Math.min(T.z, want.z) - 1, Math.max(T.x, want.x) + 1, Math.max(T.z, want.z) + 1)) {
-      if (bk.mud || bk.walk || bk.prop || bk.bridge || bk.top - bk.base < 2.5) continue;
-      const inside = T.x > bk.minX && T.x < bk.maxX && T.z > bk.minZ && T.z < bk.maxZ && T.y < bk.top, e = inside ? -0.35 : 0.25;
+      // Only real buildings: not awnings, props, walkways or the bounding box round a porch he's standing in.
+      if (!(bk.building || bk.interior) || bk.top - bk.base < 2.5) continue;
+      const within = T.x > bk.minX && T.x < bk.maxX && T.z > bk.minZ && T.z < bk.maxZ && T.y < bk.top;
+      if (within && bk !== insideB) continue;
+      const inside = within, e = inside ? -0.35 : 0.25;
       let t0 = -Infinity, t1 = Infinity, ok = true;
       for (const [p, d, mn, mx] of [[T.x, D.x, bk.minX - e, bk.maxX + e], [T.y, D.y, bk.base, bk.top + (inside ? -0.3 : 0.3)], [T.z, D.z, bk.minZ - e, bk.maxZ + e]]) {
         if (Math.abs(d) < 1e-6) { if (p < mn || p > mx) { ok = false; break; } continue; }
@@ -4647,12 +4677,20 @@ function updateCamera(dt, snap) {
       if (!ok || t1 < 0 || t0 > 1) continue;
       lim = Math.min(lim, inside ? t1 : t0 - 0.04);   // inside it: up to its far wall; outside: in front of it
     }
-    lim = Math.max(0.12, lim);
-    if (lim < 1) { want.copy(T).addScaledVector(D, lim); pulled = true; }
+    if (lim < 1) {
+      // Never closer than 1.8 m to his head: any nearer and the camera would cut into him.
+      // If the wall leaves less room than that, the camera rises over him and looks down instead.
+      const len = D.length() || 1, minT = Math.min(1, 1.8 / len);
+      if (lim >= minT) want.copy(T).addScaledVector(D, lim);
+      else { want.copy(T).addScaledVector(D, Math.max(0.05, lim)); want.y = Math.max(want.y, T.y + 1.9); }
+      pulled = true;
+    }
   }
+  // Close in (pulled in front of a wall), the near clip comes closer so nothing near the lens is cut away.
+  { const nr = pulled ? 0.25 : 0.9; if (camera.near !== nr) { camera.near = nr; camera.updateProjectionMatrix(); } }
   const fov = cam.view === 2 ? 17 : 42; if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   if (snap) camera.position.copy(want); else camera.position.lerp(want, Math.min(1, dt * (pulled ? 18 : isFollow() ? 8 : 5)));
-  camera.lookAt(camera.position.clone().sub(camOff));
+  if (pulled) camera.lookAt(koda.pos.x, koda.pos.y + 1.2, koda.pos.z); else camera.lookAt(camera.position.clone().sub(camOff));
   if (cam.view === 2) { scene.fog.near = Math.max(scene.fog.near, 52 * cam.zoom + 15); scene.fog.far = Math.max(scene.fog.far, 52 * cam.zoom + 90); }
   if (themeState.roll) camera.rotation.z += themeState.roll;
   if (shake > 0) { shake = Math.max(0, shake - dt); camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake * 0.6; }
@@ -4694,6 +4732,7 @@ function frame(now) {
   if ((frame.n = (frame.n || 0) + 1) % 30 === 0) { showHudBuild(); showRoomButtons(); }
   if (state === "build") { updateSway(now); updateAmbient(real); updateFlyers(real); updateHorses(real); }
   if ((state === "play" || state === "build") && koda) updatePeople(real);
+  skyTick(real);
   if (!window.GILL_NORENDER) renderer.render(scene, camera);
 }
 // Time left on the song. Red for the last 20 seconds.
@@ -6351,9 +6390,10 @@ async function coopJoin(code, shard = 1) {
   // Whoever presses Start brings everyone still on the start screen into the city with them.
   ch.on("broadcast", { event: "bounty" }, ({ payload: m }) => bountyHeard(m));
   ch.on("broadcast", { event: "pvp" }, ({ payload: m }) => { if (m.to === coop.id) pvpHit(m.from); });
+  ch.on("broadcast", { event: "petsteal" }, ({ payload: m }) => petStolenHeard(m));
   ch.on("broadcast", { event: "caught" }, ({ payload: m }) => caughtHeard(m));
   ch.on("broadcast", { event: "start" }, () => { if (state === "title" && !$("playBtn").disabled) { $("coop").classList.add("hidden"); startFreeRoam(); } });
-  ch.on("presence", { event: "leave" }, ({ key }) => { const o = coop.others.get(key); if (o && o.horse) { o.horse.remoteBy = null; o.horse = null; } if (o) { scene.remove(o.root); coop.others.delete(key); coopRender(); } });
+  ch.on("presence", { event: "leave" }, ({ key }) => { const o = coop.others.get(key); if (o && o.horse) { o.horse.remoteBy = null; o.horse = null; } if (o) dropRemotePet(o); if (o) { scene.remove(o.root); coop.others.delete(key); coopRender(); } });
   voiceCheck();
   ch.subscribe(async st => { if (st === "SUBSCRIBED") { await ch.track(coopMeta()); coopRender(); toast(`You're in room ${code}. Share the code to play together.`, 3); setTimeout(bountyAnnounce, 2000); } });
   coop.ch = ch;
@@ -6383,7 +6423,7 @@ async function coopPos(m) {
     const tag = nameTag(["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][m.c % 6], COOP_COLOURS[m.c % COOP_COLOURS.length]); tag.position.y = 2.15; o.root.add(tag);
     o.root.position.set(m.x, m.y, m.z); o.loading = false; coopRender();
   }
-  o.tx = m.x; o.ty = m.y; o.tz = m.z; o.yaw = m.yaw; o.anim = m.an; o.rh = m.rh || null; o.seen = performance.now();
+  o.tx = m.x; o.ty = m.y; o.tz = m.z; o.yaw = m.yaw; o.anim = m.an; o.rh = m.rh || null; o.pk = m.pk || null; o.seen = performance.now();
 }
 function updateCoop(dt) {
   if (!coop.ch) return;
@@ -6391,7 +6431,7 @@ function updateCoop(dt) {
   if (coop.sendT <= 0 && koda) {
     coop.sendT = 0.12;
     const an = koda.current ? koda.current.getClip().name : "idle";
-    coop.ch.send({ type: "broadcast", event: "pos", payload: { id: coop.id, c: coop.colour, x: +koda.pos.x.toFixed(2), y: +koda.pos.y.toFixed(2), z: +koda.pos.z.toFixed(2), yaw: +koda.yaw.toFixed(2), an, rh: koda.riding ? koda.riding.key : null } });
+    coop.ch.send({ type: "broadcast", event: "pos", payload: { id: coop.id, c: coop.colour, x: +koda.pos.x.toFixed(2), y: +koda.pos.y.toFixed(2), z: +koda.pos.z.toFixed(2), yaw: +koda.yaw.toFixed(2), an, rh: koda.riding ? koda.riding.key : null, pk: LIFE.pet ? LIFE.pet.kind : null } });
   }
   for (const [id, o] of coop.others) {
     if (!o.a) continue;
@@ -6400,7 +6440,7 @@ function updateCoop(dt) {
     o.a.face(o.yaw, Math.min(1, dt * 10));
     if (o.anim && o.a.has(o.anim)) o.a.play(o.anim, { once: /^(punch|combo|elbowup|knee|hurricane|roundhouse|spinflip|crescent|frontflip|backflip|roll|dodge|jump|vault|takedown|kick|flykick)$/.test(o.anim) && o.a.current && o.a.current.getClip().name !== o.anim });
     o.a.update(dt);
-    coopRide(id, o);
+    coopRide(id, o); coopPet(id, o);
   }
 }
 function coopPieceKey(rec) { return rec.id || `${rec.kind}:${rec.x.toFixed(1)}:${rec.z.toFixed(1)}`; }
@@ -7015,6 +7055,11 @@ function lifeAction() {
   const near = placed.filter(m => LIFE_USE.has(m.rec.kind) && Math.hypot(m.rec.x - koda.pos.x, m.rec.z - koda.pos.z) < Math.max(m.rec.w, m.rec.d) / 2 + 1.6)
     .sort((a, b) => Math.hypot(a.rec.x - koda.pos.x, a.rec.z - koda.pos.z) - Math.hypot(b.rec.x - koda.pos.x, b.rec.z - koda.pos.z))[0];
   if (near && holding() !== "brush") return usePiece(near);
+  // another player's pet: a treat lures it away, and that's theft
+  { const rp = LIFE.animals.find(a => a.follow && a.ownerId && Math.hypot(a.root.position.x - koda.pos.x, a.root.position.z - koda.pos.z) < 2.6);
+    if (rp) { const who = coopWho(rp.ownerId), nm = (who && who.name) || "someone";
+      if (holding() === "treat" && takeItem("treat")) { stealPet(rp, who); return true; }
+      toast(`That's ${nm}'s ${rp.kind === "husky" ? "husky" : "dog"}. A treat might lure it away, but that's stealing.`, 3.5); return true; } }
   // a stray dog, with a treat in hand
   const dog = LIFE.animals.find(a => a.stray && Math.hypot(a.root.position.x - koda.pos.x, a.root.position.z - koda.pos.z) < 2.6);
   if (dog) { if (holding() === "treat" && takeItem("treat")) return tame(dog); toast("This dog's wary of you. A pet treat would help (craft one from a fish or a carrot).", 3); return true; }
@@ -7222,12 +7267,13 @@ function updateAnimals(dt) {
     if (!a.root.visible || Math.hypot(p.x - cx, p.z - cz) > 120) continue;
     a.mixer.update(dt);
     let tx = a.tx, tz = a.tz, sp = a.speed;
-    if (a.pet && koda) {
-      // a pet stays close: it waits by him, trots to catch up, runs when he's far
-      const d = Math.hypot(koda.pos.x - p.x, koda.pos.z - p.z);
-      if (d > 30) { p.set(koda.pos.x - 1.5, koda.pos.y, koda.pos.z - 1.5); continue; }
+    if ((a.pet && koda) || a.follow) {
+      // a pet stays close: it waits by its owner, trots to catch up, runs when they're far
+      const o = a.follow ? a.follow.root.position : koda.pos;
+      const d = Math.hypot(o.x - p.x, o.z - p.z);
+      if (d > 30) { p.set(o.x - 1.5, o.y, o.z - 1.5); continue; }
       if (d < 2.2) { playA(a, a.clips.Idle_2 && Math.sin(performance.now() / 4000) > 0.6 ? "Idle_2" : "Idle"); continue; }
-      tx = koda.pos.x; tz = koda.pos.z; sp = d > 7 ? 7 : 3;
+      tx = o.x; tz = o.z; sp = d > 7 ? 7 : 3;
     } else {
       const kd = koda ? Math.hypot(koda.pos.x - p.x, koda.pos.z - p.z) : 99;
       if (a.shy && kd < 7) { a.tx = p.x - (koda.pos.x - p.x) / kd * 14; a.tz = p.z - (koda.pos.z - p.z) / kd * 14; a.run = 3; }
@@ -7720,25 +7766,25 @@ function lifeMounted(h) {
   if (!owner) { life.ownedHorse = h.key; lifeSave(); coop.ch.track(coopMeta()); return; }
   startTheft(ownerId, owner);
 }
-async function startTheft(ownerId, owner) {
+async function startTheft(ownerId, owner, what = "horse") {
   let reward = 500 + 250 * Math.min(10, life.demerits || 0), id = null;
   if (online() && owner.uid) {
-    try { const { data } = await ONLINE.rpc("gill_bounty_open", { p_owner: owner.uid, p_what: "horse" }); if (data) { reward = data.reward; id = data.id; life.demerits = data.demerits; } } catch (e) {}
+    try { const { data } = await ONLINE.rpc("gill_bounty_open", { p_owner: owner.uid, p_what: what }); if (data) { reward = data.reward; id = data.id; life.demerits = data.demerits; } } catch (e) {}
   } else life.demerits = (life.demerits || 0) + 1;
-  myBounty = { id, reward, owner: ownerId, ownerName: owner.name || "someone", hp: BOUNTY_HP };
+  myBounty = { id, reward, owner: ownerId, ownerName: owner.name || "someone", hp: BOUNTY_HP, what };
   life.bounty = myBounty; lifeSave();
-  pushMsg("task", `You took ${myBounty.ownerName}'s horse. There's a ${money(reward)} bounty on you now. Anyone can come for it.`, 8);
+  pushMsg("task", `You took ${myBounty.ownerName}'s ${what}. There's a ${money(reward)} bounty on you now. Anyone can come for it.`, 8);
   bountyAnnounce();
 }
 function bountyAnnounce() {
   if (!myBounty || !coop.ch) return;
-  coop.ch.send({ type: "broadcast", event: "bounty", payload: { thief: coop.id, name: coopName(), reward: myBounty.reward, ownerName: myBounty.ownerName } });
+  coop.ch.send({ type: "broadcast", event: "bounty", payload: { thief: coop.id, name: coopName(), reward: myBounty.reward, ownerName: myBounty.ownerName, what: myBounty.what || "horse" } });
 }
 function bountyHeard(m) {
   const fresh = !coop.bounties.has(m.thief);
   coop.bounties.set(m.thief, m);
   const o = coop.others.get(m.thief); if (o && o.ring) o.ring.material.color.set(0xff3b30);
-  if (fresh) pushMsg("task", `BOUNTY: ${m.name} stole ${m.ownerName === coopName() ? "your" : m.ownerName + "'s"} horse. Take them down for ${money(m.reward)}. They're red on the map.`, 9);
+  if (fresh) pushMsg("task", `BOUNTY: ${m.name} stole ${m.ownerName === coopName() ? "your" : m.ownerName + "'s"} ${m.what || "horse"}. Take them down for ${money(m.reward)}. They're red on the map.`, 9);
 }
 // Swinging at another player: only a thief, or, if you're the thief, anyone coming for you.
 function pvpStrike() {
@@ -7773,13 +7819,17 @@ async function caught(by) {
   if (online() && b.id && who && who.uid) {
     try { const { data } = await ONLINE.rpc("gill_bounty_settle", { p_id: b.id, p_by: who.uid }); paid = data ? data.paid : 0; await refreshInv(); } catch (e) { paid = 0; }
   } else { life.coins = Math.max(0, (life.coins || 0) - paid); lifeSave(); }
-  coop.ch && coop.ch.send({ type: "broadcast", event: "caught", payload: { thief: coop.id, by, paid, online: !!(online() && b.id) } });
+  // A stolen dog goes back to its owner.
+  let ret = null;
+  if (b.what && b.what !== "horse" && LIFE.pet) { ret = { to: b.owner, kind: LIFE.pet.kind }; scene.remove(LIFE.pet.root); const i = LIFE.animals.indexOf(LIFE.pet); if (i >= 0) LIFE.animals.splice(i, 1); LIFE.pet = null; life.pet = null; lifeSave(); }
+  coop.ch && coop.ch.send({ type: "broadcast", event: "caught", payload: { thief: coop.id, by, paid, online: !!(online() && b.id), ret } });
   if (koda.riding) dismount(true);
   pushMsg("note", `Caught. You paid ${money(paid)} to ${(who && who.name) || "the one who caught you"}. Back home on foot.`, 7);
   setTimeout(goHome, 1500);
   drawHotbar();
 }
 function caughtHeard(m) {
+  if (m.ret && m.ret.to === coop.id && !LIFE.pet && koda) spawnAnimal(m.ret.kind, koda.pos.x - 1.5, koda.pos.z - 1.5, { pet: true, speed: 3 }).then(a => { if (a) { LIFE.pet = a; life.pet = a.kind; lifeSave(); pushMsg("note", "Your dog's back.", 4); } });
   coop.bounties.delete(m.thief);
   const o = coop.others.get(m.thief); if (o && o.ring) o.ring.material.color.set(o.colour || 0xf2b544);
   const thief = coopWho(m.thief);
@@ -7787,6 +7837,34 @@ function caughtHeard(m) {
     if (m.online) refreshInv().then(drawHotbar); else { life.coins = (life.coins || 0) + m.paid; lifeSave(); drawHotbar(); }
     pushMsg("note", `Bounty claimed: ${money(m.paid)} from ${(thief && thief.name) || "the thief"}.`, 7); sfxUnlock();
   } else pushMsg("note", `${(thief && thief.name) || "The thief"} was caught.`, 4);
+}
+// Other players' pets walk with them on your screen.
+function coopPet(id, o) {
+  if (o.pet && (!o.pk || o.pet.kind !== o.pk)) { dropRemotePet(o); }
+  if (!o.pk || o.pet || o.petLoading || !o.a) return;
+  o.petLoading = true;
+  spawnAnimal(o.pk, o.root.position.x - 1.5, o.root.position.z - 1.5, { follow: o, ownerId: id, speed: 3 }).then(a => {
+    o.petLoading = false; if (!a) return;
+    if (!coop.others.has(id) || o.pk !== a.kind) { scene.remove(a.root); LIFE.animals.splice(LIFE.animals.indexOf(a), 1); return; }
+    o.pet = a;
+  });
+}
+function dropRemotePet(o) { if (!o.pet) return; scene.remove(o.pet.root); const i = LIFE.animals.indexOf(o.pet); if (i >= 0) LIFE.animals.splice(i, 1); o.pet = null; }
+async function stealPet(rp, who) {
+  const kind = rp.kind, ownerId = rp.ownerId;
+  const o = coop.others.get(ownerId); if (o) { dropRemotePet(o); o.stolenPet = kind; }
+  coop.ch.send({ type: "broadcast", event: "petsteal", payload: { to: ownerId, from: coop.id, kind } });
+  if (LIFE.pet) { LIFE.pet.pet = false; LIFE.pet.stray = true; }
+  const a = await spawnAnimal(kind, koda.pos.x - 1.2, koda.pos.z - 1.2, { pet: true, speed: 3 });
+  if (a) { LIFE.pet = a; life.pet = kind; lifeSave(); }
+  startTheft(ownerId, who || {}, kind === "husky" ? "husky" : "dog");
+}
+function petStolenHeard(m) {
+  if (m.to !== coop.id || !LIFE.pet) return;
+  scene.remove(LIFE.pet.root); const i = LIFE.animals.indexOf(LIFE.pet); if (i >= 0) LIFE.animals.splice(i, 1);
+  LIFE.pet = null; life.pet = null; lifeSave();
+  const who = coopWho(m.from);
+  pushMsg("task", `${(who && who.name) || "Someone"} lured your dog away with a treat. There's a bounty on them: take them down.`, 8);
 }
 // Someone else riding: their horse moves with them on your screen, and nobody else can get on it.
 function coopRide(id, o) {
@@ -7800,3 +7878,283 @@ function coopRide(id, o) {
 
 // test hooks
 window.GILL_LIFE = { get life() { return life; }, LIFE, lifeAction, openPack, closePack, dig, giveItem, drawHotbar, packClick, WALKERS, startJob, endJob, get job() { return job; }, tillAnswer, lifeDriving };
+
+/* ---------- sky, clouds, weather, grass, water and air traffic ----------
+   The sky is a dome that follows the clock: blue by day, gold and pink at dusk, deep blue
+   with stars and the moon by night, the sun and moon crossing it. Clouds drift with the wind
+   and catch the light. The weather turns over on its own: clear, cloudy, rain. The haze in the
+   distance is the sky's own colour, far enough out that the city reads as a city. Grass sways,
+   water ripples, drones and craft cross overhead. A light grade keeps colours rich on every screen. */
+const SKY = { wind: new THREE.Vector2(1.6, 0.6), w: { state: "clear", t: 0, next: 300, cover: 0.35, wet: 0, rain: 0, dark: 0 } };
+const skyUni = { zen: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, night: { value: 0 }, time: { value: 0 } };
+const skyDome = new THREE.Mesh(new THREE.SphereGeometry(480, 32, 16), new THREE.ShaderMaterial({
+  uniforms: skyUni, side: THREE.BackSide, depthWrite: false, fog: false,
+  vertexShader: `varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform vec3 zen; uniform vec3 hor; uniform vec3 sunDir; uniform vec3 sunCol; uniform float night; uniform float time;
+    varying vec3 vDir;
+    float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+    void main() {
+      vec3 d = normalize(vDir); float h = clamp(d.y, -0.2, 1.0);
+      vec3 c = mix(hor, zen, pow(max(h, 0.0), 0.55));
+      float s = max(dot(d, sunDir), 0.0);
+      c += sunCol * (pow(s, 900.0) * 6.0 + pow(s, 12.0) * 0.35) * (1.0 - night * 0.6);     // the sun and its glow
+      float m = max(dot(d, -sunDir), 0.0);
+      c += vec3(0.85, 0.9, 1.0) * (smoothstep(0.9993, 0.9996, m) * 1.4 + pow(m, 60.0) * 0.08) * night;   // the moon
+      if (night > 0.01 && h > 0.05) {                                                       // stars, twinkling
+        vec3 g = floor(d * 260.0); float st = hash(g);
+        if (st > 0.9965) c += vec3(1.0) * night * (0.6 + 0.4 * sin(time * 2.0 + st * 80.0)) * smoothstep(0.05, 0.3, h);
+      }
+      gl_FragColor = vec4(c, 1.0);
+    }`
+}));
+skyDome.renderOrder = -10; skyDome.frustumCulled = false; scene.add(skyDome);
+
+// Clouds: soft white puffs, a few dozen of them, each a cluster of spheres in one instanced draw.
+const CLOUD_N = phone ? 18 : 34, PUFFS = phone ? 7 : 10;
+const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.92, fog: false, depthWrite: false });
+// Lit like real cloud: bright, sunlit tops, soft grey bellies.
+cloudMat.onBeforeCompile = sh => {
+  sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying float vUp;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvUp = position.y;");
+  sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vUp;").replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= mix(0.58, 1.12, smoothstep(-0.9, 0.9, vUp));");
+};
+const cloudMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), cloudMat, CLOUD_N * PUFFS);
+cloudMesh.frustumCulled = false; cloudMesh.renderOrder = -5; scene.add(cloudMesh);
+const clouds = [];
+{
+  const r = rng(5150);
+  for (let i = 0; i < CLOUD_N; i++) {
+    const puffs = [];
+    // a flat-bottomed heap: big puffs low in the middle, smaller ones round the edges and on top
+    for (let k = 0; k < PUFFS; k++) { const e = r(); puffs.push({ x: (r() - 0.5) * 36 * (0.4 + e), y: (1 - e) * 7 + r() * 2, z: (r() - 0.5) * 18 * (0.4 + e), s: 6 + (1 - e) * 10 }); }
+    clouds.push({ x: r() * (WORLD_W + 600) - 300, z: r() * (WORLD_H + 600) - 300, y: 120 + r() * 40, k: 0.7 + r() * 0.8, show: r(), puffs });
+  }
+}
+const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3();
+function drawClouds(dt) {
+  let n = 0;
+  for (const c of clouds) {
+    c.x += SKY.wind.x * dt; c.z += SKY.wind.y * dt;
+    if (c.x > WORLD_W + 300) c.x -= WORLD_W + 600; if (c.z > WORLD_H + 300) c.z -= WORLD_H + 600;
+    const on = c.show < SKY.w.cover;
+    for (const p of c.puffs) {
+      const s = on ? p.s * c.k : 0.001;
+      _v.set(c.x + p.x * c.k, c.y + p.y, c.z + p.z * c.k); _s.set(s, s * 0.55, s);
+      _m4.compose(_v, _q, _s); cloudMesh.setMatrixAt(n++, _m4);
+    }
+  }
+  cloudMesh.instanceMatrix.needsUpdate = true;
+}
+
+// Rain: streaks falling round the camera.
+const RAIN_N = phone ? 700 : 2200;
+const rainGeo = new THREE.BufferGeometry(), rainPos = new Float32Array(RAIN_N * 6);
+rainGeo.setAttribute("position", new THREE.BufferAttribute(rainPos, 3));
+const rain = new THREE.LineSegments(rainGeo, new THREE.LineBasicMaterial({ color: 0xaab8c8, transparent: true, opacity: 0.6, fog: false }));
+rain.frustumCulled = false; rain.visible = false; scene.add(rain);
+const drops = Array.from({ length: RAIN_N }, () => ({ x: (Math.random() - 0.5) * 60, y: Math.random() * 30, z: (Math.random() - 0.5) * 60, v: 18 + Math.random() * 8 }));
+function drawRain(dt) {
+  rain.visible = SKY.w.rain > 0.05;
+  if (!rain.visible) return;
+  const c = camera.position, use = Math.floor(RAIN_N * SKY.w.rain);
+  for (let i = 0; i < RAIN_N; i++) {
+    const d = drops[i], o = i * 6;
+    if (i >= use) { rainPos[o + 1] = rainPos[o + 4] = -999; continue; }
+    d.y -= d.v * dt; if (d.y < -4) { d.y = 26; d.x = (Math.random() - 0.5) * 60; d.z = (Math.random() - 0.5) * 60; }
+    const x = c.x + d.x, y = c.y + d.y - 8, z = c.z + d.z;
+    rainPos[o] = x; rainPos[o + 1] = y; rainPos[o + 2] = z; rainPos[o + 3] = x + SKY.wind.x * 0.02; rainPos[o + 4] = y + 1.1; rainPos[o + 5] = z + SKY.wind.y * 0.02;
+  }
+  rainGeo.attributes.position.needsUpdate = true;
+}
+
+// Live weather: the real sky over Johannesburg (Open-Meteo, no account needed), checked every 15 minutes.
+// If it can't be reached, the city's own weather takes over.
+const LIVE = { ok: false, cover: 0.3, rain: 0, wind: null, code: 0, at: 0 };
+async function liveWeather() {
+  try {
+    const r = await fetch("https://api.open-meteo.com/v1/forecast?latitude=-26.2041&longitude=28.0473&current=cloud_cover,precipitation,weather_code,wind_speed_10m,wind_direction_10m&timezone=Africa%2FJohannesburg");
+    const j = await r.json(), c = j && j.current; if (!c) return;
+    const wet = c.precipitation > 0.05 || (c.weather_code >= 51 && c.weather_code <= 67) || (c.weather_code >= 80 && c.weather_code <= 99);
+    LIVE.ok = true; LIVE.cover = 0.15 + (c.cloud_cover || 0) / 100 * 0.85; LIVE.rain = wet ? Math.min(1, 0.4 + (c.precipitation || 0) / 4) : 0; LIVE.code = c.weather_code;
+    const a = (c.wind_direction_10m || 0) * Math.PI / 180, sp = Math.max(0.4, (c.wind_speed_10m || 5) / 3.6) * 0.8;
+    LIVE.wind = [-Math.sin(a) * sp, -Math.cos(a) * sp]; LIVE.dark = Math.max(0, (c.cloud_cover - 60) / 40) * 0.35 + (wet ? 0.3 : 0);
+  } catch (e) { /* offline: the city's own weather */ }
+}
+liveWeather(); setInterval(liveWeather, 15 * 60 * 1000);
+// The weather turns over every few minutes: mostly fine, sometimes cloudy, now and then rain.
+function weatherTick(dt) {
+  const W = SKY.w;
+  W.t += dt;
+  if (W.t > W.next) {
+    W.t = 0; W.next = 240 + Math.random() * 360;
+    const r = Math.random(); W.state = r < 0.55 ? "clear" : r < 0.82 ? "cloudy" : "rain";
+  }
+  const want = LIVE.ok ? [LIVE.cover, LIVE.rain, LIVE.dark] : { clear: [0.3, 0, 0], cloudy: [0.85, 0, 0.25], rain: [1, 1, 0.55] }[W.state];
+  if (LIVE.ok && LIVE.wind) { SKY.wind.x += (LIVE.wind[0] - SKY.wind.x) * Math.min(1, dt * 0.05); SKY.wind.y += (LIVE.wind[1] - SKY.wind.y) * Math.min(1, dt * 0.05); }
+  const k = Math.min(1, dt * 0.08);
+  W.cover += (want[0] - W.cover) * k; W.rain += (want[1] - W.rain) * Math.min(1, dt * 0.15); W.dark += (want[2] - W.dark) * k;
+  W.wet += ((W.rain > 0.3 ? 1 : 0) - W.wet) * Math.min(1, dt * (W.rain > 0.3 ? 0.05 : 0.01));
+}
+
+// Grass that sways: tufts of blades bending in the wind, on the green places and on grass you lay.
+const grassTime = { value: 0 };
+const tuftGeo = (() => {
+  const pos = [], idx = [];
+  for (let b = 0; b < 5; b++) {
+    const a = b / 5 * Math.PI + 0.3, cx = Math.cos(a) * 0.05, cz = Math.sin(a) * 0.05, wx = Math.cos(a + 1.57) * 0.035, wz = Math.sin(a + 1.57) * 0.035;
+    const lean = (b % 2 ? 1 : -1) * 0.12, base = pos.length / 3;
+    pos.push(cx - wx, 0, cz - wz, cx + wx, 0, cz + wz, cx * 2 - wx * 0.5 + lean, 0.5, cz * 2 - wz * 0.5, cx * 2 + wx * 0.5 + lean, 0.5, cz * 2 + wz * 0.5, cx * 3 + lean * 2, 1, cz * 3);
+    idx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2, base + 2, base + 3, base + 4);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+  // Normals point straight up, so the blades take the same light as the ground they grow from (never black from behind).
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(new Array(pos.length / 3).fill(0).flatMap(() => [0, 1, 0]), 3)); return g;
+})();
+const grassMat = new THREE.MeshLambertMaterial({ color: 0x8fb552, side: THREE.DoubleSide });
+grassMat.onBeforeCompile = sh => {
+  sh.uniforms.gTime = grassTime;
+  sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nuniform float gTime;\nvarying float vTip;")
+    .replace("#include <begin_vertex>", `#include <begin_vertex>
+      vec4 wp = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+      float sway = sin(gTime * 1.7 + wp.x * 0.35 + wp.z * 0.27) * 0.5 + sin(gTime * 3.1 + wp.x * 0.9) * 0.18;
+      transformed.x += sway * position.y * position.y * 0.32; transformed.z += sway * position.y * position.y * 0.14; vTip = position.y;`);
+  sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vTip;")
+    .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= mix(0.72, 1.18, vTip);");
+};
+const GRASS_WILD = phone ? 4000 : 14000, GRASS_TILE = phone ? 1500 : 4000;
+const grassWild = new THREE.InstancedMesh(tuftGeo, grassMat, GRASS_WILD), grassTiles = new THREE.InstancedMesh(tuftGeo, grassMat, GRASS_TILE);
+grassWild.count = 0; grassTiles.count = 0; grassWild.frustumCulled = grassTiles.frustumCulled = false;
+scene.add(grassWild, grassTiles);
+let grassTileKey = "", grassAt = null, GREENS = null;
+// A dense meadow round wherever you are, on the green places only: the tufts are laid out on a
+// fixed grid with a little jitter, so they stay put as you walk and the field moves with you.
+function plantGrass() {
+  const REALS = window.GILL_REAL || {};
+  if (!GREENS) GREENS = S.quadrants.filter(q => districtOf(q) === "rc" || (REALS[q.id] && ["tuscan", "suburb", "hatfield"].includes(REALS[q.id].style)));
+  const c = koda ? koda.pos : camera.position;
+  if (grassAt && Math.hypot(c.x - grassAt.x, c.z - grassAt.z) < 6) return;
+  grassAt = { x: c.x, z: c.z };
+  const R = phone ? 26 : 40, step = phone ? 0.75 : 0.62, near = GREENS.filter(q => c.x > q.x0 - R && c.x < q.x0 + q.w + R && c.z > q.z0 - R && c.z < q.z0 + q.d + R);
+  // Only the road pieces near here, so laying the meadow is quick.
+  const segs = [];
+  for (const rd of WD.roads) for (let k = 0; k + 1 < rd.points.length; k++) {
+    const [ax, az] = rd.points[k], [bx, bz] = rd.points[k + 1];
+    if (Math.max(ax, bx) < c.x - R - 10 || Math.min(ax, bx) > c.x + R + 10 || Math.max(az, bz) < c.z - R - 10 || Math.min(az, bz) > c.z + R + 10) continue;
+    segs.push([ax, az, bx - ax, bz - az, rd.width / 2 + 0.5]);
+  }
+  const onRd = (x, z) => segs.some(([ax, az, vx, vz, hw]) => { const L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)); return Math.hypot(x - ax - vx * t, z - az - vz * t) < hw; });
+  let n = 0;
+  if (near.length) for (let gz = Math.floor((c.z - R) / step); gz <= (c.z + R) / step && n < GRASS_WILD; gz++) for (let gx = Math.floor((c.x - R) / step); gx <= (c.x + R) / step && n < GRASS_WILD; gx++) {
+    const hsh = Math.sin(gx * 127.1 + gz * 311.7) * 43758.5453, f = hsh - Math.floor(hsh), f2 = (f * 7.13) % 1, f3 = (f * 13.7) % 1;
+    const x = gx * step + (f - 0.5) * step, z = gz * step + (f2 - 0.5) * step;
+    if (Math.hypot(x - c.x, z - c.z) > R || !near.some(q => x > q.x0 && x < q.x0 + q.w && z > q.z0 && z < q.z0 + q.d)) continue;
+    if (onRd(x, z) || blocked(x, z, 0.3)) continue;
+    const s = 0.22 + f3 * 0.26;
+    _v.set(x, terrainAt(x, z) + 0.02, z); _q.setFromAxisAngle(_s.set(0, 1, 0), f * 6.28); _s.set(s * 1.3, s * (0.8 + f2 * 0.6), s * 1.3);
+    _m4.compose(_v, _q, _s); grassWild.setMatrixAt(n++, _m4);
+  }
+  _q.identity();
+  grassWild.count = n; grassWild.instanceMatrix.needsUpdate = true;
+}
+function grassOnTiles() {
+  const tiles = placed.filter(m => !m.gone && m.rec.kind === "tile" && /grass/i.test(m.rec.label || ""));
+  const key = tiles.length + ":" + tiles.map(m => m.rec.x + "," + m.rec.z).join("|").length;
+  if (key === grassTileKey) return; grassTileKey = key;
+  let n = 0; const r = rng(99);
+  for (const m of tiles) for (let k = 0; k < 14 && n < GRASS_TILE; k++) {
+    const x = m.rec.x + (r() - 0.5) * 1.9, z = m.rec.z + (r() - 0.5) * 1.9, y = (m.rec.y != null ? m.rec.y : terrainAt(m.rec.x, m.rec.z)) + (m.rec.h || 0.12);
+    const s = 0.3 + r() * 0.3; _v.set(x, y, z); _q.setFromAxisAngle(_s.set(0, 1, 0), r() * 6.28); _s.set(s, s * (0.8 + r() * 0.5), s);
+    _m4.compose(_v, _q, _s); grassTiles.setMatrixAt(n++, _m4);
+  }
+  _q.identity();
+  grassTiles.count = n; grassTiles.instanceMatrix.needsUpdate = true;
+}
+// The laid grass tiles themselves: a grass texture instead of flat green.
+{
+  const c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d");
+  g.fillStyle = "#5f8a36"; g.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 900; i++) { const v = Math.random(); g.strokeStyle = `rgba(${60 + v * 70},${110 + v * 70},${30 + v * 30},.7)`; g.lineWidth = 1; const x = Math.random() * 128, y = Math.random() * 128; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 3, y - 3 - Math.random() * 5); g.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  BLOCK_MATS.grass.map = t; BLOCK_MATS.grass.color.set(0xffffff); BLOCK_MATS.grass.needsUpdate = true;
+}
+
+// Water that moves: a rippling surface on water tiles and pools.
+const rippleTex = (() => {
+  const S2 = 128, c = document.createElement("canvas"); c.width = c.height = S2; const g = c.getContext("2d"), img = g.createImageData(S2, S2);
+  for (let y = 0; y < S2; y++) for (let x = 0; x < S2; x++) {
+    const a = Math.sin(x / S2 * 6.283 * 3 + Math.sin(y / S2 * 6.283 * 2) * 1.5), b = Math.sin(y / S2 * 6.283 * 4 + Math.cos(x / S2 * 6.283 * 2) * 1.2);
+    const i = (y * S2 + x) * 4; img.data[i] = 128 + a * 50; img.data[i + 1] = 128 + b * 50; img.data[i + 2] = 255; img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
+})();
+const rippleTex2 = rippleTex.clone(); rippleTex2.needsUpdate = true;
+for (const m of [BLOCK_MATS.water, typeof poolWater !== "undefined" ? poolWater : null]) if (m) { m.normalMap = rippleTex; m.normalScale = new THREE.Vector2(0.6, 0.6); m.roughness = 0.08; m.metalness = 0.2; m.needsUpdate = true; }
+function flowWater(t) { rippleTex.offset.set(t * 0.035, t * 0.02); }
+
+// Drones: small quadcopters on patrol over the places, lights blinking.
+const drones2 = [];
+{
+  const bodyM = new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.5, metalness: 0.4 }), armM = new THREE.MeshStandardMaterial({ color: 0x15171b, roughness: 0.6 });
+  const r = rng(777), N = phone ? 4 : 8;
+  for (let i = 0; i < N; i++) {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.22, 0.7), bodyM); g.add(body);
+    const rotors = [];
+    for (const [ax, az] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 0.9), armM); arm.position.set(ax * 0.3, 0.05, az * 0.3); arm.rotation.y = Math.atan2(ax, az); g.add(arm);
+      const rot = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.02, 12), new THREE.MeshBasicMaterial({ color: 0x888888, transparent: true, opacity: 0.35 })); rot.position.set(ax * 0.55, 0.12, az * 0.55); g.add(rot); rotors.push(rot);
+    }
+    const light = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), new THREE.MeshBasicMaterial({ color: i % 2 ? 0xff3b30 : 0x30d0ff })); light.position.y = -0.14; g.add(light);
+    const q = S.quadrants[Math.floor(r() * S.quadrants.length)];
+    g.scale.setScalar(1.6); scene.add(g);
+    drones2.push({ g, light, q, a: r() * 6.28, r: 18 + r() * 25, y: 16 + r() * 10, w: (0.12 + r() * 0.1) * (r() < 0.5 ? -1 : 1), ph: r() * 10 });
+  }
+}
+function flyDrones(dt, t) {
+  for (const d of drones2) {
+    d.a += d.w * dt;
+    const cx = d.q.x0 + d.q.w / 2, cz = d.q.z0 + d.q.d / 2;
+    d.g.position.set(cx + Math.cos(d.a) * d.r, terrainAt(cx, cz) + d.y + Math.sin(t * 0.8 + d.ph) * 1.2, cz + Math.sin(d.a) * d.r);
+    d.g.rotation.set(0.12, -d.a, 0);
+    d.light.visible = Math.sin(t * 6 + d.ph) > 0.6;
+  }
+}
+
+// Every frame: sky colours from the clock, weather on top, then the haze, clouds, rain, grass, water.
+let skyT = 0;
+const _hor = new THREE.Color(), _zen = new THREE.Color(), _grey = new THREE.Color(0x707a86);
+function skyTick(dt) {
+  skyT += dt;
+  if (CITY.length && (skyTick.n = (skyTick.n || 0) + 1) % 20 === 0) { plantGrass(); if (skyTick.n % 60 === 0) grassOnTiles(); }
+  const themed = mission && mission.def && mission.def.theme;
+  if (state === "play" || state === "build") weatherTick(dt);
+  const W = SKY.w, h = DAY.hour, up = Math.sin((h - 6) / 12 * Math.PI), day = clamp(up * 1.8 + 0.25, 0, 1), dusk = clamp(1 - Math.abs(up) * 3, 0, 1), night = clamp(-up * 3, 0, 1);
+  // Sky colours: blue day, warm dusk, deep night; greyed when it's overcast.
+  _zen.setRGB(0.16, 0.36, 0.72).lerp(new THREE.Color(0.18, 0.12, 0.3), dusk * 0.7).lerp(new THREE.Color(0.01, 0.02, 0.06), night);
+  _hor.setRGB(0.62, 0.74, 0.86).lerp(new THREE.Color(0.98, 0.56, 0.36), dusk).lerp(new THREE.Color(0.04, 0.05, 0.1), night);
+  _zen.lerp(_grey.clone().multiplyScalar(0.6 + 0.4 * day), Math.min(1, W.dark * 1.5)); _hor.lerp(_grey.clone().multiplyScalar(0.5 + 0.5 * day), Math.min(1, W.dark * 1.4));
+  skyUni.zen.value.copy(_zen); skyUni.hor.value.copy(_hor); skyUni.night.value = night * (1 - W.dark); skyUni.time.value = skyT;
+  skyUni.sunDir.value.copy(DAY.dir).normalize(); skyUni.sunCol.value.copy(sun.color).multiplyScalar(1 - W.dark * 0.9);
+  skyDome.position.copy(camera.position);
+  // Cloud colour follows the light.
+  cloudMat.color.setRGB(1, 1, 1).lerp(new THREE.Color(1, 0.72, 0.6), dusk * 0.8).lerp(new THREE.Color(0.18, 0.2, 0.28), night).lerp(new THREE.Color(0.45, 0.48, 0.52), W.dark * 0.8);
+  cloudMat.opacity = 0.75 + W.dark * 0.2;
+  drawClouds(dt); drawRain(dt); flyDrones(dt, skyT);
+  grassTime.value = skyT * (1 + W.rain * 0.8); flowWater(skyT);
+  if (themed) { skyDome.visible = false; cloudMesh.visible = false; return; }
+  skyDome.visible = true; cloudMesh.visible = true;
+  // The haze is the sky's own horizon colour, far out: the city reads all the way across.
+  if (cam.view !== 2) {
+    scene.fog.color.copy(_hor); scene.background.copy(_hor);
+    const far = (phone ? 150 : 240) * (1 - W.rain * 0.35), near = (phone ? 45 : 70) * (1 - W.rain * 0.4);
+    scene.fog.near = near; scene.fog.far = far;
+  }
+  // Clouds and rain take the edge off the sun (the clock sets the light fresh each frame while playing).
+  if (state === "play" || state === "build") { sun.intensity *= 1 - W.dark * 0.55; hemi.intensity *= 1 - W.dark * 0.2; }
+  // Wet streets shine after rain.
+  if (window.GILL_GROUND) window.GILL_GROUND.roadMat.roughness = 0.8 - W.wet * 0.5;
+  // A light colour grade so the picture stays rich, on phones especially.
+  const cv = renderer.domElement, grade = phone ? "saturate(1.22) contrast(1.1)" : "saturate(1.12) contrast(1.06)";
+  if (cv.style.filter !== grade) cv.style.filter = grade;
+}
+window.GILL_SKY = { SKY, LIVE, grassWild, clouds };
