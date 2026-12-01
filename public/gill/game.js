@@ -8480,6 +8480,8 @@ window.GILL_ADS = { ADS, AD_FACES, get boardMat() { return boardMat; } };
 const GEAR = {
   cap:        { name: "Cap",        bone: "Head",   region: ["Head"] },
   headphones: { name: "Headphones", bone: "Head",   region: ["Head"] },
+  shades:     { name: "Shades",     bone: "Head",   region: ["Head"] },
+  scarf:      { name: "Scarf",      bone: "Spine2", region: ["Neck", "Spine2"], all: true },
   chain:      { name: "Chain",      bone: "Spine2", region: ["Spine1", "Spine2"], metal: true },
   backpack:   { name: "Backpack",   bone: "Spine2", region: ["Spine1", "Spine2"] },
   jetpack:    { name: "Jetpack",    bone: "Spine2", region: ["Spine1", "Spine2"], earned: true }
@@ -8565,6 +8567,8 @@ function gearPlace(kind, R, M) {
   let s = 1, rx = 0, ry = 0, x = c.x, y = c.y, z = c.z;
   if (kind === "cap") { s = r.x * 1.07 / m.x; y = R.max.y - m.y * s * 0.4; z = c.z + r.z * 0.1; }
   if (kind === "headphones") { s = r.x * 1.24 / m.x; y = R.max.y - m.y * s * 0.47; z = c.z - r.z * 0.04; }
+  if (kind === "shades") { s = r.x * 1.06 / m.x; y = R.min.y + r.y * 0.5; z = R.max.z - m.z * s * 0.46; }
+  if (kind === "scarf") { s = r.x * 0.62 / m.x; y = R.max.y - m.y * s * 0.42; z = c.z + r.z * 0.12; }
   if (kind === "chain") { s = r.x * 0.55 / m.x; rx = 0.95; y = R.max.y - r.y * 0.1; z = c.z + r.z * 0.12; }
   if (kind === "backpack") { s = r.x * 0.78 / m.x; ry = Math.PI; y = c.y - r.y * 0.04; z = R.min.z - m.z * s * 0.3; }
   if (kind === "jetpack") { s = r.x * 1.22 / m.x; y = c.y - r.y * 0.02; z = R.min.z - m.z * s * 0.32; }
@@ -8574,7 +8578,7 @@ async function gearPiece(actor, kind, val) {
   const src = await gearModel(kind), g = gearParse(val); if (!src || !g) return null;
   const def = GEAR[kind], bb = boneBind(actor, def.bone), R = boneRegion(actor, def.region); if (!bb || !R) return null;
   const m = src.clone(true);
-  m.traverse(o => { if (o.isMesh) { o.material = tintMaterial(o.material, { tint: g.c, all: !!def.metal, glow: 0 }); finishMaterial(o.material, def.metal && g.f === "gloss" ? "metal" : g.f); o.castShadow = true; } });
+  m.traverse(o => { if (o.isMesh) { o.material = tintMaterial(o.material, { tint: g.c, all: !!(def.metal || def.all), glow: 0 }); finishMaterial(o.material, def.metal && g.f === "gloss" ? "metal" : g.f); o.castShadow = true; } });
   const M = new THREE.Box3().setFromObject(src), mc = M.getCenter(new THREE.Vector3());
   const p = gearPlace(kind, R, M);
   // model centred, turned, scaled, moved into place in bind space, then into the bone's own space
