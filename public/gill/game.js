@@ -27,7 +27,8 @@ const phone = !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
 // The rebuilt city first (made in Meshy, clean and lived in), then the older Feelz Run blocks.
 const BUILDINGS = ["matchbox", "rdp", "spaza", "flats", "townhouse", "cafe", "church", "taxirank", "filling", "warehouse", "tuscan", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco", "tenement", "hostel", "kodas-building", "lc-b1", "lc-b2", "lc-b4", "lc-b5", "lc-b6", "lc-b7",
   "mc-b2", "mc-b4", "mc-b6", "mc-b7", "mc-b8", "rc-b1", "rc-b3", "rc-b4", "rc-b5", "uc-b1", "uc-b2", "uc-b3", "uc-b4",
-  "de-b1", "de-b3", "de-b4"];
+  "de-b1", "de-b3", "de-b4",
+  "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation"];
 const ENEMIES = { sentinel: 2.1, guard: 1.85, "street-warden": 1.9, hunter: 1.85, handler: 1.9, gilded: 2.0 };
 const TOWNSFOLK = ["neighbour_1_elder", "neighbour_2_woman", "neighbour_3_man", "family_mother", "dock_foreman",
   "musician_street", "musician_can_drum", "musician_wire_guitar", "koda_brother", "crew_4_heavy"];
@@ -306,7 +307,7 @@ async function loadGLB(url) {
 }
 const staticCache = {};
 // G.I.L.L.'s own pieces (from the F.I.L.L. kit) live with the game; the rest come from Feelz Run.
-const OWN_MODELS = new Set(["dt-large", "dt-medium", "dt-small", "d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
+const OWN_MODELS = new Set(["shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "dt-large", "dt-medium", "dt-small", "d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
   "mc-b3", "uc-b5", "de-b2", "generator", "handcart", "washline", "chimney", "vent", "hauler", "shuttle", "skiff", "conveyor", "fountain", "firepit", "rocks",
   "commtower", "lockup", "shelter", "station", "elevator", "skydeck", "tenement2", "hostel2",
   "k-corner", "k-pillar", "k-wall", "k-win-open", "k-win-closed", "k-win-half", "k-roof-flat", "k-roof-gentle", "k-roof-steep", "k-switchback", "k-walkway", "k-lift", "k-washpost",
@@ -320,7 +321,7 @@ const OWN_MODELS = new Set(["dt-large", "dt-medium", "dt-small", "d-cactus", "d-
 // The colours a street of houses is painted in, the way township streets are: bright and every one different.
 const HOUSE_COLOURS = ["#f4efe6", "#f2d16b", "#f5a623", "#ef6f3c", "#e0474c", "#e94f8b", "#b06ad9", "#6c63ff", "#3a86ff", "#2fb7e8", "#2fb7a8", "#57c26a", "#a3c94f", "#c9a27a"];
 // Homes people paint. A house someone painted keeps its colour (kept on this device by where it stands).
-const PAINTABLE = new Set(["matchbox", "rdp", "spaza", "townhouse", "tuscan", "lc-rows", "lc-tavern"]);
+const PAINTABLE = new Set(["rdp2", "wendy", "shebeen", "tuckshop", "matchbox", "rdp", "spaza", "townhouse", "tuscan", "lc-rows", "lc-tavern"]);
 const HOUSE_PAINT = (() => { try { return JSON.parse(localStorage.getItem("gill.housepaint") || "{}"); } catch (e) { return {}; } })();
 const paintKey = (x, z) => Math.round(x) + "," + Math.round(z);
 function housePaintFor(name, x, z) {
@@ -367,7 +368,7 @@ function paintMaterial(mat, colour) {
   return m;
 }
 
-const OWN_LOOK = new Set(["matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "station", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-polo", "v-golf", "v-jetta", "v-citi", "v-corolla", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco"]);
+const OWN_LOOK = new Set(["shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "station", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-polo", "v-golf", "v-jetta", "v-citi", "v-corolla", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco"]);
 function staticModel(name) {
   if (!staticCache[name]) staticCache[name] = loadGLB((OWN_MODELS.has(name) ? "models/world/" : MODELS + "world/") + name + ".glb").then(g => {
     // Sharper walls at an angle, less shimmer: anisotropic filtering on every texture.
@@ -483,9 +484,9 @@ const districtOf = q => q.district || "mc";
 const DISTRICT_BUILDINGS = {
   // The Lower City is face brick and plaster, the way Soweto and Alex look: its own flats, taverns,
   // hostels and rows of houses, drawn from photographs of the real thing.
-  lc: ["lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "kodas-building", "lc-flats", "lc-rows", "tenement2", "hostel2"],
-  mc: ["mc-apt5", "mc-deco", "mc-b3", "mc-apt5", "mc-b2", "mc-b4", "mc-deco", "station", "lockup"],
-  uc: ["uc-b1", "uc-b2", "uc-b3", "uc-b4", "uc-b5", "skydeck"],
+  lc: ["lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "kodas-building", "lc-flats", "lc-rows", "tenement2", "hostel2", "shebeen", "tuckshop", "barbershop", "rdp2"],
+  mc: ["mc-apt5", "mc-deco", "mc-b3", "mc-apt5", "mc-b2", "mc-b4", "mc-deco", "station", "lockup", "clinic", "school", "hall", "carwash", "trainstation"],
+  uc: ["uc-b1", "uc-b2", "uc-b3", "uc-b4", "uc-b5", "skydeck", "office", "office"],
   rc: ["rc-b1", "rc-b3", "rc-b4", "rc-b5", "uc-b5"],
   de: ["de-b1", "de-b2", "de-b3", "de-b4", "shelter"]
 };
@@ -675,7 +676,7 @@ const tmpTint = new THREE.Color();
 // Buildings out past the fog are hidden, so the whole city costs only what's near.
 const FAR_CULL = [];
 const PARKED = [];   // where the hover cars stand parked
-const HOME_MODELS = new Set(["matchbox", "rdp", "spaza"]);
+const HOME_MODELS = new Set(["matchbox", "rdp", "spaza", "rdp2", "wendy"]);
 // Move a spot to the nearest place where nothing of it lies on a road (rings out to 70 metres).
 function clearOfRoads(b, r, maxD = 70, shrink = true, fits = () => true) {
   if (!onRoad(b.x, b.z, r)) return true;
@@ -690,7 +691,7 @@ function clearOfRoads(b, r, maxD = 70, shrink = true, fits = () => true) {
 }
 // Real heights for the buildings that have a set number of floors, so a two storey tavern
 // never comes out the size of an office block when a street asks for something tall.
-const NATURAL_H = { "lc-flats": 10.5, "lc-tavern": 7.5, "lc-hostel": 7.5, "lc-rows": 7, "mc-apt5": 17, "mc-deco": 21 };
+const NATURAL_H = { shebeen: 4.6, tuckshop: 3.5, barbershop: 3.4, wendy: 2.9, rdp2: 6.8, clinic: 5.2, school: 5.6, hall: 7, carwash: 5, office: 42, trainstation: 8.5, "lc-flats": 10.5, "lc-tavern": 7.5, "lc-hostel": 7.5, "lc-rows": 7, "mc-apt5": 17, "mc-deco": 21 };
 async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = false, freeYaw = false) {
   if (NATURAL_H[name]) height = Math.min(height, NATURAL_H[name] * (0.92 + ((x * 7 + z * 13) % 1 + 1) % 1 * 0.16));
   if (!force && (ridgeAt(x, z) > 0.3 || ridgeAt(x - 8, z - 8) > 0.6 || ridgeAt(x + 8, z + 8) > 0.6 || ridgeAt(x - 8, z + 8) > 0.6 || ridgeAt(x + 8, z - 8) > 0.6)) return;
@@ -829,16 +830,24 @@ async function buildCity(onProgress) {
       // townhouses; Maboneng's new blocks mix flats and cafes with the brick ones.
       if (!real.rebuilt) {
         real.rebuilt = true;
-        const S2 = { church: [12, 11], filling: [20, 6], flats: [13, 13], cafe: [10, 9], townhouse: [13, 8] };
+        const S2 = { church: [12, 11], filling: [20, 6], flats: [13, 13], cafe: [10, 9], townhouse: [13, 8],
+          shebeen: [11, 4.6], tuckshop: [6, 3.5], barbershop: [7, 3.4], wendy: [5, 2.9], rdp2: [9, 6.8], clinic: [15, 5.2], school: [20, 5.6], hall: [14, 7], carwash: [13, 5], office: [16, 42] };
         const set2 = (b, m) => { b.model = m; b.foot = S2[m][0]; b.w = b.d = S2[m][0]; b.h = S2[m][1]; };
         const homes = real.buildings.filter(b => !b.landmark && !b.room && ["matchbox", "rdp"].includes(b.model));
         if (["township", "rdp"].includes(real.style)) {
           if (homes[3]) set2(homes[3], "church");
           if (homes[9]) set2(homes[9], "filling");
+          // The street's own life: a shebeen, a tuckshop, a barber in a container, the clinic,
+          // the school, the hall and a car wash, and some of the houses built up a storey.
+          const extra = { 5: "shebeen", 7: "tuckshop", 11: "barbershop", 15: "clinic", 19: "school", 23: "hall", 4: "carwash", 27: "carwash", 13: "wendy", 30: "tuckshop", 33: "shebeen", 36: "barbershop" };
+          for (const i in extra) if (homes[i]) set2(homes[i], extra[i]);
+          homes.forEach((h, i) => { if (i > 1 && i % 6 === 2 && h.model === "rdp") set2(h, "rdp2"); });
           real.extras = (real.extras || []).concat([{ model: "taxirank", x: q.x0 + q.w / 2 + 9, z: q.z0 + q.d / 2 - 9, yaw: 0, h: 4.5, foot: 18 }]);
         }
         if (real.style === "suburb") for (const b of real.buildings) if (b.model === "dt" && (b.fl || 3) <= 3) set2(b, "townhouse");
         if (real.style === "maboneng") real.buildings.filter(b => b.model === "dt").forEach((b, i) => { if (i % 3 === 0) set2(b, "flats"); else if (i % 3 === 1) set2(b, "cafe"); });
+        // The CBDs get glass office towers among their blocks.
+        if (["cbd", "pretoria"].includes(real.style)) real.buildings.filter(b => b.model === "dt" && (b.fl || 3) >= 5).forEach((b, i) => { if (i % 3 === 0) set2(b, "office"); });
         if (real.style === "hatfield") real.buildings.filter(b => b.model === "dt").forEach((b, i) => { if (i % 4 === 1) set2(b, "cafe"); });
       }
       // Landmarks first: each moves off any street it would sit across, staying inside its own
@@ -5286,7 +5295,7 @@ const lampPoleMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1f, metalness:
 // Everything you can place. w, d, h in metres.
 const ENFORCER_NAMES = { sentinel: "Sentinel", guard: "Guard", "street-warden": "Street warden", hunter: "Hunter", handler: "Handler", gilded: "Gilded" };
 // Real-life sizes for the rebuilt city's buildings in the builder (metres: footprint and height).
-const BUILD_SIZE = { matchbox: { w: 11, h: 5.5 }, rdp: { w: 10, h: 5 }, spaza: { w: 7, h: 3.4 }, flats: { w: 14, h: 13 }, townhouse: { w: 13, h: 8 }, cafe: { w: 11, h: 9 }, church: { w: 12, h: 11 }, taxirank: { w: 18, h: 4.5 }, filling: { w: 20, h: 6 }, warehouse: { w: 18, h: 14 }, tuscan: { w: 18, h: 12 }, "lc-flats": { w: 14, h: 10.5 }, "lc-tavern": { w: 10, h: 7.5 }, "lc-hostel": { w: 20, h: 7.5 }, "lc-rows": { w: 22, h: 7 }, "mc-apt5": { w: 13, h: 17 }, "mc-deco": { w: 15, h: 21 } };
+const BUILD_SIZE = { shebeen: { w: 11, h: 4.6 }, tuckshop: { w: 6, h: 3.5 }, barbershop: { w: 7, h: 3.4 }, wendy: { w: 5, h: 2.9 }, rdp2: { w: 9, h: 6.8 }, clinic: { w: 15, h: 5.2 }, school: { w: 20, h: 5.6 }, hall: { w: 14, h: 7 }, carwash: { w: 13, h: 5 }, office: { w: 16, h: 42 }, trainstation: { w: 24, h: 8.5 }, matchbox: { w: 11, h: 5.5 }, rdp: { w: 10, h: 5 }, spaza: { w: 7, h: 3.4 }, flats: { w: 14, h: 13 }, townhouse: { w: 13, h: 8 }, cafe: { w: 11, h: 9 }, church: { w: 12, h: 11 }, taxirank: { w: 18, h: 4.5 }, filling: { w: 20, h: 6 }, warehouse: { w: 18, h: 14 }, tuscan: { w: 18, h: 12 }, "lc-flats": { w: 14, h: 10.5 }, "lc-tavern": { w: 10, h: 7.5 }, "lc-hostel": { w: 20, h: 7.5 }, "lc-rows": { w: 22, h: 7 }, "mc-apt5": { w: 13, h: 17 }, "mc-deco": { w: 15, h: 21 } };
 // Townsfolk with a job, for the People pieces.
 const ROLES = {
   vendor: { name: "Vendor", lines: ["Fresh vetkoek! Two for R5.", "Mangoes, sweet ones, come see.", "Airtime, sweets, cooldrink. What you need?"] },
@@ -5299,7 +5308,7 @@ const ROLES = {
   guard: { name: "Security guard", lines: ["Move along, nothing to see.", "I keep this block safe. Mostly."] }
 };
 const PIECES = [
-  ...BUILDINGS.map(m => { const s = BUILD_SIZE[m] || { w: 20, h: 16 }; return { kind: "building", model: m, name: { tenement: "Tenement", hostel: "Hostel", "kodas-building": "Koda's building", matchbox: "Matchbox house", rdp: "RDP house", spaza: "Spaza shop", flats: "Block of flats", townhouse: "Townhouse", cafe: "Corner cafe", church: "Church", taxirank: "Taxi rank", filling: "Filling station", warehouse: "Brick warehouse", tuscan: "Tuscan villa", "lc-flats": "Face brick flats", "lc-tavern": "Corner tavern", "lc-hostel": "Hostel block", "lc-rows": "Row houses", "mc-apt5": "Apartment block", "mc-deco": "Art deco block" }[m] || m.toUpperCase(), cat: "Buildings", w: s.w, d: s.d || s.w, h: s.h }; }),
+  ...BUILDINGS.map(m => { const s = BUILD_SIZE[m] || { w: 20, h: 16 }; return { kind: "building", model: m, name: { shebeen: "Shebeen", tuckshop: "Tuckshop", barbershop: "Container barber", wendy: "Wendy house", rdp2: "Double storey RDP", clinic: "Clinic", school: "School", hall: "Community hall", carwash: "Car wash", office: "Office tower", trainstation: "Train station", tenement: "Tenement", hostel: "Hostel", "kodas-building": "Koda's building", matchbox: "Matchbox house", rdp: "RDP house", spaza: "Spaza shop", flats: "Block of flats", townhouse: "Townhouse", cafe: "Corner cafe", church: "Church", taxirank: "Taxi rank", filling: "Filling station", warehouse: "Brick warehouse", tuscan: "Tuscan villa", "lc-flats": "Face brick flats", "lc-tavern": "Corner tavern", "lc-hostel": "Hostel block", "lc-rows": "Row houses", "mc-apt5": "Apartment block", "mc-deco": "Art deco block" }[m] || m.toUpperCase(), cat: "Buildings", w: s.w, d: s.d || s.w, h: s.h }; }),
   { kind: "clue", name: "Clue spot", cat: "Story", w: 1, d: 1, h: 1.2 },
   { kind: "crate", name: "Crate", cat: "Cover", w: 1.1, d: 1.1, h: 0.95, prop: "crate" },
   { kind: "stack", name: "Crate stack", cat: "Cover", w: 1.2, d: 1.2, h: 2, prop: "stack" },
@@ -5383,6 +5392,16 @@ const PIECES = [
   { kind: "kit", model: "busstop", name: "Bus shelter", cat: "Street", w: 4, d: 2, h: 3, grid: 0.5, uniform: true, cost: { metal: 3, glass: 2 } },
   { kind: "kit", model: "phonebox", name: "Phone box", cat: "Street", w: 1.2, d: 1.2, h: 2.4, grid: 0.5, uniform: true, cost: { metal: 2, glass: 2 } },
   { kind: "kit", model: "pump", name: "Petrol pump", cat: "Street", w: 1, d: 0.8, h: 2, grid: 0.5, uniform: true, cost: { metal: 3 } },
+  { kind: "kit", model: "trafficlight", name: "Traffic light", cat: "Street", w: 0.8, d: 0.8, h: 4.2, grid: 0.5, uniform: true, cost: { metal: 2 } },
+  { kind: "kit", model: "wheeliebin", name: "Wheelie bin", cat: "Street", w: 0.7, d: 0.8, h: 1.1, grid: 0.25, uniform: true, cost: { metal: 1 } },
+  { kind: "kit", model: "trolley", name: "Shopping trolley", cat: "Street", w: 0.6, d: 1, h: 1, grid: 0.25, uniform: true, walk: true, cost: { metal: 1 } },
+  { kind: "kit", model: "palisade", name: "Palisade fence", cat: "Street", w: 3, d: 0.3, h: 2.2, grid: 0.5, uniform: true, cost: { metal: 2 } },
+  { kind: "kit", model: "canopy", name: "Fuel canopy", cat: "Street", w: 9, d: 7, h: 5.5, grid: 0.5, uniform: true, cost: { metal: 8 } },
+  { kind: "kit", model: "braai", name: "Braai drum", cat: "Market", w: 1.1, d: 0.6, h: 1, grid: 0.25, uniform: true, walk: true, cost: { metal: 1 } },
+  { kind: "kit", model: "fruitcart", name: "Fruit cart", cat: "Market", w: 2.4, d: 1.4, h: 2.4, grid: 0.5, uniform: true, cost: { wood: 2 } },
+  { kind: "kit", model: "bunkbed", name: "Bunk bed", cat: "Home", w: 1.1, d: 2, h: 1.8, grid: 0.25, uniform: true, cost: { wood: 2 } },
+  { kind: "kit", model: "wardrobe", name: "Wardrobe", cat: "Home", w: 1.2, d: 0.6, h: 2, grid: 0.25, uniform: true, cost: { wood: 2 } },
+  { kind: "kit", model: "tvunit", name: "TV unit", cat: "Home", w: 1.6, d: 0.5, h: 1.3, grid: 0.25, uniform: true, cost: { wood: 1, glass: 1 } },
   { kind: "kit", model: "planter", name: "Planter", cat: "Street", w: 1.4, d: 1.4, h: 1.6, grid: 0.5, uniform: true, cost: { stone: 1, wood: 1 } },
   { kind: "kit", model: "produce", name: "Produce table", cat: "Market", w: 2, d: 1.2, h: 1.4, grid: 0.5, uniform: true, cost: { wood: 2 } },
   { kind: "kit", model: "watertank", name: "Water tank", cat: "Industrial", w: 3, d: 3, h: 6, grid: 0.5, uniform: true, cost: { metal: 6 } },
@@ -6194,6 +6213,12 @@ async function buildTownPlan() {
     if (runs.length) { const { st, ax, az, bx, bz, L } = runs[0], ux = (bx - ax) / L, uz = (bz - az) / L, off = st.width / 2 + 2.2;
       const x = ax + ux * L * 0.72 + uz * off, z = az + uz * L * 0.72 - ux * off; jobs.push(placeThing("busstop", x, z, Math.atan2(-uz, ux) + Math.PI / 2, 4, { h: 3, pad: 0.3 })); }
     jobs.push(placeThing("phonebox", cx + 16, cz - 19, face(cx + 16, cz - 19), 1.2, { h: 2.4 }));
+    jobs.push(placeThing("fruitcart", cx + 20, cz - 15, face(cx + 20, cz - 15), 2.4, { h: 2.4, pad: 0.3 }));
+    jobs.push(placeThing("wheeliebin", cx + 14, cz - 21, face(cx + 14, cz - 21), 0.8, { h: 1.1, pad: 0.2 }));
+    jobs.push(placeThing("trolley", cx + 25, cz - 9, r() * 6, 1, { h: 1, walk: true, pad: 0.2 }));
+    if (dist === "lc" || dist === "de") jobs.push(placeThing("braai", cx - 18, cz + 14, r() * 6, 1.1, { h: 1, walk: true, pad: 0.3 }));
+    if (runs.length > 1) { const { st, ax, az, bx, bz, L } = runs[1], ux = (bx - ax) / L, uz = (bz - az) / L, off = st.width / 2 + 1.2;
+      jobs.push(placeThing("trafficlight", ax + ux * L * 0.15 + uz * off, az + uz * L * 0.15 - ux * off, Math.atan2(ux, uz), 0.8, { h: 4.2, pad: 0.2 })); }
     jobs.push(placeThing("produce", cx + 23, cz - 12, face(cx + 23, cz - 12), 2, { h: 1.4, walk: true, pad: 0.2 }));
     if (dist === "lc" || dist === "mc") {
       jobs.push(placeThing("watertank", cx - 26, cz - 24, r() * 6, 3, { h: 6 }));
@@ -8616,7 +8641,8 @@ const CAR_KINDS = [
   { m: "v-quantum", len: 5.4, name: "minibus taxi" }, { m: "v-kombi", len: 4.7, name: "kombi" },
   { m: "v-polo", len: 4.1, name: "hot hatch" }, { m: "v-golf", len: 4.3, name: "hatchback" },
   { m: "v-jetta", len: 4.4, name: "classic sedan" }, { m: "v-citi", len: 3.8, name: "classic hatch" },
-  { m: "v-corolla", len: 4.3, name: "family sedan" }
+  { m: "v-corolla", len: 4.3, name: "family sedan" }, { m: "v-bakkie", len: 5.3, name: "bakkie" },
+  { m: "v-bus", len: 10.5, name: "city bus" }, { m: "v-scooter", len: 2.1, name: "scooter" }
 ];
 const HOVER = 0.85;
 // Every car its own paint: light bodies take a colour, coloured ones turn round the wheel.
@@ -9041,7 +9067,7 @@ window.GILL_CARS = { TRAFFIC, PARKED_CARS, NET, carAction, lightFor, get driving
    Buy a car of your own with credits, in the paint you pick. Bought cars live in your garage
    (your Feelz Machine account when signed in, this device otherwise): call one to wherever you
    stand from the BAG. The prices are the server's; these only show them. */
-const CAR_PRICE = { "v-citi": 2500, "v-jetta": 3000, "v-polo": 3500, "v-corolla": 3500, "v-golf": 4000, "v-kombi": 5000, "v-quantum": 6000 };
+const CAR_PRICE = { "v-scooter": 1500, "v-bakkie": 4500, "v-citi": 2500, "v-jetta": 3000, "v-polo": 3500, "v-corolla": 3500, "v-golf": 4000, "v-kombi": 5000, "v-quantum": 6000 };
 const STORE_PAINTS = ["#f4f4f2", "#c0c3c8", "#141518", "#b3121c", "#e0452b", "#ff7a1a", "#ffd84d", "#2e7d32", "#14b8a6", "#38bdf8", "#1e3a8a", "#6b2b7a", "#ff5d8f", "#d1c3a1"];
 let storeOpen = false;
 function garage() { return life.garage || (life.garage = []); }
@@ -9051,7 +9077,7 @@ function carStoreHTML() {
   return `<h3>MY GARAGE</h3><div class="pack-row">${mine || `<span class="it">No car of your own yet.</span>`}<button data-carstore="1">${storeOpen ? "Close the vehicle store" : "Vehicle store"}</button></div>
     ${storeOpen ? `<h3>VEHICLE STORE \u00b7 YOU HAVE ${money(wallet())}</h3>
     <div class="pack-row">${STORE_PAINTS.map(c => `<button class="sw ${paint === c ? "on" : ""}" data-carpaint="${c}" style="background:${c}" aria-label="paint"></button>`).join("")}</div>
-    <div class="pack-row">${CAR_KINDS.map(k => `<button data-buycar="${k.m}" ${wallet() >= CAR_PRICE[k.m] ? "" : "disabled"}>${k.name} <small>${money(CAR_PRICE[k.m])}</small></button>`).join("")}</div>
+    <div class="pack-row">${CAR_KINDS.filter(k => CAR_PRICE[k.m]).map(k => `<button data-buycar="${k.m}" ${wallet() >= CAR_PRICE[k.m] ? "" : "disabled"}>${k.name} <small>${money(CAR_PRICE[k.m])}</small></button>`).join("")}</div>
     <p style="opacity:.7;font-size:12px;margin:4px 0 0">Pick a paint, then a car. It arrives next to you.</p>` : ""}`;
 }
 async function loadGarage() {
@@ -10008,6 +10034,16 @@ function makePumpRing(x, z) {
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3, 8), new THREE.MeshStandardMaterial({ color: 0x333333 }));
   pole.position.set(x, groundAt(x, z) + 1.5, z); scene.add(pole);
   PUMPS.push({ x, z, ring, sign });
+  // the forecourt canopy over the circle, pumps and all (you drive in under it)
+  staticModel("canopy").then(src => {
+    if (!src) return;
+    const m = src.clone(true), b = new THREE.Box3().setFromObject(m), sz = b.getSize(new THREE.Vector3());
+    m.scale.setScalar(9.5 / Math.max(sz.x, sz.z));
+    const b2 = new THREE.Box3().setFromObject(m), c = b2.getCenter(new THREE.Vector3());
+    m.position.set(x - c.x, groundAt(x, z) - b2.min.y, z - c.z);
+    m.traverse(o => { if (o.isMesh) { o.castShadow = !phone; o.receiveShadow = true; } });
+    scene.add(m); sign.position.y += Math.max(0, b2.max.y - b2.min.y - 3.4) + 0.6;
+  });
 }
 // A pump circle beside every filling station, on the side that faces the road, and one by the
 // pumps at the desert fuel stop. Buildings and props load a few at a time, so this looks again
