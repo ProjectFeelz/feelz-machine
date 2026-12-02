@@ -327,8 +327,9 @@ body.building #hearts, body.building #mixer, body.building #race, body.building 
 .pause-btns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .pause-btns button { min-width: 0; padding: 8px 18px; font-size: 14px; }
 .pause-bar.closed .pause-btns { display: none; }
-.pause-toggle { background: none; border: 0; color: var(--muted); font-size: 11px; padding: 0 12px; line-height: 1.2; cursor: pointer; }
-.pause-bar.closed .pause-toggle { transform: rotate(180deg); }
+.pause-toggle { background: rgba(255,255,255,.08); border: 1px solid var(--line); border-radius: 999px; color: #ece8f4; font-size: 12px; font-weight: 800; letter-spacing: .06em; padding: 7px 18px; margin: 2px 0 4px; line-height: 1.2; cursor: pointer; min-height: 32px; }
+.pause-bar.closed .vol, .pause-bar.closed .kicker { display: none; }
+.pause-bar.closed { padding: 6px 8px; }
 .map-zoom { position: absolute; right: max(12px, env(safe-area-inset-right)); bottom: 50px; display: flex; flex-direction: column; gap: 6px; }
 .map-zoom button { width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: rgba(0, 0, 0, .85); color: #fff; font-size: 20px; font-weight: 800; cursor: pointer; }
 .map-legend { position: absolute; left: max(12px, env(safe-area-inset-left)); bottom: 10px; margin: 0; background: rgba(0, 0, 0, .8); border-radius: 10px; padding: 6px 10px; color: #ddd; }

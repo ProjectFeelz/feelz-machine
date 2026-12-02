@@ -52,6 +52,32 @@ for (const z of WD.zones) {
   const q = S.quadrants.find(k => k.id === z.id);
   if (q) Object.assign(q, { x0: z.x, z0: z.z, w: z.w, d: z.d, elev: z.elev, district: z.district, region: z.region, about: z.about, name: z.name });
 }
+// A real map's streets can come in pieces (a lane that stops short of the next street). Join each
+// loose piece to the rest by a short lane from its nearest point, so every street in a place can
+// be driven to: the Union Buildings' terraces, the inner lanes of the townships.
+function joinStreets(list, q) {
+  const near = (x, z, r) => { let best = null;   // the nearest point on r's line to (x, z)
+    for (let k = 0; k + 1 < r.points.length; k++) {
+      const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1;
+      const t = clamp(((x - ax) * vx + (z - az) * vz) / L, 0, 1), px = ax + vx * t, pz = az + vz * t, d = Math.hypot(px - x, pz - z);
+      if (!best || d < best[2]) best = [px, pz, d];
+    } return best; };
+  const touch = (a, b) => a.points.some(([x, z]) => { const n = near(x, z, b); return n && n[2] < (a.width + b.width) / 4 + 1; }) || b.points.some(([x, z]) => { const n = near(x, z, a); return n && n[2] < (a.width + b.width) / 4 + 1; });
+  const n = list.length, group = list.map((_, i) => i), root = i => group[i] === i ? i : (group[i] = root(group[i]));
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (root(i) !== root(j) && touch(list[i], list[j])) group[root(i)] = root(j);
+  const out = [];
+  for (let guard = 0; guard < n; guard++) {
+    const sets = new Map(); for (let i = 0; i < n; i++) { const r = root(i); (sets.get(r) || sets.set(r, []).get(r)).push(i); }
+    if (sets.size < 2) break;
+    const all = [...sets.values()].sort((a, b) => b.length - a.length), main = all[0], piece = all[1];
+    let best = null;   // the shortest hop from the loose piece to the main streets
+    for (const i of piece) for (const [x, z] of list[i].points) for (const j of main) { const m = near(x, z, list[j]); if (m && (!best || m[2] < best[2])) best = [x, z, m[0], m[1], m[2], i, j]; }
+    if (!best) break;
+    if (best[4] > 0.5) out.push({ name: q.name + " Lane", width: 4.5, points: [[best[0], best[1]], [best[2], best[3]]], street: true, place: q.id });
+    group[root(best[5])] = root(best[6]);
+  }
+  return out;
+}
 // Streets through every place: each road that reaches a place carries on straight through it
 // to the far side, so the roads make one network and running through never breaks off.
 (function streetsThroughPlaces() {
@@ -62,6 +88,7 @@ for (const z of WD.zones) {
     if (real && real.streets.length) {
       for (const st of real.streets) add.push({ name: st.name || q.name + " Lane", width: Math.max(4, st.width * 0.55),   // inner streets: narrower than the main roads
         points: st.points, street: true, place: q.id, kind: st.type });
+      add.push(...joinStreets(add.filter(r => r.place === q.id), q));
       // Places with only short lanes still get one way through.
       if (real.streets.some(st => st.width >= 7)) continue;
     }
@@ -81,6 +108,92 @@ for (const z of WD.zones) {
     for (const x of xs) add.push({ name: q.name + " Avenue", width: 9, points: [[x, q.z0 - 2], [x, q.z0 + q.d + 2]], street: true, place: q.id });
   }
   WD.roads.push(...add);
+})();
+/* Roads between places: every place is joined to its nearest neighbours (all of them reachable
+   from Koda's street), and where a way must cross the river it goes over a bridge. Each road
+   runs on into the place's own streets, so you can drive anywhere in the city. */
+(function connectPlaces() {
+  const P = S.quadrants.filter(q => q.w), C = q => ({ x: q.x0 + q.w / 2, z: q.z0 + q.d / 2 });
+  const RX0 = Math.min(...WD.river.map(r => r[0])), RX1 = Math.max(...WD.river.map(r => r[2]));
+  const west = q => C(q).x < (RX0 + RX1) / 2;
+  const bridgesZ = WD.bridges.map(b => (b[1] + b[3]) / 2).filter(z => z > 60 && z < WORLD_H - 60);
+  // Pairs: a tree joining every place, plus each place's two nearest.
+  const d = (a, b) => Math.hypot(C(a).x - C(b).x, C(a).z - C(b).z), key = (a, b) => [a.id, b.id].sort().join();
+  const pairs = new Map(), inTree = new Set([P[0].id]);
+  while (inTree.size < P.length) {
+    let best = null;
+    for (const a of P) if (inTree.has(a.id)) for (const b of P) if (!inTree.has(b.id) && (!best || d(a, b) < best[2])) best = [a, b, d(a, b)];
+    pairs.set(key(best[0], best[1]), best); inTree.add(best[1].id);
+  }
+  for (const a of P) P.filter(b => b !== a).sort((x, y) => d(a, x) - d(a, y)).slice(0, 2).forEach(b => pairs.set(key(a, b), [a, b]));
+  // Where a road leaves a place heading for a point: the middle of the side that faces it.
+  const exitToward = (q, tx, tz) => {
+    const c = C(q), dx = tx - c.x, dz = tz - c.z;
+    if (Math.abs(dx) * q.d > Math.abs(dz) * q.w) return [dx > 0 ? q.x0 + q.w : q.x0, clamp(tz, q.z0 + 12, q.z0 + q.d - 12), "x"];
+    return [clamp(tx, q.x0 + 12, q.x0 + q.w - 12), dz > 0 ? q.z0 + q.d : q.z0, "z"];
+  };
+  const out = [];
+  for (const [a, b] of pairs.values()) {
+    let pts;
+    if (west(a) !== west(b)) {
+      // Over the river by the nearest bridge.
+      const w = west(a) ? a : b, e = west(a) ? b : a, zb = bridgesZ.reduce((m, z) => Math.abs(z - (C(w).z + C(e).z) / 2) < Math.abs(m - (C(w).z + C(e).z) / 2) ? z : m, bridgesZ[0]);
+      const ew = exitToward(w, RX0 - 20, zb), ee = exitToward(e, RX1 + 20, zb);
+      pts = [[ew[0], ew[1]], [RX0 - 16, ew[1]], [RX0 - 16, zb], [RX1 + 16, zb], [RX1 + 16, ee[1]], [ee[0], ee[1]]];
+      if (ew[2] === "z") pts.splice(1, 0, [ew[0], zb > ew[1] ? ew[1] + 10 : ew[1] - 10]), pts[2] = [RX0 - 16, pts[1][1]];
+      if (ee[2] === "z") pts.splice(pts.length - 1, 0, [ee[0], zb > ee[1] ? ee[1] + 10 : ee[1] - 10]), pts[pts.length - 3] = [RX1 + 16, pts[pts.length - 2][1]];
+    } else {
+      const ea = exitToward(a, C(b).x, C(b).z), eb = exitToward(b, C(a).x, C(a).z);
+      // A dog-leg: out of one side, across, into the other.
+      if (ea[2] === "x") { const mx = (ea[0] + eb[0]) / 2; pts = [[ea[0], ea[1]], [mx, ea[1]], [mx, eb[1]], [eb[0], eb[1]]]; }
+      else { const mz = (ea[1] + eb[1]) / 2; pts = [[ea[0], ea[1]], [ea[0], mz], [eb[0], mz], [eb[0], eb[1]]]; }
+    }
+    // Drop repeated points.
+    pts = pts.filter((p, i) => !i || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 0.5);
+    out.push({ name: a.name + " to " + b.name, width: 9, points: pts, link: true });
+    // Into each place's own streets: on to the nearest point of a street inside it.
+    for (const [q, end] of [[a, pts[0]], [b, pts[pts.length - 1]]]) {
+      let best = null;
+      for (const r of WD.roads) {
+        if (r.link) continue;
+        for (let k = 0; k + 1 < r.points.length; k++) {
+          const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1;
+          const t = clamp(((end[0] - ax) * vx + (end[1] - az) * vz) / L, 0, 1), px = ax + vx * t, pz = az + vz * t;
+          if (px < q.x0 - 2 || px > q.x0 + q.w + 2 || pz < q.z0 - 2 || pz > q.z0 + q.d + 2) continue;
+          const dd = Math.hypot(px - end[0], pz - end[1]);
+          if (!best || dd < best[2]) best = [px, pz, dd];
+        }
+      }
+      if (best && best[2] > 2) out.push({ name: q.name + " Road", width: 8, points: [end, [best[0], best[1]]], link: true, place: q.id });
+    }
+  }
+  // On to the N1 ring round the city from every place near it.
+  const ring = WD.roads.find(r => r.name === "N1");
+  if (ring) for (const q of P) {
+    const c = C(q); let best = null;
+    for (let k = 0; k + 1 < ring.points.length; k++) {
+      const [ax, az] = ring.points[k], [bx, bz] = ring.points[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1;
+      const t = clamp(((c.x - ax) * vx + (c.z - az) * vz) / L, 0, 1), px = ax + vx * t, pz = az + vz * t, dd = Math.hypot(px - c.x, pz - c.z);
+      if (!best || dd < best[2]) best = [px, pz, dd];
+    }
+    if (!best || best[2] > 150) continue;
+    if (west(q) ? best[0] > RX0 - 4 : best[0] < RX1 + 4) continue;   // never across the river this way
+    const e = exitToward(q, best[0], best[1]);
+    const pts = e[2] === "x" ? [[e[0], e[1]], [best[0], e[1]]] : [[e[0], e[1]], [e[0], best[1]]];
+    // Straight out to the ring if it lies square to that side, otherwise a dog-leg onto it.
+    if (Math.abs(pts[1][0] - best[0]) > 1 || Math.abs(pts[1][1] - best[1]) > 1) pts.push([best[0], best[1]]);
+    out.push({ name: q.name + " Ring Road", width: 9, points: pts, link: true });
+    let near = null;
+    for (const r of WD.roads) { if (r.link) continue; for (let k = 0; k + 1 < r.points.length; k++) {
+      const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1;
+      const t = clamp(((e[0] - ax) * vx + (e[1] - az) * vz) / L, 0, 1), px = ax + vx * t, pz = az + vz * t;
+      if (px < q.x0 - 2 || px > q.x0 + q.w + 2 || pz < q.z0 - 2 || pz > q.z0 + q.d + 2) continue;
+      const dd = Math.hypot(px - e[0], pz - e[1]); if (!near || dd < near[2]) near = [px, pz, dd]; } }
+    if (near && near[2] > 2) out.push({ name: q.name + " Road", width: 8, points: [[e[0], e[1]], [near[0], near[1]]], link: true, place: q.id });
+  }
+  // No stretch of road with no length (it would have no direction to lay the road along).
+  for (const r of out) r.points = r.points.filter((pt, i) => !i || Math.hypot(pt[0] - r.points[i - 1][0], pt[1] - r.points[i - 1][1]) > 0.5);
+  WD.roads.push(...out.filter(r => r.points.length >= 2));
 })();
 const zoneOrigin = q => new THREE.Vector2(q.x0, q.z0);
 const zoneCenter = q => new THREE.Vector2(q.x0 + q.w / 2, q.z0 + q.d / 2);
@@ -164,9 +277,30 @@ function fetchBuffer(url) {
   if (!buffers[url]) buffers[url] = fetch(url).then(r => { if (!r.ok) throw new Error(url + " " + r.status); return r.arrayBuffer(); });
   return buffers[url];
 }
+// On a phone every picture on a model is drawn at no more than 512 pixels: a quarter of the
+// graphics memory, which is what stops iPhones from closing the page, and less heat.
+const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const TEX_MAX = phone ? 512 : 0;
+const shrunk = new WeakSet();
+function shrinkTextures(root) {
+  if (!TEX_MAX) return;
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    for (const mat of Array.isArray(o.material) ? o.material : [o.material]) for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "aoMap"]) {
+      const t = mat && mat[k], img = t && t.image; if (!img || shrunk.has(t)) continue;
+      const w = img.width || 0, h = img.height || 0; if (Math.max(w, h) <= TEX_MAX) { shrunk.add(t); continue; }
+      const sc = TEX_MAX / Math.max(w, h), c = document.createElement("canvas"); c.width = Math.max(1, Math.round(w * sc)); c.height = Math.max(1, Math.round(h * sc));
+      try { c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); t.image = c; t.needsUpdate = true; } catch (e) { /* keep it as it is */ }
+      shrunk.add(t);
+    }
+  });
+}
 async function loadGLB(url) {
   const buf = await fetchBuffer(url);
-  return loader.parseAsync(buf.slice(0), new URL(url, location.href).href);
+  const g = await loader.parseAsync(buf.slice(0), new URL(url, location.href).href);
+  shrinkTextures(g.scene);
+  if (phone) delete buffers[url];   // the file itself isn't needed again once it's built
+  return g;
 }
 const staticCache = {};
 // G.I.L.L.'s own pieces (from the F.I.L.L. kit) live with the game; the rest come from Feelz Run.
@@ -189,15 +323,19 @@ const HOUSE_PAINT = (() => { try { return JSON.parse(localStorage.getItem("gill.
 const paintKey = (x, z) => Math.round(x) + "," + Math.round(z);
 function housePaintFor(name, x, z) {
   const k = paintKey(x, z);
+  if (k in FRIEND_PAINT) return FRIEND_PAINT[k] || null;
   if (k in HOUSE_PAINT) return HOUSE_PAINT[k] || null;
   const h = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
   return h < 0.3 ? null : HOUSE_COLOURS[Math.floor(h * 9973) % HOUSE_COLOURS.length];   // some stay as built
 }
-// Paint a house that's already standing (or strip it back with null), and remember it.
-function repaintBuilding(blk, colour) {
+// Houses friends in the room painted: shown while you play together, never saved on this device.
+const FRIEND_PAINT = {};
+// Paint a house that's already standing (or strip it back with null), and remember it. A friend's
+// paint (mine = false) shows the same but stays theirs.
+function repaintBuilding(blk, colour, mine = true) {
   if (!blk || !blk.mesh) return;
-  HOUSE_PAINT[blk.paintKey] = colour || "";
-  try { localStorage.setItem("gill.housepaint", JSON.stringify(HOUSE_PAINT)); } catch (e) {}
+  if (mine) { HOUSE_PAINT[blk.paintKey] = colour || ""; delete FRIEND_PAINT[blk.paintKey]; try { localStorage.setItem("gill.housepaint", JSON.stringify(HOUSE_PAINT)); } catch (e) {} }
+  else FRIEND_PAINT[blk.paintKey] = colour || "";
   blk.mesh.traverse(o => {
     if (!o.isMesh) return;
     const base = o.userData.unpainted || o.material, i = blk.mats.indexOf(o.material);
@@ -246,7 +384,7 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = !iOS;   // iPhones: no shadows, so the page stays within the memory Safari allows
 renderer.shadowMap.type = phone ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 $("stage").appendChild(renderer.domElement);
 // If the phone runs short of graphics memory and drops the picture, let it come back by itself.
@@ -360,9 +498,10 @@ function ribbon(points, width, y, mat, step = 3) {
   for (let k = 0; k + 1 < points.length; k++) {
     const [ax, az] = points[k], [bx, bz] = points[k + 1];
     const L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / step));
+    if (L < 1e-6) continue;
     const nx = -(bz - az) / L, nz = (bx - ax) / L;
     for (let s = 0; s <= n; s++) {
-      if (k > 0 && s === 0) continue;
+      if (k > 0 && s === 0 && pos.length) continue;
       const t = s / n, cx = ax + (bx - ax) * t, cz = az + (bz - az) * t;
       for (const side of [-1, 1]) {
         const px = cx + nx * width / 2 * side, pz = cz + nz * width / 2 * side;
@@ -391,7 +530,7 @@ function photoTex(name) {
   const load = (suf, srgb) => { const t = texLoader.load(`textures/${name}_${suf}.webp`); t.wrapS = t.wrapT = THREE.RepeatWrapping; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
   return { map: load("color", true), normalMap: load("normal", false), roughnessMap: load("rough", false) };
 }
-const SAND = photoTex("sand"), MUDTEX = photoTex("mud");
+const SAND = photoTex("sand"), MUDTEX = photoTex("mud"), WETMUD = photoTex("wetmud");
 function buildGround() {
   // The land: one sheet that rises and falls with the places on it.
   const pad = 120, W = WORLD_W + pad * 2, H = WORLD_H + pad * 2, sx = Math.round(W / 4), sz = Math.round(H / 4);
@@ -965,11 +1104,36 @@ const causewayMat = new THREE.MeshStandardMaterial({ color: 0x7fb3aa, roughness:
 const kerbStoneMat = new THREE.MeshStandardMaterial({ color: 0xd8c49c, roughness: 0.9 });
 // Boulders the camera must never sit inside (they are not walls for Koda, so they are not blockers).
 const CAM_ROCKS = [];
+/* A river of mud, not a strip of dark sand: wet and glossy, it shines back the sky at a low angle,
+   and it moves. Two layers of the mud drift downstream at different speeds and wobble against
+   each other, with lighter ripples running along the current. */
+const RIVER_U = { uT: { value: 0 } };
+function riverMudMaterial() {
+  const m = new THREE.MeshStandardMaterial({ map: WETMUD.map, normalMap: WETMUD.normalMap, roughness: 0.42, metalness: 0, color: 0xb07a44, normalScale: new THREE.Vector2(1.1, 1.1), polygonOffset: true, polygonOffsetFactor: -3 });
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uT = RIVER_U.uT; sh.uniforms.uSky = { value: scene.background };
+    sh.fragmentShader = "uniform float uT; uniform vec3 uSky;\n" + sh.fragmentShader
+      .replace("#include <map_fragment>", `
+        vec2 fUv = vMapUv;
+        vec2 w = vec2(sin(fUv.y * 3.1 + uT * 0.9), cos(fUv.x * 2.3 + uT * 0.7)) * 0.035;
+        vec4 mA = texture2D(map, fUv + vec2(0.0, -uT * 0.06) + w);
+        vec4 mB = texture2D(map, fUv * 1.6 + vec2(0.37, -uT * 0.11) - w);
+        vec4 sampledDiffuseColor = mix(mA, mB, 0.45);
+        float rip = smoothstep(0.82, 1.0, sin((fUv.x * 2.2 + sin(fUv.y * 0.9 + uT * 0.4) * 0.6) * 6.2831 + fUv.y * 0.15));
+        sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb * 0.82, vec3(0.62, 0.48, 0.33), rip * 0.35);
+        diffuseColor *= sampledDiffuseColor;`)
+      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+        { float fr = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 4.0);
+          totalEmissiveRadiance += mix(uSky, vec3(0.45, 0.32, 0.2), 0.5) * fr * 0.22; }`);
+  };
+  m.customProgramCacheKey = () => "gill-rivermud";
+  return m;
+}
 function buildRivers() {
   for (const [x0, z0, x1, z1] of WD.river) {
     const w = x1 - x0, d = z1 - z0, along = d > w ? "z" : "x";
     // Wet river mud from a photo: its own bumps, with a wet shine on top.
-    const mat = new THREE.MeshStandardMaterial({ map: MUDTEX.map, normalMap: MUDTEX.normalMap, roughnessMap: MUDTEX.roughnessMap, roughness: 0.55, metalness: 0.05, color: 0xa08a6c, normalScale: new THREE.Vector2(1.4, 1.4), polygonOffset: true, polygonOffsetFactor: -3 });
+    const mat = riverMudMaterial();
     const pts = along === "z" ? [[x0 + w / 2, z0], [x0 + w / 2, z1]] : [[x0, z0 + d / 2], [x1, z0 + d / 2]];
     ribbon(pts, (along === "z" ? w : d) + 7, 0.04, new THREE.MeshStandardMaterial({ color: 0x4a3524, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2 }), 4);
     const m = ribbon(pts, along === "z" ? w : d, 0.1, mat, 4);
@@ -1023,7 +1187,7 @@ function updateFloats(t) {
     f.mesh.position.set(f.x, f.y + 0.14 + Math.sin(t * 2 + f.phase) * 0.04, f.z);
     f.mesh.rotation.y = Math.sin(t * 0.8 + f.phase) * 0.06;
   }
-  for (const m of muds) { m.mat.map.offset[m.along === "z" ? "y" : "x"] = t * 0.02; }
+  RIVER_U.uT.value = t;
 }
 const inMud = (x, z) => muds.some(m => x > m.minX && x < m.maxX && z > m.minZ && z < m.maxZ);
 function floatAt(x, z) { for (const f of floats) if (Math.abs(x - f.x) < f.w / 2 + 0.1 && Math.abs(z - f.z) < f.d / 2 + 0.1) return f; return null; }
@@ -1601,6 +1765,7 @@ addEventListener("keydown", e => {
   if (e.repeat) return;
   keys.add(e.code);
   if (state === "card" && (e.code === "Space" || e.code === "Enter" || e.code === "KeyJ")) return cardContinue();
+  if (state === "cine" && (e.code === "Space" || e.code === "Enter" || e.code === "Escape")) return cineSkip();
   if (state === "paused" && (e.code === "Escape" || e.code === "KeyP")) return resume();
   if (e.code === "KeyV" && (state === "play" || state === "build")) return setView(cam.view + 1);
   if (e.code === "KeyB" && state === "play" && mission && mission.def.free) return startBuild();
@@ -1757,7 +1922,8 @@ function pollPad() {
   const m = Math.hypot(x, z);
   // A dead zone big enough for a worn stick: letting go always means stop.
   if (m > 0.28) { pad.x = x / m; pad.z = z / m; pad.mag = state !== "build" && (btn(7) || btn(10)) ? 1 : Math.min(0.9, (m - 0.28) / 0.72 + 0.15); }
-  if (state === "title") { if (press(9) && !$("playBtn").disabled) $("playBtn").click(); }
+  if (streetPad(press)) { /* a stall or the pumps */ } else if (state === "cine") { if (press(0) || press(1) || press(9)) cineSkip(); }
+  else if (state === "title") { if (press(9) && !$("playBtn").disabled) $("playBtn").click(); }
   else if (state === "card") { if (press(9) || press(2)) cardContinue(); }
   else if (state === "paused") { if (press(9) || press(1)) resume(); }
   else if (state === "build") {
@@ -2310,7 +2476,11 @@ async function startMission(i, { showIntro = true } = {}) {
   DAY.hour = def.hour ?? [17, 21, 10, 14, 19, 22, 9, 23, 16, 13, 1, 20][mission.index % 12];
   updateDayNight(0);
   const loading = loadMissionMusic(mission);
+  // The jetpack, earned: shown once, flying past Fifty Tower at night.
+  if (jetUnlocked() && !save.jetCine) { save.jetCine = true; writeSave(); await playCine("jetpack"); }
   if (showIntro) {
+    const ck = CINE_FOR[def.cutscene] || CINE_FOR[def.song];
+    if (ck) await playCine(ck);
     const cs = def.cutscene && S.cutscenes[def.cutscene];
     await showCard({ kicker: `MISSION ${i + 1} OF ${S.missions.length}`, title: def.song, lines: cs,
       goal: def.goal + " Each lit place on the map holds one part of the song. Unlock them in any order to build your own mix. Take your time: the song plays until it's complete.", button: "Start the mission" });
@@ -2352,7 +2522,7 @@ function spawnGuards(qd, count, { radius = [8, 16], kinds, hidden = false, alert
     made.push(makeActor(kind + ".glb", ENEMIES[kind]).then(a => {
       if (mission !== m) return null;
       a.pos.copy(route[0]); scene.add(a.root); a.play("walk");
-      const e = { a, qd, route, leg: 1, state: "patrol", meter: 0, hp: kind === "gilded" ? 5 : 3, hidden,
+      const e = { a, qd, route, leg: 1, state: "patrol", meter: 0, hp: kind === "gilded" ? 12 : 8, hidden,
         cool: 0.5, hitT: 0, lastSeen: new THREE.Vector3(), searchT: 0, speed: 2 + r() * 0.5, kind, shiftT: 0 };
       enemies.push(e);
       if (alert) { e.lastSeen.copy(koda.pos); alertEnemy(e); e.searchT = 99; }
@@ -3474,7 +3644,7 @@ function updateZora(dt) {
   if (escape) {
     if (Math.hypot(koda.pos.x - escape.exit.x, koda.pos.z - escape.exit.y) < 3.2) {
       scene.remove(escape.mesh); escape = null; $("race").textContent = ""; mission.homeFree = true;
-      showCard({ kicker: "CUTSCENE", title: "Home", lines: S.cutscenes.ending, button: "See your score" }).then(finishMission);
+      playCine("ending").then(() => showCard({ kicker: "CUTSCENE", title: "Home", lines: S.cutscenes.ending, button: "See your score" })).then(finishMission);
     }
   }
 }
@@ -3588,7 +3758,7 @@ function updateKoda(dt) {
   if (boost.on && !sneaking) speed = 13;
   if (koda.pushing) speed = Math.min(speed, 2.4);
   speed *= water;
-  if (lifeDriving()) speed = input.mag ? 16 * input.mag : 0;   // the hover-taxi
+  if (lifeDriving()) speed = input.mag ? 16 * input.mag * fuelPower() : 0;   // the hover-taxi
   // Running and you pull the stick the other way: a proper turn on the spot.
   const want = Math.atan2(input.x, input.z);
   if (speed > 5 && koda.moving && koda.has("turn180") && Math.abs(angleLerp(0, want - koda.yaw, 1)) > 2.5) {
@@ -3884,6 +4054,7 @@ function hitEnemy(e, dmg, nx, nz, body = false) {
 }
 function knockOut(e) {
   if (e.state === "ko") return;
+  if (e.bar) e.bar.visible = false;
   if (e.horse) riderOff(e);
   e.state = "ko"; e.a.play("ko", { once: true });
   // He falls flat: slide him clear of crates, rubble and walls so the body lies on open ground.
@@ -4498,6 +4669,8 @@ function drawRadar(dt) {
   const dot = (x, z, r, col) => { rc.fillStyle = col; rc.beginPath(); rc.arc(x, z, r / k, 0, 7); rc.fill(); };
   if (mission) for (const qd of mission.quads) if (qd.orb && !qd.hidden && !qd.done) dot(qd.orb.position.x, qd.orb.position.z, 4, hexCol(PART_COLOURS[qd.k]));
   for (const n of npcs) dot(n.a.pos.x, n.a.pos.z, 3, "#9fd3ff");
+  // Stray dogs you could make friends with.
+  if (typeof LIFE !== "undefined") for (const an of LIFE.animals) if (an.stray) dot(an.root.position.x, an.root.position.z, 2.6, "#ffb347");
   for (const e of enemies) {
     if (e.state === "ko") continue;
     if (e.hidden && e.state !== "alert" && !(e.qd && e.qd.revealT > 0)) continue;
@@ -4680,7 +4853,11 @@ function drawBigMap() {
   $("mapIn").addEventListener("click", () => zoomAt(1.4, innerWidth / 2, innerHeight / 2));
   $("mapOut").addEventListener("click", () => zoomAt(1 / 1.4, innerWidth / 2, innerHeight / 2));
   $("mapMe").addEventListener("click", () => { mapCentreOnKoda(); redraw(); });
-  $("pauseToggle").addEventListener("click", () => $("pause").querySelector(".pause-bar").classList.toggle("closed"));
+  // The menu folds away so the whole map is free; on a phone it folds itself the moment you touch the map.
+  const pauseBar = $("pause").querySelector(".pause-bar");
+  const setBar = closed => { pauseBar.classList.toggle("closed", closed); $("pauseToggle").innerHTML = closed ? "Menu &#9660;" : "Hide menu &#9650;"; };
+  $("pauseToggle").addEventListener("click", () => setBar(!pauseBar.classList.contains("closed")));
+  $("bigmap").addEventListener("pointerdown", () => { if (phone && !pauseBar.classList.contains("closed")) setBar(true); });
   addEventListener("resize", redraw);
 })();
 
@@ -4729,15 +4906,51 @@ function updateDayNight(dt) {
 // Near a lit lamp at night you're as easy to see as by day.
 const litBy = (x, z) => DAY.light > 0.6 || lamps.some(l => Math.abs(l.x - x) < 7 && Math.abs(l.z - z) < 7);
 let kodaRing = null;
+/* The camera, built like a third person game's: you choose a view and it keeps it.
+   It sits on an arm from a point just above his shoulders, at the angle and distance you set
+   (right stick or drag to turn and tilt, LB/RB or the wheel to zoom). Nothing else turns it,
+   tilts it or zooms it: not fights, not running, not walls. When something solid comes between
+   him and the camera, the arm only gets shorter along the same line, so the view never swings
+   up over his head or down at the ground; it slides back out once the way is clear.
+   In a car it follows behind the car, as driving cameras do. */
+const ARM = new THREE.Vector3(), PIVOT = new THREE.Vector3(), CAM_RIGHT = new THREE.Vector3();
+function armFree(P, D, len) {
+  // How far the arm can reach from P along unit direction D before it meets something solid.
+  let free = len;
+  const ex = P.x + D.x * len, ez = P.z + D.z * len;
+  for (const bk of inBox(Math.min(P.x, ex) - 1, Math.min(P.z, ez) - 1, Math.max(P.x, ex) + 1, Math.max(P.z, ez) + 1)) {
+    const h = bk.top - bk.base, big = h >= 3 && Math.min(bk.maxX - bk.minX, bk.maxZ - bk.minZ) >= 1.5;
+    if (bk.mud || bk.rail || bk.pool || !((bk.building || bk.interior) ? h >= 2.5 : big)) continue;
+    const inside = P.x > bk.minX && P.x < bk.maxX && P.z > bk.minZ && P.z < bk.maxZ && P.y > bk.base && P.y < bk.top;
+    if (inside && bk !== insideB) continue;   // a porch or yard box he's standing in, not a room
+    const e = inside ? -0.3 : 0.3;
+    let t0 = -Infinity, t1 = Infinity, ok = true;
+    for (const [pp, d, mn, mx] of [[P.x, D.x, bk.minX - e, bk.maxX + e], [P.y, D.y, bk.base - 1, bk.top + (inside ? -0.3 : 0.3)], [P.z, D.z, bk.minZ - e, bk.maxZ + e]]) {
+      if (Math.abs(d) < 1e-6) { if (pp < mn || pp > mx) { ok = false; break; } continue; }
+      let ta = (mn - pp) / d, tb = (mx - pp) / d; if (ta > tb) [ta, tb] = [tb, ta];
+      t0 = Math.max(t0, ta); t1 = Math.min(t1, tb); if (t0 > t1) { ok = false; break; }
+    }
+    if (!ok || t1 < 0) continue;
+    const hit = inside ? t1 : t0;
+    if (hit >= 0 && hit < free) free = hit;
+  }
+  if (typeof CAM_ROCKS !== "undefined") for (const r of CAM_ROCKS) {
+    if (Math.abs(r.x - P.x) > len + r.r || Math.abs(r.z - P.z) > len + r.r) continue;
+    const ox = P.x - r.x, oy = P.y - r.y, oz = P.z - r.z, b = ox * D.x + oy * D.y + oz * D.z, c = ox * ox + oy * oy + oz * oz - r.r * r.r;
+    const disc = b * b - c; if (disc < 0) continue;
+    const t = -b - Math.sqrt(disc); if (t > 0 && t < free) free = t;
+  }
+  // The land: walk the arm out and stop before it goes under a hill.
+  for (let s = 0.5; s <= len + 0.01; s += 0.5) {
+    const x = P.x + D.x * s, y = P.y + D.y * s, z = P.z + D.z * s;
+    if (y < terrainAt(x, z) + 0.35) { free = Math.min(free, s - 0.5); break; }
+  }
+  return Math.max(0.35, free - 0.3);
+}
 function updateCamera(dt, snap) {
   if (window.GILL_NOCAM) return;
-  // In a fight the camera moves in on the two of them, and pulls back out once he's down.
-  const foe = state === "play" ? fightFoe() : null;
-  camZoom += ((foe ? 0.5 : 1) - camZoom) * Math.min(1, dt * (foe ? 3 : 1.5));
-  if (snap) camZoom = foe ? 0.5 : 1;
-  const lead = koda.moving && !foe ? 1.6 : 0;
-  if (foe) camTarget.set((koda.pos.x + foe.a.pos.x) / 2, 0.9, (koda.pos.z + foe.a.pos.z) / 2);
-  else camTarget.set(koda.pos.x + Math.sin(koda.yaw) * lead, terrainAt(koda.pos.x, koda.pos.z) + 0.8 + Math.max(0, kUp()) * 0.7, koda.pos.z + Math.cos(koda.yaw) * lead);
+  if (cam.arm === undefined || cam.pull === undefined) { cam.pull = 0; snap = true; }
+  const driving = typeof lifeDriving === "function" && lifeDriving();
   {
     // Slow and steady: a full push turns about 50 degrees a second, and it eases in and out.
     const sens = save.camSpeed || 1;   // set in the pause menu: Camera speed
@@ -4749,108 +4962,55 @@ function updateCamera(dt, snap) {
     cam.zoomV += (zin * 0.9 - cam.zoomV) * Math.min(1, dt * 8);
     if (Math.abs(cam.zoomV) > 0.005) cam.zoom = clamp(cam.zoom * Math.exp(cam.zoomV * dt), 0.45, 2.2);
     if (isFollow()) {
-      // Mouse or touch drag, eased in over a few frames.
       const ek = Math.min(1, dt * 10);
       if (cam.pendYaw) { const s = cam.pendYaw * ek; cam.heading += s; cam.pendYaw -= s; if (Math.abs(cam.pendYaw) < 1e-4) cam.pendYaw = 0; }
-      if (cam.pendPitch) { const s = cam.pendPitch * ek; cam.pitch = clamp(cam.pitch + s, -0.25, 0.9); cam.pendPitch -= s; if (Math.abs(cam.pendPitch) < 1e-4) cam.pendPitch = 0; }
-      if (Math.abs(cam.yawV) > 0.01) { cam.heading += cam.yawV * dt; cam.look = 4; }
-      if (Math.abs(cam.pitchV) > 0.01) cam.pitch = clamp(cam.pitch + cam.pitchV * dt, -0.25, 0.9);
+      if (cam.pendPitch) { const s = cam.pendPitch * ek; cam.pitch = clamp(cam.pitch + s, -0.3, 0.9); cam.pendPitch -= s; if (Math.abs(cam.pendPitch) < 1e-4) cam.pendPitch = 0; }
+      if (Math.abs(cam.yawV) > 0.01) cam.heading += cam.yawV * dt;
+      if (Math.abs(cam.pitchV) > 0.01) cam.pitch = clamp(cam.pitch + cam.pitchV * dt, -0.3, 0.9);
     }
   }
-  if (isFollow()) {
-    // Close: follow behind him. When he runs, the camera swings round behind him; after you look
-    // round yourself it waits a moment first.
-    cam.look = Math.max(0, cam.look - dt);
-    // The camera only drifts back behind him slowly while he runs, and never for a few
-    // seconds after you've turned it yourself: you aim it, it doesn't pull.
-    if (koda.moving && !cam.look && !foe) { const d = angleLerp(cam.heading, koda.yaw, 1) - cam.heading; if (Math.abs(d) < 2.4) cam.heading = angleLerp(cam.heading, koda.yaw, Math.min(1, dt * 0.45)); }
-    // Shoulder: right behind his back, a little to the right, looking past his shoulder.
-    const sh = cam.view === 3;
-    // In a car the camera sits further back and a little higher, so you see the car and the road ahead.
-    const veh = typeof lifeDriving === "function" && lifeDriving() ? 1.9 : 1;
-    const dist = (sh ? 1.5 : 4.6 + (foe ? 0.8 : 0)) * cam.zoom * veh, fx = Math.sin(cam.heading), fz = Math.cos(cam.heading);
-    const ty = terrainAt(koda.pos.x, koda.pos.z) + Math.max(0, kUp()) + (sh ? 1.45 : 1.5);
-    camTarget.set(koda.pos.x + fx * 2.2 - (sh ? fz * 0.55 : 0), ty, koda.pos.z + fz * 2.2 + (sh ? fx * 0.55 : 0));
-    // Up and down on the right stick tilt the camera over him, or down to his shoulder.
-    // Building: the camera rises over him, so what you've just put down never blocks the view.
-    const el = (sh ? 0.1 : 0.19) + cam.pitch + (state === "build" ? 0.42 : 0), reach = Math.hypot(dist + 2.2, sh ? 0.6 : 1.3) * (state === "build" ? 1.35 : 1);
-    camOff.set(-fx * reach * Math.cos(el), reach * Math.sin(el), -fz * reach * Math.cos(el));
-    // Don't sit inside a hill or a building behind him.
-    const cx = camTarget.x + camOff.x, cz = camTarget.z + camOff.z;
-    const floor = Math.max(terrainAt(cx, cz), ...nearBlocks(cx, cz, 0.5).filter(b => !b.mud && cx > b.minX && cx < b.maxX && cz > b.minZ && cz < b.maxZ).map(b => b.top));
-    if (ty + camOff.y < floor + 1.2) camOff.y = floor + 1.2 - ty;
-  } else if (cam.view === 2) {
-    // Top: high up with a long lens, so walls stand straight up and the grid stays square.
-    camOff.set(0, 52 * cam.zoom, 0.4);
-  } else camOff.copy(CAM_OFFSET).multiplyScalar(camZoom * cam.zoom);
-  const want = camTarget.clone().add(camOff);
-  // Never inside the land: the camera rides over hills and slopes instead of through them.
-  for (let s = 0.25; s <= 1.001; s += 0.25) {
-    const px = camTarget.x + camOff.x * s, pz = camTarget.z + camOff.z * s, py = camTarget.y + camOff.y * s;
-    const floor = terrainAt(px, pz) + 0.9;
-    if (py < floor) want.y += (floor - py) / s;
+  // Driving: the camera settles in behind the car, as a driving camera should.
+  if (driving && isFollow() && !(Math.abs(cam.yawV) > 0.01 || cam.pendYaw)) cam.heading = angleLerp(cam.heading, koda.yaw, Math.min(1, dt * 2.2));
+  // The point the arm hangs from. Up and down follows him gently, so a jump or a kerb doesn't jolt it.
+  const sh = cam.view === 3, top = cam.view === 2;
+  const pyWant = koda.pos.y + (sh ? 1.55 : 1.45);
+  cam.py = snap || cam.py === undefined ? pyWant : cam.py + (pyWant - cam.py) * Math.min(1, dt * 7);
+  PIVOT.set(koda.pos.x, cam.py, koda.pos.z);
+  let heading, pitch, len;
+  if (top) { heading = Math.PI; pitch = 1.56; len = 52 * cam.zoom; }
+  else if (isFollow()) {
+    heading = cam.heading;
+    pitch = clamp((sh ? 0.1 : 0.2) + cam.pitch + (state === "build" ? 0.42 : 0), -0.3, 1.3);
+    len = (sh ? 1.9 : 4.8) * cam.zoom * (driving ? 1.8 : 1) * (state === "build" ? 1.35 : 1);
+  } else {
+    // Distance: the three-quarter view from above and behind, at one fixed angle.
+    heading = Math.PI; pitch = Math.atan2(CAM_OFFSET.y, CAM_OFFSET.z); len = CAM_OFFSET.length() * cam.zoom * (driving ? 1.3 : 1);
   }
-  // Buildings and big things stay solid. If one stands between the camera and Koda, the camera
-  // glides in front of it, like GTA; when he's inside one, it stays in the room with him. Every
-  // change is eased, in and out, so the view never cuts: in quickly enough not to see through a
-  // wall, back out slowly once the way is clear.
-  let lim = 1;
-  const T = new THREE.Vector3(koda.pos.x, koda.pos.y + 1.4, koda.pos.z), D = want.clone().sub(T);
-  {
-    for (const bk of inBox(Math.min(T.x, want.x) - 1, Math.min(T.z, want.z) - 1, Math.max(T.x, want.x) + 1, Math.max(T.z, want.z) + 1)) {
-      // Buildings, and anything else big enough to hide him: containers, towers, billboards. Not
-      // awnings, low walls, walkways, mud or the bounding box round a porch he's standing in.
-      const h = bk.top - bk.base, big = h >= 3 && Math.min(bk.maxX - bk.minX, bk.maxZ - bk.minZ) >= 1.5;
-      if (bk.mud || bk.rail || bk.pool || !((bk.building || bk.interior) ? h >= 2.5 : big)) continue;
-      const within = T.x > bk.minX && T.x < bk.maxX && T.z > bk.minZ && T.z < bk.maxZ && T.y < bk.top;
-      if (within && bk !== insideB) continue;
-      const inside = within, e = inside ? -0.35 : 0.25;
-      let t0 = -Infinity, t1 = Infinity, ok = true;
-      for (const [pp, d, mn, mx] of [[T.x, D.x, bk.minX - e, bk.maxX + e], [T.y, D.y, bk.base, bk.top + (inside ? -0.3 : 0.3)], [T.z, D.z, bk.minZ - e, bk.maxZ + e]]) {
-        if (Math.abs(d) < 1e-6) { if (pp < mn || pp > mx) { ok = false; break; } continue; }
-        let ta = (mn - pp) / d, tb = (mx - pp) / d; if (ta > tb) [ta, tb] = [tb, ta];
-        t0 = Math.max(t0, ta); t1 = Math.min(t1, tb); if (t0 > t1) { ok = false; break; }
-      }
-      if (!ok || t1 < 0 || t0 > 1) continue;
-      lim = Math.min(lim, inside ? t1 : t0 - 0.04);   // inside it: up to its far wall; outside: in front of it
-    }
-    // Boulders on the ridges: never inside one.
-    if (typeof CAM_ROCKS !== "undefined") for (const r of CAM_ROCKS) {
-      if (Math.abs(r.x - T.x) > 40 || Math.abs(r.z - T.z) > 40) continue;
-      const ox = T.x - r.x, oy = T.y - r.y, oz = T.z - r.z, a = D.lengthSq(), b = 2 * (ox * D.x + oy * D.y + oz * D.z), c = ox * ox + oy * oy + oz * oz - r.r * r.r;
-      const disc = b * b - 4 * a * c; if (disc < 0 || a < 1e-6) continue;
-      const t = (-b - Math.sqrt(disc)) / (2 * a); if (t > 0 && t < 1) lim = Math.min(lim, t - 0.05);
-    }
-  }
-  // Ease toward what's wanted: in at about a fifth of a second, out over a second or so.
-  if (cam.pull === undefined || snap) { cam.pull = lim; cam.blend = lim < 0.98 ? 1 : 0; cam.rise = 0; }
-  cam.pull += (lim - cam.pull) * Math.min(1, dt * (lim < cam.pull ? 14 : 2.2));
-  if (cam.pull > lim) cam.pull = Math.max(lim, cam.pull - dt * 6);   // never left behind a wall
-  const len = D.length() || 1, minT = Math.min(1, 1.8 / len);
-  // If the wall leaves less than 1.8 m from his head, the camera rises over him instead, smoothly.
-  const wantRise = cam.pull < minT ? 1.9 : 0;
-  cam.rise += (wantRise - cam.rise) * Math.min(1, dt * 4);
-  const pulled = cam.pull < 0.98;
-  cam.blend += ((pulled ? 1 : 0) - cam.blend) * Math.min(1, dt * 3);
-  if (cam.pull < 0.999) {
-    want.copy(T).addScaledVector(D, Math.max(0.05, Math.max(cam.pull, Math.min(minT, cam.pull + 0.25))));
-    want.y = Math.max(want.y, T.y + cam.rise);
-  }
-  // Close in, the near clip comes closer so nothing near the lens is cut away.
-  { const nr = cam.blend > 0.25 ? 0.25 : 0.9; if (camera.near !== nr) { camera.near = nr; camera.updateProjectionMatrix(); } }
-  const fov = cam.view === 2 ? 17 : 42; if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
-  if (snap) camera.position.copy(want); else camera.position.lerp(want, Math.min(1, dt * (isFollow() ? 9 : 5)));
-  // Where it looks: past him as usual, easing over to his head while the camera is close in.
-  {
-    const normal = camera.position.clone().sub(camOff), head = new THREE.Vector3(koda.pos.x, koda.pos.y + 1.2, koda.pos.z);
-    camera.lookAt(normal.lerp(head, cam.blend));
-  }
-  if (cam.view === 2) { scene.fog.near = Math.max(scene.fog.near, 52 * cam.zoom + 15); scene.fog.far = Math.max(scene.fog.far, 52 * cam.zoom + 90); }
+  ARM.set(-Math.sin(heading) * Math.cos(pitch), Math.sin(pitch), -Math.cos(heading) * Math.cos(pitch));
+  if (top) ARM.set(0, 1, 0.008).normalize();
+  // Shoulder view: the arm hangs from just over his right shoulder.
+  if (sh) { CAM_RIGHT.set(-Math.cos(heading), 0, Math.sin(heading)); PIVOT.addScaledVector(CAM_RIGHT, 0.55); }
+  const free = top ? len : armFree(PIVOT, ARM, len);
+  // Shorter at once when something comes in the way; back out smoothly once it's gone.
+  if (snap) cam.arm = free;
+  else if (free < cam.arm) cam.arm = free;
+  else cam.arm += (free - cam.arm) * Math.min(1, dt * 2.5);
+  cam.pull = cam.arm / Math.max(0.01, len);
+  camera.position.copy(PIVOT).addScaledVector(ARM, cam.arm);
+  { const nr = cam.arm < 2.5 ? 0.1 : 0.5; if (camera.near !== nr) { camera.near = nr; camera.updateProjectionMatrix(); } }
+  const fov = top ? 17 : sh ? 50 : 45; if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
+  // Always looking at the same spot on him, so the picture holds still while he moves.
+  camera.lookAt(PIVOT.x - (top ? 0 : 0), PIVOT.y - (isFollow() ? 0 : 0.6), PIVOT.z);
+  // So close he'd fill the screen: let the camera see through him.
+  { const hide = cam.arm < 0.75 && !top;
+    if (hide && koda.root.visible) { koda.root.visible = false; cam.hidK = true; }
+    else if (!hide && cam.hidK) { koda.root.visible = true; cam.hidK = false; } }
+  if (top) { scene.fog.near = Math.max(scene.fog.near, 52 * cam.zoom + 15); scene.fog.far = Math.max(scene.fog.far, 52 * cam.zoom + 90); }
   if (themeState.roll) camera.rotation.z += themeState.roll;
   if (shake > 0) { shake = Math.max(0, shake - dt); camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake * 0.6; }
   // From the top he gets a ring on the ground, so he's easy to find on any surface.
   if (!kodaRing) { kodaRing = new THREE.Mesh(new THREE.RingGeometry(0.75, 0.95, 40), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide })); kodaRing.rotation.x = -Math.PI / 2; kodaRing.renderOrder = 2; scene.add(kodaRing); }
-  kodaRing.visible = cam.view === 2 && state !== "title";
+  kodaRing.visible = top && state !== "title";
   if (kodaRing.visible) { kodaRing.position.set(koda.pos.x, koda.pos.y + 0.12, koda.pos.z); kodaRing.material.depthTest = false; kodaRing.renderOrder = 20; }   // drawn over the road too
   sun.position.set(koda.pos.x + DAY.dir.x * 3, koda.pos.y + DAY.dir.y * 3, koda.pos.z + DAY.dir.z * 3);
   sun.target.position.set(koda.pos.x, terrainAt(koda.pos.x, koda.pos.z), koda.pos.z);
@@ -4870,8 +5030,11 @@ function drawDebug(real) {
 
 /* ---------- the loop ---------- */
 let lastT = performance.now(), mmT = 0;
+let phoneFrameT = 0;
 function frame(now) {
   requestAnimationFrame(frame);
+  // Phones draw 30 frames a second, not 60: the game plays the same and the phone stays cooler.
+  if (phone) { if (now - phoneFrameT < 31) return; phoneFrameT = now; }
   const real = Math.min(0.1, (now - lastT) / 1000); lastT = now;
   pollPad();
   if (debugOn) drawDebug(real);
@@ -4888,11 +5051,13 @@ function frame(now) {
   if ((frame.n = (frame.n || 0) + 1) % 30 === 0) { showHudBuild(); showRoomButtons(); }
   if (state === "build") { updateSway(now); updateAmbient(real); updateFlyers(real); updateHorses(real); }
   if ((state === "play" || state === "build") && koda) updatePeople(real);
+  if (state === "play") updateFoeBars();
   // A bad number anywhere (a divide by zero) would leave Koda or the camera nowhere, and the screen
   // shows only sky. Catch it and put them back where they last stood.
   if (koda && (!isFinite(koda.pos.x) || !isFinite(koda.pos.y) || !isFinite(koda.pos.z))) { koda.pos.copy(lastSafe); air = null; if (koda.pos.y !== koda.pos.y) koda.pos.y = groundAt(koda.pos.x, koda.pos.z); updateCamera(0, true); }
-  if (koda && (!isFinite(camera.position.x) || !isFinite(camera.position.y) || !isFinite(camera.position.z))) { cam.pull = undefined; updateCamera(0, true); }
-  skyTick(real); carsTick(real); adsTick(); jetTick(real);
+  if (koda && (!isFinite(camera.position.x) || !isFinite(camera.position.y) || !isFinite(camera.position.z))) { cam.pull = undefined; cam.py = undefined; updateCamera(0, true); }
+  skyTick(real); carsTick(real); adsTick(); jetTick(real); streetTick(real);
+  if (state === "cine") cineTick(real);
   if (!window.GILL_NORENDER) renderer.render(scene, camera);
 }
 // Time left on the song. Red for the last 20 seconds.
@@ -5435,11 +5600,21 @@ async function furnish(made, rec, x, z, base, size) {
   const kit = await furnitureKit(); if (!kit) return;
   const kind = ROOM_KIND[rec.model] || (/^(dt|uc|mc)/.test(rec.model || "") ? "office" : "home");
   const yaw = rec.door != null ? rec.door : (rec.rot || 0), cs = Math.cos(yaw), sn = Math.sin(yaw), S = 0.55;
+  // The room's own floor: cast down onto the building at each spot, so nothing stands in the air or in the floor.
+  const shell = made.meshes.slice(), ray = new THREE.Raycaster(), down = new THREE.Vector3(0, -1, 0);
+  const floorHere = (px, pz) => {
+    ray.set(new THREE.Vector3(px, base + 2.4, pz), down); ray.far = 3.2;
+    const hit = ray.intersectObjects(shell, true).find(h => h.face && h.face.normal && Math.abs(h.face.normal.y) > 0.3);
+    return hit ? hit.point.y : base;
+  };
   for (const [name, fx, fz, rot, up] of FURNISH[kind]) {
     const src = kit[name]; if (!src) continue;
     const m = src.clone(true); m.scale.multiplyScalar(S);
     const lx = fx * size, lz = fz * size, px = x + lx * cs + lz * sn, pz = z - lx * sn + lz * cs;
-    m.position.set(px, base + (up || 0) * S + 0.02, pz); m.rotation.y = yaw + rot;
+    m.position.set(px, 0, pz); m.rotation.y = yaw + rot; m.updateMatrixWorld(true);
+    // stand it on its feet: its lowest point on the floor (or on the table, for a desk lamp)
+    const low = new THREE.Box3().setFromObject(m).min.y;
+    m.position.y = floorHere(px, pz) + (up ? up * S : 0) + 0.01 - low;
     m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     scene.add(m); made.meshes.push(m);
     // the big pieces are solid; small ones you can walk round or jump on
@@ -6060,8 +6235,15 @@ async function buildTownPlan() {
     m.rotation.y = Math.PI / 2;   // made nose towards -x: turned so it flies nose first along +z
     const c = new THREE.Box3().setFromObject(m).getCenter(new THREE.Vector3()); m.position.sub(c);
     const g = new THREE.Group(); g.add(m); m.traverse(o => { if (o.isMesh) o.castShadow = true; }); scene.add(g);
-    const q = S.quadrants[Math.floor(fr() * S.quadrants.length)];
-    flyers.push({ g, cx: q.x0 + q.w / 2, cz: q.z0 + q.d / 2, r: 70 + fr() * 90, y: 38 + fr() * 22, w: (0.06 + fr() * 0.05) * (fr() < 0.5 ? -1 : 1), a: fr() * 6.28 });
+    addNavLights(g, new THREE.Box3().setFromObject(g).getSize(new THREE.Vector3()));
+    flyers.push(newFlyer(g, 72 + fr() * 28, 16 + fr() * 6, 0.18, fr));
+  }
+  // Sky taxis: hover cars on the skyway, lower and quicker, above the main roads.
+  if (!phone) for (let i = 0; i < 6; i++) {
+    const kind = CAR_KINDS[i % CAR_KINDS.length], c = await makeCar(kind); if (!c) continue;
+    c.glow.visible = false;
+    addNavLights(c.g, new THREE.Vector3(kind.len * 0.45, 1.4, kind.len));
+    flyers.push(newFlyer(c.g, 38 + fr() * 12, 20 + fr() * 6, 0.45, fr, c));
   }
 }
 // Cats breathe, and now and then look round.
@@ -6105,14 +6287,39 @@ async function placeWild() {
   }
   await Promise.all(jobs);
 }
+/* Air traffic flies like aircraft: long straight legs across the city from one waypoint to the
+   next, turning gently and banking into the turn, holding its height, with red and green lights
+   on its sides and a white light blinking at the tail. */
 const flyers = [];
+const navMats = { r: new THREE.MeshBasicMaterial({ color: 0xff2a2a, fog: false }), g: new THREE.MeshBasicMaterial({ color: 0x2aff6a, fog: false }), w: new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false }) };
+const navGeo = new THREE.SphereGeometry(0.22, 8, 6);
+function addNavLights(g, size) {
+  const L = new THREE.Mesh(navGeo, navMats.r), R = new THREE.Mesh(navGeo, navMats.g), T = new THREE.Mesh(navGeo, navMats.w);
+  L.position.set(size.x * 0.5, 0, 0); R.position.set(-size.x * 0.5, 0, 0); T.position.set(0, size.y * 0.3, -size.z * 0.5);
+  const k = Math.max(1, size.x / 6); for (const m of [L, R, T]) { m.scale.setScalar(k); g.add(m); }
+  g.userData.strobe = T;
+}
+function flyerWaypoint(f) {
+  const pad = 120, r = f.rnd;
+  f.tx = -pad + r() * (WORLD_W + pad * 2); f.tz = -pad + r() * (WORLD_H + pad * 2);
+}
+function newFlyer(g, y, speed, turn, r, car = null) {
+  const f = { g, y, speed, turn, rnd: r, car, x: r() * WORLD_W, z: r() * WORLD_H, yaw: r() * 6.28, bank: 0, t: r() * 10 };
+  flyerWaypoint(f); return f;
+}
 function updateFlyers(dt) {
   for (const f of flyers) {
-    f.a += f.w * dt;
-    const x = f.cx + Math.cos(f.a) * f.r, z = f.cz + Math.sin(f.a) * f.r;
-    const dx = -Math.sin(f.a) * Math.sign(f.w), dz = Math.cos(f.a) * Math.sign(f.w);
-    f.g.position.set(x, f.y + Math.sin(f.a * 3) * 1.5, z);
-    f.g.rotation.set(0, Math.atan2(dx, dz), 0); f.g.rotateZ(-Math.sign(f.w) * 0.18);
+    f.t += dt;
+    const want = Math.atan2(f.tx - f.x, f.tz - f.z), d = Math.atan2(Math.sin(want - f.yaw), Math.cos(want - f.yaw));
+    const rate = clamp(d, -f.turn, f.turn);   // a steady, limited turn rate
+    f.yaw += rate * dt;
+    f.bank += (-rate / f.turn * 0.35 - f.bank) * Math.min(1, dt * 1.5);
+    f.x += Math.sin(f.yaw) * f.speed * dt; f.z += Math.cos(f.yaw) * f.speed * dt;
+    if (Math.hypot(f.tx - f.x, f.tz - f.z) < 60) flyerWaypoint(f);
+    f.g.position.set(f.x, f.y + Math.sin(f.t * 0.5) * 0.6, f.z);
+    f.g.rotation.set(0, f.yaw, 0); f.g.rotateZ(f.bank);
+    if (f.car) f.car.body.rotation.set(0, 0, 0);
+    const st = f.g.userData.strobe; if (st) st.visible = (f.t % 1.4) < 0.12;
   }
 }
 
@@ -6130,7 +6337,28 @@ let myHorse = null;   // the saddle, above the ground
 const HORSE_COATS = [0x5a3018, 0x7a3a1c, 0x1e1813, 0x6a655e, 0x9a7440, 0x3a2212, 0x5e3a22];
 const HORSE_CLOTHS = [0x2f5d8a, 0x8a6a2f, 0x3f6a34, 0x6a2f5d, 0x2f2f2f];
 const ENFORCER_CLOTH = 0x7a1515;
-const horseMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78 });
+// A real coat: fine hair grain running along the body, soft dapples, a lighter belly and a
+// satin sheen, all worked out from where on the horse each point is (the horse has no texture of its own).
+const horseMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.02 });
+horseMat.onBeforeCompile = sh => {
+  sh.vertexShader = "varying vec3 vHP;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nvHP = position;");
+  sh.fragmentShader = `varying vec3 vHP;
+    float hh(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+    float vn(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(mix(hh(i), hh(i + vec3(1,0,0)), f.x), mix(hh(i + vec3(0,1,0)), hh(i + vec3(1,1,0)), f.x), f.y),
+                 mix(mix(hh(i + vec3(0,0,1)), hh(i + vec3(1,0,1)), f.x), mix(hh(i + vec3(0,1,1)), hh(i + vec3(1,1,1)), f.x), f.y), f.z); }
+  ` + sh.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
+    {
+      float grain = vn(vHP * vec3(90.0, 90.0, 14.0)) * 0.6 + vn(vHP * vec3(160.0, 160.0, 30.0)) * 0.4;   // hair, running nose to tail
+      float dapple = smoothstep(0.55, 0.8, vn(vHP * 5.0 + 3.1));
+      float belly = 1.0 - smoothstep(0.95, 1.2, vHP.y);
+      float coat = step(0.06, max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)));
+      diffuseColor.rgb *= mix(1.0, 0.86 + grain * 0.26, coat);
+      diffuseColor.rgb += diffuseColor.rgb * dapple * 0.14 * coat;
+      diffuseColor.rgb *= 1.0 + belly * 0.12 * coat;
+    }`);
+};
+horseMat.customProgramCacheKey = () => "gill-horse";
 const horseGeoCache = {};
 // The skeleton at rest: [name, parent, x, y, z]. Legs are front left, front right, hind left, hind right.
 const HORSE_BONES = [["root", -1, 0, 0, 0], ["body", 0, 0, 1.2, 0], ["neck", 1, 0, 1.38, 0.68], ["head", 2, 0, 1.86, 1.32], ["tail", 1, 0, 1.4, -0.92],
@@ -6356,7 +6584,7 @@ function makeRider(kind, x, z, route, extra = {}) {
     const h = makeHorse(x, z, 0, { coat: HORSE_COATS[Math.floor(Math.random() * HORSE_COATS.length)], cloth: ENFORCER_CLOTH, owner: "enemy" });
     a.pos.set(x, floorAt(x, z), z); scene.add(a.root); seat(a, true); a.play("fight_idle");
     h.rider = a;
-    const e = Object.assign({ a, qd: null, route, leg: 1, state: "patrol", meter: 0, hp: kind === "gilded" ? 5 : 3, hidden: false, cool: 0.5, hitT: 0, lastSeen: new THREE.Vector3(), searchT: 0, speed: 2.1, kind, shiftT: 0, horse: h }, extra);
+    const e = Object.assign({ a, qd: null, route, leg: 1, state: "patrol", meter: 0, hp: kind === "gilded" ? 12 : 8, hidden: false, cool: 0.5, hitT: 0, lastSeen: new THREE.Vector3(), searchT: 0, speed: 2.1, kind, shiftT: 0, horse: h }, extra);
     enemies.push(e);
     return e;
   });
@@ -6490,6 +6718,7 @@ function talkToAmbient() {
   const p = ambient.find(p => dist2(p.a.pos, koda.pos) < 2.8);
   if (!p) return false;
   p.a.faceTo(koda.pos.x, koda.pos.z);
+  if (p.job === "sell") { openStall(p.line); return true; }
   toast(p.job === "sell" ? `"${p.line}"` : `"${["Evening.", "Stay out of the wardens' way.", "Heard the music tonight?", "Busy day."][Math.floor(Math.random() * 4)]}"`, 2.5);
   if (p.job === "walk") { p.wait = 3; p.to = null; }
   return true;
@@ -6528,7 +6757,7 @@ function prayNear() {
   if (!sh) return false;
   save.shrines = save.shrines || {};
   if (!save.shrines[sh.q.id]) {
-    save.shrines[sh.q.id] = true; writeSave(); lightShrines(); sfxUnlock();
+    save.shrines[sh.q.id] = true; writeSave(); lightShrines(); sfxUnlock(); koda.faceTo(sh.x, sh.z); playCine("prayer");
     toast(`Prayer point found in ${sh.q.name}. Travel here any time from the map.`, 3.5);
   } else popText("PRAYED");
   return true;
@@ -6595,12 +6824,16 @@ async function coopJoin(code, shard = 1) {
   voiceWire(ch);
   ch.on("broadcast", { event: "piece" }, ({ payload: m }) => coopPiece(m.rec, false));
   ch.on("broadcast", { event: "unpiece" }, ({ payload: m }) => coopUnpiece(m.key));
+  ch.on("broadcast", { event: "paint" }, ({ payload: m }) => coopPaint(m.key, m.colour));
+  ch.on("broadcast", { event: "paints" }, ({ payload: m }) => { if (m.to === coop.id) for (const k in m.list) coopPaint(k, m.list[k]); });
   ch.on("broadcast", { event: "pieces" }, ({ payload: m }) => { if (m.to === coop.id) for (const rec of m.list) coopPiece(rec, false); });
   ch.on("presence", { event: "join" }, ({ key }) => {
     // Whoever has been here longest hands the newcomer what the room has built so far.
     const list = coop.pieces.map(p => p.rec).concat(worldMade.filter(m => !coop.pieces.some(p => p.made === m)).map(m => m.rec));
     if (key !== coop.id && list.length) ch.send({ type: "broadcast", event: "pieces", payload: { to: key, list } });
     if (key !== coop.id) setTimeout(bountyAnnounce, 1500);   // anyone arriving hears about a bounty on you
+    { const list = {}; for (const k in HOUSE_PAINT) if (HOUSE_PAINT[k]) list[k] = HOUSE_PAINT[k];   // and sees the houses you painted
+      if (key !== coop.id && Object.keys(list).length) ch.send({ type: "broadcast", event: "paints", payload: { to: key, list } }); }
   });
   ch.on("presence", { event: "sync" }, () => {
     let st = {}; try { st = ch.presenceState(); } catch (e) {}
@@ -6854,7 +7087,7 @@ function wakePlacedEnforcers() {
     makeActor(kind + ".glb", ENEMIES[kind] || 1.9).then(a => {
       if (!a || !(mission && mission.def.free)) return;
       a.pos.set(r.x, floorAt(r.x, r.z), r.z); scene.add(a.root); a.play("walk");
-      enemies.push({ a, qd: null, route, leg: 1, state: "patrol", meter: 0, hp: r.model === "gilded" ? 5 : 3, hidden: false, cool: 0.5, hitT: 0, lastSeen: new THREE.Vector3(), searchT: 0, speed: 2.2, kind: r.model, shiftT: 0, placed: m });
+      enemies.push({ a, qd: null, route, leg: 1, state: "patrol", meter: 0, hp: r.model === "gilded" ? 12 : 8, hidden: false, cool: 0.5, hitT: 0, lastSeen: new THREE.Vector3(), searchT: 0, speed: 2.2, kind: r.model, shiftT: 0, placed: m });
     }).catch(() => null);
   }
 }
@@ -6885,8 +7118,8 @@ function closeShop() { $("shop").classList.add("hidden"); if (shopOpen) { shopOp
 async function renderShop() {
   const kinds = shopSells === "general" ? Object.keys(SHOP_ITEMS) : [shopSells];
   const online = await refreshInv();
-  $("shopNote").textContent = online ? `You have ${credits} credits. Feelz Run finds turn into credits.` : "Sign in to Feelz Machine to shop with your credits. You can still gather by hand (hold ACTION).";
-  $("shopList").innerHTML = kinds.map(k => `<div class="shop-row" data-k="${k}"><span>${SHOP_ITEMS[k][1]}</span><b>${SHOP_ITEMS[k][0]}</b><small>${SHOP_ITEMS[k][2]} each · you have ${inv[k] || 0}</small><button class="ghost" data-n="1" ${online ? "" : "disabled"}>Buy 1</button><button class="primary" data-n="10" ${online ? "" : "disabled"}>Buy 10</button></div>`).join("");
+  $("shopNote").textContent = online ? `You have ${credits} credits. Feelz Run finds turn into credits.` : `You have ${life.coins || 0} cr on this device. Sign in to Feelz Machine to shop with your credits.`;
+  $("shopList").innerHTML = kinds.map(k => `<div class="shop-row" data-k="${k}"><span>${SHOP_ITEMS[k][1]}</span><b>${SHOP_ITEMS[k][0]}</b><small>${SHOP_ITEMS[k][2]} each · you have ${inv[k] || 0}</small><button class="ghost" data-n="1">Buy 1</button><button class="primary" data-n="10">Buy 10</button></div>`).join("");
   $("shopConvert").disabled = !online;
 }
 (function shopControls() {
@@ -6894,6 +7127,11 @@ async function renderShop() {
   $("shopList").addEventListener("click", async e => {
     const b = e.target.closest("button"), row = e.target.closest(".shop-row"); if (!b || !row) return;
     b.disabled = true;
+    if (!invOnline) {   // signed out: pay with the cash on this device
+      const k = row.dataset.k, n = +b.dataset.n, cost = SHOP_ITEMS[k][2] * n;
+      if ((life.coins || 0) < cost) { $("shopNote").textContent = "Not enough cash. Take a job from the BAG, or gather by hand."; b.disabled = false; return; }
+      life.coins -= cost; inv[k] = (inv[k] || 0) + n; saveInv(); lifeSave(); drawInventory(); drawHotbar(); sfxUnlock(); await renderShop(); return;
+    }
     const { data, error } = await ONLINE.rpc("gill_buy", { p_kind: row.dataset.k, p_qty: +b.dataset.n });
     if (error) $("shopNote").textContent = /Not enough credits/.test(error.message) ? "Not enough credits. Play Feelz Run for more, or gather by hand." : "Couldn't buy that. Try again.";
     else { for (const m of MATS) inv[m] = data[m] || 0; credits = data.credits; sfxUnlock(); await renderShop(); }
@@ -7213,6 +7451,8 @@ function spotAhead(dist = 1.6) { const f = forward(koda); return { x: koda.pos.x
 const inPlace = (x, z) => S.quadrants.some(q => x >= q.x0 && x <= q.x0 + q.w && z >= q.z0 && z <= q.z0 + q.d);
 function lifeAction() {
   if (!(mission && mission.def.free)) return false;
+  if (carDriving() && pumpNear()) return openFuel();   // stopped in the circle at the pumps
+  if (!carDriving() && dealerNear() && !carNear()) return openDealer();   // Feelz Motors
   if (carAction()) return true;   // get in (or out of) a hover car
   if (fishing && fishing.bite) { fishing = null; giveItem("fish"); popText("+1 FISH"); sfxUnlock(); return true; }
   // the things he built that do something
@@ -7258,7 +7498,7 @@ function lifeAction() {
       const out = (k) => Math.hypot(Math.max(k.minX - koda.pos.x, 0, koda.pos.x - k.maxX), Math.max(k.minZ - koda.pos.z, 0, koda.pos.z - k.maxZ));
       const house = blockers.filter(k => k.paintKey && k.mesh && out(k) < 2.4).sort((a, c) => out(a) - out(c))[0];
       if (!house) { toast("Stand by a block or a house wall to paint it. Pick the colour in the BAG.", 2.5); return true; }
-      repaintBuilding(house, life.paint); popText("PAINTED"); sfxUnlock(); return true;
+      repaintBuilding(house, life.paint); if (coop.ch) coop.ch.send({ type: "broadcast", event: "paint", payload: { key: house.paintKey, colour: life.paint || "" } }); popText("PAINTED"); sfxUnlock(); return true;
     }
     b.rec.model = life.paint; for (const m of b.meshes) if (m.material) { m.material = m.material.clone(); m.material.color.set(life.paint); }
     const table = typeof saveTable === "function" && saveTable(); if (table && b.rec.id && ONLINE) ONLINE.from(table).update({ model: life.paint }).eq("id", b.rec.id).then(() => {});
@@ -7432,6 +7672,11 @@ function playA(a, name, scale = 1) {
 }
 function updateAnimals(dt) {
   const cx = camera.position.x, cz = camera.position.z;
+  // The first time he walks up to a stray, say how to win it over.
+  if (koda && !life.toldStray && mission && mission.def.free) {
+    const d = LIFE.animals.find(a => a.stray && Math.hypot(a.root.position.x - koda.pos.x, a.root.position.z - koda.pos.z) < 9);
+    if (d) { life.toldStray = true; lifeSave(); toast("A stray dog. Make a pet treat from a fish or a carrot (BAG, Craft), hold it and press ACTION by the dog to make a friend.", 6); }
+  }
   for (const a of LIFE.animals) {
     const p = a.root.position;
     if (!a.root.visible || Math.hypot(p.x - cx, p.z - cz) > 120) continue;
@@ -7484,11 +7729,13 @@ async function placeAnimals() {
   e = edge(Q("q12"), "e"); herd("fox", e.x, e.z, 3, { speed: 1.8, shy: true }); herd("wolf", e.x, e.z, 2, { speed: 1.6, shy: true });
   e = edge(Q("q11"), "e"); herd("wolf", e.x, e.z, 2, { speed: 1.6, shy: true });
   // strays: in the townships, by the walls
-  for (const id of ["q01", "q08", "q09"]) {
-    const q = Q(id);
-    for (let i = 0; i < 2; i++) for (let t = 0; t < 20; t++) {
+  // Every township has a few, and there are always two on Koda's own street.
+  const dogPlaces = new Set(["q01", "q08", "q09", ...S.quadrants.filter(q => districtOf(q) === "lc").map(q => q.id)]);
+  for (const id of dogPlaces) {
+    const q = Q(id); if (!q) continue;
+    for (let i = 0; i < (id === "q01" ? 3 : 2); i++) for (let t = 0; t < 20; t++) {
       const x = q.x0 + 10 + r() * (q.w - 20), z = q.z0 + 10 + r() * (q.d - 20);
-      if (!onRoad(x, z, 1) && !blocked(x, z, 0.8)) { jobs.push(spawnAnimal(i ? "shibainu" : "husky", x, z, { stray: true, speed: 1.3 })); break; }
+      if (!onRoad(x, z, 1) && !blocked(x, z, 0.8)) { jobs.push(spawnAnimal(i % 2 ? "shibainu" : "husky", x, z, { stray: true, speed: 1.3 })); break; }
     }
   }
   await Promise.all(jobs);
@@ -8083,36 +8330,54 @@ const skyDome = new THREE.Mesh(new THREE.SphereGeometry(480, 32, 16), new THREE.
 }));
 skyDome.renderOrder = -10; skyDome.frustumCulled = false; scene.add(skyDome);
 
-// Clouds: soft white puffs, a few dozen of them, each a cluster of spheres in one instanced draw.
-const CLOUD_N = phone ? 18 : 34, PUFFS = phone ? 7 : 10;
-const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.92, fog: false, depthWrite: false });
-// Lit like real cloud: bright, sunlit tops, soft grey bellies.
-cloudMat.onBeforeCompile = sh => {
-  sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying float vUp;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvUp = position.y;");
-  sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vUp;").replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= mix(0.58, 1.12, smoothstep(-0.9, 0.9, vUp));");
-};
-const cloudMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), cloudMat, CLOUD_N * PUFFS);
+// Clouds: each one a heap of soft, fluffy-edged puffs that always face you, flat underneath and
+// piled up on top, sunlit above and grey in the belly, like real cumulus. One draw for the lot.
+const CLOUD_N = phone ? 16 : 30, PUFFS = phone ? 12 : 18;
+const cloudTex = (() => {
+  const c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d");
+  const r = rng(77);
+  for (let i = 0; i < 26; i++) {   // a soft heap of overlapping blobs: a ragged, fluffy edge
+    const a = r() * 6.28, d = r() * 30, x = 64 + Math.cos(a) * d, y = 64 + Math.sin(a) * d * 0.8, rad = 18 + r() * 22;
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    gr.addColorStop(0, "rgba(255,255,255,0.55)"); gr.addColorStop(0.6, "rgba(255,255,255,0.22)"); gr.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = gr; g.beginPath(); g.arc(x, y, rad, 0, 7); g.fill();
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+const cloudMat = new THREE.MeshBasicMaterial({ map: cloudTex, color: 0xffffff, transparent: true, opacity: 0.9, fog: false, depthWrite: false });
+const cloudMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), cloudMat, CLOUD_N * PUFFS);
 cloudMesh.frustumCulled = false; cloudMesh.renderOrder = -5; scene.add(cloudMesh);
 const clouds = [];
 {
-  const r = rng(5150);
+  const r = rng(5150), col = new THREE.Color();
+  let n = 0;
   for (let i = 0; i < CLOUD_N; i++) {
     const puffs = [];
-    // a flat-bottomed heap: big puffs low in the middle, smaller ones round the edges and on top
-    for (let k = 0; k < PUFFS; k++) { const e = r(); puffs.push({ x: (r() - 0.5) * 36 * (0.4 + e), y: (1 - e) * 7 + r() * 2, z: (r() - 0.5) * 18 * (0.4 + e), s: 6 + (1 - e) * 10 }); }
-    clouds.push({ x: r() * (WORLD_W + 600) - 300, z: r() * (WORLD_H + 600) - 300, y: 120 + r() * 40, k: 0.7 + r() * 0.8, show: r(), puffs });
+    for (let k = 0; k < PUFFS; k++) {
+      // big puffs low and wide in the middle, smaller ones heaped on top
+      const e = r(), y = Math.pow(r(), 1.6) * 16 * (1 - e * 0.5);
+      puffs.push({ x: (r() - 0.5) * 60 * (0.35 + e), y, z: (r() - 0.5) * 34 * (0.35 + e), s: 16 + (1 - e) * 22 + r() * 6 });
+      // sunlit on top, grey underneath
+      const lit = 0.66 + 0.34 * Math.min(1, y / 12);
+      cloudMesh.setColorAt(n++, col.setRGB(lit * 0.97, lit * 0.98, lit));
+    }
+    puffs.sort((p, q) => p.y - q.y);
+    clouds.push({ x: r() * (WORLD_W + 600) - 300, z: r() * (WORLD_H + 600) - 300, y: 115 + r() * 45, k: 0.7 + r() * 0.8, show: r(), puffs });
   }
+  if (cloudMesh.instanceColor) cloudMesh.instanceColor.needsUpdate = true;
 }
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3();
 function drawClouds(dt) {
   let n = 0;
+  _q.copy(camera.quaternion);   // every puff faces the camera
   for (const c of clouds) {
     c.x += SKY.wind.x * dt; c.z += SKY.wind.y * dt;
     if (c.x > WORLD_W + 300) c.x -= WORLD_W + 600; if (c.z > WORLD_H + 300) c.z -= WORLD_H + 600;
+    if (c.x < -300) c.x += WORLD_W + 600; if (c.z < -300) c.z += WORLD_H + 600;
     const on = c.show < SKY.w.cover;
     for (const p of c.puffs) {
       const s = on ? p.s * c.k : 0.001;
-      _v.set(c.x + p.x * c.k, c.y + p.y, c.z + p.z * c.k); _s.set(s, s * 0.55, s);
+      _v.set(c.x + p.x * c.k, c.y + p.y * c.k, c.z + p.z * c.k); _s.set(s, s * 0.8, 1);
       _m4.compose(_v, _q, _s); cloudMesh.setMatrixAt(n++, _m4);
     }
   }
@@ -8226,7 +8491,7 @@ function plantGrass() {
     const hsh = Math.sin(gx * 127.1 + gz * 311.7) * 43758.5453, f = hsh - Math.floor(hsh), f2 = (f * 7.13) % 1, f3 = (f * 13.7) % 1;
     const x = gx * step + (f - 0.5) * step, z = gz * step + (f2 - 0.5) * step;
     if (Math.hypot(x - c.x, z - c.z) > R || !near.some(q => x > q.x0 && x < q.x0 + q.w && z > q.z0 && z < q.z0 + q.d)) continue;
-    if (onRd(x, z) || blocked(x, z, 0.3)) continue;
+    if (onRd(x, z) || blocked(x, z, 0.3) || onRiver(x, z, 1.5)) continue;
     const s = 0.3 + f3 * 0.38;
     _v.set(x, terrainAt(x, z) + 0.02, z); _q.setFromAxisAngle(_s.set(0, 1, 0), f * 6.28); _s.set(s * 1.3, s * (0.8 + f2 * 0.6), s * 1.3);
     _m4.compose(_v, _q, _s); grassWild.setMatrixAt(n++, _m4);
@@ -8316,7 +8581,7 @@ function skyTick(dt) {
   skyDome.position.copy(camera.position);
   // Cloud colour follows the light.
   cloudMat.color.setRGB(1, 1, 1).lerp(new THREE.Color(1, 0.72, 0.6), dusk * 0.8).lerp(new THREE.Color(0.18, 0.2, 0.28), night).lerp(new THREE.Color(0.45, 0.48, 0.52), W.dark * 0.8);
-  cloudMat.opacity = 0.75 + W.dark * 0.2;
+  cloudMat.opacity = 0.82 + W.dark * 0.15;
   drawClouds(dt); drawRain(dt); flyDrones(dt, skyT);
   grassTime.value = skyT * (1 + W.rain * 0.8); flowWater(skyT);
   if (themed) { skyDome.visible = false; cloudMesh.visible = false; return; }
@@ -8353,13 +8618,20 @@ const CAR_KINDS = [
 const HOVER = 0.85;
 // Every car its own paint: light bodies take a colour, coloured ones turn round the wheel.
 // Taxis are mostly the white you know.
-const CAR_PAINTS = ["#f4f4f2", "#e9e9e6", "#c0c3c8", "#8c9097", "#3a3d42", "#141518", "#b3121c", "#e0452b", "#1e3a8a", "#2f6fd6",
+// No plain greys: a grey car reads as an unfinished model, so silver is the palest it gets.
+const CAR_PAINTS = ["#f4f4f2", "#e9e9e6", "#b9c4d0", "#2a2f3a", "#141518", "#b3121c", "#e0452b", "#1e3a8a", "#2f6fd6",
   "#0f5132", "#2e7d32", "#f2b544", "#ffd84d", "#6b2b7a", "#d1c3a1", "#7d1d2c", "#38bdf8", "#ff7a1a", "#5c3d2e", "#ff5d8f", "#14b8a6"];
 function paintCar(m, kind, paint) {
   const taxiWhite = !paint && kind.m === "v-quantum" && Math.random() < 0.6;
   const tint = paint || (taxiWhite ? "#f4f4f2" : CAR_PAINTS[Math.floor(Math.random() * CAR_PAINTS.length)]);
   const hue = paint || taxiWhite ? 0 : (Math.random() * 2 - 1) * Math.PI;
-  m.traverse(o => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(x => tintMaterial(x, { tint, hue, lo: 0.42, hi: 0.72 })) : tintMaterial(o.material, { tint, hue, lo: 0.42, hi: 0.72 }); });
+  // Paint has a shine: polished, not the raw scan's matte finish.
+  const gloss = (mt, floor) => { const t = tintMaterial(mt, { tint, hue, lo: 0.42, hi: 0.72, under: 1, floor }); t.roughnessMap = null; t.roughness = 0.3; t.metalness = 0.18; t.envMapIntensity = 1.3; return t; };
+  m.traverse(o => {
+    if (!o.isMesh) return;
+    const floor = null;
+    o.material = Array.isArray(o.material) ? o.material.map(x => gloss(x, floor)) : gloss(o.material, floor);
+  });
 }
 // The thruster glow on the road: a soft round pool of light, not a sheet.
 const glowTex = (() => {
@@ -8585,9 +8857,12 @@ async function updateTraffic(dt) {
     const cx = p.x + lx, cz = p.z + lz;
     if (Math.hypot(cx - koda.pos.x, cz - koda.pos.z) > 160) { const sp = spotOnNet(koda.pos.x, koda.pos.z, 50, 120); if (sp) placeOnNet(c, sp); continue; }
     let want = c.speed;
-    // Stop for Koda (or anyone) standing in front.
-    const ahead = (koda.pos.x - cx) * fx + (koda.pos.z - cz) * fz, side = Math.abs((koda.pos.x - cx) * fz - (koda.pos.z - cz) * fx);
-    if (ahead > 0 && ahead < 8 && side < 1.8 && !lifeDriving()) want = 0;
+    // Stop for Koda, or anyone, standing or walking in front.
+    for (const q of walkersNear(cx, cz, 10)) {
+      if (q === koda && lifeDriving()) continue;
+      const ahead = (q.pos.x - cx) * fx + (q.pos.z - cz) * fz, side = Math.abs((q.pos.x - cx) * fz - (q.pos.z - cz) * fx);
+      if (ahead > 0 && ahead < 8 && side < 1.8) { want = 0; break; }
+    }
     // A gap to the car in front in the same lane: ease off from 24 m, stop at 8 m.
     let gap = Infinity, frontV = 0;
     for (const o of TRAFFIC) {
@@ -8623,6 +8898,52 @@ async function updateTraffic(dt) {
     hoverPose(c, dt, cx, cz, Math.atan2(fx, fz), v);
   }
   updateLights();
+}
+
+// Everyone on foot near a point: Koda, townsfolk, people walking the streets, the story's people.
+function walkersNear(x, z, r) {
+  const out = [];
+  const add = a => { if (a && a.pos && Math.abs(a.pos.x - x) < r && Math.abs(a.pos.z - z) < r) out.push(a); };
+  add(koda);
+  for (const p of (typeof ambient !== "undefined" ? ambient : [])) add(p.a);
+  for (const w of (typeof WALKERS !== "undefined" ? WALKERS : [])) add(w.a);
+  for (const n of npcs) add(n.a);
+  return out;
+}
+/* Cars are solid. Nobody walks through one and no car goes through anybody: whoever is inside a
+   car's footprint is moved out to its nearest side. Driving, the car you drive nudges people
+   aside and stops against other cars. */
+function carsSolid() {
+  const cars = TRAFFIC.filter(c => c.g.visible).concat(PARKED_CARS);
+  const me = driving ? { x: koda.pos.x, z: koda.pos.z, yaw: driving.yaw, L: driving.kind.len / 2, W: driving.kind.len * 0.22 } : null;
+  for (const c of cars) {
+    const x = c.g.position.x, z = c.g.position.z, yaw = c.g.rotation.y, L = c.kind.len / 2 + 0.3, W = c.kind.len * 0.22 + 0.3;
+    if (Math.abs(x - koda.pos.x) > 30 || Math.abs(z - koda.pos.z) > 30) continue;
+    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    const out = (pos, pad = 0) => {
+      const dx = pos.x - x, dz = pos.z - z, a = dx * sy + dz * cy, b = dx * cy - dz * sy;
+      const pa = L + pad - Math.abs(a), pb = W + pad - Math.abs(b);
+      if (pa <= 0 || pb <= 0) return false;
+      if (pa < pb) { const k = Math.sign(a || 1) * pa; pos.x += sy * k; pos.z += cy * k; }
+      else { const k = Math.sign(b || 1) * pb; pos.x += cy * k; pos.z -= sy * k; }
+      return true;
+    };
+    for (const p of walkersNear(x, z, L + 2)) {
+      if (p === koda && driving) continue;
+      if (out(p.pos) && p === koda) koda.pos.y = Math.max(koda.pos.y, groundAt(koda.pos.x, koda.pos.z));
+    }
+    if (me) out(koda.pos, me.W);   // the car you drive against this one
+  }
+  if (me) {
+    // People in the way of the car you're driving step aside.
+    const sy = Math.sin(me.yaw), cy = Math.cos(me.yaw);
+    for (const p of walkersNear(koda.pos.x, koda.pos.z, me.L + 2)) {
+      if (p === koda) continue;
+      const dx = p.pos.x - koda.pos.x, dz = p.pos.z - koda.pos.z, a = dx * sy + dz * cy, b = dx * cy - dz * sy;
+      const pa = me.L + 0.3 - Math.abs(a), pb = me.W + 0.3 - Math.abs(b);
+      if (pa > 0 && pb > 0) { const k = Math.sign(b || 1) * pb; p.pos.x += cy * k; p.pos.z -= sy * k; }
+    }
+  }
 }
 
 /* ---------- parking ----------
@@ -8671,7 +8992,7 @@ async function makeParked() {
   }
   if (life.myCar) {   // the car you left last time is where you left it
     const k = CAR_KINDS.find(q => q.m === life.myCar.m);
-    if (k) { const c = await makeCar(k, life.myCar.paint); if (c) { c.paint = life.myCar.paint; c.x = life.myCar.x; c.z = life.myCar.z; c.yaw = life.myCar.yaw || 0; c.mine = true; hoverPose(c, 0.016, c.x, c.z, c.yaw, 0); PARKED_CARS.push(c); } }
+    if (k) { const c = await makeCar(k, life.myCar.paint); if (c) { c.paint = life.myCar.paint; if (life.myCar.fuel !== undefined) c.fuel = life.myCar.fuel; c.x = life.myCar.x; c.z = life.myCar.z; c.yaw = life.myCar.yaw || 0; c.mine = true; hoverPose(c, 0.016, c.x, c.z, c.yaw, 0); PARKED_CARS.push(c); } }
   }
 }
 function carNear(r = 3.2) {
@@ -8689,9 +9010,9 @@ function carAction() {
   return true;
 }
 function leaveCar() {
-  const c = driving; if (!c) return; driving = null;
+  const c = driving; if (!c) return; driving = null; if (typeof saveMyFuel === "function") { c.mine = true; saveMyFuel(c); }
   c.x = koda.pos.x; c.z = koda.pos.z; c.mine = true; PARKED_CARS.push(c);
-  life.myCar = { m: c.kind.m, paint: c.paint || null, x: +c.x.toFixed(1), z: +c.z.toFixed(1), yaw: +c.yaw.toFixed(2) }; lifeSave();
+  life.myCar = { m: c.kind.m, paint: c.paint || null, x: +c.x.toFixed(1), z: +c.z.toFixed(1), yaw: +c.yaw.toFixed(2), fuel: c.fuel }; lifeSave();
   const side = { x: koda.pos.x + Math.cos(c.yaw) * 2.2, z: koda.pos.z - Math.sin(c.yaw) * 2.2 }, s = freeSpot(side.x, side.z, 0.5);
   koda.pos.set(s.x, groundAt(s.x, s.z), s.z); koda.root.visible = true;
   pushMsg("note", "Parked. It's on your map.", 3);
@@ -8707,7 +9028,7 @@ const carDriving = () => !!driving;
 function carsTick(dt) {
   if (!koda) return;
   if (state === "play" && mission && mission.def.free) makeParked();
-  updateTraffic(dt); updateDriving(dt);
+  updateTraffic(dt); updateDriving(dt); carsSolid();
   // parked ones idle on their thrusters
   for (const c of PARKED_CARS) if (Math.hypot(c.x - koda.pos.x, c.z - koda.pos.z) < 90) hoverPose(c, dt, c.x, c.z, c.yaw, 0);
 }
@@ -8732,7 +9053,7 @@ function carStoreHTML() {
 }
 async function loadGarage() {
   if (!online()) return;
-  try { const { data, error } = await ONLINE.from("gill_cars").select("kind, paint").order("bought_at"); if (!error && data) { life.garage = data.map(r => ({ m: r.kind, paint: r.paint })); lifeSave(); } } catch (e) { /* the device copy stands */ }
+  try { const { data, error } = await ONLINE.from("gill_cars").select("kind, paint").order("bought_at"); if (!error && data) { const old = life.garage || []; life.garage = data.map(r => { const o = old.find(g => g.m === r.kind && g.paint === r.paint); return { m: r.kind, paint: r.paint, fuel: o ? o.fuel : undefined }; }); lifeSave(); } } catch (e) { /* the device copy stands */ }
 }
 async function buyCar(m) {
   const k = CAR_KINDS.find(q => q.m === m), price = CAR_PRICE[m], paint = life.carPaint || STORE_PAINTS[0]; if (!k) return;
@@ -8935,13 +9256,14 @@ const gearParse = v => { if (!v) return null; const [c, f] = String(v).split("|"
 /* Tinting: light, unsaturated parts of a texture take the colour (keeping the texture's shading);
    dark parts, straps and soles stay as they are. "all" retints everything by its brightness,
    for metal. Hue turns the saturated parts round the colour wheel (cars). One shader for all. */
-function tintMaterial(mat, { tint = "#ffffff", amt = 1, all = false, hue = 0, glow = 0, lo = 0.25, hi = 0.6 } = {}) {
+function tintMaterial(mat, { tint = "#ffffff", amt = 1, all = false, hue = 0, glow = 0, lo = 0.25, hi = 0.6, under = 0, floor = null } = {}) {
   const m = mat.clone();
-  const u = { uTint: { value: new THREE.Color(tint) }, uAmt: { value: amt }, uAll: { value: all ? 1 : 0 }, uHue: { value: hue }, uGlow: { value: glow }, uLo: { value: lo }, uHi: { value: hi } };
+  const u = { uTint: { value: new THREE.Color(tint) }, uAmt: { value: amt }, uAll: { value: all ? 1 : 0 }, uHue: { value: hue }, uGlow: { value: glow }, uLo: { value: lo }, uHi: { value: hi }, uUnder: { value: under }, uFloor: { value: floor === null ? -1e9 : floor } };
   m.userData.tint = u;
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, u);
-    sh.fragmentShader = "uniform vec3 uTint; uniform float uAmt, uAll, uHue, uGlow, uLo, uHi;\n" + sh.fragmentShader
+    sh.vertexShader = "varying float vTintY;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nvTintY = position.y;");
+    sh.fragmentShader = "uniform vec3 uTint; uniform float uAmt, uAll, uHue, uGlow, uLo, uHi, uUnder, uFloor;\nvarying float vTintY;\n" + sh.fragmentShader
       .replace("#include <map_fragment>", `#include <map_fragment>
         float tL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         float tMx = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), tMn = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
@@ -8953,10 +9275,18 @@ function tintMaterial(mat, { tint = "#ffffff", amt = 1, all = false, hue = 0, gl
           diffuseColor.rgb = mix(diffuseColor.rgb, max(rot, 0.0), smoothstep(0.2, 0.45, tSat));
         }
         float tW = uAll > 0.5 ? 1.0 : smoothstep(uLo, uHi, tL) * (1.0 - smoothstep(0.18, 0.4, tSat));
+        float tLow = 1.0 - step(uFloor, vTintY);   // cars: the thrusters below the body keep their own look
+        tW *= 1.0 - tLow;
         vec3 tC = uAll > 0.5 ? uTint * (0.25 + 1.1 * tL) : uTint * (0.3 + 0.85 * tL);
         diffuseColor.rgb = mix(diffuseColor.rgb, tC, tW * uAmt);`)
+      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+        if (uUnder > 0.0) {   // cars: whatever faces the road (wheel arches, the underside) is black
+          float uY = normalize((vec4(normal, 0.0) * viewMatrix).xyz).y;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.025), uUnder * (1.0 - smoothstep(-0.45, -0.1, uY)) * (1.0 - smoothstep(0.35, 0.6, tSat)));
+        }`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
-        totalEmissiveRadiance += uTint * tW * uGlow;`);
+        totalEmissiveRadiance += uTint * tW * uGlow;
+        totalEmissiveRadiance += vec3(0.25, 0.85, 1.0) * tLow * smoothstep(0.45, 0.8, tL) * 0.55;`);
   };
   m.customProgramCacheKey = () => "gill-tint";
   return m;
@@ -9241,3 +9571,506 @@ if ($("style")) (() => {
   $("styleDone").addEventListener("click", () => { $("style").classList.add("hidden"); if (state === "title") $("title").classList.remove("hidden"); window.GILL_NOCAM = false; if (koda) updateCamera(0, true); });
 })();
 window.GILL_GEAR = { GEAR, applyGear, jet, jetUnlocked, gearPiece, boneRegion, tintMaterial };
+
+/* ---------- cutscenes ----------
+   Short scenes played in the city itself, with the game's own people, cars and light, before the
+   story card. Each scene is a few shots: what's in the frame, where the camera goes, and the lines
+   that are said, shown as captions under widescreen bars. A tap, Space, Enter or A skips it.
+
+     opening    the sky falls on Koda's street; everyone looks up. Then a hot, still day: Koda
+                face down in the dust, gets up, the camera turning round him as he looks about.
+     prayer     a prayer point lit: seen from his back, light runs out from him in a growing ring.
+     skyway     the Quantums lift off the rank, and above them the skyway is full of traffic.
+     emitters   the street together: people pushing blocks into place while others build.
+     jetpack    night: Koda flies past Fifty Tower on his jetpack.
+     neighbours friends round a table of food, eating and laughing.
+     ending     sunset behind the yard, the Golf Mk1 in the driveway, quiet. */
+const CINE = { on: false, t: 0, shots: [], i: 0, st: 0, done: null, made: [], actors: [], prev: null, hour: null, lines: [], lineI: -1, gear: null };
+const cineEl = (() => {
+  const el = document.createElement("div");
+  el.style.cssText = "position:fixed;inset:0;z-index:40;pointer-events:auto;display:none;";
+  el.innerHTML = `<div style="position:absolute;left:0;right:0;top:0;height:11vh;background:#000"></div>
+    <div style="position:absolute;left:0;right:0;bottom:0;height:11vh;background:#000"></div>
+    <div id="cineFade" style="position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:none"></div>
+    <div id="cineLine" style="position:absolute;left:6vw;right:6vw;bottom:13vh;text-align:center;font:700 clamp(15px,2.3vw,22px)/1.35 Inter,Arial,sans-serif;color:#fff;text-shadow:0 2px 6px #000,0 0 2px #000"></div>
+    <div style="position:absolute;right:max(14px,env(safe-area-inset-right));bottom:3.5vh;font:800 11px Inter,Arial,sans-serif;letter-spacing:.14em;color:rgba(255,255,255,.65)">TAP TO SKIP</div>`;
+  document.body.appendChild(el);
+  el.addEventListener("click", () => cineSkip());
+  return el;
+})();
+const ease = t => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+function cineFade(a, col = "#fff") { const f = $("cineFade"); f.style.background = col; f.style.opacity = String(clamp(a, 0, 1)); }
+function cineAdd(o) { scene.add(o); CINE.made.push(o); return o; }
+async function cineFolk(n, x, z, rMin, rMax, seed = 1) {
+  const r = rng(seed), out = [];
+  await Promise.all(Array.from({ length: n }, (_, i) => makeActor("townsfolk/" + TOWNSFOLK[i % TOWNSFOLK.length] + ".glb", 1.65).then(a => {
+    if (!a) return;
+    const ang = r() * Math.PI * 2, d = rMin + r() * (rMax - rMin), s = freeSpot(x + Math.cos(ang) * d, z + Math.sin(ang) * d, 0.6);
+    a.pos.set(s.x, groundAt(s.x, s.z), s.z); a.play("idle"); scene.add(a.root); CINE.actors.push(a); out.push(a);
+  }).catch(() => null)));
+  return out;
+}
+// Point the camera: from p, at q.
+function shoot(p, q) { camera.position.copy(p); camera.lookAt(q); }
+function setHour(h) { DAY.hour = h; updateDayNight(0); }
+
+const CINES = {
+  async opening(A) {
+    const folk = await cineFolk(phone ? 5 : 9, A.x, A.z, 4, 13, 11);
+    // The Veil comes down: bright shards falling out of a torn sky.
+    const shardMat = new THREE.MeshBasicMaterial({ color: 0xd9b8ff, fog: false });
+    const shards = Array.from({ length: phone ? 28 : 60 }, (_, i) => {
+      const m = cineAdd(new THREE.Mesh(new THREE.BoxGeometry(0.25, 6 + Math.random() * 8, 0.25), shardMat));
+      m.userData = { x: A.x + (Math.random() - 0.5) * 160, z: A.z + (Math.random() - 0.5) * 160, y0: 140 + Math.random() * 80, v: 25 + Math.random() * 25, d: Math.random() * 4 };
+      m.rotation.z = 0.3; return m;
+    });
+    const glow = cineAdd(new THREE.PointLight(0xb07cff, 0, 200)); glow.position.set(A.x, 40, A.z);
+    return [
+      { d: 6.5, start() { setHour(17.5); for (const a of folk) { a.faceTo(A.x + (Math.random() - 0.5) * 6, A.z + (Math.random() - 0.5) * 6); a.play(Math.random() < 0.4 ? "hurt" : "idle"); } koda.face(Math.PI, 1); },
+        tick(t, dt) {
+          for (const s of shards) { const u = s.userData, tt = Math.max(0, t - u.d); s.position.set(u.x, Math.max(-20, u.y0 - u.v * tt), u.z); }
+          glow.intensity = 3 + Math.sin(t * 9) * 1.5;
+          scene.background.lerp(new THREE.Color(0x5a2a6e), Math.min(1, dt * 0.8)); scene.fog.color.copy(scene.background);
+          // low among the people, tilting up as the sky comes down
+          const a = 0.6 + t * 0.06;
+          shoot(V3(A.x + Math.cos(a) * 7, groundAt(A.x, A.z) + 1.3, A.z + Math.sin(a) * 7), V3(A.x, groundAt(A.x, A.z) + 4 + ease(Math.min(1, t / 5)) * 30, A.z));
+          if (t > 3.5) shake = Math.max(shake, 0.25);
+          cineFade(t > 5.3 ? (t - 5.3) / 1.2 : 0);
+        } },
+      { d: 8.5, start() {
+          for (const a of folk) a.root.visible = false; for (const s of shards) s.visible = false; glow.intensity = 0;
+          setHour(13.2);
+          koda.play("idle"); koda.root.rotation.x = -Math.PI / 2; koda.root.position.y = groundAt(A.x, A.z) + 0.25;
+        },
+        tick(t, dt) {
+          cineFade(Math.max(0, 1 - t / 1.4));
+          // face down in the dust; then up, slowly, looking round
+          const up = ease(clamp((t - 2.2) / 1.6, 0, 1));
+          koda.root.rotation.x = -Math.PI / 2 * (1 - up); koda.pos.y = groundAt(A.x, A.z); koda.root.position.y = koda.pos.y + 0.25 * (1 - up);
+          if (t > 4) koda.face(Math.PI + Math.sin((t - 4) * 1.3) * 1.1, Math.min(1, dt * 3));
+          const ang = Math.PI * 0.2 + ease(Math.min(1, t / 8.5)) * Math.PI * 1.25, rad = 4.6 - up * 0.8;
+          shoot(V3(A.x + Math.sin(ang) * rad, koda.pos.y + 1.1 + up * 0.5, A.z + Math.cos(ang) * rad), V3(A.x, koda.pos.y + 0.5 + up * 0.9, A.z));
+          // heat: the picture wavers a little
+          camera.rotation.z += Math.sin(t * 2.3) * 0.004;
+        } }
+    ];
+  },
+  async prayer(A) {
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const ring = cineAdd(new THREE.Mesh(new THREE.RingGeometry(0.9, 1.3, 64), ringMat)); ring.rotation.x = -Math.PI / 2;
+    const pillar = cineAdd(new THREE.Mesh(new THREE.CylinderGeometry(0.6, 1.4, 30, 24, 1, true), new THREE.MeshBasicMaterial({ color: 0xffe3a0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })));
+    const lamp = cineAdd(new THREE.PointLight(0xffc46b, 0, 60));
+    return [{ d: 5.5, start() { koda.play("idle"); },
+      tick(t) {
+        const y = groundAt(A.x, A.z), g = ease(Math.min(1, t / 4.5));
+        ring.position.set(A.x, y + 0.08, A.z); ring.scale.setScalar(1 + g * 38); ringMat.opacity = 0.9 * (1 - g * 0.85);
+        pillar.position.set(A.x, y + 15, A.z); pillar.material.opacity = Math.min(0.35, t * 0.25) * (1 - Math.max(0, t - 4) / 1.5);
+        lamp.position.set(A.x, y + 2, A.z); lamp.intensity = 6 * Math.min(1, t) * (1 - g * 0.6);
+        // from his back, rising
+        const f = koda.yaw; shoot(V3(A.x - Math.sin(f) * 3.2, y + 1.6 + g * 3.5, A.z - Math.cos(f) * 3.2), V3(A.x + Math.sin(f) * 6, y + 0.6, A.z + Math.cos(f) * 6));
+      } }];
+  },
+  async skyway(A) {
+    const lift = [], stream = [];
+    for (let i = 0; i < 3; i++) { const c = await makeCar(CAR_KINDS[0]); if (c) { const x = A.x + 6 + i * 3.2, z = A.z + 4; hoverPose(c, 0.016, x, z, 0, 0); c.base = { x, z }; lift.push(c); CINE.made.push(c.g); } }
+    if (!phone) for (let i = 0; i < 12; i++) { const c = await makeCar(CAR_KINDS[i % CAR_KINDS.length]); if (c) { c.lane = i % 2; c.off = i * 14; stream.push(c); CINE.made.push(c.g); } }
+    return [{ d: 9, start() { setHour(10.5); },
+      tick(t, dt) {
+        const y0 = groundAt(A.x, A.z);
+        lift.forEach((c, i) => { const k = ease(clamp((t - 0.8 - i * 0.5) / 3.2, 0, 1)); c.g.position.set(c.base.x, y0 + 0.85 + k * 34, c.base.z + k * 6); c.g.rotation.set(-k * 0.25, 0, 0); c.glow.material.opacity = 0.5; });
+        stream.forEach(c => { const s = ((t * 22 + c.off) % 200) - 100, z = A.z + 24 + c.lane * 7; c.g.position.set(A.x + (c.lane ? -s : s), y0 + 40 + c.lane * 4, z); c.g.rotation.set(0, c.lane ? -Math.PI / 2 : Math.PI / 2, 0); });
+        // low by the rank, then tilting up to the traffic overhead
+        const tilt = ease(clamp((t - 2) / 5, 0, 1));
+        shoot(V3(A.x + 2, y0 + 1.4 + tilt * 6, A.z - 8), V3(A.x + 9, y0 + 2 + tilt * 40, A.z + 8 + tilt * 14));
+      } }];
+  },
+  async emitters(A) {
+    const folk = await cineFolk(phone ? 6 : 10, A.x, A.z, 3, 10, 23);
+    const blockMat = new THREE.MeshStandardMaterial({ color: 0xc7a27a, roughness: 0.9 });
+    const blocks = [];
+    for (let i = 0; i < 10; i++) { const b = cineAdd(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.9, 0.9), blockMat)); b.castShadow = true; blocks.push(b); }
+    return [{ d: 9, start() {
+        setHour(9.5);
+        folk.forEach((a, i) => { a.play(i % 3 === 0 ? "push" : i % 3 === 1 ? "pickup" : "interact"); a.faceTo(A.x + 6, A.z); });
+      },
+      tick(t, dt) {
+        const y0 = groundAt(A.x, A.z);
+        // a wall going up, block by block, while the pushers bring more
+        blocks.forEach((b, i) => {
+          const at = i * 0.7, k = ease(clamp((t - at) / 0.9, 0, 1)), row = Math.floor(i / 5), col = i % 5;
+          b.position.set(A.x + 6 + (1 - k) * -3, y0 + 0.45 + row * 0.9 + (1 - k) * 1.5, A.z - 3 + col * 1.45);
+          b.visible = t > at;
+        });
+        folk.forEach((a, i) => { if (i % 3 === 0) { a.pos.x += dt * 0.6; a.pos.y = groundAt(a.pos.x, a.pos.z); } });
+        const s = t / 9; shoot(V3(A.x - 4 + s * 10, y0 + 2.4, A.z + 9 - s * 2), V3(A.x + 4, y0 + 1, A.z));
+      } }];
+  },
+  async jetpack(A) {
+    // Fifty Tower: the tallest building in its place, or the middle of town.
+    const q = typeof Q === "function" && Q("q10"); let tw = null;
+    for (const b of blockers) if (b.building && q && b.minX > q.x0 - 5 && b.maxX < q.x0 + q.w + 5 && b.minZ > q.z0 - 5 && b.maxZ < q.z0 + q.d + 5 && (!tw || b.top > tw.top)) tw = b;
+    const T = tw ? V3((tw.minX + tw.maxX) / 2, tw.top, (tw.minZ + tw.maxZ) / 2) : V3(480, 60, 485);
+    CINE.gear = save.gear; await applyGear(koda, Object.assign({}, save.gear || {}, { jetpack: (save.gear && save.gear.jetpack) || "#22d3ee|glow" }));
+    return [{ d: 9, start() { setHour(22.5); koda.play("idle"); },
+      tick(t, dt) {
+        // a wide arc past the tower, high over the lights
+        const a = -1.2 + t * 0.32, r = 26, h = Math.max(T.y * 0.85, 34) + Math.sin(t * 0.8) * 3;
+        koda.pos.set(T.x + Math.cos(a) * r, h, T.z + Math.sin(a) * r);
+        koda.face(Math.atan2(-Math.sin(a), Math.cos(a)), 1); koda.root.rotation.x = 0.35;
+        jetFlames(koda, true, dt);
+        const b = a - 0.32; shoot(V3(T.x + Math.cos(b) * (r + 9), h + 2.5, T.z + Math.sin(b) * (r + 9)), V3(koda.pos.x, koda.pos.y + 0.8, koda.pos.z));
+      } }];
+  },
+  async neighbours(A) {
+    const folk = await cineFolk(phone ? 5 : 8, A.x + 4, A.z, 1.6, 2.6, 37);
+    const C = V3(A.x + 4, groundAt(A.x + 4, A.z), A.z);
+    const table = cineAdd(new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.08, 1.4), new THREE.MeshStandardMaterial({ color: 0x8a5a3c, roughness: 0.7 }))); table.position.set(C.x, C.y + 0.8, C.z);
+    const cloth = cineAdd(new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.02, 1.5), new THREE.MeshStandardMaterial({ color: 0xf2e6c9, roughness: 0.9 }))); cloth.position.set(C.x, C.y + 0.85, C.z);
+    const foodCols = [0xe0452b, 0xf2b544, 0x57c26a, 0xf4efe6, 0x8a5a3c, 0xff9a3c];
+    for (let i = 0; i < 12; i++) { const f = cineAdd(new THREE.Mesh(i % 3 ? new THREE.CylinderGeometry(0.16, 0.12, 0.1, 14) : new THREE.SphereGeometry(0.13, 10, 8), new THREE.MeshStandardMaterial({ color: foodCols[i % foodCols.length], roughness: 0.5 }))); f.position.set(C.x - 1.3 + (i % 6) * 0.52, C.y + 0.93, C.z - 0.35 + Math.floor(i / 6) * 0.7); }
+    // fairy lights on a line over the table
+    for (let i = 0; i < 14; i++) { const l = cineAdd(new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 5), new THREE.MeshBasicMaterial({ color: [0xffd27a, 0xff8a5a, 0x9fe8ff][i % 3] }))); l.position.set(C.x - 3 + i * 0.46, C.y + 2.6 + Math.sin(i / 13 * Math.PI) * -0.4, C.z); }
+    const warm = cineAdd(new THREE.PointLight(0xffc27a, 4, 14)); warm.position.set(C.x, C.y + 2.4, C.z);
+    return [{ d: 9, start() {
+        setHour(18.6);
+        folk.forEach((a, i) => { a.faceTo(C.x, C.z); a.play(["talk", "dance", "interact", "talk", "sit"][i % 5]); });
+        koda.pos.set(C.x - 2.2, C.y, C.z + 0.4); koda.faceTo(C.x, C.z); koda.play("idle");
+      },
+      tick(t) { const a = 0.4 + t * 0.12; shoot(V3(C.x + Math.cos(a) * 6.5, C.y + 2.1, C.z + Math.sin(a) * 6.5), V3(C.x, C.y + 1.1, C.z)); } }];
+  },
+  async ending(A) {
+    const car = await makeCar(CAR_KINDS.find(k => k.m === "v-citi") || CAR_KINDS[0], "#d1c3a1");
+    if (car) CINE.made.push(car.g);
+    return [{ d: 10, start() { setHour(18.15); koda.play("idle"); },
+      tick(t, dt) {
+        const y0 = groundAt(A.x, A.z), sx = DAY.dir.x, sz = DAY.dir.z, sl = Math.hypot(sx, sz) || 1, ux = sx / sl, uz = sz / sl;
+        if (car) { car.t = 0; hoverPose(car, dt, A.x + uz * 5, A.z - ux * 5, Math.atan2(ux, uz), 0); car.g.position.y = y0 + 0.45; }
+        koda.faceTo(A.x + ux * 10, A.z + uz * 10);
+        // looking into the low sun, past the yard; a slow push in
+        const k = ease(t / 10), back = 16 - k * 5;
+        shoot(V3(A.x - ux * back - uz * 3, y0 + 2.6 - k * 0.6, A.z - uz * back + ux * 3), V3(A.x + ux * 20, y0 + 3.5, A.z + uz * 20));
+        cineFade(t > 8.6 ? (t - 8.6) / 1.4 : 0, "#000");
+      } }];
+  }
+};
+// Which scene a story moment plays, by its cutscene name or the song.
+const CINE_FOR = { opening: "opening", emitters: "emitters", neighbours: "neighbours", ending: "ending", "Free ride": "skyway" };
+async function playCine(key) {
+  const make = CINES[key]; if (!make || !koda || CINE.on) return;
+  CINE.on = true; CINE.prev = state; state = "cine"; CINE.hour = DAY.hour; window.GILL_NOCAM = true;
+  const A = koda.pos.clone(), yaw = koda.yaw;
+  CINE.lines = (S.cutscenes[key] || []).slice(); CINE.lineI = -1;
+  $("touch") && $("touch").classList.add("hidden");
+  cineEl.style.display = "block"; cineFade(0); $("cineLine").innerHTML = "";
+  let shots = [];
+  try { shots = await make(A); } catch (e) { console.warn("[cine]", key, e); }
+  const total = shots.reduce((n, s) => n + s.d, 0) || 1;
+  CINE.shots = shots; CINE.i = 0; CINE.st = 0; CINE.t = 0; CINE.total = total;
+  if (shots[0] && shots[0].start) shots[0].start();
+  await new Promise(res => { CINE.done = res; if (!shots.length) cineSkip(); });
+  // put everything back as it was
+  for (const o of CINE.made) if (o.parent) o.parent.remove(o);
+  for (const a of CINE.actors) if (a.root.parent) a.root.parent.remove(a.root);
+  CINE.made = []; CINE.actors = [];
+  koda.root.rotation.x = 0; koda.pos.copy(A); koda.pos.y = groundAt(A.x, A.z); koda.face(yaw, 1);
+  if (CINE.gear !== null) { await applyGear(koda, CINE.gear || {}); CINE.gear = null; }
+  setHour(CINE.hour); scene.background.set(0x15121c);
+  cineEl.style.display = "none"; cineFade(0);
+  window.GILL_NOCAM = false; state = CINE.prev; CINE.on = false;
+  cam.pull = undefined; cam.py = undefined; updateCamera(0, true);
+  if (phone && state === "play") $("touch").classList.remove("hidden");
+}
+function cineSkip() { if (!CINE.on || !CINE.done) return; const d = CINE.done; CINE.done = null; d(); }
+function cineTick(dt) {
+  if (!CINE.on || !CINE.shots.length || !CINE.done) return;
+  CINE.t += dt; CINE.st += dt;
+  let s = CINE.shots[CINE.i];
+  if (CINE.st >= s.d) {
+    CINE.i++; CINE.st = 0;
+    if (CINE.i >= CINE.shots.length) return cineSkip();
+    s = CINE.shots[CINE.i]; s.start && s.start();
+  }
+  koda.update(dt); if (zora) zora.update(dt);
+  for (const a of CINE.actors) a.update(dt);
+  s.tick(CINE.st, dt);
+  // captions: the scene's lines, spread across it
+  const n = CINE.lines.length;
+  if (n) {
+    const li = Math.min(n - 1, Math.floor(CINE.t / CINE.total * n));
+    if (li !== CINE.lineI) {
+      CINE.lineI = li; const l = CINE.lines[li], sp = S.speakers[l.who] || S.speakers[""] || { colour: "#fff" };
+      $("cineLine").innerHTML = (l.who ? `<b style="color:${sp.colour}">${l.who}</b>&nbsp; ` : "") + l.say;
+    }
+  }
+}
+window.GILL_CINE = { playCine, cineSkip, CINES, CINE };
+
+/* ---------- enforcers' health ----------
+   A short bar over each enforcer once a fight with him starts: red over dark, shrinking with
+   every hit, gone when he's down. It always faces the camera. */
+const foeBarGeo = new THREE.PlaneGeometry(1, 1);
+const foeBarBack = new THREE.MeshBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.75, depthTest: false, fog: false });
+const foeBarFill = new THREE.MeshBasicMaterial({ color: 0xff4a3a, depthTest: false, fog: false });
+const foeBarTough = new THREE.MeshBasicMaterial({ color: 0xf2b544, depthTest: false, fog: false });
+function updateFoeBars() {
+  for (const e of enemies) {
+    if (e.maxHp === undefined) e.maxHp = e.hp;
+    const show = koda && e.state !== "ko" && e.hp > 0 && (e.state === "alert" || e.hp < e.maxHp) && dist2(e.a.pos, koda.pos) < 30;
+    if (!show) { if (e.bar) e.bar.visible = false; continue; }
+    if (!e.bar) {
+      const g = new THREE.Group(), back = new THREE.Mesh(foeBarGeo, foeBarBack), fill = new THREE.Mesh(foeBarGeo, e.kind === "gilded" ? foeBarTough : foeBarFill);
+      back.scale.set(1.04, 0.15, 1); fill.scale.set(1, 0.1, 1); fill.position.z = 0.001; back.renderOrder = 30; fill.renderOrder = 31;
+      g.add(back, fill); g.userData.fill = fill; scene.add(g); e.bar = g;
+    }
+    const k = clamp(e.hp / e.maxHp, 0, 1), f = e.bar.userData.fill;
+    f.scale.x = Math.max(0.001, k); f.position.x = -(1 - k) / 2;
+    e.bar.visible = true; e.bar.position.set(e.a.pos.x, e.a.pos.y + 2.35, e.a.pos.z); e.bar.quaternion.copy(camera.quaternion);
+  }
+}
+
+/* ---------- street life: paying, fuel, stalls, the dealership, engine sound ----------
+   Small things bought on the street (food at a stall, fuel at the pumps) come out of the same
+   money as everything else: Feelz credits when signed in, the cash on this device otherwise.
+   The server sets every price (supabase/gill_street.sql); these only show them. */
+const STREET_PRICE = { fuel: 12, vetkoek: 15, mango: 10, cooldrink: 12, treat: 25, seeds: 20 };
+async function streetBuy(item, qty = 1) {
+  const cost = (STREET_PRICE[item] || 0) * qty;
+  if (wallet() < cost) { toast("Not enough credits. Take a job from the BAG.", 2.5); return false; }
+  if (online()) {
+    try {
+      const { data, error } = await ONLINE.rpc("gill_street_buy", { p_item: item, p_qty: qty });
+      if (error || !data) { if (!missingFn(error)) { toast(error && /Not enough/.test(error.message) ? "Not enough credits." : "Couldn't pay just now. Try again.", 2.5); return false; } }
+      else { credits = data.credits; drawInventory(); drawHotbar(); return true; }
+    } catch (e) { toast("Couldn't pay just now. Try again.", 2.5); return false; }
+  }
+  life.coins = Math.max(0, (life.coins || 0) - cost); lifeSave(); drawHotbar();
+  return true;
+}
+
+/* A small panel for choosing what to buy: a title, a line, and up to four choices. Works with a
+   tap, the number keys, or a controller (A, X, Y for the choices, B to close). */
+const streetEl = (() => {
+  const el = document.createElement("div");
+  el.style.cssText = "position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:35;display:none;min-width:min(420px,92vw);max-width:92vw;background:rgba(10,10,14,.92);border:1px solid rgba(255,255,255,.14);border-radius:16px;padding:14px 16px;color:#ece8f4;font:600 14px Inter,Arial,sans-serif;text-align:center;pointer-events:auto";
+  document.body.appendChild(el);
+  return el;
+})();
+const STREET = { open: false, choices: [], prev: null };
+function streetPanel(title, line, choices) {
+  STREET.open = true; STREET.choices = choices;
+  if (state === "play") { STREET.prev = "play"; state = "paused"; }
+  const keys = ["A", "X", "Y", "1"];
+  streetEl.innerHTML = `<div style="font:800 12px Inter,Arial,sans-serif;letter-spacing:.16em;color:#f2b544;margin-bottom:6px">${title}</div>
+    <div style="opacity:.85;margin-bottom:12px">${line}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">${choices.map((c, i) => `<button data-sc="${i}" ${c.off ? "disabled" : ""} style="padding:9px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.18);background:${i ? "rgba(255,255,255,.08)" : "#f2b544"};color:${i ? "#fff" : "#111"};font:800 13px Inter,Arial,sans-serif;cursor:pointer;opacity:${c.off ? 0.45 : 1}">${c.label} <small style="opacity:.7">(${keys[i]})</small></button>`).join("")}
+      <button data-close="1" style="padding:9px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.18);background:none;color:#ccc;font:800 13px Inter,Arial,sans-serif;cursor:pointer">Done <small style="opacity:.7">(B)</small></button></div>`;
+  streetEl.style.display = "block";
+}
+function streetClose() {
+  if (!STREET.open) return;
+  STREET.open = false; streetEl.style.display = "none";
+  if (STREET.prev === "play" && state === "paused") { state = "play"; lastT = performance.now(); }
+  STREET.prev = null;
+}
+async function streetPick(i) {
+  const c = STREET.choices[i]; if (!c || c.off) return;
+  const keep = await c.go(); if (!keep) streetClose();
+}
+streetEl.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.close) streetClose(); else streetPick(+b.dataset.sc); });
+addEventListener("keydown", e => {
+  if (!STREET.open) return;
+  if (e.code === "Escape" || e.code === "KeyB") { e.stopImmediatePropagation(); streetClose(); }
+  const n = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Enter: 0 }[e.code]; if (n !== undefined) { e.stopImmediatePropagation(); streetPick(n); }
+}, true);
+function streetPad(press) {
+  if (!STREET.open) return false;
+  if (press(0)) streetPick(0); else if (press(2)) streetPick(1); else if (press(3)) streetPick(2); else if (press(1) || press(9)) streetClose();
+  return true;
+}
+
+/* ---------- fuel ----------
+   Every car has a tank. Driving uses it (a full tank goes about three kilometres); an empty one
+   still limps along slowly. At a filling station, stop in the lit circle by the pumps and press
+   ACTION to fill up. Your own cars keep what's in their tank. */
+const FUEL_RANGE = 3000;
+const fuelHud = (() => {
+  const el = document.createElement("div");
+  el.style.cssText = "position:fixed;right:max(14px,env(safe-area-inset-right));top:calc(max(10px,env(safe-area-inset-top)) + 64px);z-index:20;display:none;background:rgba(0,0,0,.6);border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:6px 9px;color:#fff;font:800 11px Inter,Arial,sans-serif;letter-spacing:.1em";
+  el.innerHTML = `FUEL <span style="display:inline-block;vertical-align:middle;width:80px;height:8px;border-radius:4px;background:rgba(255,255,255,.15);overflow:hidden;margin-left:6px"><i id="fuelBar" style="display:block;height:100%;width:100%;background:#7fe39a"></i></span>`;
+  document.body.appendChild(el); return el;
+})();
+const PUMPS = [];   // { x, z, ring }
+const pumpRingMat = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -6 });
+function makePumpRing(x, z) {
+  const ring = new THREE.Mesh(new THREE.RingGeometry(2.4, 2.75, 48), pumpRingMat);
+  ring.rotation.x = -Math.PI / 2; ring.position.set(x, groundAt(x, z) + 0.06, z); scene.add(ring);
+  // a sign over it: FUEL
+  const c = document.createElement("canvas"); c.width = 256; c.height = 96; const g = c.getContext("2d");
+  g.fillStyle = "#111"; g.fillRect(0, 0, 256, 96); g.fillStyle = "#f2b544"; g.font = "900 58px Impact, Arial Black, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("FUEL", 128, 52);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.82), new THREE.MeshBasicMaterial({ map: t, side: THREE.DoubleSide }));
+  sign.position.set(x, groundAt(x, z) + 3.4, z); scene.add(sign);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3, 8), new THREE.MeshStandardMaterial({ color: 0x333333 }));
+  pole.position.set(x, groundAt(x, z) + 1.5, z); scene.add(pole);
+  PUMPS.push({ x, z, ring, sign });
+}
+// A pump circle beside every filling station, on the side that faces the road, and one by the
+// pumps at the desert fuel stop. Buildings and props load a few at a time, so this looks again
+// every few seconds for new ones.
+const pumpSeen = new Set();
+function placePumps() {
+  for (const b of blockers) {
+    if (pumpSeen.has(b) || (b.building !== "filling" && b.prop !== "pump")) continue;
+    pumpSeen.add(b);
+    const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
+    if (b.prop === "pump") { const x = cx - 3.2, z = cz; if (!PUMPS.some(p => Math.hypot(p.x - x, p.z - z) < 7)) makePumpRing(x, z); continue; }
+    let best = null;
+    for (const r of WD.roads) for (let k = 0; k + 1 < r.points.length; k++) {
+      const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1;
+      const t = clamp(((cx - ax) * vx + (cz - az) * vz) / L, 0, 1), px = ax + vx * t, pz = az + vz * t, d = Math.hypot(px - cx, pz - cz);
+      if (!best || d < best[2]) best = [px, pz, d];
+    }
+    const dx = best ? best[0] - cx : 0, dz = best ? best[1] - cz : 1, dl = Math.hypot(dx, dz) || 1;
+    const half = Math.abs(dx) > Math.abs(dz) ? (b.maxX - b.minX) / 2 : (b.maxZ - b.minZ) / 2;
+    makePumpRing(cx + dx / dl * (half + 3.5), cz + dz / dl * (half + 3.5));
+  }
+}
+const pumpNear = () => koda && PUMPS.find(p => Math.hypot(p.x - koda.pos.x, p.z - koda.pos.z) < 2.9);
+function carFuel(c) {
+  if (c.fuel === undefined) { const g = c.mine && (life.garage || []).find(g => g.m === c.kind.m && g.paint === c.paint); c.fuel = g && g.fuel !== undefined ? g.fuel : c.mine ? 1 : 0.35 + Math.random() * 0.55; }
+  return c.fuel;
+}
+function fuelTick(dt) {
+  const c = carDriving() && GILL_CARS.driving;
+  fuelHud.style.display = c ? "block" : "none";
+  for (const p of PUMPS) { p.ring.material.opacity = 0.5 + Math.sin(performance.now() / 300) * 0.25; p.sign.quaternion.copy(camera.quaternion); }
+  if (!c) return;
+  carFuel(c);
+  const moved = Math.hypot(koda.pos.x - (c.fx ?? koda.pos.x), koda.pos.z - (c.fz ?? koda.pos.z)); c.fx = koda.pos.x; c.fz = koda.pos.z;
+  if (moved < 5) c.fuel = Math.max(0, c.fuel - moved / FUEL_RANGE);
+  const bar = $("fuelBar"); bar.style.width = Math.round(c.fuel * 100) + "%"; bar.style.background = c.fuel < 0.15 ? "#ff5a46" : c.fuel < 0.35 ? "#f2b544" : "#7fe39a";
+  if (c.fuel < 0.15 && !c.warned) { c.warned = true; pushMsg("note", "Fuel's low. Filling stations have a lit FUEL circle: stop in it and press ACTION.", 5); }
+  if (c.fuel > 0.2) c.warned = false;
+  const p = pumpNear(); if (p && p !== fuelTick.hinted) { fuelTick.hinted = p; popText("ACTION: FILL UP"); } if (!p) fuelTick.hinted = null;
+}
+// How hard the car can go: an empty tank still limps.
+const fuelPower = () => { const c = carDriving() && GILL_CARS.driving; return c && carFuel(c) <= 0 ? 0.18 : 1; };
+function openFuel() {
+  const c = GILL_CARS.driving; if (!c) return false;
+  const need = Math.max(0, 1 - carFuel(c)), tenths = Math.ceil(need * 10);
+  const fill = n => async () => { const k = Math.min(n, Math.ceil((1 - c.fuel) * 10)); if (k <= 0) return false; if (!(await streetBuy("fuel", k))) return true; c.fuel = Math.min(1, c.fuel + k / 10); sfxUnlock(); saveMyFuel(c); streetPanel("FILLING STATION", `Tank ${Math.round(c.fuel * 100)}% full.`, fuelChoices(c)); return true; };
+  const fuelChoices = c => { const t = Math.ceil((1 - c.fuel) * 10); return [
+    { label: `Fill the tank · ${money(t * STREET_PRICE.fuel)}`, off: t <= 0, go: fill(10) },
+    { label: `Quarter tank · ${money(Math.min(3, t) * STREET_PRICE.fuel)}`, off: t <= 0, go: fill(3) }]; };
+  streetPanel("FILLING STATION", tenths ? `Tank ${Math.round(c.fuel * 100)}% full. ${money(STREET_PRICE.fuel)} for each tenth of a tank.` : "The tank is full.", fuelChoices(c));
+  return true;
+}
+function saveMyFuel(c) { if (!c.mine) return; const g = (life.garage || []).find(g => g.m === c.kind.m && g.paint === c.paint); if (g) { g.fuel = c.fuel; lifeSave(); } }
+
+/* ---------- stalls ----------
+   Every stall keeper sells: vetkoek and fruit put hearts back, a cooldrink too, and they keep
+   pet treats and seeds for anyone who asks. */
+const STALL_GOODS = [
+  { k: "vetkoek", label: "Vetkoek", heal: 2 }, { k: "mango", label: "Mango", heal: 1 },
+  { k: "cooldrink", label: "Cooldrink", heal: 1 }, { k: "treat", label: "Pet treat", item: "treat" }, { k: "seeds", label: "Seeds", item: "seeds_maize" }
+];
+function openStall(seller) {
+  const pick = STALL_GOODS.slice(0, 2).concat(STALL_GOODS[2 + Math.floor(Math.random() * 3)]);
+  const buy = g => async () => {
+    if (g.heal && health >= 5) { toast("You're full of beans already.", 2); return true; }
+    if (!(await streetBuy(g.k, 1))) return true;
+    if (g.heal) { health = Math.min(5, health + g.heal); drawHearts(); popText("+" + g.heal + " ♥"); } else { giveItem(g.item, 1); popText("+1 " + g.label.toUpperCase()); }
+    sfxUnlock(); return true;
+  };
+  streetPanel("STALL", `${seller ? `"${seller}"` : "What can I get you?"} · you have ${money(wallet())}`, pick.map(g => ({ label: `${g.label} · ${money(STREET_PRICE[g.k])}`, go: buy(g) })));
+}
+
+/* ---------- the dealership ----------
+   Feelz Motors, on the Randburg strip: a forecourt of cars on show under bunting, and a sign.
+   Walk onto the forecourt and press ACTION for the vehicle store. */
+const DEALER = { x: 0, z: 0, made: false };
+async function placeDealer() {
+  if (DEALER.made || !CITY.length || typeof Q !== "function") return; DEALER.made = true;
+  const q = Q("q04"); if (!q) return;
+  let spot = null;
+  for (let t = 0; t < 60 && !spot; t++) {
+    const x = q.x0 + 14 + Math.random() * (q.w - 28), z = q.z0 + 12 + Math.random() * (q.d - 24);
+    if (!blocked(x, z, 9) && !onRoad(x, z, 7) && !onRiver(x, z, 4)) spot = { x, z };
+  }
+  if (!spot) spot = freeSpot(q.x0 + q.w / 2, q.z0 + q.d / 2, 6);
+  DEALER.x = spot.x; DEALER.z = spot.z;
+  const y = groundAt(spot.x, spot.z);
+  const lot = new THREE.Mesh(new THREE.PlaneGeometry(18, 13), new THREE.MeshStandardMaterial({ color: 0x3a3d42, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -4 }));
+  lot.rotation.x = -Math.PI / 2; lot.position.set(spot.x, y + 0.05, spot.z); lot.receiveShadow = true; scene.add(lot);
+  const c = document.createElement("canvas"); c.width = 512; c.height = 128; const g = c.getContext("2d");
+  const gr = g.createLinearGradient(0, 0, 512, 0); gr.addColorStop(0, "#f2b544"); gr.addColorStop(1, "#ff7a1a"); g.fillStyle = gr; g.fillRect(0, 0, 512, 128);
+  g.fillStyle = "#111"; g.font = "900 64px Impact, Arial Black, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("FEELZ MOTORS", 256, 58);
+  g.font = "800 20px Inter, Arial, sans-serif"; g.fillText("HOVER CARS FOR SALE", 256, 106);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(9, 2.25), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
+  sign.position.set(spot.x, y + 5.2, spot.z - 6.6); scene.add(sign);
+  for (const sx of [-4.4, 4.4]) { const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 5.2, 10), new THREE.MeshStandardMaterial({ color: 0x222222 })); pole.position.set(spot.x + sx, y + 2.6, spot.z - 6.6); pole.castShadow = true; scene.add(pole); }
+  // bunting across the forecourt
+  const flags = ["#e0452b", "#f2b544", "#2fb7a8", "#3a86ff", "#e94f8b"];
+  for (let i = 0; i < 18; i++) { const f = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.45, 3), new THREE.MeshBasicMaterial({ color: flags[i % flags.length] })); f.rotation.x = Math.PI; f.position.set(spot.x - 8.5 + i, y + 4.3 - Math.sin(i / 17 * Math.PI) * 0.8, spot.z); scene.add(f); }
+  const show = ["v-citi", "v-golf", "v-polo", "v-quantum"], paints = ["#e0452b", "#ffd84d", "#38bdf8", "#f4f4f2"];
+  for (let i = 0; i < show.length; i++) {
+    const kind = CAR_KINDS.find(k => k.m === show[i]); if (!kind) continue;
+    const car = await makeCar(kind, paints[i]); if (!car) continue;
+    const x = spot.x - 6 + i * 4, z = spot.z + 1.5;
+    hoverPose(car, 0.016, x, z, Math.PI * 0.85, 0); car.dealer = true;
+    blockers.push({ minX: x - 1, maxX: x + 1, minZ: z - kind.len / 2, maxZ: z + kind.len / 2, top: y + 1.8, base: y, mats: [] });
+    DEALER.cars = (DEALER.cars || []).concat(car);
+  }
+}
+const dealerNear = () => koda && DEALER.made && Math.abs(koda.pos.x - DEALER.x) < 10 && Math.abs(koda.pos.z - DEALER.z) < 8;
+function openDealer() { if (typeof storeOpen !== "undefined") storeOpen = true; openPack(); return true; }
+
+/* ---------- engine sound ----------
+   Hover cars hum: a low tone that rises with speed, with a breathy whoosh on top. One voice for
+   the car you drive, one for the nearest car going past, both fading with distance. */
+const ENGINE = { voices: null };
+function engineVoice(ac) {
+  const out = ac.createGain(); out.gain.value = 0;
+  const o1 = ac.createOscillator(), o2 = ac.createOscillator(); o1.type = "sawtooth"; o2.type = "triangle";
+  const lp = ac.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 420; lp.Q.value = 3;
+  const n = ac.createBufferSource(), buf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  n.buffer = buf; n.loop = true; const bp = ac.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 900; bp.Q.value = 0.8; const ng = ac.createGain(); ng.gain.value = 0.25;
+  o1.connect(lp); o2.connect(lp); lp.connect(out); n.connect(bp); bp.connect(ng); ng.connect(out); out.connect(sfxOut());
+  o1.start(); o2.start(); n.start();
+  return { out, o1, o2, lp, bp, ng };
+}
+function engineTick(dt) {
+  const ac = music.ac; if (!ac || ac.state !== "running") return;
+  if (!ENGINE.voices) ENGINE.voices = [engineVoice(ac), engineVoice(ac)];
+  const [mine, pass] = ENGINE.voices, now = ac.currentTime;
+  const set = (v, spd, vol) => {
+    const k = clamp(spd / 18, 0, 1.2);
+    v.o1.frequency.setTargetAtTime(48 + k * 70, now, 0.08); v.o2.frequency.setTargetAtTime(96 + k * 140, now, 0.08);
+    v.lp.frequency.setTargetAtTime(300 + k * 900, now, 0.1); v.bp.frequency.setTargetAtTime(700 + k * 1400, now, 0.1);
+    v.out.gain.setTargetAtTime(vol, now, 0.12);
+  };
+  const c = carDriving() && GILL_CARS.driving;
+  if (c && state === "play") { const sp = c.v || 0; set(mine, sp, 0.05 + clamp(sp / 18, 0, 1) * 0.07); } else set(mine, 0, 0);
+  // the nearest car on the road
+  let best = null, bd = 40;
+  if (state === "play" && koda) for (const t of GILL_CARS.TRAFFIC) { if (!t.g.visible) continue; const d = Math.hypot(t.g.position.x - koda.pos.x, t.g.position.z - koda.pos.z); if (d < bd) { bd = d; best = t; } }
+  if (best) set(pass, best.v || 0, 0.09 * Math.pow(1 - bd / 40, 2)); else set(pass, 0, 0);
+}
+function streetTick(dt) {
+  streetTick.scan = (streetTick.scan || 0) - dt; if (streetTick.scan <= 0) { streetTick.scan = 3; placePumps(); }
+  if (!DEALER.made && CITY.length && mission && mission.def.free) placeDealer();
+  fuelTick(dt); engineTick(dt);
+  if (state === "play" && dealerNear() && !streetTick.hinted) { streetTick.hinted = true; popText("ACTION: FEELZ MOTORS"); }
+  if (!dealerNear()) streetTick.hinted = false;
+}
+window.GILL_STREET = { streetBuy, openFuel, openStall, placeDealer, DEALER, PUMPS, STREET };
+
+/* A friend in the room painted a house: paint it here too (it stays theirs, not saved here). */
+function coopPaint(key, colour) {
+  if (typeof key !== "string" || (colour && !/^#[0-9a-fA-F]{6}$/.test(colour))) return;
+  const blk = blockers.find(b => b.paintKey === key && b.mesh);
+  if (blk) repaintBuilding(blk, colour || null, false); else FRIEND_PAINT[key] = colour || "";
+}
