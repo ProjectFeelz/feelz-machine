@@ -17,6 +17,8 @@ import * as THREE from "../run/vendor/three-0.160.0/three.module.min.js";
 import { GLTFLoader, MeshoptDecoder, RoomEnvironment } from "../run/vendor/three-0.160.0/gltf-lib.js";
 
 const S = window.GILL_STORY;
+// Film mode (?film=all or ?film=opening, add &tall=1 for 9:16): plays the cutscenes and saves each as a video.
+const FILM = !/iPhone|iPad|Android/i.test(navigator.userAgent) && new URLSearchParams(location.search).get("film");
 const REAL = window.GILL_REAL || {};   // real street layouts (real.js), from OpenStreetMap
 const MODELS = "../run/assets/models/";
 const $ = id => document.getElementById(id);
@@ -5059,6 +5061,7 @@ function frame(now) {
   skyTick(real); carsTick(real); adsTick(); jetTick(real); streetTick(real);
   if (state === "cine") cineTick(real);
   if (!window.GILL_NORENDER) renderer.render(scene, camera);
+  if (FILM) filmTick();
 }
 // Time left on the song. Red for the last 20 seconds.
 function drawClock() {
@@ -9589,9 +9592,9 @@ const CINE = { on: false, t: 0, shots: [], i: 0, st: 0, done: null, made: [], ac
 const cineEl = (() => {
   const el = document.createElement("div");
   el.style.cssText = "position:fixed;inset:0;z-index:40;pointer-events:auto;display:none;";
-  el.innerHTML = `<div style="position:absolute;left:0;right:0;top:0;height:11vh;background:#000"></div>
+  el.innerHTML = `<div id="cineFade" style="position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:none"></div>
+    <div style="position:absolute;left:0;right:0;top:0;height:11vh;background:#000"></div>
     <div style="position:absolute;left:0;right:0;bottom:0;height:11vh;background:#000"></div>
-    <div id="cineFade" style="position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:none"></div>
     <div id="cineLine" style="position:absolute;left:6vw;right:6vw;bottom:13vh;text-align:center;font:700 clamp(15px,2.3vw,22px)/1.35 Inter,Arial,sans-serif;color:#fff;text-shadow:0 2px 6px #000,0 0 2px #000"></div>
     <div style="position:absolute;right:max(14px,env(safe-area-inset-right));bottom:3.5vh;font:800 11px Inter,Arial,sans-serif;letter-spacing:.14em;color:rgba(255,255,255,.65)">TAP TO SKIP</div>`;
   document.body.appendChild(el);
@@ -9657,15 +9660,21 @@ const CINES = {
     ];
   },
   async prayer(A) {
-    const ringMat = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    const ring = cineAdd(new THREE.Mesh(new THREE.RingGeometry(0.9, 1.3, 64), ringMat)); ring.rotation.x = -Math.PI / 2;
-    const pillar = cineAdd(new THREE.Mesh(new THREE.CylinderGeometry(0.6, 1.4, 30, 24, 1, true), new THREE.MeshBasicMaterial({ color: 0xffe3a0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })));
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0xffc46b, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const ring = cineAdd(new THREE.Mesh(new THREE.RingGeometry(0.96, 1.04, 96), ringMat)); ring.rotation.x = -Math.PI / 2;
+    // the beam: a soft-edged shaft of light that always turns to face the camera, brightest at the ground
+    const bc = document.createElement("canvas"); bc.width = 64; bc.height = 256; const bg = bc.getContext("2d");
+    const gx = bg.createLinearGradient(0, 0, 64, 0); gx.addColorStop(0, "rgba(255,255,255,0)"); gx.addColorStop(0.5, "rgba(255,255,255,1)"); gx.addColorStop(1, "rgba(255,255,255,0)");
+    bg.fillStyle = gx; bg.fillRect(0, 0, 64, 256); bg.globalCompositeOperation = "destination-in";
+    const gy = bg.createLinearGradient(0, 0, 0, 256); gy.addColorStop(0, "rgba(0,0,0,0)"); gy.addColorStop(0.7, "rgba(0,0,0,.6)"); gy.addColorStop(1, "rgba(0,0,0,1)"); bg.fillStyle = gy; bg.fillRect(0, 0, 64, 256);
+    const beamTex = new THREE.CanvasTexture(bc);
+    const pillar = cineAdd(new THREE.Mesh(new THREE.PlaneGeometry(1.1, 30), new THREE.MeshBasicMaterial({ color: 0xffe3a0, map: beamTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })));
     const lamp = cineAdd(new THREE.PointLight(0xffc46b, 0, 60));
     return [{ d: 5.5, start() { koda.play("idle"); },
       tick(t) {
         const y = groundAt(A.x, A.z), g = ease(Math.min(1, t / 4.5));
-        ring.position.set(A.x, y + 0.08, A.z); ring.scale.setScalar(1 + g * 38); ringMat.opacity = 0.9 * (1 - g * 0.85);
-        pillar.position.set(A.x, y + 15, A.z); pillar.material.opacity = Math.min(0.35, t * 0.25) * (1 - Math.max(0, t - 4) / 1.5);
+        ring.position.set(A.x, y + 0.08, A.z); ring.scale.setScalar(1 + g * 38); ringMat.opacity = 0.7 * (1 - g);
+        pillar.position.set(A.x, y + 15, A.z); pillar.rotation.y = Math.atan2(camera.position.x - A.x, camera.position.z - A.z); pillar.material.opacity = Math.min(0.55, t * 0.3) * (1 - Math.max(0, t - 4) / 1.5);
         lamp.position.set(A.x, y + 2, A.z); lamp.intensity = 6 * Math.min(1, t) * (1 - g * 0.6);
         // from his back, rising
         const f = koda.yaw; shoot(V3(A.x - Math.sin(f) * 3.2, y + 1.6 + g * 3.5, A.z - Math.cos(f) * 3.2), V3(A.x + Math.sin(f) * 6, y + 0.6, A.z + Math.cos(f) * 6));
@@ -9768,7 +9777,7 @@ async function playCine(key) {
   const total = shots.reduce((n, s) => n + s.d, 0) || 1;
   CINE.shots = shots; CINE.i = 0; CINE.st = 0; CINE.t = 0; CINE.total = total;
   if (shots[0] && shots[0].start) shots[0].start();
-  await new Promise(res => { CINE.done = res; if (!shots.length) cineSkip(); });
+  await new Promise(res => { CINE.done = res; if (!shots.length) cineSkip(true); });
   // put everything back as it was
   for (const o of CINE.made) if (o.parent) o.parent.remove(o);
   for (const a of CINE.actors) if (a.root.parent) a.root.parent.remove(a.root);
@@ -9781,14 +9790,14 @@ async function playCine(key) {
   cam.pull = undefined; cam.py = undefined; updateCamera(0, true);
   if (phone && state === "play") $("touch").classList.remove("hidden");
 }
-function cineSkip() { if (!CINE.on || !CINE.done) return; const d = CINE.done; CINE.done = null; d(); }
+function cineSkip(force) { if (!CINE.on || !CINE.done || (FILM && !force)) return; const d = CINE.done; CINE.done = null; d(); }
 function cineTick(dt) {
   if (!CINE.on || !CINE.shots.length || !CINE.done) return;
   CINE.t += dt; CINE.st += dt;
   let s = CINE.shots[CINE.i];
   if (CINE.st >= s.d) {
     CINE.i++; CINE.st = 0;
-    if (CINE.i >= CINE.shots.length) return cineSkip();
+    if (CINE.i >= CINE.shots.length) return cineSkip(true);
     s = CINE.shots[CINE.i]; s.start && s.start();
   }
   koda.update(dt); if (zora) zora.update(dt);
@@ -9828,6 +9837,91 @@ function updateFoeBars() {
     e.bar.visible = true; e.bar.position.set(e.a.pos.x, e.a.pos.y + 2.35, e.a.pos.z); e.bar.quaternion.copy(camera.quaternion);
   }
 }
+
+/* ---------- film mode ----------
+   Open the game with ?film=all (or one scene: ?film=opening) and add &tall=1 for a 9:16 video.
+   Press ROLL: it sets the street, then plays each cutscene and saves it as a video file, picture,
+   bars, captions and sound, at 1920x1080 (or 1080x1920). What's on screen is what's recorded. */
+const FILM_ORDER = ["opening", "prayer", "skyway", "emitters", "jetpack", "neighbours", "ending"];
+const FILMV = { out: null, ctx: null, w: 1920, h: 1080, tall: false, rec: null, audio: null, black: true };
+function filmTick() {
+  const F = FILMV; if (!F.ctx) return;
+  const g = F.ctx, W = F.w, H = F.h;
+  const live = CINE.on && CINE.done && CINE.shots.length;
+  g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+  if (!live || F.black) return;
+  g.drawImage(renderer.domElement, 0, 0, W, H);
+  const fade = $("cineFade"), fa = +fade.style.opacity || 0;
+  if (fa > 0) { g.globalAlpha = fa; g.fillStyle = fade.style.background || "#fff"; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+  const bar = Math.round(H * (F.tall ? 0.07 : 0.11));
+  g.fillStyle = "#000"; g.fillRect(0, 0, W, bar); g.fillRect(0, H - bar, W, bar);
+  // the caption: the speaker's name in their colour, then the line, wrapped to fit
+  const el = $("cineLine"), b = el.querySelector("b"), who = b ? b.textContent : "", col = b ? b.style.color : "#fff";
+  const say = el.textContent.slice(who.length).replace(/^\s+/, "");
+  if (!say && !who) return;
+  const fs = Math.round(F.tall ? W * 0.046 : H * 0.036), maxW = W * (F.tall ? 0.86 : 0.8);
+  g.font = `700 ${fs}px Inter, Arial, sans-serif`; g.textBaseline = "alphabetic";
+  const words = ((who ? who + "  " : "") + say).split(" "), lines = [];
+  let cur = ""; for (const w of words) { const t = cur ? cur + " " + w : w; if (g.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; } else cur = t; } if (cur) lines.push(cur);
+  const lh = fs * 1.35, y0 = H - bar - fs * 0.9 - (lines.length - 1) * lh;
+  g.shadowColor = "rgba(0,0,0,.9)"; g.shadowBlur = fs * 0.35; g.shadowOffsetY = 2;
+  lines.forEach((ln, i) => {
+    const y = y0 + i * lh, full = g.measureText(ln).width; let x = (W - full) / 2;
+    if (i === 0 && who && ln.startsWith(who)) { g.fillStyle = col; g.fillText(who, x, y); x += g.measureText(who + "  ").width; ln = ln.slice(who.length).replace(/^\s+/, ""); }
+    g.fillStyle = "#fff"; g.fillText(ln, x, y);
+  });
+  g.shadowBlur = 0; g.shadowOffsetY = 0;
+}
+function filmSize() {
+  const F = FILMV, cssH = innerHeight, cssW = F.tall ? Math.round(cssH * 9 / 16) : innerWidth;
+  renderer.setPixelRatio(F.h / cssH); renderer.setSize(cssW, cssH);
+  camera.aspect = F.w / F.h; camera.updateProjectionMatrix();
+}
+function filmRecord(name) {
+  const F = FILMV, types = ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm"];
+  const type = types.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || "";
+  const stream = F.out.captureStream(30);
+  if (F.audio) for (const t of F.audio.stream.getAudioTracks()) stream.addTrack(t);
+  const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 16e6, audioBitsPerSecond: 192e3 }), parts = [];
+  rec.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
+  rec.start(1000);
+  return () => new Promise(res => { rec.onstop = () => {
+    const blob = new Blob(parts, { type: type || "video/webm" }), a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = `GILL-${name}-${F.tall ? "9x16" : "16x9"}.${/mp4/.test(type) ? "mp4" : "webm"}`;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); res();
+  }; rec.stop(); });
+}
+const filmWait = ms => new Promise(r => setTimeout(r, ms));
+if (FILM) (async function film() {
+  const F = FILMV; F.tall = /[?&]tall=1/.test(location.search); if (F.tall) { F.w = 1080; F.h = 1920; }
+  const list = FILM === "all" ? FILM_ORDER : FILM.split(",").filter(k => CINES[k]);
+  F.out = document.createElement("canvas"); F.out.width = F.w; F.out.height = F.h; F.ctx = F.out.getContext("2d");
+  F.out.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;object-fit:contain;background:#000;z-index:60";
+  const card = document.createElement("div");
+  card.style.cssText = "position:fixed;inset:0;z-index:61;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#fff;font:700 16px Inter,Arial,sans-serif;text-align:center;background:#000";
+  card.innerHTML = `<div style="font:900 34px Impact,Arial Black,sans-serif;letter-spacing:.06em">G.I.L.L. FILM</div><div id="filmNote" style="opacity:.8;max-width:560px">Loading the city…</div><button id="filmGo" disabled style="padding:14px 34px;border-radius:999px;border:0;background:#f2b544;color:#111;font:900 18px Inter,Arial,sans-serif;cursor:pointer;opacity:.4">ROLL</button>`;
+  document.body.appendChild(F.out); document.body.appendChild(card);
+  while ($("playBtn").disabled) await filmWait(500);
+  $("filmNote").textContent = `${list.length} scene${list.length > 1 ? "s" : ""}, ${F.w}x${F.h}. Each one saves as its own video. If Chrome asks about downloading several files, choose Allow.`;
+  const go = $("filmGo"); go.disabled = false; go.style.opacity = 1;
+  await new Promise(r => go.addEventListener("click", r, { once: true }));
+  $("filmNote").textContent = "Setting the scene…"; go.remove();
+  startFreeRoam(); try { closePack(); } catch (e) { /* not open */ }
+  filmSize(); addEventListener("resize", () => setTimeout(filmSize, 50));
+  const ac = audioCtx(); if (ac) { F.audio = ac.createMediaStreamDestination(); music.master.connect(F.audio); sfxOut().connect(F.audio); }
+  await filmWait(20000);   // the street fills in, people come out
+  card.remove();
+  for (const k of list) {
+    F.black = true; const stop = filmRecord(k);
+    const done = playCine(k);
+    while (!(CINE.on && CINE.done && CINE.shots.length) && CINE.on) await filmWait(50);
+    await filmWait(400); F.black = false;
+    await done; F.black = true; await filmWait(600);
+    await stop(); await filmWait(1500);
+  }
+  const end = document.createElement("div"); end.style.cssText = card.style.cssText; end.innerHTML = `<div style="font:900 30px Impact,Arial Black,sans-serif">THAT'S A WRAP</div><div style="opacity:.8">The videos are in your Downloads folder.</div>`;
+  document.body.appendChild(end);
+})();
 
 /* ---------- street life: paying, fuel, stalls, the dealership, engine sound ----------
    Small things bought on the street (food at a stall, fuel at the pumps) come out of the same
