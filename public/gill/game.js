@@ -28,7 +28,8 @@ const phone = !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
 const BUILDINGS = ["matchbox", "rdp", "spaza", "flats", "townhouse", "cafe", "church", "taxirank", "filling", "warehouse", "tuscan", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco", "tenement", "hostel", "kodas-building", "lc-b1", "lc-b2", "lc-b4", "lc-b5", "lc-b6", "lc-b7",
   "mc-b2", "mc-b4", "mc-b6", "mc-b7", "mc-b8", "rc-b1", "rc-b3", "rc-b4", "rc-b5", "uc-b1", "uc-b2", "uc-b3", "uc-b4",
   "de-b1", "de-b3", "de-b4",
-  "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation"];
+  "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation",
+  "phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall"];
 const ENEMIES = { sentinel: 2.1, guard: 1.85, "street-warden": 1.9, hunter: 1.85, handler: 1.9, gilded: 2.0 };
 const TOWNSFOLK = ["neighbour_1_elder", "neighbour_2_woman", "neighbour_3_man", "family_mother", "dock_foreman",
   "musician_street", "musician_can_drum", "musician_wire_guitar", "koda_brother", "crew_4_heavy"];
@@ -307,7 +308,7 @@ async function loadGLB(url) {
 }
 const staticCache = {};
 // G.I.L.L.'s own pieces (from the F.I.L.L. kit) live with the game; the rest come from Feelz Run.
-const OWN_MODELS = new Set(["shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "dt-large", "dt-medium", "dt-small", "d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
+const OWN_MODELS = new Set(["phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "dt-large", "dt-medium", "dt-small", "d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
   "mc-b3", "uc-b5", "de-b2", "generator", "handcart", "washline", "chimney", "vent", "hauler", "shuttle", "skiff", "conveyor", "fountain", "firepit", "rocks",
   "commtower", "lockup", "shelter", "station", "elevator", "skydeck", "tenement2", "hostel2",
   "k-corner", "k-pillar", "k-wall", "k-win-open", "k-win-closed", "k-win-half", "k-roof-flat", "k-roof-gentle", "k-roof-steep", "k-switchback", "k-walkway", "k-lift", "k-washpost",
@@ -321,7 +322,7 @@ const OWN_MODELS = new Set(["shebeen", "tuckshop", "barbershop", "wendy", "rdp2"
 // The colours a street of houses is painted in, the way township streets are: bright and every one different.
 const HOUSE_COLOURS = ["#f4efe6", "#f2d16b", "#f5a623", "#ef6f3c", "#e0474c", "#e94f8b", "#b06ad9", "#6c63ff", "#3a86ff", "#2fb7e8", "#2fb7a8", "#57c26a", "#a3c94f", "#c9a27a"];
 // Homes people paint. A house someone painted keeps its colour (kept on this device by where it stands).
-const PAINTABLE = new Set(["rdp2", "wendy", "shebeen", "tuckshop", "matchbox", "rdp", "spaza", "townhouse", "tuscan", "lc-rows", "lc-tavern"]);
+const PAINTABLE = new Set(["phoneshop", "shisanyama", "rdp2", "wendy", "shebeen", "tuckshop", "matchbox", "rdp", "spaza", "townhouse", "tuscan", "lc-rows", "lc-tavern"]);
 const HOUSE_PAINT = (() => { try { return JSON.parse(localStorage.getItem("gill.housepaint") || "{}"); } catch (e) { return {}; } })();
 const paintKey = (x, z) => Math.round(x) + "," + Math.round(z);
 function housePaintFor(name, x, z) {
@@ -368,7 +369,7 @@ function paintMaterial(mat, colour) {
   return m;
 }
 
-const OWN_LOOK = new Set(["shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "station", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-polo", "v-golf", "v-jetta", "v-citi", "v-corolla", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco"]);
+const OWN_LOOK = new Set(["phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "station", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-polo", "v-golf", "v-jetta", "v-citi", "v-corolla", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco"]);
 function staticModel(name) {
   if (!staticCache[name]) staticCache[name] = loadGLB((OWN_MODELS.has(name) ? "models/world/" : MODELS + "world/") + name + ".glb").then(g => {
     // Sharper walls at an angle, less shimmer: anisotropic filtering on every texture.
@@ -484,8 +485,8 @@ const districtOf = q => q.district || "mc";
 const DISTRICT_BUILDINGS = {
   // The Lower City is face brick and plaster, the way Soweto and Alex look: its own flats, taverns,
   // hostels and rows of houses, drawn from photographs of the real thing.
-  lc: ["lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "kodas-building", "lc-flats", "lc-rows", "tenement2", "hostel2", "shebeen", "tuckshop", "barbershop", "rdp2"],
-  mc: ["mc-apt5", "mc-deco", "mc-b3", "mc-apt5", "mc-b2", "mc-b4", "mc-deco", "station", "lockup", "clinic", "school", "hall", "carwash", "trainstation"],
+  lc: ["lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "kodas-building", "lc-flats", "lc-rows", "tenement2", "hostel2", "shebeen", "tuckshop", "barbershop", "rdp2", "shisanyama", "phoneshop", "hostelblock"],
+  mc: ["mc-apt5", "mc-deco", "mc-b3", "mc-apt5", "mc-b2", "mc-b4", "mc-deco", "station", "lockup", "clinic", "school", "hall", "carwash", "trainstation", "churchhall", "mall"],
   uc: ["uc-b1", "uc-b2", "uc-b3", "uc-b4", "uc-b5", "skydeck", "office", "office"],
   rc: ["rc-b1", "rc-b3", "rc-b4", "rc-b5", "uc-b5"],
   de: ["de-b1", "de-b2", "de-b3", "de-b4", "shelter"]
@@ -691,7 +692,7 @@ function clearOfRoads(b, r, maxD = 70, shrink = true, fits = () => true) {
 }
 // Real heights for the buildings that have a set number of floors, so a two storey tavern
 // never comes out the size of an office block when a street asks for something tall.
-const NATURAL_H = { shebeen: 4.6, tuckshop: 3.5, barbershop: 3.4, wendy: 2.9, rdp2: 6.8, clinic: 5.2, school: 5.6, hall: 7, carwash: 5, office: 42, trainstation: 8.5, "lc-flats": 10.5, "lc-tavern": 7.5, "lc-hostel": 7.5, "lc-rows": 7, "mc-apt5": 17, "mc-deco": 21 };
+const NATURAL_H = { phoneshop: 3.2, shisanyama: 5, churchhall: 8.5, hostelblock: 7, mall: 12, rankbig: 5.5, ranksmall: 4, shebeen: 4.6, tuckshop: 3.5, barbershop: 3.4, wendy: 2.9, rdp2: 6.8, clinic: 5.2, school: 5.6, hall: 7, carwash: 5, office: 42, trainstation: 8.5, "lc-flats": 10.5, "lc-tavern": 7.5, "lc-hostel": 7.5, "lc-rows": 7, "mc-apt5": 17, "mc-deco": 21 };
 async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = false, freeYaw = false) {
   if (NATURAL_H[name]) height = Math.min(height, NATURAL_H[name] * (0.92 + ((x * 7 + z * 13) % 1 + 1) % 1 * 0.16));
   if (!force && (ridgeAt(x, z) > 0.3 || ridgeAt(x - 8, z - 8) > 0.6 || ridgeAt(x + 8, z + 8) > 0.6 || ridgeAt(x - 8, z + 8) > 0.6 || ridgeAt(x + 8, z - 8) > 0.6)) return;
@@ -831,7 +832,7 @@ async function buildCity(onProgress) {
       if (!real.rebuilt) {
         real.rebuilt = true;
         const S2 = { church: [12, 11], filling: [20, 6], flats: [13, 13], cafe: [10, 9], townhouse: [13, 8],
-          shebeen: [11, 4.6], tuckshop: [6, 3.5], barbershop: [7, 3.4], wendy: [5, 2.9], rdp2: [9, 6.8], clinic: [15, 5.2], school: [20, 5.6], hall: [14, 7], carwash: [13, 5], office: [16, 42] };
+          shebeen: [11, 4.6], tuckshop: [6, 3.5], barbershop: [7, 3.4], wendy: [5, 2.9], rdp2: [9, 6.8], clinic: [15, 5.2], school: [20, 5.6], hall: [14, 7], carwash: [13, 5], office: [16, 42], shisanyama: [14, 5], phoneshop: [6, 3.2], churchhall: [13, 8.5], hostelblock: [22, 7], mall: [30, 12] };
         const set2 = (b, m) => { b.model = m; b.foot = S2[m][0]; b.w = b.d = S2[m][0]; b.h = S2[m][1]; };
         const homes = real.buildings.filter(b => !b.landmark && !b.room && ["matchbox", "rdp"].includes(b.model));
         if (["township", "rdp"].includes(real.style)) {
@@ -839,15 +840,22 @@ async function buildCity(onProgress) {
           if (homes[9]) set2(homes[9], "filling");
           // The street's own life: a shebeen, a tuckshop, a barber in a container, the clinic,
           // the school, the hall and a car wash, and some of the houses built up a storey.
-          const extra = { 5: "shebeen", 7: "tuckshop", 11: "barbershop", 15: "clinic", 19: "school", 23: "hall", 4: "carwash", 27: "carwash", 13: "wendy", 30: "tuckshop", 33: "shebeen", 36: "barbershop" };
+          const extra = { 8: "shisanyama", 12: "phoneshop", 21: "churchhall", 25: "hostelblock", 29: "shisanyama", 5: "shebeen", 7: "tuckshop", 11: "barbershop", 15: "clinic", 19: "school", 23: "hall", 4: "carwash", 27: "carwash", 13: "wendy", 30: "tuckshop", 33: "shebeen", 36: "barbershop" };
           for (const i in extra) if (homes[i]) set2(homes[i], extra[i]);
           homes.forEach((h, i) => { if (i > 1 && i % 6 === 2 && h.model === "rdp") set2(h, "rdp2"); });
-          real.extras = (real.extras || []).concat([{ model: "taxirank", x: q.x0 + q.w / 2 + 9, z: q.z0 + q.d / 2 - 9, yaw: 0, h: 4.5, foot: 18 }]);
+          real.extras = (real.extras || []).concat([{ model: "rankbig", x: q.x0 + q.w / 2 + 9, z: q.z0 + q.d / 2 - 9, yaw: 0, h: 5.5, foot: 22 }]);
         }
         if (real.style === "suburb") for (const b of real.buildings) if (b.model === "dt" && (b.fl || 3) <= 3) set2(b, "townhouse");
         if (real.style === "maboneng") real.buildings.filter(b => b.model === "dt").forEach((b, i) => { if (i % 3 === 0) set2(b, "flats"); else if (i % 3 === 1) set2(b, "cafe"); });
         // The CBDs get glass office towers among their blocks.
         if (["cbd", "pretoria"].includes(real.style)) real.buildings.filter(b => b.model === "dt" && (b.fl || 3) >= 5).forEach((b, i) => { if (i % 3 === 0) set2(b, "office"); });
+        // Every place has a taxi rank: the big covered one in the townships and the CBDs, a shade-net
+        // rank everywhere else, each with taxis waiting.
+        if (!["township", "rdp"].includes(real.style)) {
+          const big = ["cbd", "pretoria", "mall"].includes(real.style);
+          real.extras = (real.extras || []).concat([{ model: big ? "rankbig" : "ranksmall", x: q.x0 + q.w / 2 - 14, z: q.z0 + q.d / 2 + 12, yaw: 0, h: big ? 5.5 : 4, foot: big ? 22 : 12, rank: true }]);
+        }
+        if (real.style === "mall") { const d = real.buildings.find(b => b.model === "dt"); if (d) set2(d, "mall"); }
         if (real.style === "hatfield") real.buildings.filter(b => b.model === "dt").forEach((b, i) => { if (i % 4 === 1) set2(b, "cafe"); });
       }
       // Landmarks first: each moves off any street it would sit across, staying inside its own
@@ -873,6 +881,8 @@ async function buildCity(onProgress) {
       for (const e of real.extras) {
         // Parked minibuses become the hover cars, parked and ready to drive (see game_cars.js).
         if (e.model === "taxi") { PARKED.push({ x: e.x, z: e.z, yaw: e.yaw, q: q.id }); continue; }
+        if (/^rank/.test(e.model) && !e.placedTaxis) { e.placedTaxis = true; clearOfRoads(e, e.foot / 2, 30, false, (x, z, rr) => x - rr > q.x0 && x + rr < q.x0 + q.w && z - rr > q.z0 && z + rr < q.z0 + q.d);
+          for (const s of [-1, 1]) PARKED.push({ x: e.x + s * (e.foot / 2 + 3), z: e.z + 4, yaw: 0, q: q.id }); }
         if (e.model === "taxirank") clearOfRoads(e, e.foot / 2, 30, false, (x, z, rr) => x - rr > q.x0 && x + rr < q.x0 + q.w && z - rr > q.z0 && z + rr < q.z0 + q.d);
         jobs.push(() => e.model === "jacaranda" ? placeTree(e) : placeBuilding(e.model, e.x, e.z, e.yaw, e.h, e.foot || 9, true, true));
       }
@@ -1259,9 +1269,10 @@ function updateAwnings() {
 const fadedNow = new Set();
 function updateOcclusion() {
   if (!koda) return;
-  // Buildings no longer fade: the camera comes in front of them instead (see updateCamera).
-  for (const b of fadedNow) { b.faded = false; for (const m of b.mats) { m.transparent = false; m.opacity = 1; m.depthWrite = true; m.needsUpdate = true; } }
-  fadedNow.clear(); return;
+  // Mostly the camera comes in front of buildings instead (see updateCamera). Only when it has been
+  // held back behind a wall so he stays in view does that wall turn see-through.
+  if (!cam.forced) { for (const b of fadedNow) { b.faded = false; for (const m of b.mats) { m.transparent = false; m.opacity = 1; m.depthWrite = true; m.needsUpdate = true; } }
+    fadedNow.clear(); return; }
   const ax = camera.position.x, az = camera.position.z, bx = koda.pos.x, bz = koda.pos.z, ky = koda.pos.y;
   const hit = new Set(), dx = bx - ax, dz = bz - az;
   for (const b of inBox(Math.min(ax, bx) - 1, Math.min(az, bz) - 1, Math.max(ax, bx) + 1, Math.max(az, bz) + 1)) {
@@ -3960,6 +3971,8 @@ function landKick() {
 function action() {
   if (!koda || attackLock > 0 || air) return;
   if (koda.riding) { dismount(); return; }
+  // In a car, or right by one: getting in and out (and the pumps) come before anything else nearby.
+  if (mission && mission.def.free && typeof carDriving === "function" && (carDriving() || carNear()) && lifeAction()) return;
   if (mission) for (const qd of mission.quads) if (qd.focus === "rubble" && FOCUS.rubble.tap(qd)) return;
   if (prayNear()) return;
   { const st = storeNear(); if (st) { openShop(st); return; } }
@@ -4973,7 +4986,7 @@ function updateCamera(dt, snap) {
     cam.zoomV += (zin * 0.9 - cam.zoomV) * Math.min(1, dt * 8);
     if (Math.abs(cam.zoomV) > 0.005) cam.zoom = clamp(cam.zoom * Math.exp(cam.zoomV * dt), 0.45, 2.2);
     if (isFollow()) {
-      const ek = Math.min(1, dt * 10);
+      const ek = Math.min(1, dt * 6);
       if (cam.pendYaw) { const s = cam.pendYaw * ek; cam.heading += s; cam.pendYaw -= s; if (Math.abs(cam.pendYaw) < 1e-4) cam.pendYaw = 0; }
       if (cam.pendPitch) { const s = cam.pendPitch * ek; cam.pitch = clamp(cam.pitch + s, -0.3, 0.9); cam.pendPitch -= s; if (Math.abs(cam.pendPitch) < 1e-4) cam.pendPitch = 0; }
       if (Math.abs(cam.yawV) > 0.01) cam.heading += cam.yawV * dt;
@@ -4997,23 +5010,50 @@ function updateCamera(dt, snap) {
     // Distance: the three-quarter view from above and behind, at one fixed angle.
     heading = Math.PI; pitch = Math.atan2(CAM_OFFSET.y, CAM_OFFSET.z); len = CAM_OFFSET.length() * cam.zoom * (driving ? 1.3 : 1);
   }
-  ARM.set(-Math.sin(heading) * Math.cos(pitch), Math.sin(pitch), -Math.cos(heading) * Math.cos(pitch));
-  if (top) ARM.set(0, 1, 0.008).normalize();
+  // Getting in or out of a car, or switching view: the arm eases to its new length, no jump.
+  cam.lenS = snap || cam.lenS === undefined ? len : cam.lenS + (len - cam.lenS) * Math.min(1, dt * 3);
+  len = cam.lenS;
+  const setArm = p => { ARM.set(-Math.sin(heading) * Math.cos(p), Math.sin(p), -Math.cos(heading) * Math.cos(p)); if (top) ARM.set(0, 1, 0.008).normalize(); };
   // Shoulder view: the arm hangs from just over his right shoulder.
   if (sh) { CAM_RIGHT.set(-Math.cos(heading), 0, Math.sin(heading)); PIVOT.addScaledVector(CAM_RIGHT, 0.55); }
+  // A wall or a container right behind him: rather than squeezing in until he's out of the
+  // picture, the camera rises and looks down over it, so he always stays in view.
+  let lift = 0;
+  if (!top && isFollow() && !sh) {
+    setArm(pitch); const f0 = armFree(PIVOT, ARM, len);
+    if (f0 < len * 0.6) for (const l of [0.35, 0.7, 1.0]) { const p2 = Math.min(1.35, pitch + l); setArm(p2); if (armFree(PIVOT, ARM, len) > Math.max(f0 + 0.6, len * 0.6)) { lift = p2 - pitch; break; } }
+  }
+  cam.liftS = snap || cam.liftS === undefined ? lift : cam.liftS + (lift - cam.liftS) * Math.min(1, dt * 3);
+  setArm(pitch + cam.liftS);
+  // Still boxed in (his back to a wall): the camera swings round, the shortest way, to where it has
+  // room, unless the player is turning it themselves.
+  if (!top && isFollow() && !snap && Math.abs(cam.yawV) < 0.01 && !cam.pendYaw && armFree(PIVOT, ARM, len) < Math.min(len * 0.5, 1.8)) {
+    let best = 0, bestF = armFree(PIVOT, ARM, len);
+    for (const o of [0.5, -0.5, 1, -1, 1.6, -1.6, 2.3, -2.3, Math.PI]) {
+      const h = heading + o, p2 = pitch + cam.liftS;
+      ARM.set(-Math.sin(h) * Math.cos(p2), Math.sin(p2), -Math.cos(h) * Math.cos(p2));
+      const f = armFree(PIVOT, ARM, len); if (f > bestF + 0.8) { best = o; bestF = f; if (f > len * 0.8) break; }
+    }
+    if (best) { const step = best * Math.min(1, dt * 2.2); cam.heading += step; heading += step; }
+    setArm(pitch + cam.liftS);
+  }
   const free = top ? len : armFree(PIVOT, ARM, len);
-  // Shorter at once when something comes in the way; back out smoothly once it's gone.
+  // Shorter quickly when something comes in the way (never through it); back out smoothly once it's gone.
   if (snap) cam.arm = free;
-  else if (free < cam.arm) cam.arm = free;
-  else cam.arm += (free - cam.arm) * Math.min(1, dt * 2.5);
+  else if (free < cam.arm) cam.arm = Math.min(free + 0.25, cam.arm + (free - cam.arm) * Math.min(1, dt * 14));
+  else cam.arm += (free - cam.arm) * Math.min(1, dt * 2.2);
   cam.pull = cam.arm / Math.max(0.01, len);
-  camera.position.copy(PIVOT).addScaledVector(ARM, cam.arm);
+  // Never so close that he leaves the picture: when a wall is right behind him the camera holds
+  // its distance and the wall between turns see-through instead (updateOcclusion).
+  const minArm = top || !isFollow() ? 0 : sh ? 1.3 : Math.min(2.4, len);
+  cam.forced = cam.arm < minArm - 0.05;
+  camera.position.copy(PIVOT).addScaledVector(ARM, Math.max(cam.arm, minArm));
   { const nr = cam.arm < 2.5 ? 0.1 : 0.5; if (camera.near !== nr) { camera.near = nr; camera.updateProjectionMatrix(); } }
   const fov = top ? 17 : sh ? 50 : 45; if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   // Always looking at the same spot on him, so the picture holds still while he moves.
   camera.lookAt(PIVOT.x - (top ? 0 : 0), PIVOT.y - (isFollow() ? 0 : 0.6), PIVOT.z);
   // So close he'd fill the screen: let the camera see through him.
-  { const hide = cam.arm < 0.75 && !top;
+  { const hide = cam.arm < 0.45 && !top;
     if (hide && koda.root.visible) { koda.root.visible = false; cam.hidK = true; }
     else if (!hide && cam.hidK) { koda.root.visible = true; cam.hidK = false; } }
   if (top) { scene.fog.near = Math.max(scene.fog.near, 52 * cam.zoom + 15); scene.fog.far = Math.max(scene.fog.far, 52 * cam.zoom + 90); }
@@ -5295,7 +5335,7 @@ const lampPoleMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1f, metalness:
 // Everything you can place. w, d, h in metres.
 const ENFORCER_NAMES = { sentinel: "Sentinel", guard: "Guard", "street-warden": "Street warden", hunter: "Hunter", handler: "Handler", gilded: "Gilded" };
 // Real-life sizes for the rebuilt city's buildings in the builder (metres: footprint and height).
-const BUILD_SIZE = { shebeen: { w: 11, h: 4.6 }, tuckshop: { w: 6, h: 3.5 }, barbershop: { w: 7, h: 3.4 }, wendy: { w: 5, h: 2.9 }, rdp2: { w: 9, h: 6.8 }, clinic: { w: 15, h: 5.2 }, school: { w: 20, h: 5.6 }, hall: { w: 14, h: 7 }, carwash: { w: 13, h: 5 }, office: { w: 16, h: 42 }, trainstation: { w: 24, h: 8.5 }, matchbox: { w: 11, h: 5.5 }, rdp: { w: 10, h: 5 }, spaza: { w: 7, h: 3.4 }, flats: { w: 14, h: 13 }, townhouse: { w: 13, h: 8 }, cafe: { w: 11, h: 9 }, church: { w: 12, h: 11 }, taxirank: { w: 18, h: 4.5 }, filling: { w: 20, h: 6 }, warehouse: { w: 18, h: 14 }, tuscan: { w: 18, h: 12 }, "lc-flats": { w: 14, h: 10.5 }, "lc-tavern": { w: 10, h: 7.5 }, "lc-hostel": { w: 20, h: 7.5 }, "lc-rows": { w: 22, h: 7 }, "mc-apt5": { w: 13, h: 17 }, "mc-deco": { w: 15, h: 21 } };
+const BUILD_SIZE = { phoneshop: { w: 6, h: 3.2 }, shisanyama: { w: 14, h: 5 }, churchhall: { w: 13, h: 8.5 }, hostelblock: { w: 22, h: 7 }, mall: { w: 30, h: 12 }, rankbig: { w: 22, h: 5.5 }, ranksmall: { w: 12, h: 4 }, shebeen: { w: 11, h: 4.6 }, tuckshop: { w: 6, h: 3.5 }, barbershop: { w: 7, h: 3.4 }, wendy: { w: 5, h: 2.9 }, rdp2: { w: 9, h: 6.8 }, clinic: { w: 15, h: 5.2 }, school: { w: 20, h: 5.6 }, hall: { w: 14, h: 7 }, carwash: { w: 13, h: 5 }, office: { w: 16, h: 42 }, trainstation: { w: 24, h: 8.5 }, matchbox: { w: 11, h: 5.5 }, rdp: { w: 10, h: 5 }, spaza: { w: 7, h: 3.4 }, flats: { w: 14, h: 13 }, townhouse: { w: 13, h: 8 }, cafe: { w: 11, h: 9 }, church: { w: 12, h: 11 }, taxirank: { w: 18, h: 4.5 }, filling: { w: 20, h: 6 }, warehouse: { w: 18, h: 14 }, tuscan: { w: 18, h: 12 }, "lc-flats": { w: 14, h: 10.5 }, "lc-tavern": { w: 10, h: 7.5 }, "lc-hostel": { w: 20, h: 7.5 }, "lc-rows": { w: 22, h: 7 }, "mc-apt5": { w: 13, h: 17 }, "mc-deco": { w: 15, h: 21 } };
 // Townsfolk with a job, for the People pieces.
 const ROLES = {
   vendor: { name: "Vendor", lines: ["Fresh vetkoek! Two for R5.", "Mangoes, sweet ones, come see.", "Airtime, sweets, cooldrink. What you need?"] },
@@ -5308,7 +5348,7 @@ const ROLES = {
   guard: { name: "Security guard", lines: ["Move along, nothing to see.", "I keep this block safe. Mostly."] }
 };
 const PIECES = [
-  ...BUILDINGS.map(m => { const s = BUILD_SIZE[m] || { w: 20, h: 16 }; return { kind: "building", model: m, name: { shebeen: "Shebeen", tuckshop: "Tuckshop", barbershop: "Container barber", wendy: "Wendy house", rdp2: "Double storey RDP", clinic: "Clinic", school: "School", hall: "Community hall", carwash: "Car wash", office: "Office tower", trainstation: "Train station", tenement: "Tenement", hostel: "Hostel", "kodas-building": "Koda's building", matchbox: "Matchbox house", rdp: "RDP house", spaza: "Spaza shop", flats: "Block of flats", townhouse: "Townhouse", cafe: "Corner cafe", church: "Church", taxirank: "Taxi rank", filling: "Filling station", warehouse: "Brick warehouse", tuscan: "Tuscan villa", "lc-flats": "Face brick flats", "lc-tavern": "Corner tavern", "lc-hostel": "Hostel block", "lc-rows": "Row houses", "mc-apt5": "Apartment block", "mc-deco": "Art deco block" }[m] || m.toUpperCase(), cat: "Buildings", w: s.w, d: s.d || s.w, h: s.h }; }),
+  ...BUILDINGS.map(m => { const s = BUILD_SIZE[m] || { w: 20, h: 16 }; return { kind: "building", model: m, name: { phoneshop: "Phone shop", shisanyama: "Shisanyama", churchhall: "Church hall", hostelblock: "Hostel block", mall: "Mall entrance", rankbig: "Taxi rank", ranksmall: "Small taxi rank", shebeen: "Shebeen", tuckshop: "Tuckshop", barbershop: "Container barber", wendy: "Wendy house", rdp2: "Double storey RDP", clinic: "Clinic", school: "School", hall: "Community hall", carwash: "Car wash", office: "Office tower", trainstation: "Train station", tenement: "Tenement", hostel: "Hostel", "kodas-building": "Koda's building", matchbox: "Matchbox house", rdp: "RDP house", spaza: "Spaza shop", flats: "Block of flats", townhouse: "Townhouse", cafe: "Corner cafe", church: "Church", taxirank: "Taxi rank", filling: "Filling station", warehouse: "Brick warehouse", tuscan: "Tuscan villa", "lc-flats": "Face brick flats", "lc-tavern": "Corner tavern", "lc-hostel": "Hostel block", "lc-rows": "Row houses", "mc-apt5": "Apartment block", "mc-deco": "Art deco block" }[m] || m.toUpperCase(), cat: "Buildings", w: s.w, d: s.d || s.w, h: s.h }; }),
   { kind: "clue", name: "Clue spot", cat: "Story", w: 1, d: 1, h: 1.2 },
   { kind: "crate", name: "Crate", cat: "Cover", w: 1.1, d: 1.1, h: 0.95, prop: "crate" },
   { kind: "stack", name: "Crate stack", cat: "Cover", w: 1.2, d: 1.2, h: 2, prop: "stack" },
@@ -5392,6 +5432,25 @@ const PIECES = [
   { kind: "kit", model: "busstop", name: "Bus shelter", cat: "Street", w: 4, d: 2, h: 3, grid: 0.5, uniform: true, cost: { metal: 3, glass: 2 } },
   { kind: "kit", model: "phonebox", name: "Phone box", cat: "Street", w: 1.2, d: 1.2, h: 2.4, grid: 0.5, uniform: true, cost: { metal: 2, glass: 2 } },
   { kind: "kit", model: "pump", name: "Petrol pump", cat: "Street", w: 1, d: 0.8, h: 2, grid: 0.5, uniform: true, cost: { metal: 3 } },
+  { kind: "kit", model: "washline", name: "Washing line", cat: "Street", w: 5, d: 1, h: 2.4, grid: 0.5, uniform: true, pass: true, cost: { wood: 1 } },
+  { kind: "kit", model: "streetlight", name: "Street light", cat: "Street", w: 0.5, d: 1.2, h: 6, grid: 0.5, uniform: true, cost: { metal: 2 } },
+  { kind: "kit", model: "parkbench", name: "Park bench", cat: "Street", w: 1.8, d: 0.7, h: 0.9, grid: 0.25, uniform: true, cost: { wood: 1, metal: 1 } },
+  { kind: "kit", model: "signpost", name: "Street sign", cat: "Street", w: 0.6, d: 0.6, h: 3, grid: 0.25, uniform: true, cost: { metal: 1 } },
+  { kind: "kit", model: "atm", name: "ATM", cat: "Street", w: 1, d: 1, h: 2.2, grid: 0.25, uniform: true, cost: { metal: 3 } },
+  { kind: "kit", model: "substation", name: "Mini substation", cat: "Street", w: 2, d: 1.4, h: 1.9, grid: 0.5, uniform: true, cost: { metal: 3 } },
+  { kind: "kit", model: "tap", name: "Water tap", cat: "Street", w: 1, d: 1, h: 1.2, grid: 0.25, uniform: true, walk: true, cost: { metal: 1, stone: 1 } },
+  { kind: "kit", model: "aloe", name: "Aloe planter", cat: "Street", w: 1.2, d: 1.2, h: 1.8, grid: 0.25, uniform: true, cost: { stone: 1 } },
+  { kind: "kit", model: "fence2", name: "Concrete fence", cat: "Street", w: 4, d: 0.3, h: 1.9, grid: 0.5, uniform: true, cost: { stone: 3 } },
+  { kind: "kit", model: "hawker", name: "Hawker table", cat: "Market", w: 2, d: 1.2, h: 2.3, grid: 0.25, uniform: true, cost: { wood: 1 } },
+  { kind: "kit", model: "mieliestand", name: "Mielie stand", cat: "Market", w: 1.6, d: 1, h: 1.1, grid: 0.25, uniform: true, walk: true, cost: { metal: 1 } },
+  { kind: "kit", model: "goal", name: "Soccer goal", cat: "Sport", w: 7.3, d: 2, h: 2.4, grid: 0.5, uniform: true, cost: { metal: 3 } },
+  { kind: "kit", model: "bleacher", name: "Grandstand", cat: "Sport", w: 6, d: 3.5, h: 2.6, grid: 0.5, uniform: true, cost: { metal: 4 } },
+  { kind: "kit", model: "junglegym", name: "Jungle gym", cat: "Sport", w: 3.5, d: 2.5, h: 3, grid: 0.5, uniform: true, cost: { metal: 3, wood: 1 } },
+  { kind: "kit", model: "couchset", name: "Lounge set", cat: "Home", w: 3, d: 2.4, h: 1, grid: 0.25, uniform: true, cost: { wood: 2 } },
+  { kind: "kit", model: "doublebed", name: "Double bed", cat: "Home", w: 2.8, d: 2.2, h: 1.2, grid: 0.25, uniform: true, cost: { wood: 2 } },
+  { kind: "kit", model: "kitchentable", name: "Kitchen table", cat: "Home", w: 1.8, d: 1.6, h: 1, grid: 0.25, uniform: true, cost: { wood: 2 } },
+  { kind: "kit", model: "desk", name: "Study desk", cat: "Home", w: 1.6, d: 1.2, h: 1.3, grid: 0.25, uniform: true, cost: { wood: 1, glass: 1 } },
+  { kind: "kit", model: "fridge", name: "Fridge", cat: "Home", w: 0.7, d: 0.7, h: 1.8, grid: 0.25, uniform: true, cost: { metal: 2 } },
   { kind: "kit", model: "trafficlight", name: "Traffic light", cat: "Street", w: 0.8, d: 0.8, h: 4.2, grid: 0.5, uniform: true, cost: { metal: 2 } },
   { kind: "kit", model: "wheeliebin", name: "Wheelie bin", cat: "Street", w: 0.7, d: 0.8, h: 1.1, grid: 0.25, uniform: true, cost: { metal: 1 } },
   { kind: "kit", model: "trolley", name: "Shopping trolley", cat: "Street", w: 0.6, d: 1, h: 1, grid: 0.25, uniform: true, walk: true, cost: { metal: 1 } },
@@ -5497,6 +5556,7 @@ async function makePiece(rec) {
       m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
       if (rec.kind === "store") tintStall(m, ["general", "wood", "stone", "sand", "metal", "glass"].indexOf(def.sells) % STALL_TINTS.length);
       scene.add(m); made.meshes.push(m);
+      if (mdl === "washline") addWashPoles(m);
       if (def.critter) critters.push({ m, base: m.scale.y, ph: Math.random() * 6, made });
       // Its real footprint, once its shape is known.
       if (def.uniform && made.blocks[0]) { const b = made.blocks[0], bb = new THREE.Box3().setFromObject(m); b.minX = bb.min.x; b.maxX = bb.max.x; b.minZ = bb.min.z; b.maxZ = bb.max.z; b.top = bb.max.y; navMark(b); }
@@ -5658,6 +5718,15 @@ function cityPieces() {
     else if (c.blk && c.blk.mesh) made.meshes.push(c.blk.mesh);
     made.blocks[0].piece = made;
     placed.push(made);
+  }
+  // The street's own pieces too: bus shelters, benches, bins, carts, fences, washing lines.
+  for (const sp of STREET_PROPS) {
+    if (sp.made) continue;
+    if (moved.has(sp.id)) { if (sp.m.parent) sp.m.parent.remove(sp.m); if (sp.blk) { const i = blockers.indexOf(sp.blk); if (i >= 0) { blockers.splice(i, 1); navMark(sp.blk); } } sp.made = true; continue; }
+    const rec = { kind: "kit", model: sp.name, label: sp.id, x: sp.x, z: sp.z, rot: sp.yaw, w: +sp.w.toFixed(2), d: +sp.d.toFixed(2), h: +sp.h.toFixed(2), interior: false, y: null };
+    const made = { rec, meshes: [sp.m], blocks: sp.blk ? [sp.blk] : [], roofs: [], lamps: [], city: { prop: sp } };
+    if (sp.blk) sp.blk.piece = made;
+    sp.made = made; placed.push(made);
   }
 }
 function hideCity(c) {
@@ -5921,7 +5990,8 @@ function buildPickUp(made) {
   const inWorld = worldMade.includes(made);
   unmakePiece(made); placed.splice(placed.indexOf(made), 1); if (inWorld) worldMade.splice(worldMade.indexOf(made), 1);
   if (coop.ch) coop.ch.send({ type: "broadcast", event: "unpiece", payload: { key: coopPieceKey(made.rec) } });
-  const def = made.city || /^dt:/.test(made.rec.model || "") ? { kind: "building", name: "City building", w: made.rec.w, d: made.rec.d, h: made.rec.h } : pieceDef(made.rec);
+  const def = made.city && made.city.prop ? (PIECES.find(p => p.kind === "kit" && p.model === made.rec.model) || { kind: "kit", model: made.rec.model, name: "Street piece", w: made.rec.w, d: made.rec.d, h: made.rec.h, grid: 0.25, uniform: true })
+    : made.city || /^dt:/.test(made.rec.model || "") ? { kind: "building", name: "City building", w: made.rec.w, d: made.rec.d, h: made.rec.h } : pieceDef(made.rec);
   B.carry = { rec: Object.assign({}, made.rec), def, inWorld };
   B.rot = made.rec.rot || 0; B.near = undefined; sfxHit(false); popText("MOVING");
 }
@@ -6038,6 +6108,21 @@ function tintStall(root, i) {
   const t = new THREE.Color(STALL_TINTS[i]);
   root.traverse(o => { if (o.isMesh && o.material && o.material.color) { o.material = o.material.clone(); o.material.color.multiply(t); } });
 }
+const STREET_PROPS = [];   // the street pieces the city put down: each can be picked up and moved like any piece
+const washPoleMat = new THREE.MeshStandardMaterial({ color: 0x8a8f96, roughness: 0.5, metalness: 0.6 }), washFootMat = new THREE.MeshStandardMaterial({ color: 0x9a948a, roughness: 0.9 });
+// A washing line stands on two poles planted in the ground at its ends.
+function addWashPoles(m) {
+  m.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(m);
+  const along = (bb.max.x - bb.min.x) > (bb.max.z - bb.min.z), cxw = (bb.min.x + bb.max.x) / 2, czw = (bb.min.z + bb.max.z) / 2, half = (along ? bb.max.x - bb.min.x : bb.max.z - bb.min.z) / 2 - 0.12;
+  for (const s of [-1, 1]) {
+    const px = along ? cxw + s * half : cxw, pz = along ? czw : czw + s * half, g = terrainAt(px, pz), poleH = bb.max.y - g - 0.05;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, poleH, 8), washPoleMat);
+    pole.position.set(px, g + poleH / 2, pz); pole.castShadow = true; m.add(pole); m.worldToLocal(pole.position); pole.scale.divideScalar(m.scale.x);
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.12, 10), washFootMat);
+    foot.position.set(px, g + 0.06, pz); m.add(foot); m.worldToLocal(foot.position); foot.scale.divideScalar(m.scale.x);
+  }
+}
 async function placeThing(name, x, z, yaw, size, { h = null, solid = true, walk = false, low = false, pad = 0.6 } = {}) {
   if (onRoad(x, z, size * 0.45) || onRiver(x, z, size * 0.6) || ridgeAt(x, z) > 0.3 || blocked(x, z, size * 0.5 + pad)) return null;
   const src = await staticModel(name);
@@ -6052,6 +6137,7 @@ async function placeThing(name, x, z, yaw, size, { h = null, solid = true, walk 
   m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   scene.add(m);
   const bb = new THREE.Box3().setFromObject(m);
+  if (name === "washline") addWashPoles(m);
   let blk = null;
   if (solid) {
     // Some props stand on legs: only the legs block. A billboard is a panel high on two posts, so you
@@ -6068,6 +6154,7 @@ async function placeThing(name, x, z, yaw, size, { h = null, solid = true, walk 
     }
     if (name !== "busstop") { blk = { minX: x0, maxX: x1, minZ: z0, maxZ: z1, top, base, walk: walk || name === "billboard", low: low2, mesh: m, mats: [], faded: false, prop: name }; blockers.push(blk); }
   }
+  STREET_PROPS.push({ id: "prop:" + name + ":" + Math.round(x) + "," + Math.round(z), name, m, blk, x, z, yaw, w: bb.max.x - bb.min.x, d: bb.max.z - bb.min.z, h: bb.max.y - bb.min.y });
   return { m, b: blk, x, z };
 }
 // A tree that sways: a trunk and a few overlapping leaf clumps, each its own green.
@@ -6216,6 +6303,20 @@ async function buildTownPlan() {
     jobs.push(placeThing("fruitcart", cx + 20, cz - 15, face(cx + 20, cz - 15), 2.4, { h: 2.4, pad: 0.3 }));
     jobs.push(placeThing("wheeliebin", cx + 14, cz - 21, face(cx + 14, cz - 21), 0.8, { h: 1.1, pad: 0.2 }));
     jobs.push(placeThing("trolley", cx + 25, cz - 9, r() * 6, 1, { h: 1, walk: true, pad: 0.2 }));
+    jobs.push(placeThing("hawker", cx + 12, cz - 14, face(cx + 12, cz - 14), 2, { h: 2.3, pad: 0.3 }));
+    jobs.push(placeThing("parkbench", cx - 8, cz + 21, face(cx - 8, cz + 21), 1.8, { h: 0.9, walk: true, pad: 0.2 }));
+    jobs.push(placeThing("substation", cx + 27, cz + 20, face(cx + 27, cz + 20), 2, { h: 1.9, pad: 0.3 }));
+    if (dist === "lc" || dist === "de") { jobs.push(placeThing("tap", cx - 21, cz - 6, 0, 1, { h: 1.2, walk: true, pad: 0.2 })); jobs.push(placeThing("mieliestand", cx + 9, cz - 22, face(cx + 9, cz - 22), 1.6, { h: 1.1, walk: true, pad: 0.2 })); }
+    if (dist === "mc" || dist === "uc") { jobs.push(placeThing("atm", cx - 14, cz - 20, face(cx - 14, cz - 20), 1, { h: 2.2, pad: 0.2 })); jobs.push(placeThing("aloe", cx + 6, cz + 24, 0, 1.2, { h: 1.8, pad: 0.2 })); jobs.push(placeThing("aloe", cx - 6, cz + 24, 0, 1.2, { h: 1.8, pad: 0.2 })); }
+    // a kickabout pitch: two goals facing each other, a little stand, and a jungle gym for the small ones
+    if (dist === "lc" || dist === "mc") {
+      const px = cx - 30, pz = cz - 28;
+      jobs.push(placeThing("goal", px - 13, pz, Math.PI / 2, 7.3, { h: 2.4, pad: 0.2 }));
+      jobs.push(placeThing("goal", px + 13, pz, -Math.PI / 2, 7.3, { h: 2.4, pad: 0.2 }));
+      jobs.push(placeThing("bleacher", px, pz + 10, Math.PI, 6, { h: 2.6, pad: 0.3 }));
+      jobs.push(placeThing("junglegym", px + 20, pz + 10, r() * 6, 3.5, { h: 3, pad: 0.3 }));
+    }
+    if (runs.length > 2) { const { st, ax, az } = runs[2], off = st.width / 2 + 1; jobs.push(placeThing("signpost", ax + off, az + off, 0, 0.6, { h: 3, pad: 0.2 })); }
     if (dist === "lc" || dist === "de") jobs.push(placeThing("braai", cx - 18, cz + 14, r() * 6, 1.1, { h: 1, walk: true, pad: 0.3 }));
     if (runs.length > 1) { const { st, ax, az, bx, bz, L } = runs[1], ux = (bx - ax) / L, uz = (bz - az) / L, off = st.width / 2 + 1.2;
       jobs.push(placeThing("trafficlight", ax + ux * L * 0.15 + uz * off, az + uz * L * 0.15 - ux * off, Math.atan2(ux, uz), 0.8, { h: 4.2, pad: 0.2 })); }
@@ -7290,6 +7391,7 @@ function showRoomButtons() {
   $("playBtn").disabled = false;
   toTitle();
   window.GILL_FLOATS = () => floats; window.GILL_DRONES = () => drones;
+  window.GILL_DBG = { get placed() { return placed; }, get cam() { return cam; }, STREET_PROPS };
   window.GILL = { mount, action, updateDayNight, horses, blockers, camera, setView, FAR_CULL, CLUE_MADE, critters, give: (k, n) => { inv[k] = (inv[k] || 0) + n; drawInventory(); }, startMission, currentTarget, startBuild, B, buildPick, buildPlace, buildPickUp, placedCount: () => placed.length, inv: () => Object.assign({}, inv), dustCount: () => dust.pool.filter(p => p.life > 0).length, flyerCount: () => flyers.length, zones: S.quadrants, ambientCount: () => ambient.map(p => p.job).join(","), moveWithCollision, shrines, travelTo, prayNear, guideRoute, buildStep: dt => updateBuild(dt), scene, DAY, terrainAt, groundAt, ridgeAt, blocked, pathLine, camera, CAM_OFFSET, get koda() { return koda; }, get zora() { return zora; }, get mission() { return mission; },
     enemies, npcs, get state() { return state; }, save: () => save, blockers, keys, input, cardContinue, pause, resume, drawBigMap, pathNext, stick, FOCUS, beat, songTime, boost, get lastSafe() { return lastSafe; }, fightFoe, get camZoom() { return camZoom; }, attack, jump, action, objectiveTarget, get health() { return health; }, get music() { return music; },
     makeActor, horses, mount, dismount, nearHorse, critters, placeThing, staticModel: n => staticModel(n),
@@ -8881,17 +8983,24 @@ async function updateTraffic(dt) {
     if (!c.e) continue;
     c.g.visible = true;
     const p = edgeAt(c.e, c.s), fx = p.ux * c.dir, fz = p.uz * c.dir;
-    const lane = c.e.width / 4;
-    const lx = fz * lane, lz = -fx * lane;   // keep left: the left of the way it's going
+    // keep left: the left of the way it's going; a taxi stopping for someone pulls right in to the kerb
+    c.kerb = c.kerb || 0;
+    const lane = c.e.width / 4 + c.kerb * Math.max(0, c.e.width / 4 - 1.2);
+    const lx = fz * lane, lz = -fx * lane;
     const cx = p.x + lx, cz = p.z + lz;
     if (Math.hypot(cx - koda.pos.x, cz - koda.pos.z) > 160) { const sp = spotOnNet(koda.pos.x, koda.pos.z, 50, 120); if (sp) placeOnNet(c, sp); continue; }
     let want = c.speed;
-    // Stop for Koda, or anyone, standing or walking in front.
+    // Stop for Koda, or anyone, standing or walking in front. Someone just standing in the road
+    // gets a few seconds, then the car eases round them rather than waiting all night.
+    c.waitW = c.waitW || 0;
+    let walker = null;
     for (const q of walkersNear(cx, cz, 10)) {
       if (q === koda && lifeDriving()) continue;
+      if (q !== koda && c.waitW > 3.5) continue;
       const ahead = (q.pos.x - cx) * fx + (q.pos.z - cz) * fz, side = Math.abs((q.pos.x - cx) * fz - (q.pos.z - cz) * fx);
-      if (ahead > 0 && ahead < 8 && side < 1.8) { want = 0; break; }
+      if (ahead > 0 && ahead < 8 && side < 1.8) { want = 0; walker = q; break; }
     }
+    if (walker && walker !== koda) c.waitW += dt; else if (!walker) c.waitW = Math.max(0, c.waitW - dt * 0.5);
     // A gap to the car in front in the same lane: ease off from 24 m, stop at 8 m.
     let gap = Infinity, frontV = 0;
     for (const o of TRAFFIC) {
@@ -8903,17 +9012,19 @@ async function updateTraffic(dt) {
     if (driving) { const ox = koda.pos.x - cx, oz = koda.pos.z - cz, a = ox * fx + oz * fz; if (a > 0 && a < 24 && Math.abs(ox * fz - oz * fx) < 2.2 && a < gap) { gap = a; frontV = 0; } }
     if (gap < 8) want = 0; else if (gap < 24) want = Math.min(want, frontV + (gap - 8) * 0.6);
     // A minibus taxi pulls in for anyone waiting at the kerb ahead, waits while they get in, then goes.
+    let pulling = false;
     if (c.kind.m === "v-quantum" && typeof HAILERS !== "undefined") {
-      if (c.dwell > 0) { c.dwell -= dt; want = 0; }
+      if (c.dwell > 0) { c.dwell -= dt; want = 0; pulling = true; }
       else for (const hp of HAILERS) {
         const ox = hp.a.pos.x - cx, oz = hp.a.pos.z - cz, a = ox * fx + oz * fz, sd = Math.abs(ox * fz - oz * fx);
         if (a > -1 && a < 22 && sd < c.e.width / 2 + 3) {
-          want = Math.min(want, a <= 1.5 ? 0 : Math.sqrt(2 * 3 * a));
+          want = Math.min(want, a <= 1.5 ? 0 : Math.sqrt(2 * 3 * a)); pulling = true;
           if (a <= 2 && c.v < 0.6) { boardTaxi(hp); c.dwell = 2.5; }
           break;
         }
       }
     }
+    c.kerb += ((pulling ? 1 : 0) - c.kerb) * Math.min(1, dt * 1.5);
     // The lights at the junction ahead.
     const node = c.dir > 0 ? c.e.n1 : c.e.n0, left = c.dir > 0 ? c.e.len - c.s : c.s;
     if (node.lit && left < 40) {
@@ -9027,12 +9138,17 @@ async function makeParked() {
 function carNear(r = 3.2) {
   let best = null, bd = r;
   for (const c of PARKED_CARS) { const d = Math.hypot(c.x - koda.pos.x, c.z - koda.pos.z); if (d < bd) { bd = d; best = c; } }
+  // A car on the road that has stopped (for him, at the lights, in a queue) can be taken too.
+  for (const c of TRAFFIC) { if (!c.g.visible || (c.v || 0) > 2.5) continue; const d = Math.hypot(c.g.position.x - koda.pos.x, c.g.position.z - koda.pos.z); if (d < bd + 0.6) { bd = d; best = c; } }
   return best;
 }
 function carAction() {
   if (driving) { leaveCar(); return true; }
   const c = carNear(); if (!c || koda.riding) return false;
-  driving = c; PARKED_CARS.splice(PARKED_CARS.indexOf(c), 1);
+  const ti = TRAFFIC.indexOf(c);
+  if (ti >= 0) { TRAFFIC.splice(ti, 1); c.x = c.g.position.x; c.z = c.g.position.z; c.yaw = c.yaw || 0; c.e = null; pushMsg("note", "The driver hops out and lets you have it.", 3); }
+  else PARKED_CARS.splice(PARKED_CARS.indexOf(c), 1);
+  driving = c;
   for (const o of PARKED_CARS) if (o.mine) o.mine = false;
   koda.pos.set(c.x, groundAt(c.x, c.z), c.z); koda.face(c.yaw, 1);
   pushMsg("note", `Driving the ${c.kind.name}. Full stick or Shift to go fast. ACTION to get out.`, 4);
@@ -10061,9 +10177,17 @@ function placePumps() {
       const t = clamp(((cx - ax) * vx + (cz - az) * vz) / L, 0, 1), px = ax + vx * t, pz = az + vz * t, d = Math.hypot(px - cx, pz - cz);
       if (!best || d < best[2]) best = [px, pz, d];
     }
-    const dx = best ? best[0] - cx : 0, dz = best ? best[1] - cz : 1, dl = Math.hypot(dx, dz) || 1;
-    const half = Math.abs(dx) > Math.abs(dz) ? (b.maxX - b.minX) / 2 : (b.maxZ - b.minZ) / 2;
-    makePumpRing(cx + dx / dl * (half + 3.5), cz + dz / dl * (half + 3.5));
+    // The circle stands on the forecourt between the station and the road, never on the road:
+    // toward the road if there's room, otherwise beside the station.
+    const dx = best ? best[0] - cx : 0, dz = best ? best[1] - cz : 1, dl = Math.hypot(dx, dz) || 1, ux = dx / dl, uz = dz / dl;
+    const hw = (b.maxX - b.minX) / 2, hd = (b.maxZ - b.minZ) / 2;
+    const reach = (vx, vz) => Math.abs(vx) * hw + Math.abs(vz) * hd;
+    const tries = [];
+    for (const o of [3.5, 3, 4.5]) tries.push([ux, uz, o]);
+    for (const o of [3.5, 5]) tries.push([uz, -ux, o], [-uz, ux, o]);
+    let spot = null;
+    for (const [vx, vz, o] of tries) { const x = cx + vx * (reach(vx, vz) + o), z = cz + vz * (reach(vx, vz) + o); if (!onRoad(x, z, 3) && !blocked(x, z, 2.2)) { spot = [x, z]; break; } }
+    if (spot) makePumpRing(spot[0], spot[1]);
   }
 }
 const pumpNear = () => koda && PUMPS.find(p => Math.hypot(p.x - koda.pos.x, p.z - koda.pos.z) < 2.9);
