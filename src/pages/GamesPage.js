@@ -70,6 +70,21 @@ const GAMES = [
   },
 ];
 
+// G.I.L.L.'s own scenes, shot in the game: they take turns behind its banner with a slow zoom.
+const GILL_SCENES = ['s1', 's2', 's3', 's4', 's5', 's6'].map(n => `${GILL}scenes/${n}.webp`);
+
+function GillScenes({ className = '' }) {
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setShown(s => (s + 1) % GILL_SCENES.length), 5000);
+    return () => clearInterval(t);
+  }, []);
+  return GILL_SCENES.map((src, i) => (
+    <img key={src} src={src} alt="" loading={i < 2 ? 'eager' : 'lazy'}
+      className={`${className} object-cover transition-opacity duration-[1500ms] ${i === shown ? 'opacity-100 fg-kenburns' : 'opacity-0'}`} />
+  ));
+}
+
 const COMING = 1;   // empty spaces on the phone shelf, so it reads as a catalogue that grows
 
 const FEATURES = [
@@ -195,7 +210,9 @@ function DesktopGames() {
         {/* ── G.I.L.L. ───────────────────────────────────────────────────── */}
         {GAMES.filter(g => g.status).map(g => (
           <section key={g.id} className="mt-12 relative h-[460px] rounded-3xl overflow-hidden border border-amber-300/25 group cursor-pointer" onClick={() => go(g.href)}>
-            <img src={g.image} alt="" loading="lazy" className="absolute inset-y-0 right-0 w-[78%] h-full object-cover fg-drift" />
+            {g.id === 'gill'
+              ? <GillScenes className="absolute inset-y-0 right-0 w-[78%] h-full" />
+              : <img src={g.image} alt="" loading="lazy" className="absolute inset-y-0 right-0 w-[78%] h-full object-cover fg-drift" />}
             <div className="absolute inset-0 bg-gradient-to-r from-black via-black/60 to-transparent" />
             <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
             <div className="relative h-full p-10 flex flex-col justify-center max-w-lg">
@@ -305,7 +322,9 @@ function PhoneGames({ open }) {
         {GAMES.slice(1).map(g => (
           <button key={g.id} type="button" onClick={() => open(g)}
             className="mt-6 block w-full text-left relative aspect-[4/5] rounded-3xl overflow-hidden border border-amber-300/25">
-            <img src={g.image} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover fg-drift" />
+            {g.id === 'gill'
+              ? <GillScenes className="absolute inset-0 w-full h-full" />
+              : <img src={g.image} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover fg-drift" />}
             <div className="absolute inset-0 bg-gradient-to-t from-black via-black/35 to-transparent" />
             {g.status && (
               <span className="absolute top-4 left-4 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400 text-black text-[10px] font-black tracking-[0.2em] uppercase">
