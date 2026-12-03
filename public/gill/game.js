@@ -704,6 +704,24 @@ function clearOfRoads(b, r, maxD = 70, shrink = true, fits = () => true) {
 // Real heights for the buildings that have a set number of floors, so a two storey tavern
 // never comes out the size of an office block when a street asks for something tall.
 const NATURAL_H = { firestation: 8, safetystation: 6, library: 8, apartments: 16, shopstrip: 5, hospital: 12, watertower: 16, studio: 6, radiostation: 10, gym: 7, ghosthouse: 11, phoneshop: 3.2, shisanyama: 5, churchhall: 8.5, hostelblock: 7, mall: 12, rankbig: 5.5, ranksmall: 4, shebeen: 4.6, tuckshop: 3.5, barbershop: 3.4, wendy: 2.9, rdp2: 6.8, clinic: 5.2, school: 5.6, hall: 7, carwash: 5, office: 42, trainstation: 8.5, "lc-flats": 10.5, "lc-tavern": 7.5, "lc-hostel": 7.5, "lc-rows": 7, "mc-apt5": 17, "mc-deco": 21 };
+// Windows read as glass: the dark panes in a building's texture catch the sky, brighter at a glance.
+function glassSheen(mat) {
+  if (!mat || mat.userData.sheen || !mat.isMeshStandardMaterial) return;
+  mat.userData.sheen = true;
+  const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
+  mat.onBeforeCompile = function (sh, r) {
+    if (prev) prev.call(this, sh, r);
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <map_fragment>", `#include <map_fragment>
+        float gL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), gMx = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), gMn = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+        float gW = (1.0 - smoothstep(0.1, 0.24, gL)) * (1.0 - smoothstep(0.3, 0.5, (gMx - gMn) / max(gMx, 0.001)));`)
+      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+        float gF = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 2.0);
+        totalEmissiveRadiance += vec3(0.32, 0.46, 0.62) * gW * (0.1 + 0.45 * gF);`);
+  };
+  mat.customProgramCacheKey = function () { return (prevKey ? prevKey.call(this) : "") + "|sheen"; };
+  mat.needsUpdate = true;
+}
 async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = false, freeYaw = false) {
   if (NATURAL_H[name]) height = Math.min(height, NATURAL_H[name] * (0.92 + ((x * 7 + z * 13) % 1 + 1) % 1 * 0.16));
   if (!force && (ridgeAt(x, z) > 0.3 || ridgeAt(x - 8, z - 8) > 0.6 || ridgeAt(x + 8, z + 8) > 0.6 || ridgeAt(x - 8, z + 8) > 0.6 || ridgeAt(x + 8, z - 8) > 0.6)) return;
@@ -737,6 +755,7 @@ async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = fals
         const c = o.material.color, l = (c.r + c.g + c.b) / 3;
         c.lerp(tmpTint.copy(tint).multiplyScalar(Math.max(0.35, l * 1.6)), 0.45);
       }
+      glassSheen(o.material);
       mats.push(o.material);
     }
   });
@@ -1369,8 +1388,21 @@ function moveWithCollision(pos, dx, dz, r, isKoda = false) {
     if (b === RIDGE) return ridgeAt(nx, nz) < ridgeAt(pos.x, pos.z) - 1e-4;
     return !b && (onRoad(nx, nz) || !tooSteep(pos.x, pos.z, nx, nz));   // a road is never too steep to go up
   };
+  const x0 = pos.x, z0 = pos.z, want = Math.hypot(dx, dz);
   if (ok(pos.x + dx, pos.z)) pos.x += dx;
   if (ok(pos.x, pos.z + dz)) pos.z += dz;
+  // Jammed on a slope, a ramp, a kerb or a bridge end: pushing on for a moment lifts over it,
+  // still never through a wall or a building.
+  if (want > 1e-4) {
+    const moved = Math.hypot(pos.x - x0, pos.z - z0);
+    pos.__stuck = moved < want * 0.25 ? (pos.__stuck || 0) + 1 : 0;
+    if (pos.__stuck > 10) {
+      const keep = STEP_UP; STEP_UP = Math.max(STEP_UP, 1.4);
+      const nx = x0 + dx, nz = z0 + dz, b = blocked(nx, nz, r, pos.y, isKoda);
+      if (!b || (b === RIDGE && (onRoad(nx, nz) || ridgeAt(nx, nz) < 1.6))) { pos.x = nx; pos.z = nz; }
+      STEP_UP = keep;
+    }
+  }
   pos.x = clamp(pos.x, 1, WORLD_W - 1);
   pos.z = clamp(pos.z, 1, WORLD_H - 1);
 }
@@ -2018,7 +2050,8 @@ function pollPad() {
   }
   if ((state === "play" || state === "build") && press(8)) cycleView();
   pad.rx = g.axes[2] || 0; pad.ry = g.axes[3] || 0;
-  pad.action = btn(3); pad.jumpHeld = state === "play" && btn(0); pad.boost = state === "play" && btn(6);
+  pad.rt = g.buttons[7] ? g.buttons[7].value || (g.buttons[7].pressed ? 1 : 0) : 0; pad.lt = g.buttons[6] ? g.buttons[6].value || (g.buttons[6].pressed ? 1 : 0) : 0; pad.sx = g.axes[0] || 0; pad.live = performance.now();
+  pad.action = btn(3); pad.jumpHeld = state === "play" && btn(0); pad.boost = state === "play" && btn(6) && !(typeof carDriving === "function" && carDriving());
   // LB and RB, held: zoom the camera out and in.
   pad.zoom = (btn(4) ? 1 : 0) - (btn(5) ? 1 : 0);
   pad.prev = g.buttons.map((b, i) => btn(i));
@@ -2728,7 +2761,7 @@ function updateDrones(dt, now) {
   for (const d of drones) {
     const tgt = d.route[d.leg];
     const dx = tgt.x - d.x, dz = tgt.y - d.z, dd = Math.hypot(dx, dz);
-    if (performance.now() < calmUntil) d.meter = 0;
+    if (performance.now() < calmUntil || state === "build" || (mission && mission.def.free)) d.meter = 0;
     if (d.spotted > 0) d.spotted -= dt;
     else if (dd < 0.5) d.leg = (d.leg + 1) % d.route.length;
     else { d.x += dx / dd * d.speed * dt; d.z += dz / dd * d.speed * dt; }
@@ -3884,19 +3917,30 @@ function driveCar(dt) {
   if (CAR.yaw === null || !CAR.on) { CAR.yaw = koda.yaw; CAR.v = 0; CAR.on = true; }
   const fx = Math.sin(CAR.yaw), fz = Math.cos(CAR.yaw);
   // the stick in the car's own terms: how much ahead, how much to the side
-  const ahead = input.x * fx + input.z * fz, right = input.x * fz - input.z * fx;
+  let ahead = input.x * fx + input.z * fz, right = input.x * fz - input.z * fx;
+  // A controller drives like a racing game: RT goes, LT brakes and, held once stopped, reverses.
+  // The stick only steers.
+  if (pad.live && performance.now() - pad.live < 500 && !stick.mag) {
+    const rt = pad.rt || 0, lt = pad.lt || 0;
+    CAR.ltT = lt > 0.15 ? (CAR.ltT || 0) + dt : 0;
+    ahead = rt > 0.08 ? Math.max(0.2, rt) : lt > 0.15 ? -Math.max(0.2, lt) : 0;
+    if (lt > 0.15 && CAR.v <= 0.4 && CAR.ltT < 0.35) ahead = 0;   // a short hold stops; keep holding to back up
+    right = Math.abs(pad.sx) > 0.18 ? pad.sx : 0;
+  }
   const top = (boost.on ? 22 : 16) * fuelPower();
   if (ahead > 0.15) CAR.v = Math.min(top * Math.min(1, ahead + 0.15), CAR.v + 9 * ahead * dt);
   else if (ahead < -0.15) CAR.v = CAR.v > 0.4 ? Math.max(0, CAR.v - 22 * dt) : Math.max(-5, CAR.v - 6 * -ahead * dt);
   else CAR.v *= Math.max(0, 1 - dt * 0.7);
   if (Math.abs(CAR.v) < 0.05 && Math.abs(ahead) < 0.15) CAR.v = 0;
   // steering: needs the car moving, tighter slow, gentler fast, the other way in reverse
-  const steer = Math.abs(right) > 0.12 ? -right : 0, sp = Math.abs(CAR.v);
+  const steer = Math.abs(right) > 0.12 ? right : 0, sp = Math.abs(CAR.v);
   CAR.yaw += steer * (1.9 / (1 + sp / 9)) * Math.min(1, sp / 3.5) * Math.sign(CAR.v || 1) * dt;
   // no steering: ease into the line of the street (whichever way along it is nearer)
   if (!steer && sp > 3) { const rd = roadDirAt(koda.pos.x, koda.pos.z); if (rd !== null) { const a = Math.abs(angleLerp(0, rd - CAR.yaw, 1)) < Math.PI / 2 ? rd : rd + Math.PI; if (Math.abs(angleLerp(0, a - CAR.yaw, 1)) < 0.45) CAR.yaw = angleLerp(CAR.yaw, a, Math.min(1, dt * 1.6)); } }
   STEP_UP = 0.9;
   const bx = koda.pos.x, bz = koda.pos.z;
+  CAR.stuckT = Math.abs(ahead) > 0.3 && Math.hypot(koda.pos.x - (CAR.lx ?? bx), koda.pos.z - (CAR.lz ?? bz)) < 0.01 ? (CAR.stuckT || 0) + dt : 0;
+  CAR.lx = bx; CAR.lz = bz;
   moveWithCollision(koda.pos, Math.sin(CAR.yaw) * CAR.v * dt, Math.cos(CAR.yaw) * CAR.v * dt, 0.9, true);
   STEP_UP = 0.5;
   // other cars are solid: it stops against them instead of driving through
@@ -3904,7 +3948,10 @@ function driveCar(dt) {
   for (const o of GILL_CARS.TRAFFIC.concat(GILL_CARS.PARKED_CARS)) {
     if (o === me || (o.g && !o.g.visible)) continue;
     const ox = o.g ? o.g.position.x : o.x, oz = o.g ? o.g.position.z : o.z;
-    if (Math.hypot(ox - koda.pos.x, oz - koda.pos.z) < (ml + o.kind.len) * 0.32) { koda.pos.x = bx; koda.pos.z = bz; CAR.v = -CAR.v * 0.15; break; }
+    if (Math.hypot(ox - koda.pos.x, oz - koda.pos.z) < (ml + o.kind.len) * 0.32) {
+      if (o.g && (CAR.stuckT || 0) > 1.2) continue;   // wedged against traffic: squeeze past rather than stay jammed
+      koda.pos.x = bx; koda.pos.z = bz; CAR.v = -CAR.v * 0.15; break;
+    }
   }
   const moved = Math.hypot(koda.pos.x - bx, koda.pos.z - bz);
   if (sp > 1 && moved < sp * dt * 0.3) CAR.v *= 0.4;   // into a wall: it stops, it doesn't grind on
@@ -4154,6 +4201,7 @@ function respawn() {
 /* ---------- enemies ---------- */
 function alertEnemy(e) {
   if (e.state === "ko" || e.state === "alert") return;
+  if ((state === "build" || (mission && mission.def.free)) && !e.provoked) return;   // free roam and building: they leave you be
   e.state = "alert"; e.meter = 1; e.cool = 0.5;
   // He stops for his "there you are" moment, then gives chase. He never slides while posing.
   e.holdT = e.a.has("alert") ? Math.min(0.7, e.a.play("alert", { once: true, speed: 1.3 })) : 0;
@@ -4161,6 +4209,7 @@ function alertEnemy(e) {
   tip("seen");
 }
 function hitEnemy(e, dmg, nx, nz, body = false) {
+  e.provoked = true;   // start a fight and he finishes it, even in free roam
   if (e.horse) riderOff(e);   // knocked out of the saddle
   e.hp -= dmg;
   e.flash = 0.12;
@@ -4202,9 +4251,11 @@ function updateEnemies(dt) {
   const calm = performance.now() < calmUntil;
   anySeen = false; anySus = false; swingGap = Math.max(0, swingGap - dt);
   pickAttacker();
+  const peace = state === "build" || !!(mission && mission.def.free);
   for (const e of enemies) {
     const a = e.a;
     const d = dist2(koda.pos, a.pos);
+    if (peace && !e.provoked && (e.state === "alert" || e.state === "suspicious")) { e.state = "patrol"; e.meter = 0; }
     // Not at All: these patrols can't be seen until they find you, or a neighbour shows you.
     const shown = !e.hidden || e.state === "alert" || e.state === "ko" || (e.qd && e.qd.revealT > 0);
     a.root.visible = d < 60 && shown;
@@ -4237,7 +4288,7 @@ function updateEnemies(dt) {
     // Once he's after you he looks all round, further: break his line of sight (round a corner,
     // behind a wall, over the river) and stay out of it for a few seconds to lose him, like GTA.
     const chasing = e.state === "alert" && d < 18;
-    const sees = !calm && (inCone || heard || d < 1.3 || chasing) && sightClear(a.pos.x, a.pos.z, koda.pos.x, koda.pos.z, false, koda.sneaking ? 0.75 : 1.35);
+    const sees = !calm && !(peace && !e.provoked) && (inCone || heard || d < 1.3 || chasing) && sightClear(a.pos.x, a.pos.z, koda.pos.x, koda.pos.z, false, koda.sneaking ? 0.75 : 1.35);
     e.sees = sees;
 
     if (e.state !== "alert") {
@@ -5261,6 +5312,7 @@ function updateInside() {
   if (now) { if (updateInside.was == null) updateInside.was = cam.view; if (cam.view !== 1 && cam.view !== 4) cam.view = 3; cam.heading = koda.yaw; cam.pendYaw = 0; cam.pitch = 0; const b = $("btnView"); if (b) b.textContent = VIEWS[cam.view]; }
   else if (!now && updateInside.was != null) { cam.view = updateInside.was; updateInside.was = null; if (!isFollow()) cam.heading = Math.PI; const b = $("btnView"); if (b) b.textContent = VIEWS[cam.view]; }
   if (now) popText("INSIDE");
+  if (typeof warpFx === "function" && koda) warpFx(koda.pos.x, koda.pos.y, koda.pos.z);
 }
 function tick(dt, now) {
   lifeTick(dt);
@@ -5364,7 +5416,7 @@ if ($("turnBtn")) {
   if (!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)) $("turnBtn").style.display = "none";
 }
 // Held upright, the game pauses behind the "turn your phone" card.
-if (phone && window.matchMedia) { const mq = matchMedia("(orientation: portrait)"); const onTurn = () => { if (mq.matches && !(window.GILL_TURN && window.GILL_TURN.on)) pause(); }; mq.addEventListener ? mq.addEventListener("change", onTurn) : mq.addListener(onTurn); }
+if (phone && window.matchMedia) { const mq = matchMedia("(orientation: portrait)"); const onTurn = () => { const ae = document.activeElement; if (ae && /^(INPUT|TEXTAREA)$/.test(ae.tagName)) return; /* the keyboard coming up isn't turning the phone */ if (mq.matches && !(window.GILL_TURN && window.GILL_TURN.on)) pause(); }; mq.addEventListener ? mq.addEventListener("change", onTurn) : mq.addListener(onTurn); }
 // No pinch or double-tap zoom anywhere in the game.
 for (const ev of ["gesturestart", "gesturechange", "dblclick"]) document.addEventListener(ev, e => e.preventDefault(), { passive: false });
 document.addEventListener("touchmove", e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
@@ -5802,7 +5854,7 @@ async function makePiece(rec) {
       const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.38, 2.36, 0.06), wd); leaf.position.set(0.69, 0, 0); hinge.add(leaf);
       for (const y of [0.55, -0.45]) { const pn = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.7, 0.02), fm); pn.position.set(0.69, y, 0.04); hinge.add(pn); }
       const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshStandardMaterial({ color: 0xd9b64a, metalness: 0.8, roughness: 0.3 })); knob.position.set(1.22, -0.05, 0.06); hinge.add(knob);
-      door.userData.hinge = hinge; HOUSE_DOORS.push(door); }
+      hinge.visible = false; back.material.color.set(0x241245); }   // an open doorway: he warps in and out, no swinging door
     const bb = made.blocks[0] || { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 };
     const a = rec.door != null ? rec.door : (rec.rot || 0), fx = Math.sin(a), fz = Math.cos(a);
     // Walk out from the middle in that direction until the outline: the door sits there.
@@ -6791,7 +6843,9 @@ function updateHorses(dt) {
    reins   straps from his hands to the horse's head */
 const MOUNT_POSE = {
   horse: { spread: 0.2, thigh: -1.25, shin: 1.35, reach: 0.8, together: 0.45, reins: true },
-  scooter: { spread: 0.08, thigh: -1.4, shin: 1.45, reach: 0.7, together: 0.25 }
+  scooter: { spread: 0.08, thigh: -1.4, shin: 1.45, reach: 0.7, together: 0.25 },
+  slide: { spread: 0.12, thigh: -1.45, shin: 0.15, reach: 0.35, together: 0.3 },
+  car: { spread: 0.14, thigh: -1.45, shin: 1.5, reach: 0.55, together: 0.3 }
 };
 function seatPose(root, pose = MOUNT_POSE.horse) {
   if (!root.userData.seat) root.userData.seat = ["UpLeg", "Leg"].map(part => ["Left", "Right"].map(sd => { let f = null; root.traverse(o => { if (!f && o.isBone && new RegExp("mixamorig:?" + sd + part + "$").test(o.name)) f = o; }); return f; }));
@@ -7166,6 +7220,7 @@ async function coopJoin(code, shard = 1) {
   ch.on("broadcast", { event: "bounty" }, ({ payload: m }) => bountyHeard(m));
   ch.on("broadcast", { event: "pvp" }, ({ payload: m }) => { if (m.to === coop.id) pvpHit(m.from); });
   ch.on("broadcast", { event: "petsteal" }, ({ payload: m }) => petStolenHeard(m));
+  ch.on("broadcast", { event: "dronezap" }, ({ payload: m }) => { if (typeof prankHeard === "function") prankHeard(m); });
   ch.on("broadcast", { event: "carsteal" }, ({ payload: m }) => { if (typeof carStolenHeard === "function") carStolenHeard(m); });
   ch.on("broadcast", { event: "caught" }, ({ payload: m }) => caughtHeard(m));
   ch.on("broadcast", { event: "start" }, () => { if (state === "title" && !$("playBtn").disabled) { $("coop").classList.add("hidden"); startFreeRoam(); } });
@@ -7794,6 +7849,7 @@ function lifeAction() {
   const plot = life.plots.find(p => p.crop && Math.hypot(p.x - koda.pos.x, p.z - koda.pos.z) < 2.2);
   if (plot && cropStage(plot) >= 3) { giveItem(plot.crop, plot.crop === "pumpkin" ? 1 : 3); giveItem("seeds_" + plot.crop, 1 + (Math.random() < 0.5 ? 1 : 0)); popText("+ " + ITEMS[plot.crop][0].toUpperCase()); plot.crop = null; plot.at = 0; lifeSave(); drawPlot(plot); sfxUnlock(); return true; }
   const h = holding();
+  if (!have(h) && h === "seeds") { toast("No seeds yet. Hoe some open ground: it turns seeds up, and picked crops give seeds back.", 3.5); return true; }
   if (!have(h)) { if (h !== "hand") toast(`You haven't got a ${ITEMS[h][0].toLowerCase()} yet. Open the backpack (I) to craft one.`, 3); return false; }
   const s = spotAhead();
   if (h === "hoe") {
@@ -7803,8 +7859,16 @@ function lifeAction() {
     const p = { x: gx, z: gz, crop: null, at: 0 }; life.plots.push(p); lifeSave(); drawPlot(p); koda.play(koda.has("pound") ? "pound" : "idle"); popText("FARM PLOT"); if (Math.random() < 0.3) giveItem("seeds_" + ["maize", "pumpkin", "carrot"][Math.floor(Math.random() * 3)]); return true;
   }
   if (h === "seeds") {
-    const p = life.plots.filter(q => !q.crop).sort((a, b) => Math.hypot(a.x - s.x, a.z - s.z) - Math.hypot(b.x - s.x, b.z - s.z))[0];
-    if (!p || Math.hypot(p.x - s.x, p.z - s.z) > 2.6) { toast("Make a farm plot with the hoe first, then plant in it.", 3); return true; }
+    let p = life.plots.filter(q => !q.crop).sort((a, b) => Math.hypot(a.x - s.x, a.z - s.z) - Math.hypot(b.x - s.x, b.z - s.z))[0];
+    let p2 = p && Math.hypot(p.x - s.x, p.z - s.z) <= 2.6 ? p : null;
+    if (!p2) {
+      // No plot here: he scrapes one in the open ground and plants straight away.
+      const gx = Math.round(s.x / 2) * 2, gz = Math.round(s.z / 2) * 2;
+      if (life.plots.some(q => q.x === gx && q.z === gz)) { toast("Something's already growing here.", 2); return true; }
+      if (onRoad(gx, gz, 0.6) || onRiver(gx, gz, 1) || blocked(gx, gz, 0.6)) { toast("Can't plant here. Find open ground off the road.", 2.5); return true; }
+      p2 = { x: gx, z: gz, crop: null, at: 0 }; life.plots.push(p2);
+    }
+    p = p2;
     const sk = seedKind(); if (!sk || !takeItem(sk)) return true;
     p.crop = sk.slice(6); p.at = Date.now(); lifeSave(); drawPlot(p); popText("PLANTED"); return true;
   }
@@ -8962,11 +9026,14 @@ function paintCar(m, kind, paint) {
   const tint = paint || (taxiWhite ? "#f4f4f2" : CAR_PAINTS[Math.floor(Math.random() * CAR_PAINTS.length)]);
   const hue = paint || taxiWhite ? 0 : (Math.random() * 2 - 1) * Math.PI;
   // Paint has a shine: polished, not the raw scan's matte finish.
-  const gloss = (mt, floor) => { const t = tintMaterial(mt, { tint, hue, lo: 0.42, hi: 0.72, under: 1, floor }); t.roughnessMap = null; t.roughness = 0.3; t.metalness = 0.18; t.envMapIntensity = 1.3; return t; };
+  const gloss = (mt, floor, glass) => { const t = tintMaterial(mt, { tint, hue, lo: 0.42, hi: 0.72, under: 1, floor, glass }); t.roughnessMap = null; t.roughness = 0.3; t.metalness = 0.18; t.envMapIntensity = 1.3; return t; };
   m.traverse(o => {
     if (!o.isMesh) return;
     const floor = null;
-    o.material = Array.isArray(o.material) ? o.material.map(x => gloss(x, floor)) : gloss(o.material, floor);
+    // the window band, in the model's own units: from the waist of the body to just under the roof
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    const yb = o.geometry.boundingBox, hgt = yb.max.y - yb.min.y, glass = kind.ride ? null : [yb.min.y + hgt * 0.5, yb.min.y + hgt * 0.93];
+    o.material = Array.isArray(o.material) ? o.material.map(x => gloss(x, floor, glass)) : gloss(o.material, floor, glass);
   });
 }
 // The thruster glow on the road: a soft round pool of light, not a sheet.
@@ -9360,18 +9427,18 @@ function carAction() {
   const ti = TRAFFIC.indexOf(c);
   if (ti >= 0) { TRAFFIC.splice(ti, 1); c.x = c.g.position.x; c.z = c.g.position.z; c.yaw = c.yaw || 0; c.e = null; pushMsg("note", "A government car, free for anyone since the Veil broke. It drives itself safely. Park it at your house once and it's registered to you.", 5); }
   else PARKED_CARS.splice(PARKED_CARS.indexOf(c), 1);
-  driving = c; if (c.mine || !c.stolenFrom) setTimeout(coopRetrack, 0); if (typeof carDoor === "function") carDoor(c);
+  driving = c; if (c.mine || !c.stolenFrom) setTimeout(coopRetrack, 0); if (typeof warpFx === "function") warpFx(c.x, groundAt(c.x, c.z), c.z);
   // In the car the camera comes in close behind it (or stays first person); you can still change it.
   carView.was = cam.view; if (cam.view !== 1 && cam.view !== 4) setView(1, true);
   for (const o of PARKED_CARS) if (o.mine) o.mine = false;
   koda.pos.set(c.x, groundAt(c.x, c.z), c.z); koda.face(c.yaw, 1);
-  pushMsg("note", `Driving the ${c.kind.name}. Full stick or Shift to go fast. ACTION to get out.`, 4);
+  pushMsg("note", `Driving the ${c.kind.name}. ${pad.live && performance.now() - pad.live < 2000 ? "RT to go, LT to brake (hold it to reverse), the stick steers." : "Full stick or Shift to go fast."} ACTION to get out.`, 4);
   return true;
 }
 const carView = { was: null };
 function leaveCar() {
-  const c = driving; if (!c) return; driving = null; if (typeof carDoor === "function") carDoor(c); if (typeof CAR !== "undefined") CAR.on = false;
-  if (koda.seated && koda.seated.kind === "scooter") { koda.seated = null; koda.model.position.y = koda.baseY; koda.model.position.z = 0; }
+  const c = driving; if (!c) return; driving = null; if (typeof warpFx === "function") warpFx(koda.pos.x, koda.pos.y, koda.pos.z); if (typeof CAR !== "undefined") CAR.on = false;
+  if (koda.seated && (koda.seated.kind === "scooter" || koda.seated.kind === "car")) { koda.seated = null; koda.model.position.y = koda.baseY; koda.model.position.z = 0; koda.model.position.x = 0; }
   if (c.stolenFrom) return stolenPark(c);
   if (carView.was != null) { const w = carView.was; carView.was = null; if (cam.view === 1 && w !== 1) setView(w, true); } if (typeof saveMyFuel === "function") { c.mine = true; saveMyFuel(c); }
   c.x = koda.pos.x; c.z = koda.pos.z; c.mine = true; PARKED_CARS.push(c); setTimeout(coopRetrack, 0);
@@ -9392,7 +9459,12 @@ function updateDriving(dt) {
   if (driving.kind.ride) {
     if (!koda.seated) koda.seated = { kind: "scooter", lift: 1.5 - (koda.hipsH || 0.95) };
     koda.root.visible = cam.view !== 4;
-  } else koda.root.visible = false;
+  } else {
+    // In a car he sits at the wheel (on the right, as here), seen through the glass.
+    if (!koda.seated || koda.seated.kind !== "car") koda.seated = { kind: "car", lift: HOVER + 0.5 - (koda.hipsH || 0.95) };
+    koda.root.visible = cam.view !== 4;
+    koda.model.position.x = -driving.kind.len * 0.07;
+  }
   const sp = Math.hypot(koda.pos.x - (driving.lx ?? koda.pos.x), koda.pos.z - (driving.lz ?? koda.pos.z)) / Math.max(dt, 1e-3);
   driving.lx = koda.pos.x; driving.lz = koda.pos.z;
   hoverPose(driving, dt, koda.pos.x, koda.pos.z, koda.yaw, sp);
@@ -9647,14 +9719,15 @@ const gearParse = v => { if (!v) return null; const [c, f] = String(v).split("|"
 /* Tinting: light, unsaturated parts of a texture take the colour (keeping the texture's shading);
    dark parts, straps and soles stay as they are. "all" retints everything by its brightness,
    for metal. Hue turns the saturated parts round the colour wheel (cars). One shader for all. */
-function tintMaterial(mat, { tint = "#ffffff", amt = 1, all = false, hue = 0, glow = 0, lo = 0.25, hi = 0.6, under = 0, floor = null } = {}) {
+function tintMaterial(mat, { tint = "#ffffff", amt = 1, all = false, hue = 0, glow = 0, lo = 0.25, hi = 0.6, under = 0, floor = null, glass = null } = {}) {
   const m = mat.clone();
-  const u = { uTint: { value: new THREE.Color(tint) }, uAmt: { value: amt }, uAll: { value: all ? 1 : 0 }, uHue: { value: hue }, uGlow: { value: glow }, uLo: { value: lo }, uHi: { value: hi }, uUnder: { value: under }, uFloor: { value: floor === null ? -1e9 : floor } };
+  const u = { uTint: { value: new THREE.Color(tint) }, uAmt: { value: amt }, uAll: { value: all ? 1 : 0 }, uHue: { value: hue }, uGlow: { value: glow }, uLo: { value: lo }, uHi: { value: hi }, uUnder: { value: under }, uFloor: { value: floor === null ? -1e9 : floor }, uGlass: { value: new THREE.Vector3(glass ? glass[0] : 0, glass ? glass[1] : 0, glass ? (glass[1] - glass[0]) * 0.08 : 0) } };
+  if (glass) { m.transparent = true; m.depthWrite = true; }
   m.userData.tint = u;
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, u);
     sh.vertexShader = "varying float vTintY;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nvTintY = position.y;");
-    sh.fragmentShader = "uniform vec3 uTint; uniform float uAmt, uAll, uHue, uGlow, uLo, uHi, uUnder, uFloor;\nvarying float vTintY;\n" + sh.fragmentShader
+    sh.fragmentShader = "uniform vec3 uTint; uniform float uAmt, uAll, uHue, uGlow, uLo, uHi, uUnder, uFloor; uniform vec3 uGlass;\nvarying float vTintY;\n" + sh.fragmentShader
       .replace("#include <map_fragment>", `#include <map_fragment>
         float tL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         float tMx = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), tMn = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
@@ -9669,7 +9742,12 @@ function tintMaterial(mat, { tint = "#ffffff", amt = 1, all = false, hue = 0, gl
         float tLow = 1.0 - step(uFloor, vTintY);   // cars: the thrusters below the body keep their own look
         tW *= 1.0 - tLow;
         vec3 tC = uAll > 0.5 ? uTint * (0.25 + 1.1 * tL) : uTint * (0.3 + 0.85 * tL);
-        diffuseColor.rgb = mix(diffuseColor.rgb, tC, tW * uAmt);`)
+        diffuseColor.rgb = mix(diffuseColor.rgb, tC, tW * uAmt);
+        if (uGlass.y > uGlass.x) {   // cars: the dark panes in the window band are glass you can see through
+          float gW = (1.0 - smoothstep(0.16, 0.3, tL)) * (1.0 - smoothstep(0.25, 0.45, tSat)) * smoothstep(uGlass.x, uGlass.x + uGlass.z, vTintY) * (1.0 - smoothstep(uGlass.y - uGlass.z, uGlass.y, vTintY));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.08, 0.1), gW);
+          diffuseColor.a *= 1.0 - 0.75 * gW;
+        }`)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
         if (uUnder > 0.0) {   // cars: whatever faces the road (wheel arches, the underside) is black
           float uY = normalize((vec4(normal, 0.0) * viewMatrix).xyz).y;
@@ -10594,10 +10672,10 @@ const DASH = { blink: 0, lights: false, hazard: false, t: 0, el: null, wheel: 0 
 (function makeDash() {
   const el = document.createElement("div"); el.id = "dash";
   el.innerHTML = `<style>
-    #dash { position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 21; display: none; align-items: center; gap: 12px;
+    #dash { position: fixed; left: max(14px, env(safe-area-inset-left)); top: calc(110px + env(safe-area-inset-top)); z-index: 21; display: none; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 230px; transform: scale(.85); transform-origin: top left;
       padding: 10px 16px; border-radius: 22px; background: rgba(20,15,36,.86); border: 1px solid rgba(106, 50, 201,.35); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
       color: #ece8f4; font: 800 12px Inter, Arial, sans-serif; pointer-events: auto; }
-    #dash.cockpit { left: 0; right: 0; bottom: 0; transform: none; border-radius: 40% 40% 0 0 / 60px 60px 0 0; justify-content: center; padding: 26px 20px calc(18px + env(safe-area-inset-bottom));
+    #dash.cockpit { left: 0; right: 0; bottom: 0; top: auto; max-width: none; flex-wrap: nowrap; transform: none; border-radius: 40% 40% 0 0 / 60px 60px 0 0; justify-content: center; padding: 26px 20px calc(18px + env(safe-area-inset-bottom));
       background: linear-gradient(#1b1430, #0d0a18); border-color: rgba(106, 50, 201,.25); }
     #dash .spd { font: 900 34px/1 Inter, Arial, sans-serif; min-width: 72px; text-align: right; }
     #dash .unit { font-size: 10px; opacity: .6; letter-spacing: .12em; }
@@ -10783,7 +10861,8 @@ async function playList(id) {
 function playerCmd(p, i) {
   if (p === "close") return togglePlayer(false);
   if (p === "app") { RADIO.app = i; return RADIO.draw(); }
-  if (p === "chatsend") { const box = $("phoneChat"); if (box && box.value.trim()) { $("chatInput").value = box.value; chatSend(); } return RADIO.draw(); }
+  if (p === "chatsend") { const box = $("phoneChat"); if (box && box.value.trim()) { if (!coop.ch) { toast("Join or make a room in Play together, then chat here.", 3); return; } $("chatInput").value = box.value; box.value = ""; chatSend(); } return RADIO.draw(); }
+  if (p === "zap") { prankZap(i); return RADIO.draw(); }
   if (p === "voice") { voiceToggle().then(() => RADIO.draw()); return; }
   if (p === "style") { RADIO.style = i === "walkman" || i === "phone" ? i : RADIO.style === "phone" ? "walkman" : "phone"; try { localStorage.setItem("gill.player", RADIO.style); } catch (e) { /* no storage */ } return RADIO.draw(); }
   if (p === "list") return playList(i);
@@ -10798,6 +10877,7 @@ const PHONE_CHAT = [];
 function phoneApp() {
   const esc2 = s => String(s).replace(/[<>&"]/g, "");
   const inRoom = typeof coop !== "undefined" && !!coop.ch;
+  if (RADIO.app === "drone") return prankApp();
   if (RADIO.app === "chat") {
     if (!inRoom) return `<div class="app"><p class="note2" style="margin-top:60px">Chat is with friends in your room. Open Play together, make a room or join one, and chat here.</p></div>`;
     return `<div class="app"><div class="msgs" id="phoneMsgs">${PHONE_CHAT.slice(-30).map(m => `<div class="msg ${m.me ? "me" : ""}"><b>${esc2(m.name)}</b>${esc2(m.text)}</div>`).join("") || `<p class="note2">No messages yet. Say hi.</p>`}</div><div class="send"><input id="phoneChat" maxlength="120" placeholder="Message the room" autocomplete="off"><button data-p="chatsend">Send</button></div></div>`;
@@ -10808,30 +10888,35 @@ function phoneApp() {
 }
 RADIO.draw = function () {
   if (!RADIO.open) return;
+  // Typing a message: keep what's typed and keep the keyboard up while the phone redraws.
+  const was = $("phoneChat"), typing = was && document.activeElement === was, draft = was ? was.value : "", caret = was ? was.selectionStart : 0;
   const d = RADIO.now || {}, title = d.song || "Nothing playing", cover = d.cover || "cover.webp";
   const lists = `<div class="lists"><button data-p="list" data-i="album" class="${RADIO.queue ? "" : "on"}">♫ G.I.L.L. album</button>${RADIO.lists === null ? `<span style="font-size:11px;opacity:.6">Loading your playlists…</span>` : RADIO.lists.length ? RADIO.lists.map(p => `<button data-p="list" data-i="${p.id}" class="${RADIO.listName === p.name && RADIO.queue ? "on" : ""}">▶ ${p.name.replace(/[<>&"]/g, "")} <small style="opacity:.6">(${p.track_count})</small></button>`).join("") : `<span style="font-size:11px;opacity:.6">Sign in to Feelz Machine and make a playlist to play it here.</span>`}</div>`;
   const I = { prev: '<svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>', next: '<svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>', play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>', pause: '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>' };
   const ctl = `<div class="ctl"><button data-p="prev" aria-label="previous">${I.prev}</button><button class="big" data-p="play" aria-label="play or pause">${RADIO.paused ? I.play : I.pause}</button><button data-p="next" aria-label="next">${I.next}</button></div>`;
   const top = `<div class="top"><div class="mode"><button data-p="style" data-i="phone" class="${RADIO.style === "phone" ? "on" : ""}">Phone</button><button data-p="style" data-i="walkman" class="${RADIO.style === "walkman" ? "on" : ""}">Walkman</button></div><button class="x" data-p="close">Close</button></div>`;
-  const apps = `<div class="apps">${[["music", "♫ Music"], ["chat", "💬 Chat"], ["voice", "🎙 Voice"]].map(([k, t]) => `<button data-p="app" data-i="${k}" class="${(RADIO.app || "music") === k ? "on" : ""}">${t}</button>`).join("")}</div>`;
+  const apps = `<div class="apps">${[["music", "♫ Music"], ["chat", "💬 Chat"], ["voice", "🎙 Voice"], ["drone", "⚡ Drone"]].map(([k, t]) => `<button data-p="app" data-i="${k}" class="${(RADIO.app || "music") === k ? "on" : ""}">${t}</button>`).join("")}</div>`;
   const tm = `<div class="tm"><span id="plCur">0:00</span><span id="plDur">${RADIO.len ? fmtT(RADIO.len) : "0:00"}</span></div>`;
   $("playerBody").innerHTML = RADIO.style === "phone"
     ? (RADIO.app && RADIO.app !== "music" ? `<div class="ph"><div class="scr" style="--cov:url('${String(cover).replace(/'/g, "%27")}')"><div class="notch"></div>${top}${apps}${phoneApp()}</div></div>` : `<div class="ph"><div class="scr" style="--cov:url('${String(cover).replace(/'/g, "%27")}')"><div class="notch"></div>${top}${apps}<div class="art" style="background-image:url('${String(cover).replace(/'/g, "%27")}')"></div><div class="t">${title.replace(/[<>&"]/g, "")}</div><div class="a">${RADIO.listName.replace(/[<>&"]/g, "")} · Feelz Machine</div><div class="bar"><i id="plBar"></i></div>${tm}${ctl}${lists}</div></div>`)
     : `<div class="wk">${top}<div class="cas"><div class="lab">${title.replace(/[<>&"]/g, "")}</div><div class="reels"><div class="reel"></div><div class="reel"></div></div></div><div class="a" style="margin-top:8px">${RADIO.listName.replace(/[<>&"]/g, "")}</div>${ctl}${lists}</div>`;
   RADIO.el.classList.toggle("paused", RADIO.paused);
-  const pc = $("phoneChat"); if (pc) { pc.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter") playerCmd("chatsend"); }); const ms = $("phoneMsgs"); if (ms) ms.scrollTop = ms.scrollHeight; }
+  const pc = $("phoneChat"); if (pc && draft) pc.value = draft; if (pc && typing) { pc.focus({ preventScroll: true }); try { pc.setSelectionRange(caret, caret); } catch (e) { /* fine */ } }
+  if (pc) { pc.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter") playerCmd("chatsend"); }); const ms = $("phoneMsgs"); if (ms) ms.scrollTop = ms.scrollHeight; }
   miniDraw();
   // On a short screen (a phone on its side) the whole player shrinks to fit, never cut off.
+  if (typing) return;   // the phone keyboard is up: don't shrink the phone under the thumb
   requestAnimationFrame(() => { const b = $("playerBody").firstElementChild; if (!b) return; const k = Math.min(1, (innerHeight - 96) / Math.max(1, b.offsetHeight)); RADIO.el.style.transformOrigin = "bottom right"; RADIO.el.style.transform = k < 1 ? `scale(${k.toFixed(3)})` : ""; });
 };
-addEventListener("resize", () => { if (RADIO.open) RADIO.draw(); });
+addEventListener("resize", () => { if (RADIO.open && !(document.activeElement && document.activeElement.id === "phoneChat")) RADIO.draw(); });
 // The music button only shows in free roam; on the title screen and in missions it's away.
 setInterval(() => { if (RADIO.btn && !(state === "play" && mission && mission.def.free)) RADIO.btn.style.display = "none"; }, 400);
 const fmtT = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 function radioTick() {
   const free = state === "play" && mission && mission.def.free;
   if (RADIO.btn) RADIO.btn.style.display = free ? "block" : "none";
-  if (!free && RADIO.open) togglePlayer(false);
+  // The phone stays open in build mode too (T opens chat there); a mission or a menu puts it away.
+  if (!free && !(state === "build" && mission && mission.def.free) && RADIO.open) togglePlayer(false);
   if ((radioTick.mt = (radioTick.mt || 0) + 1) % 30 === 0) miniDraw();
   if (RADIO.open && music.ac && RADIO.len) { const bar = $("plBar"); const el = music.ac.currentTime - (music.t0 || 0); if (bar) bar.style.width = Math.min(100, (el / RADIO.len) * 100) + "%"; const cu = $("plCur"); if (cu) cu.textContent = fmtT(Math.min(el, RADIO.len)); const du = $("plDur"); if (du) du.textContent = fmtT(RADIO.len); }
 }
@@ -11278,9 +11363,10 @@ function dropStolenCar() {
   for (let i = PARKED_CARS.length - 1; i >= 0; i--) if (PARKED_CARS[i].stolenFrom) { scene.remove(PARKED_CARS[i].g); PARKED_CARS.splice(i, 1); }
 }
 function townTick(dt) {
+  warpTick(dt); actionTick(dt); prankTick(dt);
   if (typeof garageTick === "function") garageTick(dt);
   if (typeof houseDoorsTick === "function") houseDoorsTick(dt);
-  if (typeof kitTick === "function") kitTick();
+  if (typeof kitTick === "function") kitTick(dt);
   thinkTick(dt); cabinTick(); doorsTick(dt);
   townTick.sync = (townTick.sync || 0) - dt;
   if (townTick.sync <= 0) { townTick.sync = 2; if (coop.ch) coopCarsSync(); }
@@ -11340,6 +11426,132 @@ function doorsTick(dt) {
     d.hinge.rotation.y = 1.1 * Math.min(1, k) * (k < 1 ? k * (2 - k) : 1);
     if (d.t <= 0) { d.hinge.visible = false; DOORS.delete(c); }
   }
+}
+
+/* ---------- the warp ----------
+   Getting into or out of a car, and going into or out of a building, he warps: a violet ring
+   opens on the ground and sparks rise, in and gone in half a second. */
+const WARPS = [];
+const warpMat = new THREE.MeshBasicMaterial({ color: 0x8a52ff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+function warpFx(x, y, z) {
+  const g = new THREE.Group(); g.position.set(x, y + 0.05, z);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.42, 40), warpMat.clone()); ring.rotation.x = -Math.PI / 2; g.add(ring);
+  const col = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 2.2, 24, 1, true), warpMat.clone()); col.position.y = 1.1; col.material.opacity = 0.35; g.add(col);
+  const sparks = [];
+  for (let i = 0; i < 18; i++) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 4), warpMat.clone()); const a = Math.random() * 6.28, r = 0.2 + Math.random() * 0.5; s.position.set(Math.cos(a) * r, Math.random() * 0.4, Math.sin(a) * r); s.userData.v = 1.5 + Math.random() * 2.5; g.add(s); sparks.push(s); }
+  scene.add(g); WARPS.push({ g, ring, col, sparks, t: 0 });
+}
+function warpTick(dt) {
+  for (let i = WARPS.length - 1; i >= 0; i--) {
+    const w = WARPS[i]; w.t += dt; const k = w.t / 0.6;
+    w.ring.scale.setScalar(1 + k * 3); w.ring.material.opacity = 0.9 * (1 - k);
+    w.col.scale.set(1 - k * 0.6, 1 + k * 0.4, 1 - k * 0.6); w.col.material.opacity = 0.35 * (1 - k);
+    for (const s of w.sparks) { s.position.y += s.userData.v * dt; s.material.opacity = 1 - k; }
+    if (k >= 1) { scene.remove(w.g); w.g.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); WARPS.splice(i, 1); }
+  }
+}
+
+/* ---------- what ACTION does here ----------
+   The action button says what it will do: Get in, Get out, Go in, Pick, Milk, Market... */
+function actionLabel() {
+  if (!koda || !(state === "play")) return "ACTION";
+  const near = (x, z, r) => Math.hypot(x - koda.pos.x, z - koda.pos.z) < r;
+  if (driving) return "GET OUT";
+  if (koda.riding) return "GET OFF";
+  if (typeof marketNear === "function" && marketNear()) return "MARKET";
+  if (typeof dealerNear === "function" && dealerNear()) return "MOTORS";
+  if (typeof pumpNear === "function" && pumpNear()) return "FUEL UP";
+  for (const s of WILD.spots) if (s.kind !== "forest" && near(s.x, s.z, 2)) return s.kind === "honey" ? "TAKE HONEY" : "PICK";
+  for (const h of WILD.chickens) if (near(h.g.position.x, h.g.position.z, 1.3)) return "TAKE EGG";
+  for (const a of LIFE.animals) { if (!near(a.root.position.x, a.root.position.z, 2.4)) continue; if (a.kind === "cow") return "MILK"; if (a.kind === "alpaca") return "SHEAR"; if (a.stray) return "PET"; }
+  if (typeof nearHorse === "function" && nearHorse()) return "RIDE";
+  if (typeof carNear === "function" && carNear()) return "GET IN";
+  if (typeof slideNear === "function" && slideNear()) return "SLIDE";
+  if (typeof placed !== "undefined") {
+    const p = placed.find(m => LIFE_USE.has(m.rec.kind) && near(m.rec.x, m.rec.z, Math.max(m.rec.w, m.rec.d) / 2 + 1.6));
+    if (p) return { chest: "OPEN", bed: "SLEEP", sign: "READ", door: "OPEN", switch: "SWITCH", bench: "SIT" }[p.rec.kind] || "USE";
+  }
+  return "ACTION";
+}
+function actionTick(dt) {
+  actionTick.t = (actionTick.t || 0) - dt; if (actionTick.t > 0) return; actionTick.t = 0.2;
+  const b = $("btnAction"); if (!b) return;
+  const l = actionLabel(); if (b.textContent !== l) b.textContent = l;
+}
+
+/* The screen stays on while you play (where the browser allows it). */
+const WAKE = { lock: null, busy: false };
+async function wakeTick() {
+  const want = state === "play" && document.visibilityState === "visible";
+  if (want && !WAKE.lock && !WAKE.busy && navigator.wakeLock) {
+    WAKE.busy = true;
+    try { WAKE.lock = await navigator.wakeLock.request("screen"); WAKE.lock.addEventListener("release", () => { WAKE.lock = null; }); } catch (e) { /* not allowed here */ }
+    WAKE.busy = false;
+  } else if (!want && WAKE.lock) { try { WAKE.lock.release(); } catch (e) { /* gone already */ } WAKE.lock = null; }
+}
+setInterval(wakeTick, 3000);
+
+/* ---------- hacked drones: a prank ----------
+   The phone's Drone app hacks a passing drone and sends it to zap someone: a friend in your room
+   or a passer-by. It drops out of the sky, zaps, and flies off. Whoever got zapped jolts and sees
+   only "a rogue drone": not who sent it. A minute's cool-down so nobody's zapped all day. */
+const PRANK = { next: 0, flights: [], mat: null };
+const PRANK_WAIT = 60000;
+function prankTargets() {
+  const out = [];
+  if (typeof coop !== "undefined" && coop.ch) for (const [id, o] of coop.others) { if (!o.root) continue; const d = Math.hypot(o.root.position.x - koda.pos.x, o.root.position.z - koda.pos.z); if (d < 160) out.push({ id, name: ((typeof coopWho === "function" && coopWho(id)) || {}).name || "Friend", d }); }
+  const p = ambient.filter(p => p.a && p.a.root.parent).sort((a, b) => dist2(a.a.pos, koda.pos) - dist2(b.a.pos, koda.pos))[0];
+  if (p && dist2(p.a.pos, koda.pos) < 40) out.push({ id: "npc", name: "A passer-by", d: dist2(p.a.pos, koda.pos), p });
+  return out.sort((a, b) => a.d - b.d).slice(0, 5);
+}
+function prankApp() {
+  if (!(mission && mission.def.free)) return `<div class="app"><p class="note2" style="margin-top:60px">Drones can only be hacked in free roam.</p></div>`;
+  const wait = Math.max(0, Math.ceil((PRANK.next - Date.now()) / 1000)), list = prankTargets();
+  const rows = list.map((t, i) => `<button data-p="zap" data-i="${i}" ${wait ? "disabled" : ""} style="display:flex;justify-content:space-between;width:100%;margin:6px 0;padding:10px 12px;border-radius:10px;border:1px solid rgba(169,138,224,.4);background:rgba(106,50,201,.25);color:#fff;font:700 13px Inter,Arial"><span>${String(t.name).replace(/[<>&"]/g, "")}</span><span>${Math.round(t.d)} m · ZAP</span></button>`).join("");
+  return `<div class="app"><p class="note2" style="margin-top:14px">Hack a drone and send it to zap someone. They won't know it was you.</p>${wait ? `<p class="note2"><b>Drone recharging: ${wait} s</b></p>` : ""}${rows || `<p class="note2">Nobody close enough. Friends in your room show up here, and so do people walking by.</p>`}</div>`;
+}
+function prankZap(i) {
+  if (Date.now() < PRANK.next) return;
+  const t = prankTargets()[+i]; if (!t) return;
+  PRANK.next = Date.now() + PRANK_WAIT;
+  if (t.id === "npc") { prankFly(t.p.a.pos.x, t.p.a.pos.z, () => { try { t.p.a.play(t.p.a.has("hit") ? "hit" : "idle", { once: true }); } catch (e) { /* fine */ } popText("ZAP!"); }); return; }
+  const o = coop.others.get(t.id); if (!o) return;
+  try { coop.ch.send({ type: "broadcast", event: "dronezap", payload: { to: t.id, x: o.root.position.x, z: o.root.position.z } }); } catch (e) { /* offline */ }
+  prankFly(o.root.position.x, o.root.position.z, null, o.root);
+  pushMsg("note", `Drone sent. ${t.name} won't know who did it.`, 3);
+}
+// Heard from the room: a drone is on its way to someone, maybe us.
+function prankHeard(m) {
+  if (!m || !koda) return;
+  if (m.to === coop.id) prankFly(koda.pos.x, koda.pos.z, () => {
+    attackLock = Math.max(attackLock, 0.9); koda.play(koda.has("hit") ? "hit" : "idle", { once: true });
+    popText("ZAPPED!"); toast("A rogue drone zapped you. No idea who sent it.", 3); sfxHit(true);
+  }, koda.root);
+  else { const o = coop.others.get(m.to); prankFly(m.x, m.z, null, o && o.root); }
+}
+async function prankFly(x, z, onZap, follow) {
+  const src = await loadDrone();
+  const g = new THREE.Group();
+  if (src) { const b = src.clone(true), bx = new THREE.Box3().setFromObject(b), s = bx.getSize(new THREE.Vector3()); b.scale.setScalar(1.1 / Math.max(s.x, s.y, s.z)); g.add(b); }
+  if (!PRANK.mat) PRANK.mat = new THREE.MeshBasicMaterial({ color: 0xb58cff, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending });
+  const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.12, 1, 6), PRANK.mat); bolt.visible = false; g.add(bolt);
+  const gy = groundAt(x, z); g.position.set(x + 30, gy + 30, z + 30); scene.add(g);
+  PRANK.flights.push({ g, bolt, x, z, gy, t: 0, onZap, follow, zapped: false });
+}
+function prankTick(dt) {
+  for (const f of PRANK.flights.slice()) {
+    f.t += dt;
+    if (f.follow && f.follow.parent) { f.x = f.follow.position.x; f.z = f.follow.position.z; f.gy = groundAt(f.x, f.z); }
+    const hx = f.x, hz = f.z, hy = f.gy + 3.2;
+    if (f.t < 2) { const k = f.t / 2, e = 1 - (1 - k) * (1 - k); f.g.position.set(hx + 30 * (1 - e), hy + 27 * (1 - e), hz + 30 * (1 - e)); }
+    else if (f.t < 2.6) {   // the zap: a flickering bolt down to the target
+      f.g.position.set(hx, hy, hz); f.bolt.visible = Math.random() < 0.8; f.bolt.scale.y = 2.4; f.bolt.position.y = -1.3;
+      if (!f.zapped) { f.zapped = true; if (f.onZap) f.onZap(); }
+    } else if (f.t < 4.5) { f.bolt.visible = false; const k = (f.t - 2.6) / 1.9; f.g.position.set(hx - 25 * k, hy + 30 * k * k, hz + 10 * k); }
+    else { scene.remove(f.g); PRANK.flights.splice(PRANK.flights.indexOf(f), 1); }
+    f.g.rotation.y += dt * 3;
+  }
+  if (RADIO.open && RADIO.app === "drone" && (prankTick.t = (prankTick.t || 0) - dt) <= 0) { prankTick.t = 1; RADIO.draw(); }
 }
 
 /* ---------- the Ghosthouse hub look ----------
@@ -11437,6 +11649,50 @@ function styleOffset() {
   } else if (camera.view && camera.view.enabled) camera.clearViewOffset();
 }
 
+/* ---------- a tidy HUD ----------
+   The middle of the screen is for the game. Everything else sits in blocks at the sides: on the
+   right, one column (clock, music, camera, pause; hearts; what's playing; the car's dash); on the
+   left, where you are, the map and the messages. Nothing floats over the middle. */
+(function tidyHud() {
+  const css = document.createElement("style");
+  css.textContent = `
+  .hud-right { flex-direction: column; align-items: flex-end; gap: 6px; max-width: min(330px, 40vw); }
+  .hud-right #miniPlayer { position: static; display: none; max-width: 100%; }
+  .hud-right #miniPlayer.show { display: flex; }
+  /* Touch screens: the thumbs' corner stays clear. The song plays on; the phone (music button) shows it. */
+  @media (pointer: coarse) { #miniPlayer, #miniPlayer.show { display: none !important; } }
+  .hud-right #dash:not(.cockpit) { position: static; transform: none; max-width: 100%; flex-wrap: nowrap; gap: 6px; padding: 6px 10px; border-radius: 16px; }
+  .hud-right #dash:not(.cockpit) .spd { font-size: 22px; min-width: 44px; }
+  .hud-right #dash:not(.cockpit) .gauge { width: 56px; }
+  .hud-right #dash:not(.cockpit) button { width: 32px; height: 32px; font-size: 13px; border-radius: 10px; }
+  .hud-right #dash.cockpit { position: fixed; }
+  .hud-row #btnMusic { position: static !important; }
+  #minimap { left: calc(12px + var(--sal)); right: auto; }
+  .msgs { left: calc(12px + var(--sal)); right: auto; top: calc(210px + var(--sat)); width: min(250px, 30vw); }
+  @media (pointer: coarse) { .msgs { top: calc(170px + var(--sat)); width: min(220px, 30vw); } }
+  @media (max-height: 520px) { .msgs { top: calc(165px + var(--sat)); } .msgs > :nth-child(n+3) { display: none; } }`;
+  document.head.appendChild(css);
+  const place = () => {
+    const right = document.querySelector("#hud .hud-right"), row = right && right.querySelector(".hud-row");
+    if (!right || !row) return;
+    const mb = $("btnMusic"); if (mb && mb.parentNode !== row) { mb.style.cssText = "display:none"; row.insertBefore(mb, $("pauseBtn")); }
+    const mini = $("miniPlayer"); if (mini && mini.parentNode !== right) right.appendChild(mini);
+    const dash = $("dash"); if (dash && dash.parentNode !== right) right.appendChild(dash);
+  };
+  place(); setTimeout(place, 0); setTimeout(place, 1500);
+})();
+
+// A controller in hand: the on-screen stick and buttons go away; touch the screen again and they're back.
+(function padHidesTouch() {
+  const css = document.createElement("style"); css.textContent = `body.pad #touch { display: none !important; }`; document.head.appendChild(css);
+  let lastPad = 0;
+  const check = () => { let on = false; try { on = [...(navigator.getGamepads ? navigator.getGamepads() : [])].some(g => g && g.connected && (g.buttons.some(b => b.pressed) || g.axes.some(a => Math.abs(a) > 0.3))); } catch (e) { /* none */ } if (on) lastPad = performance.now(); document.body.classList.toggle("pad", !!lastPad); };
+  setInterval(check, 500);
+  addEventListener("gamepadconnected", () => { lastPad = performance.now(); document.body.classList.add("pad"); });
+  addEventListener("gamepaddisconnected", () => { lastPad = 0; document.body.classList.remove("pad"); });
+  addEventListener("touchstart", () => { lastPad = 0; document.body.classList.remove("pad"); }, { passive: true });
+})();
+
 /* ---------- the new Meshy pieces in the world ----------
    The forests' hens, hives, mushrooms and berry bushes, the market board, logs, boulders, cliffs,
    a cave and a hill out in the wild, and the Ghost House itself: the central base, a landmark on
@@ -11482,7 +11738,8 @@ async function placeHQ() {
     if (ok) { HQ.x = x; HQ.z = z; return; }
   }
 }
-function kitTick() {
+function kitTick(dt = 1 / 60) {
+  if (state === "play" && typeof slideTick === "function") slideTick(dt);
   if (state !== "play" || !(mission && mission.def.free)) return;
   if (WILD.made && !kitTick.extras) { kitTick.extras = true; setTimeout(wildExtras, 4000); }
   if (!HQ.made) placeHQ();
@@ -11531,3 +11788,53 @@ function garageTick(dt) {
     g.back.visible = g.t > 0.02; g.bay.open = g.t > 0.85;
   }
 }
+
+/* ---------- slides you can ride ----------
+   Every jungle gym in town (and the ones builders put down) has a slide. Stand by it and press
+   ACTION: Koda pops up onto the platform and slides down, sitting, feet first. */
+const SLIDES = { list: [], geos: null, t: 0, ride: null };
+async function slideScan() {
+  if (!SLIDES.geos) { const src = await staticModel("junglegym"); if (!src) return; SLIDES.geos = new Set(); src.traverse(o => { if (o.isMesh) SLIDES.geos.add(o.geometry); }); }
+  const found = [];
+  scene.traverse(o => { if (o.isMesh && SLIDES.geos.has(o.geometry) && o.visible) found.push(o); });
+  SLIDES.list = found.map(mesh => {
+    mesh.updateMatrixWorld(true);
+    const g = mesh.geometry; if (!g.boundingBox) g.computeBoundingBox();
+    const b = g.boundingBox, w = b.max.x - b.min.x, h = b.max.y - b.min.y, cz = (b.min.z + b.max.z) / 2;
+    // Meshy built it with the slide running out along -x: the top at the platform's edge, the foot at the end.
+    const top = new THREE.Vector3(b.min.x + w * 0.46, b.min.y + h * 0.46, cz).applyMatrix4(mesh.matrixWorld);
+    const foot = new THREE.Vector3(b.min.x + w * 0.03, b.min.y + h * 0.08, cz).applyMatrix4(mesh.matrixWorld);
+    const mid = new THREE.Vector3((b.min.x + b.max.x) / 2, b.min.y, cz).applyMatrix4(mesh.matrixWorld);
+    return { top, foot, mid };
+  });
+}
+function slideNear() {
+  if (!koda || SLIDES.ride || (typeof carDriving === "function" && carDriving()) || koda.riding) return null;
+  let best = null, bd = 2.6;
+  for (const s of SLIDES.list) { const d = Math.min(Math.hypot(s.mid.x - koda.pos.x, s.mid.z - koda.pos.z), Math.hypot(s.top.x - koda.pos.x, s.top.z - koda.pos.z) + 0.4); if (d < bd) { bd = d; best = s; } }
+  return best;
+}
+function slideGo() {
+  const s = slideNear(); if (!s) return false;
+  SLIDES.ride = { s, t: 0, len: 1.25 };
+  if (typeof warpFx === "function") warpFx(s.top.x, s.top.y, s.top.z);
+  koda.seated = { kind: "slide", lift: 0 };
+  attackLock = SLIDES.ride.len + 0.3;   // no walking off mid-slide
+  return true;
+}
+function slideTick(dt) {
+  SLIDES.t -= dt; if (SLIDES.t <= 0) { SLIDES.t = 2.5; slideScan(); }
+  const r = SLIDES.ride; if (!r) return;
+  r.t += dt; const k = Math.min(1, r.t / r.len), e = k * k * (3 - 2 * k), s = r.s;
+  const x = s.top.x + (s.foot.x - s.top.x) * e, z = s.top.z + (s.foot.z - s.top.z) * e, y = s.top.y + (s.foot.y - s.top.y) * e;
+  const gy = terrainAt(x, z);
+  koda.pos.set(x, gy, z); koda.yaw = Math.atan2(s.foot.x - s.top.x, s.foot.z - s.top.z); koda.face(koda.yaw, 1);
+  if (koda.seated) koda.seated.lift = y + 0.1 - gy - (koda.hipsH || 0.95);
+  if (k >= 1) {
+    SLIDES.ride = null; koda.seated = null; koda.model.position.y = koda.baseY; koda.model.position.z = 0;
+    const ax = (s.foot.x - s.top.x), az = (s.foot.z - s.top.z), L = Math.hypot(ax, az) || 1, sp = freeSpot(s.foot.x + ax / L * 0.9, s.foot.z + az / L * 0.9, 0.4);
+    koda.pos.set(sp.x, groundAt(sp.x, sp.z), sp.z); attackLock = 0; popText("WHEEE");
+  }
+}
+// ACTION by a slide rides it.
+{ const _action = action; action = function () { if (state === "play" && slideGo()) return; return _action.apply(this, arguments); }; }

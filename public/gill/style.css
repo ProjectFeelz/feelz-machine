@@ -519,3 +519,6 @@ body.no-build #buildBtn, body.no-build #worldsBtn, body.no-build #btnBuildHud { 
 /* No scroll bars anywhere: lists still scroll with a finger, the wheel or the stick. */
 * { scrollbar-width: none; -ms-overflow-style: none; }
 *::-webkit-scrollbar { display: none; width: 0; height: 0; }
+
+/* The action button names what it will do; longer words wrap inside it. */
+#btnAction { font-size: 11px; line-height: 1.05; white-space: normal; text-align: center; letter-spacing: .02em; padding: 0 4px; }
