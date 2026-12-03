@@ -17,7 +17,7 @@ const NAMES = {
   FW: ["Witkoppen", "Cedar", "Uranium", "Fourways", "Riverside", "Broadacres", "Petra", "Cambridge", "Oxford", "Willow", "Acacia", "Jacaranda", "Protea", "Aloe", "Erica", "Leeukop", "Dainfern", "Montecasino", "Tuscany", "Valley"],
   MD: ["New Road", "Old Pretoria", "Le Roux", "Allandale", "Olifantsfontein", "Lever", "Bekker", "Dobson", "Carlswald", "Vorna", "Noordwyk", "Kyalami", "Waterfall", "Halfway", "Grand Central", "Gallagher", "Bridal Veil", "Sunset", "Glen Austin", "Blue Hills"]
 };
-const KIND_BASE = { city: 12000, town: 8000, village: 5000 };
+const KIND_BASE = { city: 2400, town: 1600, village: 1000 };   // in game credits; jobs pay 30 to 45
 const STORY = { q01: "Vilakazi Street", q02: "Maboneng", q03: "Park Station", q04: "Randburg", q05: "Hatfield", q06: "Union Buildings", q07: "City centre@Monte Sole", q08: "The Twin Stacks", q09: "Cosmos City", q10: "Fifty Tower", q11: "Old Ridge Tower", q12: "Mall of the Sun" };
 const near = (pts, x, z) => { let b = 1e9, at = null; for (let i = 0; i + 1 < pts.length; i++) { const [ax, az] = pts[i], [bx, bz] = pts[i + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)), px = ax + vx * t, pz = az + vz * t, d = Math.hypot(x - px, z - pz); if (d < b) { b = d; at = { i, t, px, pz, vx, vz, side: Math.sign(vx * (z - az) - vz * (x - ax)) }; } } return { d: b, at }; };
 const out = { v: 1, made: new Date().toISOString(), size: [W.w, W.h], cell: W.cell, ground: W.ground, hub: W.hub, towns: [], roads: [], rails: [], marks: [], plots: [], spawns: {}, speed: [], crowd: [], safe: [], missions: {}, tunnels: [], water: [] };
@@ -46,7 +46,7 @@ for (const t of W.towns) {
   let pn = 0; const cx = ox + m.w / 2, cz = oz + m.h / 2;
   const station = out.marks.filter(k => k.type === "station" && k.town === t.id), { c: gc, g: gg } = groundGrid(m);
   const waterNear = (x, z) => { for (let dz = -40; dz <= 40; dz += 10) for (let dx = -40; dx <= 40; dx += 10) { const i = Math.floor((z - oz + dz) / m.cell) * gc + Math.floor((x - ox + dx) / m.cell); if (gg[i] === "w") return true; } return false; };
-  const price = (x, z, base) => { let p = base; const main = out.roads.some(r => r.town === t.id && r.cls !== "lane" && near(r.points, x, z).d < 30); if (main) p *= 1.15; if (station.some(s => Math.hypot(s.x - x, s.z - z) < 150)) p *= 1.2; if (waterNear(x, z)) p *= 1.1; const dc = Math.hypot(x - cx, z - cz) / Math.max(m.w, m.h); p *= 1 + Math.max(0, 0.25 - dc * 0.5); return Math.round(p / 50) * 50; };
+  const price = (x, z, base) => { let p = base; const main = out.roads.some(r => r.town === t.id && r.cls !== "lane" && near(r.points, x, z).d < 30); if (main) p *= 1.15; if (station.some(s => Math.hypot(s.x - x, s.z - z) < 150)) p *= 1.2; if (waterNear(x, z)) p *= 1.1; const dc = Math.hypot(x - cx, z - cz) / Math.max(m.w, m.h); p *= 1 + Math.max(0, 0.25 - dc * 0.5); return Math.round(p / 10) * 10; };
   const addr = (x, z) => { let best = null; for (const s of streets) { const n = near(s.points, x, z); if (!best || n.d < best.n.d) best = { s, n }; } if (!best) return null;
     // numbered along the street, odd on the left, even on the right, about one number per 10 m
     let along = 0; for (let i = 0; i < best.n.at.i; i++) along += Math.hypot(best.s.points[i + 1][0] - best.s.points[i][0], best.s.points[i + 1][1] - best.s.points[i][1]);
@@ -55,11 +55,11 @@ for (const t of W.towns) {
   for (const h of m.houses) { const [type, hx, hz, rot, look] = h, [x, z] = P([hx, hz]), sz = HOUSES[type] || [8, 8];
     const id = `${code}-${String(++pn).padStart(4, "0")}`, a = addr(x, z), blk = m.blocks.find(b => hx >= b.x && hx <= b.x + b.w && hz >= b.z && hz <= b.z + b.d);
     const home = HOME.includes(type);
-    town.houses.push({ id, type, x, z, rot: rot || 0, look: look || 0, w: sz[0], d: sz[1], block: blk ? `${code}-${blk.id}` : null, address: a ? `${a.no} ${a.street}, ${m.name}` : m.name, forSale: home, price: home ? price(x, z, KIND_BASE[kind] || 8000) : null }); }
+    town.houses.push({ id, type, x, z, rot: rot || 0, look: look || 0, w: sz[0], d: sz[1], block: blk ? `${code}-${blk.id}` : null, address: a ? `${a.no} ${a.street}, ${m.name}` : m.name, forSale: home, price: home ? price(x, z, KIND_BASE[kind] || 1600) : null }); }
   // free land and farmland: every square is a plot with its own number and price
   for (const b of m.blocks.filter(b => b.type === "land" || b.type === "farmland")) { const S = b.type === "farmland" ? 50 : 20; let n = 0;
     for (let z = b.z; z + S <= b.z + b.d + 0.1; z += S) for (let x = b.x; x + S <= b.x + b.w + 0.1; x += S) { n++; const [wx, wz] = P([x, z]), a = addr(wx + S / 2, wz + S / 2);
-      out.plots.push({ id: `${code}-${b.type === "farmland" ? "F" : "L"}${String(n).padStart(3, "0")}`, kind: b.type === "farmland" ? "farm" : "build", town: t.id, x: wx, z: wz, w: S, d: S, address: a ? `Plot ${n}, ${a.street}, ${m.name}` : `Plot ${n}, ${m.name}`, price: price(wx + S / 2, wz + S / 2, b.type === "farmland" ? 2500 : (KIND_BASE[kind] || 8000) * 0.6) }); } }
+      out.plots.push({ id: `${code}-${b.type === "farmland" ? "F" : "L"}${String(n).padStart(3, "0")}`, kind: b.type === "farmland" ? "farm" : "build", town: t.id, x: wx, z: wz, w: S, d: S, address: a ? `Plot ${n}, ${a.street}, ${m.name}` : `Plot ${n}, ${m.name}`, price: price(wx + S / 2, wz + S / 2, b.type === "farmland" ? 500 : (KIND_BASE[kind] || 1600) * 0.6) }); } }
   // where people walk and drive: by block type, the town's size and its hotspots
   const busy = { cbd: 1, market: 1, flats: 0.8, township: 0.7, suburb: 0.4, industrial: 0.3, services: 0.6, school: 0.7, park: 0.4, base: 0.3, farm: 0.1, farmland: 0.05, land: 0.1 }, k0 = { city: 1, town: 0.65, village: 0.35 }[kind] || 0.6;
   for (const b of town.blocks) out.crowd.push({ x: b.x, z: b.z, w: b.w, d: b.d, people: +((busy[b.type] ?? 0.3) * k0).toFixed(2), cars: +((busy[b.type] ?? 0.3) * k0 * 0.8).toFixed(2) });
@@ -75,6 +75,28 @@ for (const t of W.towns) {
   out.water.push({ town: t.id, x: ox, z: oz, cell: m.cell, cells: deep });
   out.towns.push(town);
 }
+// The N roads run right into each town: every end of a world road is carried on, square to the grid, to the
+// nearest way out of a town (a town road's end on the edge of its sheet).
+const exits = [];
+for (const t of out.towns) for (const r of out.roads.filter(r => r.town === t.id)) for (const p of [r.points[0], r.points[r.points.length - 1]]) {
+  const edge = Math.min(p[0] - t.x, t.x + t.w - p[0], p[1] - t.z, t.z + t.h - p[1]); if (edge < 40) exits.push(p); }
+let joined = 0;
+for (const r of out.roads.filter(r => !r.town)) for (const end of [0, 1]) {
+  const pts = r.points, p = end ? pts[pts.length - 1] : pts[0];
+  let best = null, bd = 700; for (const e of exits) { const d = Math.hypot(e[0] - p[0], e[1] - p[1]); if (d < bd) { bd = d; best = e; } }
+  if (!best || bd < 3) continue;
+  const prev = end ? pts[pts.length - 2] : pts[1], alongX = Math.abs(p[0] - prev[0]) > Math.abs(p[1] - prev[1]);
+  const mid = alongX ? [best[0], p[1]] : [p[0], best[1]], add = [mid, best].filter((q, i, a) => Math.hypot(q[0] - (i ? a[0][0] : p[0]), q[1] - (i ? a[0][1] : p[1])) > 1);
+  if (end) pts.push(...add); else pts.unshift(...add.reverse());
+  joined++;
+}
+console.log("world road ends joined to town exits:", joined);
+// A town's way out that no N road reaches is a road to nowhere: it goes.
+const wr = out.roads.filter(r => !r.town), touches = p => wr.some(r => r.points.some(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < 3));
+const before = out.roads.length;
+out.roads = out.roads.filter(r => { if (!r.town || !/^(North|South|East|West) road$/i.test(r.name)) return true; const t = out.towns.find(t => t.id === r.town);
+  return [r.points[0], r.points[r.points.length - 1]].some(p => Math.min(p[0] - t.x, t.x + t.w - p[0], p[1] - t.z, t.z + t.h - p[1]) >= 40 ? false : touches(p)); });
+console.log("dead-end ways out removed:", before - out.roads.length);
 // new players start at Ghost House HQ in Monte Sole
 const ms = out.towns.find(t => t.id === (W.hub || "main")), hq = ms && ms.houses.find(h => h.type === "ghosthouse");
 out.spawns.start = hq ? { x: hq.x, z: hq.z + hq.d / 2 + 6, name: "Ghost House HQ, " + hq.address } : { x: ms.x + ms.w / 2, z: ms.z + ms.h / 2 };

@@ -232,7 +232,7 @@ const GGH = GG ? (() => {
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) H[j * w + i] = HT[GGR.at(i * C, j * C)] ?? 0;
   const mark = (x0, z0, x1, z1) => { for (let j = Math.max(0, Math.floor(z0 / C)); j <= Math.min(h - 1, Math.ceil(z1 / C)); j++) for (let i = Math.max(0, Math.floor(x0 / C)); i <= Math.min(w - 1, Math.ceil(x1 / C)); i++) flat[j * w + i] = 1; };
   for (const t of GG.towns) for (const b of t.blocks) mark(b.x - 6, b.z - 6, b.x + b.w + 6, b.z + b.d + 6);
-  for (const r of WD.roads) { const pad = r.width / 2 + 8; for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / 4));
+  for (const r of WD.roads.concat(GG.rails.filter(r => r.level === "ground").map(r => ({ width: 4, points: r.points })))) { const pad = r.width / 2 + 8; for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / 4));
     for (let s = 0; s <= n; s++) { const x = ax + (bx - ax) * s / n, z = az + (bz - az) * s / n; mark(x - pad, z - pad, x + pad, z + pad); } } }
   for (let pass = 0; pass < 4; pass++) { const N = H.slice(); for (let j = 1; j < h - 1; j++) for (let i = 1; i < w - 1; i++) { const k = j * w + i; if (flat[k]) { N[k] = 0; continue; }
     N[k] = (H[k] * 4 + H[k - 1] + H[k + 1] + H[k - w] + H[k + w]) / 8; } H.set(N); }
@@ -683,7 +683,7 @@ function buildGround() {
     const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az);
     const nx = -(bz - az) / L, nz = (bx - ax) / L;
     if (GG && !r.town) break;
-    for (let s = 14, side = 1; s < L - 4; s += GG ? 42 : 30, side = -side) {
+    for (let s = 14, side = 1; s < L - 4; s += GG ? 28 : 30, side = -side) {   // a lamp every 28 m, sides taking turns
       const px = ax + (bx - ax) * s / L + nx * (r.width / 2 + 1.2) * side, pz = az + (bz - az) * s / L + nz * (r.width / 2 + 1.2) * side;
       if (onRiver(px, pz, 1) || ridgeAt(px, pz) > 0.3) continue;
       const y = terrainAt(px, pz);
@@ -812,7 +812,7 @@ async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = fals
   const b = new THREE.Box3().setFromObject(m);
   const blk = { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, base, mesh: m, mats, faded: false, building: name, cells: GG && !OPEN_BUILDINGS.has(name) ? null : buildingCells(m, base, b, !OPEN_BUILDINGS.has(name)), paintKey: PAINTABLE.has(name) ? paintKey(x, z) : null };
   blockers.push(blk);
-  if (garageSpec(name) && typeof addGarage === "function") addGarage(blk, name);
+  // (no added roller doors: a building shows its own doors, as it was made)
   return blk;
 }
 /* What a body bumps into, from the building's real shape: every bit of wall, pillar or
@@ -1503,7 +1503,7 @@ const GG_MODEL = { rdp: ["rdp", 4.2, 9], rdp2: ["rdp2", 4.6, 10], matchbox: ["ma
   hospital: ["hospital", 12, 22], firestation: ["firestation", 8, 16], studio: ["studio", 6, 12], gym: ["gym", 7, 14], mall: ["mall", 12, 30], ghosthouse: ["ghosthouse", 12, 18],
   taxirank: ["taxirank", 6, 24], filling: ["filling", 6, 18], trainstation: ["trainstation", 9, 34] };
 const GG_HOUSES = GG ? GG.towns.flatMap(t => t.houses.map(h => ({ ...h, town: t.id, made: null, busy: false }))) : [];
-const GG_R = phone ? 230 : 380;   // how far away houses stand
+const GG_R = phone ? 300 : 420;   // how far away houses stand
 // Each house's look: 0 as built, 1 to 5 one of the house colours, so no two neighbours match.
 const GG_LOOK = new Map();
 for (const h of GG_HOUSES) GG_LOOK.set(paintKey(h.x, h.z), h.look || 0);
@@ -1537,12 +1537,19 @@ function ggUnmake(h) {
 const ggP = () => { try { if (koda && koda.pos && koda.pos.lengthSq()) return koda.pos; } catch (e) {} return GG.spawns.start; };
 const ggNear = (h, r) => { const p = ggP(); return Math.hypot(h.x - p.x, h.z - p.z) < r; };
 // Block paving and the lakes and rivers: drawn once, they are light.
+const GG_PAVE_MAT = {};
 function ggGroundExtras() {
-  const PAVE = { cbd: "mc", market: "mc", flats: "mc", services: "mc", township: "lc", industrial: "lc", suburb: "rc", base: "uc", school: "mc" };
+  const PAVE = { cbd: "mc", market: "mc", flats: "mc", services: "mc", industrial: "lc", school: "mc" };   // townships, suburbs and the HQ grounds keep their earth and grass
   for (const t of GG.towns) for (const b of t.blocks) { const kind = PAVE[b.type]; if (!kind) continue;
-    const tex = groundTexture(kind); tex.repeat.set(b.w / 8, b.d / 8);
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(b.w, b.d), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 1.5 }));
+    // one texture and material per kind of paving (phones only allow so many drawn textures), tiled by the plane's own UVs
+    const mat = GG_PAVE_MAT[kind] || (GG_PAVE_MAT[kind] = new THREE.MeshStandardMaterial({ map: groundTexture(kind), roughness: 0.85, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 1.5 }));
+    const geo = new THREE.PlaneGeometry(b.w, b.d), uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * b.w / 8, uv.getY(i) * b.d / 8);
+    const m = new THREE.Mesh(geo, mat);
     m.rotation.x = -Math.PI / 2; m.position.set(b.x + b.w / 2, terrainAt(b.x + b.w / 2, b.z + b.d / 2) + 0.02, b.z + b.d / 2); m.receiveShadow = true; scene.add(m); }
+  // parks: trees across the grass, one for about every 500 square metres
+  for (const t of GG.towns) for (const b of t.blocks.filter(b => b.type === "park")) { const n = Math.min(30, Math.round(b.w * b.d / 500));
+    for (let i = 0; i < n; i++) { const r1 = Math.abs(Math.sin((b.x + i) * 12.9898 + b.z * 78.233) * 43758.5453) % 1, r2 = Math.abs(Math.sin(b.x * 3.1 + (b.z + i) * 17.7) * 9631.17) % 1;
+      placeTree({ model: "jacaranda", x: b.x + 8 + r1 * (b.w - 16), z: b.z + 8 + r2 * (b.d - 16), h: 6 + r1 * 4, yaw: r2 * 6.28 }); } }
   // water: every wet cell's row joined into strips, one mesh for all of them
   const pos = [], idx = [], add = (x0, z0, x1, z1) => { const n = pos.length / 3; pos.push(x0, -0.55, z0, x1, -0.55, z0, x1, -0.55, z1, x0, -0.55, z1); idx.push(n, n + 2, n + 1, n, n + 3, n + 2); };
   const strips = (sh, skip) => { for (let j = 0; j < sh.r; j++) { let i0 = -1; for (let i = 0; i <= sh.c; i++) { const x = sh.x0 + i * sh.cell, z = sh.z0 + j * sh.cell, wet = i < sh.c && sh.g[j * sh.c + i] === "w" && !(skip && skip(x, z));
@@ -1553,7 +1560,7 @@ function ggGroundExtras() {
     const water = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x2f5f78, roughness: 0.15, metalness: 0.2, transparent: true, opacity: 0.86 })); water.receiveShadow = true; scene.add(water); window.GILL_WATER = water; }
 }
 async function ggBuildCity(onProgress) {
-  ggGroundExtras();
+  ggGroundExtras(); ggRails();
   const p = GG.spawns.start, near = GG_HOUSES.filter(h => Math.hypot(h.x - p.x, h.z - p.z) < GG_R).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
   let done = 0; const q = near.slice();
   const worker = async () => { while (q.length) { await ggMake(q.shift()); done++; onProgress && onProgress(done / near.length); } };
@@ -1561,12 +1568,12 @@ async function ggBuildCity(onProgress) {
 }
 let ggT = 0, ggQueue = 0;
 function ggStreamTick(dt) {
-  if (!GG || (ggT -= dt) > 0) return; ggT = 1.2;
+  if (!GG || (ggT -= dt) > 0) return; ggT = 0.6;
   const p = koda.pos;
   // take down what's far behind, then build what's ahead, nearest first, a few at a time
   for (const h of GG_HOUSES) if (h.made && Math.hypot(h.x - p.x, h.z - p.z) > GG_R + 140) ggUnmake(h);
   if (ggQueue > 0) return;
-  const want = GG_HOUSES.filter(h => !h.made && !h.busy && Math.hypot(h.x - p.x, h.z - p.z) < GG_R).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z)).slice(0, phone ? 6 : 14);
+  const want = GG_HOUSES.filter(h => !h.made && !h.busy && Math.hypot(h.x - p.x, h.z - p.z) < GG_R).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z)).slice(0, phone ? 8 : 24);
   ggQueue = want.length; for (const h of want) ggMake(h).finally(() => { ggQueue--; });
 }
 // Where am I: the nearest house's street and town ("Plaatje Close, Monte Sole"), or the open road.
@@ -1582,12 +1589,100 @@ function ggWhere(x, z) {
 function ggSafe(x, z) {
   if (!GG) return false;
   if (GG.safe.some(s => x >= s.x && x <= s.x + s.w && z >= s.z && z <= s.z + s.d)) return true;
-  const home = typeof save !== "undefined" && save.home; return !!(home && Math.hypot(home.x - x, home.z - z) < 14);
+  const d = typeof life !== "undefined" && life.home && typeof homeDoor === "function" && homeDoor(); return !!(d && Math.hypot(d.x - x, d.z - z) < 16);
 }
 // Knocked out: you wake at the nearest clinic or hospital.
 function ggClinic(x, z) {
   let best = null, bd = 1e9; for (const [k, list] of Object.entries(GG.spawns)) { if (!Array.isArray(list)) continue; for (const s of list) { const d = Math.hypot(s.x - x, s.z - z); if (d < bd) { bd = d; best = s; } } }
   return best || GG.spawns.start;
+}
+
+// Speed: the road's limit (km/h on the map: 120 N roads, 80 town ring roads, 60 streets, 40 townships), slower
+// again past a school. Returned as a car's cruising speed in metres a second, in the game's own scale.
+function ggLimit(e, x, z) {
+  let kmh = e && e.limit || 60;
+  if (GG.speed.some(s => x >= s.x && x <= s.x + s.w && z >= s.z && z <= s.z + s.d)) kmh = Math.min(kmh, 40);
+  return kmh / 5.4;   // 60 km/h streets: 11 m/s, as the city's traffic always drove; 120 on the N roads: 22
+}
+// How busy it is here, from the map maker's blocks: 1 a busy city centre, a little on the open road.
+let ggBusyAt = { t: 0, people: 0.5, cars: 0.5 };
+function ggBusy() {
+  const now = performance.now(); if (now - ggBusyAt.t < 2000) return ggBusyAt;
+  const p = koda.pos; let people = 0.12, cars = 0.25;
+  for (const c of GG.crowd) { const d = Math.max(0, c.x - p.x, p.x - c.x - c.w) + Math.max(0, c.z - p.z, p.z - c.z - c.d); if (d < 120) { const k = 1 - d / 120; people = Math.max(people, c.people * k); cars = Math.max(cars, c.cars * k); } }
+  return (ggBusyAt = { t: now, people, cars });
+}
+const ggPeople = () => 0.3 + 1.2 * ggBusy().people;
+const ggCars = () => Math.max(2, Math.round(TRAFFIC_N * (0.3 + 1.1 * ggBusy().cars)));
+// Railways: the map maker's lines on the ground, ballast and two steel rails, with a station platform at each
+// station; a hover train runs each line end to end and back, and only on its track.
+const GG_TRAINS = [];
+function ggOffset(pts, d) {
+  return pts.map((p, i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [p[0] - (b[1] - a[1]) / L * d, p[1] + (b[0] - a[0]) / L * d]; });
+}
+function ggRails() {
+  const ballast = new THREE.MeshStandardMaterial({ color: 0x6d6259, roughness: 1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xb9bcc2, metalness: 0.8, roughness: 0.35, polygonOffset: true, polygonOffsetFactor: -7, polygonOffsetUnits: -7 });
+  for (const r of GG.rails) { if (r.level !== "ground" || r.points.length < 2) continue;
+    ribbon(r.points, 3.4, 0.04, ballast); for (const s of [-0.75, 0.75]) ribbon(ggOffset(r.points, s), 0.12, 0.12, steel);
+    const segs = []; let len = 0; for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az); segs.push({ ax, az, bx, bz, L, s0: len }); len += L; }
+    if (len > 60) GG_TRAINS.push({ r, segs, len, s: Math.random() * len, dir: 1, cars: [], made: false, wait: 0 }); }
+  for (const k of GG.marks.filter(k => k.type === "station")) placeBuilding("x-station", k.x, k.z, (k.rot || 0) * Math.PI / 2, 4.5, 30, true, true);
+}
+function ggTrackAt(t, s) { s = clamp(s, 0, t.len); const g = t.segs.find(g => s <= g.s0 + g.L) || t.segs[t.segs.length - 1], u = (s - g.s0) / (g.L || 1);
+  return { x: g.ax + (g.bx - g.ax) * u, z: g.az + (g.bz - g.az) * u, yaw: Math.atan2(g.bx - g.ax, g.bz - g.az) }; }
+async function ggTrainMake(t) {
+  t.made = true; const src = await staticModel("x-train"); if (!src) return;
+  for (let i = 0; i < 3; i++) { const m = src.clone(true), b = new THREE.Box3().setFromObject(m), sz = b.getSize(new THREE.Vector3()); m.scale.setScalar(18 / Math.max(sz.x, sz.z, 0.01)); if (sz.x > sz.z) m.rotation.y = Math.PI / 2;
+    const g = new THREE.Group(); g.add(m); const b2 = new THREE.Box3().setFromObject(g); m.position.y -= b2.min.y; scene.add(g); t.cars.push(g); }
+}
+function ggTrainTick(dt) {
+  if (!GG || !koda) return;
+  for (const t of GG_TRAINS) {
+    // runs at 20 m/s, waits 8 s at each end, then heads back
+    if (t.wait > 0) t.wait -= dt; else { t.s += t.dir * 20 * dt; if (t.s > t.len - 30 || t.s < 30) { t.s = clamp(t.s, 30, t.len - 30); t.dir = -t.dir; t.wait = 8; } }
+    const head = ggTrackAt(t, t.s), near = Math.hypot(head.x - koda.pos.x, head.z - koda.pos.z) < 700;
+    if (near && !t.made) ggTrainMake(t);
+    t.cars.forEach((g, i) => { g.visible = near; if (!near) return; const p = ggTrackAt(t, t.s - t.dir * i * 19); g.position.set(p.x, terrainAt(p.x, p.z) + 0.5, p.z); g.rotation.y = p.yaw; });
+  }
+}
+
+// Traffic lights at every crossing of two town streets: a pole on two opposite corners. They stand and go with
+// the houses around them, so they're added to the same list.
+if (GG) (function ggJunctions() {
+  const R = WD.roads.filter(r => r.town && r.cls !== "lane"), seen = [];
+  for (let i = 0; i < R.length; i++) for (let j = i + 1; j < R.length; j++) { const A = R[i], B = R[j]; if (A.town !== B.town) continue;
+    for (let a = 0; a + 1 < A.points.length; a++) for (let b = 0; b + 1 < B.points.length; b++) {
+      const [ax, az] = A.points[a], [bx, bz] = A.points[a + 1], [cx, cz] = B.points[b], [dx, dz] = B.points[b + 1];
+      const den = (bx - ax) * (dz - cz) - (bz - az) * (dx - cx); if (Math.abs(den) < 1e-6) continue;
+      const t = ((cx - ax) * (dz - cz) - (cz - az) * (dx - cx)) / den, u = ((cx - ax) * (bz - az) - (cz - az) * (bx - ax)) / den;
+      if (t < -0.01 || t > 1.01 || u < -0.01 || u > 1.01) continue;
+      const x = ax + (bx - ax) * t, z = az + (bz - az) * t; if (seen.some(p => Math.hypot(p[0] - x, p[1] - z) < 20)) continue; seen.push([x, z]);
+      const off = Math.max(A.width, B.width) / 2 + 1.6, L = Math.hypot(bx - ax, bz - az) || 1, ux = (bx - ax) / L, uz = (bz - az) / L;
+      for (const sg of [-1, 1]) GG_HOUSES.push({ id: "tl" + seen.length + sg, type: "trafficlight", x: x + (ux + uz) * off * sg, z: z + (uz - ux) * off * sg, rot: 0, w: 1, d: 1, town: A.town, made: null, busy: false, yaw: Math.atan2(-ux * sg, -uz * sg), address: "" });
+    } }
+})();
+GG_MODEL.trafficlight = ["trafficlight", 5.2, 1.6];
+// Street lights that light the street: the lamps nearest you at night each carry a real light (a few at a time).
+const GG_LAMPS = [];
+function ggLampTick() {
+  if (!GG || !koda) return;
+  if (!GG_LAMPS.length) for (let i = 0; i < (phone ? 4 : 8); i++) { const l = new THREE.PointLight(0xffc98a, 0, 28, 1.2); scene.add(l); GG_LAMPS.push(l); }
+  const night = 1 - DAY.light; if (night < 0.15) { for (const l of GG_LAMPS) l.intensity = 0; return; }
+  const p = koda.pos, near = lamps.filter(l => Math.abs(l.x - p.x) < 60 && Math.abs(l.z - p.z) < 60).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
+  GG_LAMPS.forEach((l, i) => { const m = near[i]; if (!m) { l.intensity = 0; return; } l.position.set(m.x, m.y - 0.3, m.z); l.intensity = 70 * night; });
+}
+// The map, in the map maker's colours: the land, the water, and every block in its own colour.
+let GG_MAPIMG = null;
+function ggMapImage() {
+  if (GG_MAPIMG) return GG_MAPIMG;
+  const S = 4, c = document.createElement("canvas"); c.width = Math.ceil(WORLD_W / S); c.height = Math.ceil(WORLD_H / S);
+  const g = c.getContext("2d"), img = g.createImageData(c.width, c.height), COL = { m: [90, 74, 107], h: [75, 90, 67], f: [47, 90, 58], v: [107, 106, 58], d: [138, 106, 62], w: [36, 71, 110] };
+  for (let j = 0; j < c.height; j++) for (let i = 0; i < c.width; i++) { const k = (j * c.width + i) * 4, col = COL[GGR.at(i * S, j * S)] || COL.v; img.data[k] = col[0]; img.data[k + 1] = col[1]; img.data[k + 2] = col[2]; img.data[k + 3] = 255; }
+  g.putImageData(img, 0, 0);
+  const BC = { township: "#7d5a3c", suburb: "#4f7a55", cbd: "#5d6578", flats: "#6e5a80", industrial: "#6b6457", market: "#8a4f63", school: "#5f7a8a", park: "#3e6e46", farm: "#7a7a3e", base: "#4a2a8a", services: "#4f7476", land: "#3d6b5e", farmland: "#8f8a3c" };
+  for (const t of GG.towns) for (const b of t.blocks) { g.fillStyle = BC[b.type] || "#555"; g.fillRect(b.x / S, b.z / S, b.w / S, b.d / S); }
+  return (GG_MAPIMG = c);
 }
 /* ---------- arm correction (ported from Feelz Run's char3d.js) ----------
    The moves were made on bodies with narrower shoulders, so arms sink into
@@ -3718,7 +3813,8 @@ function refreshObjective() {
 const themeState = { roll: 0 };
 let waterSurface = null;
 const WATER_Y = 1.05;
-const swimming = () => !!(mission && mission.def.theme === "water" && koda && koda.has("swim") && kUp() < 0.6);
+// Swimming: in the water missions, and anywhere on the Gauteng map deep enough (shallow edges you wade through).
+const swimming = () => !!(koda && koda.has("swim") && kUp() < 0.6 && ((mission && mission.def.theme === "water") || (GG && terrainAt(koda.pos.x, koda.pos.z) < -0.95 && onRiver(koda.pos.x, koda.pos.z))));
 function applyTheme(theme, dt, reset) {
   const cv = renderer.domElement;
   if (reset) {
@@ -4978,6 +5074,7 @@ function drawRadar(dt) {
   // World to radar: centred on Koda, turned so his heading points up.
   rc.translate(R0, R0); rc.rotate(Math.PI + radarYaw); rc.scale(k, k); rc.translate(-koda.pos.x, -koda.pos.z);
   rc.fillStyle = "rgba(255,255,255,.05)";
+  if (GG) { rc.globalAlpha = 0.85; rc.drawImage(ggMapImage(), 0, 0, WORLD_W, WORLD_H); rc.globalAlpha = 1; }
   for (const q of S.quadrants) {
     const o = zoneOrigin(q), qd = mission && mission.quads.find(x => x.q === q);
     rc.fillStyle = qd ? (qd.done ? "rgba(255,255,255,.10)" : hexCol(PART_COLOURS[qd.k]) + "44") : "rgba(255,255,255,.05)";
@@ -5089,8 +5186,9 @@ function drawBigMap() {
   g.fillStyle = "#2a2c30"; g.fillRect(X(-ROAD), Z(-ROAD), (WORLD_W + 2 * ROAD) * k, (WORLD_H + 2 * ROAD) * k);
   // Hills and the dunes: the borders you can't cross.
   g.imageSmoothingEnabled = true;
-  g.drawImage(mapHills(), X(-ROAD), Z(-ROAD), (WORLD_W + 2 * ROAD) * k, (WORLD_H + 2 * ROAD) * k);
-  for (const q of S.quadrants) {
+  if (GG) g.drawImage(ggMapImage(), X(0), Z(0), WORLD_W * k, WORLD_H * k);
+  else g.drawImage(mapHills(), X(-ROAD), Z(-ROAD), (WORLD_W + 2 * ROAD) * k, (WORLD_H + 2 * ROAD) * k);
+  for (const q of S.quadrants) { if (GG && !(mission && mission.quads.some(x => x.q === q))) continue;
     const o = zoneOrigin(q), qd = mission && mission.quads.find(x => x.q === q);
     g.fillStyle = qd ? (qd.done ? "#2f4334" : hexCol(PART_COLOURS[qd.k]) + "38") : "#34363c";
     g.fillRect(X(o.x), Z(o.y), q.w * k, q.d * k);
@@ -7011,7 +7109,7 @@ const MOUNT_POSE = {
   horse: { spread: 0.2, thigh: -1.25, shin: 1.35, reach: 0.8, together: 0.45, reins: true },
   scooter: { spread: 0.08, thigh: -1.4, shin: 1.45, reach: 0.7, together: 0.25 },
   slide: { spread: 0.12, thigh: -1.45, shin: 0.15, reach: 0.35, together: 0.3 },
-  car: { spread: 0.14, thigh: -1.45, shin: 1.5, reach: 0.55, together: 0.3 }
+  car: { spread: 0.14, thigh: -1.45, shin: 0.65, reach: 0.55, together: 0.3 }   // legs out under the dash, feet on the pedals, not hanging through the floor
 };
 function seatPose(root, pose = MOUNT_POSE.horse) {
   if (!root.userData.seat) root.userData.seat = ["UpLeg", "Leg"].map(part => ["Left", "Right"].map(sd => { let f = null; root.traverse(o => { if (!f && o.isBone && new RegExp("mixamorig:?" + sd + part + "$").test(o.name)) f = o; }); return f; }));
@@ -7897,7 +7995,7 @@ function toolSpeed(what) {
   const bar = document.createElement("div"); bar.className = "hotbar hidden"; bar.id = "hotbar"; hud.appendChild(bar);
   bar.addEventListener("pointerdown", e => { const b = e.target.closest("button"); if (!b) return; e.preventDefault(); e.stopPropagation(); if (b.dataset.i) { life.sel = +b.dataset.i; lifeSave(); drawHotbar(); } else openPack(); });
   const pack = document.createElement("div"); pack.id = "pack"; pack.className = "hidden"; pack.innerHTML = `<div class="pack-card" id="packCard"></div>`; document.body.appendChild(pack);
-  pack.addEventListener("click", packClick);
+  pack.addEventListener("click", e => packClick(e));   // looked up each time, so the Gauteng market can add its own buttons
 })();
 function drawHotbar() {
   const bar = $("hotbar"); if (!bar) return;
@@ -9517,13 +9615,13 @@ function buildTrafficNet() {
         if (t < 0.001 && k === 0) { start = nodeAt(x, z); cur = [[x, z]]; continue; }
         cur.push([x, z]);
         const end = nodeAt(x, z);
-        if (cur.length > 1 && (end !== start || cur.length > 2)) edges.push({ pts: cur, n0: start, n1: end, width: r.width });
+        if (cur.length > 1 && (end !== start || cur.length > 2)) edges.push({ pts: cur, n0: start, n1: end, width: r.width, limit: r.limit });
         start = end; cur = [[x, z]];
       }
       cur.push([bx, bz]);
     }
     const end = nodeAt(P[P.length - 1][0], P[P.length - 1][1]);
-    if (cur.length > 1) edges.push({ pts: cur, n0: start, n1: end, width: r.width });
+    if (cur.length > 1) edges.push({ pts: cur, n0: start, n1: end, width: r.width, limit: r.limit });
   });
   for (const e of edges) {
     e.cum = [0]; for (let i = 1; i < e.pts.length; i++) e.cum.push(e.cum[i - 1] + Math.hypot(e.pts[i][0] - e.pts[i - 1][0], e.pts[i][1] - e.pts[i - 1][1]));
@@ -9643,7 +9741,7 @@ async function updateTraffic(dt) {
   if (!koda || !(state === "play" && mission && mission.def.free)) { for (const c of TRAFFIC) c.g.visible = false; return; }
   buildTrafficNet();
   if (!NET.edges.length) return;
-  if (TRAFFIC.length < TRAFFIC_N && !trafficBusy) {
+  if (TRAFFIC.length < (GG ? ggCars() : TRAFFIC_N) && !trafficBusy) {
     trafficBusy = true;
     const sp = spotOnNet(koda.pos.x, koda.pos.z, 35, 120);
     if (sp) { const c = await makeCar(CAR_KINDS[Math.floor(Math.random() * CAR_KINDS.length)]); if (c) { placeOnNet(c, sp); TRAFFIC.push(c); } }
@@ -9659,7 +9757,7 @@ async function updateTraffic(dt) {
     const lx = fz * lane, lz = -fx * lane;
     const cx = p.x + lx, cz = p.z + lz;
     if (Math.hypot(cx - koda.pos.x, cz - koda.pos.z) > 160) { const sp = spotOnNet(koda.pos.x, koda.pos.z, 50, 120); if (sp) placeOnNet(c, sp); continue; }
-    let want = c.speed;
+    let want = GG ? c.speed * ggLimit(c.e, cx, cz) / 11 : c.speed;   // each road's own limit: fast on the N roads, slow in the townships and past schools
     // Stop for Koda, or anyone, standing or walking in front. Someone just standing in the road
     // gets a few seconds, then the car eases round them rather than waiting all night.
     c.waitW = c.waitW || 0;
@@ -11329,7 +11427,7 @@ function radioTick() {
   if (RADIO.btn) RADIO.btn.style.display = free ? "block" : "none";
   { const mp = $("miniPlayer"); if (mp) mp.style.visibility = free ? "" : "hidden"; }   // the map and menus stay clear; the song plays on
   // The phone stays open in build mode too (T opens chat there); a mission or a menu puts it away.
-  if (!free && !(state === "build" && mission && mission.def.free) && RADIO.open) togglePlayer(false);
+  if (!free && !(state === "build" && mission && mission.def.free) && RADIO.open && !(typeof isBag === "function" && isBag(RADIO.app) && state !== "title")) togglePlayer(false);
   if ((radioTick.mt = (radioTick.mt || 0) + 1) % 30 === 0) miniDraw();
   if (RADIO.open && music.ac && RADIO.len) { const bar = $("plBar"); const el = music.ac.currentTime - (music.t0 || 0); if (bar) bar.style.width = Math.min(100, (el / RADIO.len) * 100) + "%"; const cu = $("plCur"); if (cu) cu.textContent = fmtT(Math.min(el, RADIO.len)); const du = $("plDur"); if (du) du.textContent = fmtT(RADIO.len); }
 }
@@ -11592,7 +11690,7 @@ function routineNow() {
   if (h < 22) return { cap: 0.6, shop: 0.3, hail: 0.15, pace: 1, drop: 0.6 };
   return { cap: 0.35, shop: 0.1, hail: 0.12, pace: 1, drop: 0.4 };
 }
-const walkerCap = () => Math.max(2, Math.round(WALKER_N * routineNow().cap));
+const walkerCap = () => Math.max(2, Math.round(WALKER_N * routineNow().cap * (GG ? ggPeople() : 1)));   // busier in the city centres, quiet in the villages
 
 /* Into the taxi: the one who hailed it walks to the sliding door and climbs in; sometimes someone
    climbs out first, home from wherever they were. */
@@ -11776,7 +11874,7 @@ function dropStolenCar() {
   for (let i = PARKED_CARS.length - 1; i >= 0; i--) if (PARKED_CARS[i].stolenFrom) { scene.remove(PARKED_CARS[i].g); PARKED_CARS.splice(i, 1); }
 }
 function townTick(dt) {
-  if (GG) try { ggStreamTick(dt); } catch (e) {}
+  if (GG) try { ggStreamTick(dt); ggTrainTick(dt); ggLampTick(); } catch (e) {}
   try { cabinsTick(dt); } catch (e) {}
   warpTick(dt); actionTick(dt); prankTick(dt); popTick(); if (typeof flyTick === "function") flyTick(dt);
   if (typeof garageTick === "function") garageTick(dt);
@@ -12557,3 +12655,163 @@ function flyTick(dt) {
 { const _v = cycleView; cycleView = function () { if (FLY.on) { FLY.cockpit = !FLY.cockpit; FLY.camP = null; toast(FLY.cockpit ? "Cockpit view" : "Chase view", 1.2); return; } return _v.apply(this, arguments); }; }
 { const _j = jump; jump = function () { if (FLY.on) return; return _j.apply(this, arguments); }; }
 { const _t = attack; attack = function () { if (FLY.on) return; return _t.apply(this, arguments); }; }
+
+/* ---------- buying homes and land on the Gauteng map ----------
+   Every home on the map maker's sheets has a street address and a price (dearer in the cities, near the main
+   roads, stations, water and the town centre), and so does every plot of free land and farmland. A home is
+   where you live and wake; plots are yours to build and farm on. Signed in, the server keeps who owns what,
+   so a home or plot bought by one player is sold for everyone. */
+if (GG) {
+  const GG_PLOTS = GG.plots;
+  const MARKET = { mine: [], taken: new Set(), loaded: false };
+  life.props = life.props || [];   // offline: what you've bought on this device
+  const owns = id => MARKET.mine.some(p => p.id === id) || (!online() && life.props.includes(id));
+  const sold = id => MARKET.taken.has(id) && !owns(id);
+  async function marketLoad() {
+    if (!online()) { MARKET.loaded = true; return; }
+    const { data, error } = await ONLINE.rpc("gill_my_property");
+    if (missingFn(error)) { MARKET.loaded = true; return; }
+    if (data) { MARKET.mine = data.mine || []; MARKET.taken = new Set(data.taken || []); if (data.credits != null) credits = data.credits; MARKET.loaded = true;
+      const home = MARKET.mine.find(p => p.kind === "home"); if (home && life.home !== home.id) { life.home = home.id; lifeSave(); } }
+  }
+  const asCity = h => ({ id: h.id, b: { x: h.x, z: h.z, yaw: h.yaw ?? ggFacing(h), model: h.type, d: h.d, foot: Math.max(h.w, h.d) } });
+  const NAME = { rdp: "RDP house", rdp2: "Double RDP", matchbox: "Matchbox house", wendy: "Wendy house", townhouse: "Townhouse", tuscan: "Tuscan villa", apartments: "Apartment", flats: "Flat", hostelblock: "Hostel room" };
+  // three homes for sale near you, of different kinds where it can, never one already sold
+  houseOptions = function () {
+    if (houseOffer && houseOffer.every(o => !sold(o.c.id))) return houseOffer;
+    const p = koda.pos, list = GG_HOUSES.filter(h => h.forSale && !sold(h.id) && !owns(h.id)).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
+    const out = []; for (const h of list) { if (out.length >= 3) break; if (!out.some(o => o.type === h.type) || list.indexOf(h) > 30) out.push(h); }
+    houseOffer = out.map(h => ({ c: asCity(h), kind: h.type, place: h.address, price: h.price, gg: h }));
+    return houseOffer;
+  };
+  const plotOptions = () => { const p = koda.pos, free = GG_PLOTS.filter(q => !sold(q.id) && !owns(q.id)), by = k => free.filter(q => q.kind === k).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
+    return by("build").slice(0, 2).concat(by("farm").slice(0, 2)); };
+  housesHTML = function () {
+    const opts = houseOptions(), plots = plotOptions(), d = (x, z) => Math.round(Math.hypot(x - koda.pos.x, z - koda.pos.z));
+    const mine = GG_PLOTS.filter(q => owns(q.id));
+    return `<h3>HOMES FOR SALE · YOU HAVE ${money(wallet())}</h3><div class="pack-row">${opts.map((o, i) =>
+      `<span class="it"><b>${NAME[o.kind] || "Home"}</b>, ${o.place} · ${d(o.gg.x, o.gg.z)} m · ${money(o.price)}</span><button data-see="${i}">See it</button><button data-buy="${i}" ${wallet() >= o.price ? "" : "disabled"}>Buy for ${money(o.price)}</button>`).join("") || "<span class='it'>Nothing for sale near here.</span>"}</div>
+      <h3>LAND FOR SALE</h3><div class="pack-row">${plots.map((q, i) =>
+      `<span class="it"><b>${q.kind === "farm" ? "Farmland" : "Building plot"}</b> ${q.w} x ${q.d} m, ${q.address} · ${d(q.x, q.z)} m · ${money(q.price)}</span><button data-plotsee="${q.id}">See it</button><button data-plot="${q.id}" ${wallet() >= q.price ? "" : "disabled"}>Buy for ${money(q.price)}</button>`).join("")}</div>
+      ${mine.length ? `<h3>YOUR LAND</h3><div class="pack-row">${mine.map(q => `<span class="it">${q.kind === "farm" ? "Farmland" : "Plot"}: ${q.address}</span><button data-plotsee="${q.id}">Show me</button>`).join("")}</div>` : ""}
+      <p style="opacity:.7;font-size:12px;margin:4px 0 0">Work jobs from the BAG to earn more credits. ${life.home ? "Buying a new home moves you out of your old one." : ""}</p>`;
+  };
+  async function buyProperty(id, price, label) {
+    if (wallet() < price) { toast("Not enough credits yet. Take a job from the BAG.", 3); return false; }
+    if (online()) {
+      const { data, error } = await ONLINE.rpc("gill_buy_property", { p_id: id });
+      if (missingFn(error)) { life.coins = (life.coins || 0) - price; }   // the server doesn't sell land yet: keep it on this device
+      else if (error || !data) { toast(error && /Not enough|already/.test(error.message) ? error.message : "Couldn't buy it just now. Try again.", 3); if (error && /already bought/.test(error.message)) { MARKET.taken.add(id); houseOffer = null; drawPack(); } return false; }
+      else { MARKET.mine = data.mine || []; MARKET.taken = new Set(data.taken || []); if (data.credits != null) credits = data.credits; drawInventory(); }
+    } else life.coins -= price;
+    if (!life.props.includes(id)) life.props.push(id);
+    if (typeof gillLog === "function") gillLog("property", "bought " + label, { id, price });
+    return true;
+  }
+  buyHouse = async function (i) {
+    const o = houseOptions()[i]; if (!o) return;
+    if (!(await buyProperty(o.gg.id, o.price, o.place))) return;
+    if (life.home) life.props = life.props.filter(p => p !== life.home);   // moved out: the old one goes back on the market
+    life.home = o.gg.id; const dd = homeDoor(); if (dd) life.spawn = { x: dd.x, z: dd.z }; lifeSave(); houseOffer = null; housesOpen = false;
+    closePack(); sfxUnlock();
+    pushMsg("note", `It's yours: ${o.place}. BAG, then Go home, brings you back any time, and you wake up here.`, 9);
+    homeShowUntil = performance.now() + 60000;
+  };
+  homeDoor = function (id = life.home) {
+    const h = GG_HOUSES.find(h => h.id === id); if (!h) return null;
+    const yaw = h.yaw ?? ggFacing(h), r = h.d / 2 + 2;
+    return { x: h.x + Math.sin(yaw) * r, z: h.z + Math.cos(yaw) * r };
+  };
+  settleHome = async function () {
+    if (!koda) return;
+    await marketLoad();
+    if (!life.home) {
+      if (!online() && !life.granted) { life.granted = true; life.coins = (life.coins || 0) + 1200; lifeSave(); }
+      setTimeout(() => { if (!life.home) { pushMsg("task", "Welcome to Gauteng. Homes and land near you are for sale: open the BAG to pick one.", 8); openHouses(); } }, 2500);
+    }
+  };
+  // land you can see: the gold marker shows the way, as it does for a home
+  const plotSee = id => { const q = GG_PLOTS.find(q => q.id === id); if (!q) return; GG_SEE.plot = { x: q.x + q.w / 2, z: q.z + q.d / 2, until: performance.now() + 60000 }; closePack(); pushMsg("task", "Follow the gold marker to " + q.address + ".", 6); };
+  const _click = packClick;
+  packClick = function (e) {
+    const b = e.target.closest && e.target.closest("button"), d = b ? b.dataset : {};
+    if (d.plot) { const q = GG_PLOTS.find(q => q.id === d.plot); if (q) buyProperty(q.id, q.price, q.address).then(ok => { if (ok) { sfxUnlock(); pushMsg("note", `The land at ${q.address} is yours. Build on it from the BUILD menu${q.kind === "farm" ? ", or plant your seeds" : ""}.`, 8); drawPack(); } }); return; }
+    if (d.plotsee) { plotSee(d.plotsee); return; }
+    return _click(e);
+  };
+  // the gold marker for a plot you're looking at, and your own land, on the map
+  const _owned = ownedMarks;
+  ownedMarks = function () {
+    const out = _owned();
+    for (const q of GG_PLOTS) if (owns(q.id)) out.push({ x: q.x + q.w / 2, z: q.z + q.d / 2, col: q.kind === "farm" ? "#d9c26a" : "#7fe39a", label: q.kind === "farm" ? "YOUR FARM" : "YOUR LAND", r: 4 });
+    if (GG_SEE.plot && performance.now() < GG_SEE.plot.until) out.push({ x: GG_SEE.plot.x, z: GG_SEE.plot.z, col: "#ffd76a", label: "FOR SALE", r: 5 });
+    return out;
+  };
+}
+var GG_SEE = { plot: null };
+
+/* ---------- the BAG lives on the phone ----------
+   No more menu across the whole screen: the BAG opens on Koda's phone, beside the game, as apps you flip
+   between like tabs (Bag, Craft, Jobs, Home, Garage), next to Music, Chat, Voice and Drone. */
+const BAG_TABS = [["bag", "🎒 Bag"], ["craft", "🛠 Craft"], ["jobs", "💼 Jobs"], ["home", "🏠 Home"], ["garage", "🚗 Garage"]];
+const BAG_OF = t => /^(BACKPACK|THIS CHEST|SEEDS|PAINT|HOW YOU PLAY)/.test(t) ? "bag" : /^CRAFT/.test(t) ? "craft" : /^JOBS/.test(t) ? "jobs"
+  : /^(HOMES|HOUSES|LAND|YOUR LAND|HOME)/.test(t) ? "home" : /GARAGE|VEHICLE|STORE|CAR/.test(t) ? "garage" : "bag";
+const isBag = a => BAG_TABS.some(([k]) => k === a);
+(function bagPhone() {
+  const st = document.createElement("style");
+  st.textContent = `
+    #pack { display: none !important; }
+    #player.bag .scr { min-height: 0; height: min(560px, calc(100vh - 120px)); display: flex; flex-direction: column; }
+    #player.bag .apps { flex-wrap: wrap; }
+    #player.bag .apps button { flex: 1 0 30%; }
+    #player .bagapp { flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; }
+    #player .bagcard { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; width: auto !important; height: auto !important; max-height: none !important; }
+    #player .bagcard h3 { font-size: 11px !important; margin: 10px 0 6px !important; padding: 0 0 4px !important; }
+    #player .bagcard .pack-row { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 6px; }
+    #player .bagcard .pack-row button, #player .bagcard .it { font-size: 11px !important; padding: 6px 9px !important; border-radius: 10px !important; min-height: 0 !important; letter-spacing: 0 !important; }
+    #player .bagcard .it { background: rgba(255,255,255,.08); border-radius: 10px; color: #f3ecff; }
+    #player .bagcard .sw { width: 26px; height: 26px; padding: 0 !important; border-radius: 50% !important; }
+    #player .bagcard p { font-size: 11px !important; }`;
+  document.head.appendChild(st);
+  // the old full-screen bag keeps its element (some code still looks for it) but not its card's name
+  const old = document.querySelector("#pack #packCard"); if (old) old.id = "packCardOld";
+  // the bag's own buttons go to the bag, before the phone's own handler sees them
+  RADIO.el.addEventListener("click", e => { const b = e.target.closest("button"); if (!b || b.dataset.p || !e.target.closest(".bagapp")) return; e.stopPropagation(); packClick(e); }, true);
+})();
+openPack = function (chestKey) {
+  packChest = chestKey || null;   // the game carries on behind the phone, as it does with the music open
+  RADIO.style = "phone"; if (!isBag(RADIO.app)) RADIO.app = housesOpen ? "home" : "bag";
+  togglePlayer(true);
+};
+closePack = function () {
+  housesOpen = false;
+  if (isBag(RADIO.app)) { RADIO.app = "music"; togglePlayer(false); }
+  if (life.packPaused) { life.packPaused = false; state = "play"; lastT = performance.now(); }
+  drawHotbar();
+};
+// a section of the bag: only the tab you're on shows
+const _drawPack = drawPack;
+drawPack = function () {
+  const card = document.getElementById("packCard"); if (!card) return;
+  _drawPack();
+  const tab = RADIO.app, nav = card.querySelector(".pack-nav"); if (nav) nav.remove();
+  let cur = "bag";
+  for (const el of [...card.children]) { if (el.tagName === "H3") cur = BAG_OF(el.textContent.trim().toUpperCase()); else if (el.id === "sec-garage") cur = "garage"; el.style.display = cur === tab ? "" : "none"; }
+  if (![...card.children].some(el => el.style.display !== "none")) card.insertAdjacentHTML("beforeend", `<p class="note2" style="margin-top:40px">Nothing here yet.</p>`);
+};
+const _phoneApp = phoneApp;
+phoneApp = function () { return isBag(RADIO.app) ? `<div class="app bagapp"><div class="pack-card bagcard" id="packCard"></div></div>` : _phoneApp(); };
+const _rdraw = RADIO.draw;
+RADIO.draw = function () {
+  const bag = isBag(RADIO.app);
+  RADIO.el.classList.toggle("bag", bag && RADIO.open);
+  _rdraw();
+  if (!RADIO.open) return;
+  // the bag's tabs join the phone's apps
+  const apps = RADIO.el.querySelector(".apps");
+  if (apps && !apps.querySelector("[data-i=bag]")) apps.insertAdjacentHTML("beforeend", BAG_TABS.map(([k, t]) => `<button data-p="app" data-i="${k}" class="${RADIO.app === k ? "on" : ""}">${t}</button>`).join(""));
+  if (bag) drawPack();
+};
+// the phone's own close button closes the bag too
+const _toggle = togglePlayer;
+togglePlayer = function (on = !RADIO.open) { _toggle(on); if (!on && life.packPaused) { life.packPaused = false; state = "play"; lastT = performance.now(); drawHotbar(); } };
