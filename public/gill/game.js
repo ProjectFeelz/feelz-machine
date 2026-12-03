@@ -321,7 +321,7 @@ async function loadGLB1(url) {
 }
 const staticCache = {};
 // G.I.L.L.'s own pieces (from the F.I.L.L. kit) live with the game; the rest come from Feelz Run.
-const OWN_MODELS = new Set(["v-plane", "v-heli", "x-cockpit-plane", "x-cockpit-heli", "v-polo", "w-berrybush", "firestation", "safetystation", "library", "apartments", "shopstrip", "hospital", "watertower", "studio", "radiostation", "gym", "x-tunnel", "x-cave", "x-cliff", "x-hill", "x-roadbridge", "x-railbridge", "x-station", "x-train", "ghosthouse", "x-stairs", "mk-board", "w-hen", "w-beehive", "w-mushrooms", "w-log", "w-boulders", "int-kitchen", "int-bathroom", "int-bookshelf", "int-lamp", "int-plant", "int-rug", "int-shopcounter", "int-grocershelf", "int-barcounter", "int-pooltable", "int-arcade", "int-djbooth", "int-studiodesk", "v-quantum", "v-kombi", "v-golf", "v-jetta", "v-citi", "v-corolla", "phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "dt-large", "dt-medium", "dt-small", "d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
+const OWN_MODELS = new Set(["x-dash-modern", "x-dash-classic", "x-dash-van", "x-dash-bakkie", "x-seat-front", "x-seat-bench", "x-door", "v-plane", "v-heli", "x-cockpit-plane", "x-cockpit-heli", "v-polo", "w-berrybush", "firestation", "safetystation", "library", "apartments", "shopstrip", "hospital", "watertower", "studio", "radiostation", "gym", "x-tunnel", "x-cave", "x-cliff", "x-hill", "x-roadbridge", "x-railbridge", "x-station", "x-train", "ghosthouse", "x-stairs", "mk-board", "w-hen", "w-beehive", "w-mushrooms", "w-log", "w-boulders", "int-kitchen", "int-bathroom", "int-bookshelf", "int-lamp", "int-plant", "int-rug", "int-shopcounter", "int-grocershelf", "int-barcounter", "int-pooltable", "int-arcade", "int-djbooth", "int-studiodesk", "v-quantum", "v-kombi", "v-golf", "v-jetta", "v-citi", "v-corolla", "phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "dt-large", "dt-medium", "dt-small", "d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
   "mc-b3", "uc-b5", "de-b2", "generator", "handcart", "washline", "chimney", "vent", "hauler", "shuttle", "skiff", "conveyor", "fountain", "firepit", "rocks",
   "commtower", "lockup", "shelter", "station", "elevator", "skydeck", "tenement2", "hostel2",
   "k-corner", "k-pillar", "k-wall", "k-win-open", "k-win-closed", "k-win-half", "k-roof-flat", "k-roof-gentle", "k-roof-steep", "k-switchback", "k-walkway", "k-lift", "k-washpost",
@@ -9056,7 +9056,7 @@ function paintCar(m, kind, paint) {
     const floor = null;
     // the window band, in the model's own units: from the waist of the body to just under the roof
     if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-    const yb = o.geometry.boundingBox, hgt = yb.max.y - yb.min.y, glass = kind.ride ? null : [yb.min.y + hgt * 0.5, yb.min.y + hgt * 0.93];
+    const yb = o.geometry.boundingBox, hgt = yb.max.y - yb.min.y, glass = kind.ride ? null : [yb.min.y + hgt * 0.57, yb.min.y + hgt * 0.92];
     o.material = Array.isArray(o.material) ? o.material.map(x => gloss(x, floor, glass)) : gloss(o.material, floor, glass);
   });
 }
@@ -9083,6 +9083,9 @@ const CAB_MAT = {
   seat: new THREE.MeshStandardMaterial({ color: 0x6a6774, roughness: 0.95 }),
   bolster: new THREE.MeshStandardMaterial({ color: 0x4a4753, roughness: 0.9 }),
   vent: new THREE.MeshStandardMaterial({ color: 0x0c0b10, roughness: 0.9 }),
+  carpet: (() => { const cv = document.createElement("canvas"); cv.width = cv.height = 64; const g = cv.getContext("2d"); const im = g.createImageData(64, 64);
+    for (let i = 0; i < im.data.length; i += 4) { const v = 38 + Math.random() * 22; im.data[i] = v; im.data[i + 1] = v * 0.97; im.data[i + 2] = v * 1.05; im.data[i + 3] = 255; } g.putImageData(im, 0, 0);
+    const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(6, 10); t.colorSpace = THREE.SRGBColorSpace; return new THREE.MeshStandardMaterial({ map: t, roughness: 1 }); })(),
   trim: new THREE.MeshStandardMaterial({ color: 0x8e86a8, roughness: 0.35, metalness: 0.6 }),
   head: new THREE.MeshStandardMaterial({ color: 0x5a5662, roughness: 0.95 })
 };
@@ -9154,45 +9157,51 @@ function cabinGeometry(c) {
   // Laid out like a real car's front: a two-tone dashboard right across, the driver's binnacle and wheel on the right,
   // a centre stack with vents, screen and knobs, a console running back with the gear lever and handbrake,
   // round vents at both ends, a glovebox, front seats with headrests, rear seats behind, and the mirror up top.
-  const D = cabinDims(c), P = { dark: [], mid: [], seat: [], bolster: [], trim: [], vent: [], glow: [], screen: [] };
+  // parts are grouped: "b" the shell's lining (floor, doors, mirror), "d" the dashboard and console, "s" the seats,
+  // so a detailed dashboard and seats can stand in for the simple ones close up
+  const D = cabinDims(c), P = {}; let grp = "b";
+  const put = (key, part) => (P[grp + ":" + key] = P[grp + ":" + key] || []).push(part);
   const M = (x, y, z, rx = 0, ry = 0, rz = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(1, 1, 1));
-  const box = (key, w, h, d, x, y, z, rx = 0, ry = 0, rz = 0) => P[key].push([new THREE.BoxGeometry(w, h, d), M(x, y, z, rx, ry, rz)]);
-  const cyl = (key, r, len, x, y, z, rx = Math.PI / 2, ry = 0, rz = 0, seg = 20) => P[key].push([new THREE.CylinderGeometry(r, r, len, seg), M(x, y, z, rx, ry, rz)]);
+  const box = (key, w, h, d, x, y, z, rx = 0, ry = 0, rz = 0) => put(key, [new THREE.BoxGeometry(w, h, d), M(x, y, z, rx, ry, rz)]);
+  const cyl = (key, r, len, x, y, z, rx = Math.PI / 2, ry = 0, rz = 0, seg = 20) => put(key, [new THREE.CylinderGeometry(r, r, len, seg), M(x, y, z, rx, ry, rz)]);
   const iw = (D.half - 0.04) * 2, len = D.wsZ - D.backZ, mid = (D.wsZ + D.backZ) / 2, dx = D.seatX;   // dx < 0: the driver's side
   // floor, door cards with an armrest and a trim line
-  box("dark", iw, 0.05, len, 0, D.floorY, mid);
+  box("carpet", iw, 0.05, len, 0, D.floorY, mid);
+  grp = "w";
   for (const s of [-1, 1]) { box("mid", 0.04, D.belt - D.floorY, len * 0.9, s * (D.half - 0.04), (D.belt + D.floorY) / 2, mid); box("dark", 0.09, 0.05, len * 0.5, s * (D.half - 0.08), D.belt - 0.2, D.eyeZ - 0.1); box("trim", 0.02, 0.02, len * 0.7, s * (D.half - 0.07), D.belt - 0.08, mid); }
+  grp = "d";
   // the dashboard: a dark top under the windscreen, a light middle band facing you, a dark lower face
   const dz0 = D.eyeZ + 0.6, dz1 = Math.max(dz0 + 0.25, D.wsLow - 0.04), dTop = D.belt + 0.06, face = dz0;
   box("dark", iw, 0.06, dz1 - dz0 + 0.06, 0, dTop - 0.03, (dz0 + dz1) / 2 - 0.03);
   box("mid", iw, 0.13, 0.08, 0, dTop - 0.12, face + 0.02);
   box("dark", iw, 0.26, 0.12, 0, dTop - 0.32, face + 0.08);
-  P.dark.push([new THREE.CylinderGeometry(0.05, 0.05, iw, 12, 1, false, 0, Math.PI), M(0, dTop - 0.05, face - 0.01, 0, 0, Math.PI / 2)]);
+  put("dark", [new THREE.CylinderGeometry(0.05, 0.05, iw, 12, 1, false, 0, Math.PI), M(0, dTop - 0.05, face - 0.01, 0, 0, Math.PI / 2)]);
   // round vents at both ends, a glovebox line on the passenger's side
   for (const s of [-1, 1]) { cyl("vent", 0.05, 0.03, s * (D.half - 0.16), dTop - 0.12, face - 0.025); cyl("trim", 0.056, 0.01, s * (D.half - 0.16), dTop - 0.12, face - 0.02); }
   box("vent", 0.34, 0.008, 0.01, -dx * 1.05, dTop - 0.24, face + 0.015); box("trim", 0.06, 0.012, 0.01, -dx * 1.05, dTop - 0.2, face + 0.012);
   // the driver's binnacle: a hood over two lit dials, right in front of the wheel
-  P.dark.push([new THREE.CylinderGeometry(0.16, 0.16, 0.26, 18, 1, true, -Math.PI / 2, Math.PI), M(dx, dTop - 0.01, face + 0.1, Math.PI / 2, 0, 0)]);
-  P.glow.push([new THREE.PlaneGeometry(0.3, 0.09), M(dx, dTop - 0.06, face + 0.0, -0.15, Math.PI, 0)]);
+  put("dark", [new THREE.CylinderGeometry(0.16, 0.16, 0.26, 18, 1, true, -Math.PI / 2, Math.PI), M(dx, dTop - 0.01, face + 0.1, Math.PI / 2, 0, 0)]);
+  put("glow", [new THREE.PlaneGeometry(0.3, 0.09), M(dx, dTop - 0.06, face + 0.0, -0.15, Math.PI, 0)]);
   // the centre stack: two slatted vents, the screen, three knobs and a row of buttons
   const sx = 0, sw = Math.min(0.34, iw * 0.24);
   box("mid", sw + 0.04, 0.36, 0.06, sx, dTop - 0.25, face - 0.01);
   for (const vx of [-sw * 0.25, sw * 0.25]) { box("vent", sw * 0.38, 0.06, 0.01, sx + vx, dTop - 0.06, face - 0.045); for (let k = 0; k < 3; k++) box("trim", sw * 0.38, 0.006, 0.012, sx + vx, dTop - 0.08 + k * 0.02, face - 0.05); }
-  P.screen.push([new THREE.PlaneGeometry(sw * 0.8, 0.09), M(sx, dTop - 0.15, face - 0.045, 0, Math.PI, 0)]);
+  put("screen", [new THREE.PlaneGeometry(sw * 0.8, 0.09), M(sx, dTop - 0.15, face - 0.045, 0, Math.PI, 0)]);
   for (const k of [-1, 0, 1]) { cyl("dark", 0.022, 0.03, sx + k * sw * 0.3, dTop - 0.26, face - 0.05); cyl("trim", 0.012, 0.035, sx + k * sw * 0.3, dTop - 0.26, face - 0.055); }
   for (let k = 0; k < 5; k++) box("dark", 0.035, 0.018, 0.01, sx - sw * 0.36 + k * sw * 0.18, dTop - 0.33, face - 0.045);
   // the console from the stack back between the seats: gear lever with its knob and boot, the handbrake, a cup holder
   const cy = D.floorY + 0.24, cz0 = face - 0.05, cz1 = D.eyeZ - 0.25;
   box("dark", 0.22, cy - D.floorY, cz0 - cz1, sx, (cy + D.floorY) / 2, (cz0 + cz1) / 2);
   box("mid", 0.2, 0.012, cz0 - cz1, sx, cy + 0.005, (cz0 + cz1) / 2);
-  const gz = cz0 - 0.18; cyl("vent", 0.05, 0.02, sx, cy + 0.015, gz, 0); cyl("dark", 0.012, 0.16, sx, cy + 0.09, gz, 0.15); P.trim.push([new THREE.SphereGeometry(0.03, 12, 8), M(sx, cy + 0.17, gz - 0.012)]);
+  const gz = cz0 - 0.18; cyl("vent", 0.05, 0.02, sx, cy + 0.015, gz, 0); cyl("dark", 0.012, 0.16, sx, cy + 0.09, gz, 0.15); put("trim", [new THREE.SphereGeometry(0.03, 12, 8), M(sx, cy + 0.17, gz - 0.012)]);
   box("dark", 0.035, 0.03, 0.22, sx, cy + 0.03, gz - 0.28, 0.25); box("trim", 0.03, 0.03, 0.04, sx, cy + 0.06, gz - 0.38, 0.25);
   cyl("vent", 0.035, 0.012, sx + 0.06, cy + 0.012, gz - 0.12, 0);
   // pedals in the driver's footwell
   for (const k of [-1, 0, 1]) box("trim", 0.06, 0.09, 0.02, dx + k * 0.12, D.floorY + 0.12, face - 0.05, -0.5);
   // the steering column into the binnacle (the wheel itself turns, so it's its own mesh)
   const wz = D.eyeZ + 0.45, wy = D.eyeY - 0.3;
-  P.dark.push([new THREE.CylinderGeometry(0.035, 0.05, 0.32, 10), M(dx, wy + 0.06, wz + 0.15, Math.PI / 2 - 0.5, 0, 0)]);
+  put("dark", [new THREE.CylinderGeometry(0.035, 0.05, 0.32, 10), M(dx, wy + 0.06, wz + 0.15, Math.PI / 2 - 0.5, 0, 0)]);
+  grp = "s";
   // seats: shaped cushions and backs with side bolsters and headrests, two in front, rows behind
   const seat = (x, z, w2, front) => {
     const back = Math.max(0.5, D.eyeY - 0.3 - D.seatTop), by = D.seatTop + back / 2;
@@ -9204,22 +9213,83 @@ function cabinGeometry(c) {
   const fz = D.eyeZ + 0.05, fw = Math.min(0.55, D.half * 0.82);
   seat(dx, fz, fw, true); seat(-dx, fz, fw, true);
   for (let z = fz - 0.95; z > D.backZ + 0.45; z -= 0.9) seat(0, z, iw * 0.9, false);
+  grp = "b";
   // the rear-view mirror on its stalk, hanging from the top of the windscreen
   box("dark", 0.025, 0.06, 0.025, 0, D.roofY - 0.07, D.wsZ - 0.26); box("dark", 0.24, 0.065, 0.03, 0, D.roofY - 0.13, D.wsZ - 0.28); box("trim", 0.22, 0.05, 0.005, 0, D.roofY - 0.13, D.wsZ - 0.297);
   const out = {}; for (const k in P) if (P[k].length) out[k] = mergeParts(P[k]);
+  const seats = [[dx, fz, fw, true], [-dx, fz, fw, true]]; for (let z = fz - 0.95; z > D.backZ + 0.45; z -= 0.9) seats.push([0, z, iw * 0.9, false]);
   const rim = new THREE.TorusGeometry(0.19, 0.026, 10, 36), spokes = mergeParts([[new THREE.BoxGeometry(0.32, 0.045, 0.025), M(0, -0.015, 0)], [new THREE.BoxGeometry(0.05, 0.15, 0.025), M(0, -0.1, 0)], [new THREE.CylinderGeometry(0.065, 0.07, 0.06, 20), M(0, 0, 0, Math.PI / 2, 0, 0)]]);
-  const res = { out, rim, spokes, wheelAt: [dx, wy, wz], D };
+  const res = { out, rim, spokes, wheelAt: [dx, wy, wz], D, seats, dashAt: { face, wsLow: D.wsLow, top: dTop, iw } };
   CAB_GEO.set(c.kind.m, res); return res;
 }
 function fitCabin(c) {
   if (c.kind.ride || c.cab || !c.body) return;
-  const G = cabinGeometry(c), g = new THREE.Group();
-  for (const k in G.out) { const m = new THREE.Mesh(G.out[k], k === "glow" ? CAB_GLOW : k === "screen" ? CAB_SCREEN : CAB_MAT[k]); m.castShadow = false; m.receiveShadow = !phone; g.add(m); }
+  const G = cabinGeometry(c), g = new THREE.Group(), parts = { b: [], d: [], s: [], w: [] };
+  for (const k in G.out) { const [grp, key] = k.split(":"); const m = new THREE.Mesh(G.out[k], key === "glow" ? CAB_GLOW : key === "screen" ? CAB_SCREEN : CAB_MAT[key]); m.castShadow = false; m.receiveShadow = !phone; g.add(m); parts[grp].push(m); }
   const wheel = new THREE.Group(); wheel.position.set(...G.wheelAt); wheel.rotation.x = -0.5;   // tilted back toward the driver
-  wheel.add(new THREE.Mesh(G.rim, CAB_MAT.dark)); wheel.add(new THREE.Mesh(G.spokes, CAB_MAT.mid)); g.add(wheel);
-  c.body.add(g); c.cab = { g, wheel, D: G.D };
+  wheel.add(new THREE.Mesh(G.rim, CAB_MAT.dark)); wheel.add(new THREE.Mesh(G.spokes, CAB_MAT.mid)); g.add(wheel); parts.d.push(wheel);
+  c.body.add(g); c.cab = { g, wheel, D: G.D, G, parts, rich: null };
   // the shell is seen from inside now: both sides of it draw, so the pillars and roof frame the view
   c.body.children[0].traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) m.side = THREE.DoubleSide; });
+}
+// Close up (the car you drive, and the ones right beside you) the dashboard and seats are Meshy's detailed ones,
+// a different dashboard for each sort of vehicle; further off the simple ones stand in, so a street of cars stays quick.
+const CAB_DASH = { "v-polo": "x-dash-modern", "v-golf": "x-dash-modern", "v-corolla": "x-dash-modern", "v-jetta": "x-dash-classic", "v-citi": "x-dash-classic", "v-quantum": "x-dash-van", "v-kombi": "x-dash-van", "v-bus": "x-dash-van", "v-bakkie": "x-dash-bakkie" };
+function fitModel(src, width, rotY) {
+  const m = src.clone(true); m.rotation.y = rotY;
+  const b0 = new THREE.Box3().setFromObject(m), s0 = b0.getSize(new THREE.Vector3()); m.scale.setScalar(width / Math.max(0.01, s0.x));
+  const b = new THREE.Box3().setFromObject(m); m.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = !phone; } });
+  const holder = new THREE.Group(); holder.add(m); return { holder, m, b };
+}
+// front doors from the dashboard back to the front seats' backs; rear doors on cars long enough for a rear row
+function doorSpans(D) { const f1 = D.wsLow - 0.25, f0 = Math.max(D.backZ + 0.2, D.eyeZ - 0.55), out = [[f0, f1]]; if (f0 - D.backZ > 0.7) out.push([Math.max(D.backZ + 0.1, f0 - 0.95), f0 - 0.03]); return out; }
+async function richCabin(c) {
+  if (!c.cab || c.cab.rich || c.cab.loading) return; c.cab.loading = true;
+  try {
+    const name = CAB_DASH[c.kind.m] || "x-dash-modern", G = c.cab.G, D = G.D, A = G.dashAt;
+    const [dsrc, fsrc, bsrc, dosrc] = await Promise.all([staticModel(name), staticModel("x-seat-front"), staticModel("x-seat-bench"), staticModel("x-door")]);
+    const rich = new THREE.Group();
+    if (dsrc) {
+      // the dashboard spans the cabin; its far edge meets the foot of the windscreen, its top a little over the glass line
+      const { holder, m, b } = fitModel(dsrc, A.iw * 0.98, Math.PI);
+      m.position.set(-(b.min.x + b.max.x) / 2, A.top + 0.1 - b.max.y, A.wsLow - 0.02 - b.max.z); rich.add(holder);
+    }
+    for (const [x, z, w, front] of G.seats) {
+      const src = front ? fsrc : bsrc; if (!src) continue;
+      const f = fitModel(src, w * (front ? 1.0 : 0.98), Math.PI); let { holder, m, b } = f;
+      // no taller than the shoulders: from behind them you see over the headrests to the dashboard
+      const top = (front ? D.eyeY - 0.16 : D.eyeY - 0.22) - D.floorY, hh = b.max.y - b.min.y;
+      if (hh > top) { m.scale.multiplyScalar(top / hh); b = new THREE.Box3().setFromObject(m); }
+      // sitting on the floor, its back toward the rear
+      m.position.set(x - (b.min.x + b.max.x) / 2, D.floorY + 0.02 - b.min.y, z - 0.05 - (b.min.z + b.max.z) / 2); rich.add(holder);
+    }
+    // door cards both sides, front and rear: padded, with the armrest, handle and switches, facing into the cabin
+    if (dosrc) for (const s of [-1, 1]) for (const [z0, z1] of doorSpans(D)) {
+      // the door's length runs along its own x; turned a quarter it runs front to back, its face toward the cabin
+      const m = dosrc.clone(true), sz = new THREE.Box3().setFromObject(m).getSize(new THREE.Vector3()), k = (z1 - z0) / Math.max(0.01, sz.x);
+      m.scale.set(k * (s < 0 ? -1 : 1), (D.belt + 0.04 - D.floorY) / Math.max(0.01, sz.y), k); m.rotation.y = s < 0 ? Math.PI / 2 : -Math.PI / 2;
+      const b = new THREE.Box3().setFromObject(m);
+      m.position.set(s * (D.half - 0.02) - (s < 0 ? b.min.x : b.max.x), D.floorY - b.min.y, (z0 + z1) / 2 - (b.min.z + b.max.z) / 2);
+      m.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = !phone; if (s < 0) for (const q of [].concat(o.material)) q.side = THREE.DoubleSide; } });
+      rich.add(m);
+    }
+    c.body.add(rich); c.cab.rich = rich;
+    for (const p of c.cab.parts.d.concat(c.cab.parts.s, dosrc ? c.cab.parts.w : [])) p.visible = false;
+  } catch (e) { c.cab.err = e && e.message; /* keep the simple cabin */ }
+  c.cab.loading = false;
+}
+function plainCabin(c) {
+  if (!c.cab || !c.cab.rich) return;
+  c.body.remove(c.cab.rich); c.cab.rich = null;
+  for (const p of c.cab.parts.d.concat(c.cab.parts.s, c.cab.parts.w)) p.visible = true;
+}
+let richT = 0;
+function cabinsTick(dt) {
+  if ((richT -= dt) > 0) return; richT = 0.5;
+  const cars = [driving].concat(PARKED_CARS, TRAFFIC).filter(c => c && c.cab && c.g.visible !== false);
+  const cx = camera.position.x, cz = camera.position.z, d = c => Math.hypot(c.g.position.x - cx, c.g.position.z - cz);
+  const near = cars.filter(c => c === driving || (!phone && d(c) < 28)).sort((a, b) => (a === driving ? -1 : b === driving ? 1 : d(a) - d(b))).slice(0, phone ? 1 : 6);
+  for (const c of cars) { if (near.includes(c)) richCabin(c); else if (c.cab.rich && d(c) > 40) plainCabin(c); }
 }
 
 async function makeCar(kind, paint) {
@@ -9929,9 +9999,9 @@ function tintMaterial(mat, { tint = "#ffffff", amt = 1, all = false, hue = 0, gl
         diffuseColor.rgb = mix(diffuseColor.rgb, tC, tW * uAmt);
         float gW = 0.0;
         if (uGlass.y > uGlass.x) {   // cars: the dark panes in the window band are glass you can see through
-          gW = (1.0 - smoothstep(0.24, 0.4, tL)) * (1.0 - smoothstep(0.3, 0.55, tSat)) * smoothstep(uGlass.x, uGlass.x + uGlass.z, vTintY) * (1.0 - smoothstep(uGlass.y - uGlass.z, uGlass.y, vTintY));
+          gW = (1.0 - smoothstep(0.14, 0.26, tL)) * (1.0 - smoothstep(0.22, 0.4, tSat)) * smoothstep(uGlass.x, uGlass.x + uGlass.z, vTintY) * (1.0 - smoothstep(uGlass.y - uGlass.z, uGlass.y, vTintY));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.05, 0.07), gW);
-          diffuseColor.a *= 1.0 - 0.8 * gW;
+          diffuseColor.a *= 1.0 - 0.72 * gW;
           // sitting inside: the shell right round you (pillars, door tops, roof edge) is dark trim, not paint;
           // the bonnet out past the windscreen keeps its colour
           if (!gl_FrontFacing || (uInside > 0.5 && length(vViewPosition) < 1.3)) { diffuseColor.rgb = mix(vec3(0.075, 0.07, 0.085), diffuseColor.rgb, gW); }
@@ -11557,6 +11627,7 @@ function dropStolenCar() {
   for (let i = PARKED_CARS.length - 1; i >= 0; i--) if (PARKED_CARS[i].stolenFrom) { scene.remove(PARKED_CARS[i].g); PARKED_CARS.splice(i, 1); }
 }
 function townTick(dt) {
+  try { cabinsTick(dt); } catch (e) {}
   warpTick(dt); actionTick(dt); prankTick(dt); popTick(); if (typeof flyTick === "function") flyTick(dt);
   if (typeof garageTick === "function") garageTick(dt);
   if (typeof houseDoorsTick === "function") houseDoorsTick(dt);
