@@ -1527,8 +1527,8 @@ async function ggMake(h) {
   const blk = await placeBuilding(model, h.x, h.z, h.yaw, ht, Math.max(foot, Math.max(h.w, h.d)), true, false);
   h.busy = false;
   if (!blk) return;
-  // a traffic light is solid only at its pole: the arm over the road is overhead, nothing to drive into
-  if (h.type === "trafficlight") { const i = blockers.indexOf(blk); if (i >= 0) blockers.splice(i, 1); Object.assign(blk, { minX: h.x - 0.25, maxX: h.x + 0.25, minZ: h.z - 0.25, maxZ: h.z + 0.25, cells: null }); blockers.push(blk); }
+  // traffic lights are thin poles at the kerb: nothing to bump into, so they never stop a car
+  if (h.type === "trafficlight") { const i = blockers.indexOf(blk); if (i >= 0) blockers.splice(i, 1); }
   blk.ggId = h.id; blk.address = h.address; h.made = blk;
   if (!ggNear(h, GG_R + 140)) ggUnmake(h);   // walked off while it was loading
 }
@@ -5464,6 +5464,8 @@ function updateCamera(dt, snap) {
     // Distance: the three-quarter view from above and behind, at one fixed angle.
     heading = Math.PI; pitch = Math.atan2(CAM_OFFSET.y, CAM_OFFSET.z); len = CAM_OFFSET.length() * cam.zoom * (driving ? 1.3 : 1);
   }
+  // Driving (any view but first person): the camera always sits behind the whole car, never inside it.
+  { const dc = typeof GILL_CARS !== "undefined" && GILL_CARS.driving; if (dc && !top) len = Math.max(len, dc.kind.len * 0.75 + 3.2); }
   // Getting in or out of a car, or switching view: the arm eases to its new length, no jump.
   cam.lenS = snap || cam.lenS === undefined ? len : cam.lenS + (len - cam.lenS) * Math.min(1, dt * 3);
   len = cam.lenS;
@@ -8699,8 +8701,22 @@ const JOBS = {
   food:    { name: "Food delivery", icon: "🍔", pay: 35, about: "Collect an order from a stall, deliver it hot." },
   build:   { name: "Builder for neighbours", icon: "🧱", pay: 40, about: "Build 4 pieces by a neighbour's house." },
   farm:    { name: "Farmer", icon: "🌽", pay: 35, about: "Grow and bring 3 crops to the market." },
-  petsit:  { name: "Pet sitter", icon: "🐕", pay: 25, about: "Walk a neighbour's dog to 3 spots and back." }
+  petsit:  { name: "Pet sitter", icon: "🐕", pay: 25, about: "Walk a neighbour's dog to 3 spots and back." },
+  haul:    { name: "Bakkie deliveries", icon: "📦", pay: 45, about: "Fetch furniture or groceries from a store in a bakkie or van and drop them at a customer's door. Further pays more." }
 };
+// What a bakkie or van can carry, and the stores that sell it.
+const HAUL_LOADS = [["a couch set", ["mall", "shopstrip", "warehouse"]], ["a fridge", ["mall", "shopstrip", "warehouse"]], ["a double bed", ["mall", "warehouse"]], ["a wardrobe", ["mall", "warehouse"]],
+  ["a week of groceries", ["spaza", "tuckshop", "shopstrip", "mall"]], ["crates of cool drinks", ["spaza", "tuckshop", "shebeen"]], ["bags of mealie meal", ["spaza", "tuckshop", "shopstrip"]]];
+const HAULERS = new Set(["v-bakkie", "v-quantum", "v-kombi", "v-bus"]);
+const hauling = () => { const c = typeof GILL_CARS !== "undefined" && GILL_CARS.driving; return !!(c && HAULERS.has(c.kind.m)); };
+function haulCargo(on) {
+  const c = typeof GILL_CARS !== "undefined" && GILL_CARS.driving; if (!c) return;
+  if (c.cargo) { c.body.remove(c.cargo); c.cargo = null; } if (!on) return;
+  // a couple of strapped boxes in the back
+  const g = new THREE.Group(), mat = new THREE.MeshStandardMaterial({ color: 0xa57a4a, roughness: 0.9 }), D = c.cab && c.cab.D, y = D ? D.belt - 0.1 : 0.8, z = D ? D.backZ - 0.7 : -c.kind.len * 0.3;
+  for (const [x, w, h] of [[-0.3, 0.6, 0.55], [0.3, 0.55, 0.7]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.7), mat); b.position.set(x, y + h / 2, z); b.castShadow = true; g.add(b); }
+  c.body.add(g); c.cargo = g;
+}
 let job = null;   // { kind, step, at: {x, z}, ... }
 function pickSpot(filter, near = 9999) {
   const c = koda.pos, list = filter();
@@ -8732,6 +8748,17 @@ function startJob(kind) {
   } else if (kind === "farm") {
     const st = pickSpot(() => stalls.map(s => ({ x: s.x + Math.sin(s.yaw) * 2.6, z: s.z + Math.cos(s.yaw) * 2.6 })), 9999);
     job = { kind, step: "grow", at: st, say: "Grow 3 crops (hoe a plot, plant, wait, pick), then bring them to the market stall." };
+  } else if (kind === "haul") {
+    // a store that sells the load, and a customer's door some way off
+    const [what, shops] = HAUL_LOADS[Math.floor(Math.random() * HAUL_LOADS.length)];
+    const door = h => ({ x: h.x + Math.sin(h.yaw ?? 0) * (h.d / 2 + 4), z: h.z + Math.cos(h.yaw ?? 0) * (h.d / 2 + 4), name: h.address });
+    const stores = typeof GG !== "undefined" && GG ? GG_HOUSES.filter(h => shops.includes(h.type)).map(door) : CITY.filter(c => shops.includes(c.b.model)).map(c => Object.assign(doorOf(c.b), { name: "the store" }));
+    const from = pickSpot(() => stores, 600); if (!from) { toast("No store selling that near here. Try another town.", 3); return; }
+    const homes = typeof GG !== "undefined" && GG ? GG_HOUSES.filter(h => ["rdp", "rdp2", "matchbox", "townhouse", "tuscan", "flats", "apartments"].includes(h.type) && Math.hypot(h.x - from.x, h.z - from.z) > 250 && Math.hypot(h.x - from.x, h.z - from.z) < 1800).map(door)
+      : CITY.filter(c => ["matchbox", "rdp"].includes(c.b.model)).map(c => Object.assign(doorOf(c.b), { name: "a customer" }));
+    const to = homes[Math.floor(Math.random() * homes.length)]; if (!to) { toast("No customers out that way right now.", 3); return; }
+    const far = Math.hypot(to.x - from.x, to.z - from.z);
+    job = { kind, step: "go", at: from, to, what, extra: Math.round(far / 25), say: `Fetch ${what} from ${from.name} in a bakkie or van, and deliver it to ${to.name}. About ${Math.round(far / 100) / 10} km: ${JOBS.haul.pay + Math.round(far / 25)} cr.` };
   } else if (kind === "petsit") {
     const h = pickSpot(() => CITY.filter(c => ["matchbox", "rdp"].includes(c.b.model)).map(c => Object.assign(doorOf(c.b), { b: c.b })), 200) || placeSpot(S.quadrants[0]);
     job = { kind, step: "go", at: h, home: h, n: 0, say: "A neighbour needs their dog walked. Collect it from their door." };
@@ -8742,6 +8769,7 @@ function endJob(quiet) {
   if (!job) return;
   if (job.dog) { scene.remove(job.dog.root); LIFE.animals.splice(LIFE.animals.indexOf(job.dog), 1); }
   if (job.kind === "taxi") driveOff();
+  if (job.kind === "haul") haulCargo(false);
   if (job.walkers) for (const a of job.walkers) scene.remove(a.root);
   if (!quiet) toast("Job dropped.", 2);
   job = null; closeTill();
@@ -8749,17 +8777,17 @@ function endJob(quiet) {
 async function pay(kind, extra = 0) {
   let n = JOBS[kind].pay;   // the same pay the server gives
   if (online()) {
-    const { data, error } = await ONLINE.rpc("gill_job_pay", { p_job: kind });
+    const { data, error } = await ONLINE.rpc("gill_job_pay", { p_job: kind === "haul" ? "taxi" : kind });   // the server pays deliveries at the driving rate
     if (error || !data) { pushMsg("note", error && /enough work/.test(error.message) ? "That's enough work for today. Come back tomorrow." : "The job's done, but the pay didn't go through. Try the next one.", 5); return; }
     n = data.pay; credits = data.credits; drawInventory();
-  } else { life.coins += n; lifeSave(); }
+  } else { n += extra; life.coins += n; lifeSave(); }   // on this device the distance bonus counts too
   drawHotbar(); sfxUnlock();
   pushMsg("note", `Paid ${money(n)} for ${JOBS[kind].name.toLowerCase()}. You have ${money(wallet())}.`, 5);
 }
 function lifeTarget() {
   if (!job && homeShowUntil && performance.now() < homeShowUntil) { const d = homeDoor(seeHouse || life.home); if (d && Math.hypot(d.x - koda.pos.x, d.z - koda.pos.z) > 4) return { x: d.x, z: d.z, label: seeHouse ? "FOR SALE" : "HOME" }; homeShowUntil = 0; seeHouse = null; }
   if (!job || !job.at) return null;
-  const labels = { till: "SPAZA", taxi: job.step === "drop" ? "DROP OFF" : "PASSENGER", food: job.step === "deliver" ? "DELIVER" : "PICK UP ORDER", build: "BUILD HERE", farm: "MARKET", petsit: job.step === "back" ? "HOME" : job.step === "walk" ? "WALK HERE" : "COLLECT DOG" };
+  const labels = { haul: job.step === "deliver" ? "DELIVER" : "STORE", till: "SPAZA", taxi: job.step === "drop" ? "DROP OFF" : "PASSENGER", food: job.step === "deliver" ? "DELIVER" : "PICK UP ORDER", build: "BUILD HERE", farm: "MARKET", petsit: job.step === "back" ? "HOME" : job.step === "walk" ? "WALK HERE" : "COLLECT DOG" };
   return { x: job.at.x, z: job.at.z, label: labels[job.kind] || "JOB" };
 }
 function updateJob(dt) {
@@ -8773,6 +8801,13 @@ function updateJob(dt) {
       if (here) { pay("taxi", Math.max(0, Math.round(job.left / 3))); endJob(true); }
       else if (job.left <= 0) { toast("The passenger got out and walked. No fare.", 3); endJob(true); }
     }
+  }
+  if (job.kind === "haul") {
+    const near = d < 9;   // from the driver's seat: pull up at the door
+    if (job.step === "go" && near) { if (!hauling()) { if (!job.warned) { job.warned = true; pushMsg("task", "That won't fit in your arms. Come back in a bakkie or a van.", 6); } }
+      else { job.step = "deliver"; job.at = job.to; haulCargo(true); pushMsg("task", `Loaded: ${job.what}. Take it to ${job.to.name}.`, 7); } }
+    else if (job.step === "deliver" && near) { if (!hauling()) { if (!job.warned2) { job.warned2 = true; pushMsg("task", "Bring the bakkie to the door to unload.", 5); } }
+      else { haulCargo(false); pay("haul", job.extra); pushMsg("note", "Delivered. The customer's happy.", 4); endJob(true); } }
   }
   if (job.kind === "food") {
     if (job.step === "go" && here) { job.step = "deliver"; job.at = job.to; job.left = 75; pushMsg("task", "Order collected. Deliver it while it's hot: 75 seconds.", 7); }
@@ -9371,7 +9406,7 @@ const CAB_SCREEN = (() => {
 })();
 // Where the camera sits for the inside view: just behind and above the front seats, a little to the driver's side,
 // so the whole dashboard, the wheel, the console and the seat tops are in view.
-function cockpitEye(D) { const x = D.seatX * 0.15; return { eye: [x, Math.min(D.roofY - 0.1, D.eyeY + 0.2), D.eyeZ - 0.55], look: [x, D.eyeY - 0.72, D.eyeZ + 10] }; }
+function cockpitEye(D) { const x = D.seatX * 0.15, z = Math.max(D.backZ + 0.08, D.eyeZ - 0.95); return { eye: [x, Math.min(D.roofY - 0.1, D.eyeY + 0.2), z], look: [x, D.eyeY - 0.72, D.eyeZ + 10] }; }   // far enough back to see over the front seats' headrests, as in the photos
 // Measure the inside of this kind of car once, in the body's own frame (+z ahead, y up, -x the driver's side).
 function cabinDims(c) {
   if (CAB_DIMS.has(c.kind.m)) return CAB_DIMS.get(c.kind.m);
@@ -9482,13 +9517,6 @@ function cabinGeometry(c) {
   const res = { out, rim, spokes, wheelAt: [dx, wy, wz], D, seats, dashAt: { face, wsLow: D.wsLow, top: dTop, iw } };
   CAB_GEO.set(c.kind.m, res); return res;
 }
-// The glass by position: once a car's cabin is measured, each shell mesh learns where the windows are.
-function glassBoxes(c) {
-  const D = cabinDims(c), shell = c.body.children[0]; c.g.updateMatrixWorld(true);
-  const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert();
-  shell.traverse(o => { if (!o.isMesh) return; const M = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
-    for (const m of [].concat(o.material)) { const u = m.userData.tint; if (!u || !u.uGD2) continue; u.uGM.value.copy(M); u.uGD1.value.set(D.belt, D.roofY, D.wsZ, D.wsLow); u.uGD2.value.set(D.backZ, D.half, 1, 0); } });
-}
 function fitCabin(c) {
   if (c.kind.ride || c.cab || !c.body) return;
   const G = cabinGeometry(c), g = new THREE.Group(), parts = { b: [], d: [], s: [], w: [] };
@@ -9523,9 +9551,9 @@ async function richCabin(c) {
     }
     for (const [x, z, w, front] of G.seats) {
       const src = front ? fsrc : bsrc; if (!src) continue;
-      const f = fitModel(src, w * (front ? 1.0 : 0.98), Math.PI); let { holder, m, b } = f;
+      const f = fitModel(src, w * (front ? 1.0 : 0.98), 0); let { holder, m, b } = f;   // facing forward, toward the dashboard
       // no taller than the shoulders: from behind them you see over the headrests to the dashboard
-      const top = (front ? D.eyeY - 0.16 : D.eyeY - 0.22) - D.floorY, hh = b.max.y - b.min.y;
+      const top = (front ? D.eyeY - 0.04 : D.eyeY - 0.12) - D.floorY, hh = b.max.y - b.min.y;
       if (hh > top) { m.scale.multiplyScalar(top / hh); b = new THREE.Box3().setFromObject(m); }
       // sitting on the floor, its back toward the rear
       m.position.set(x - (b.min.x + b.max.x) / 2, D.floorY + 0.02 - b.min.y, z - 0.05 - (b.min.z + b.max.z) / 2); rich.add(holder);
@@ -9540,6 +9568,18 @@ async function richCabin(c) {
       m.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = !phone; if (s < 0) for (const q of [].concat(o.material)) q.side = THREE.DoubleSide; } });
       rich.add(m);
     }
+    // the driver's hands on the wheel, at ten to two, his arms in their black sleeves running back to his shoulders
+    { const [wx, wy, wz] = G.wheelAt, skin = new THREE.MeshStandardMaterial({ color: 0x6b4630, roughness: 0.7 }), sleeve = new THREE.MeshStandardMaterial({ color: 0x1c1c22, roughness: 0.9 });
+      const hands = new THREE.Group(), up = new THREE.Vector3(0, 1, 0);
+      for (const s of [-1, 1]) {
+        const H = new THREE.Vector3(wx - Math.sign(wx) * 0.06 + s * 0.15, wy + 0.1, wz - 0.06), Sh = new THREE.Vector3(D.seatX + s * 0.21, D.eyeY - 0.28, D.eyeZ - 0.12);
+        const hand = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 10), skin); hand.scale.set(1, 0.85, 1.25); hand.position.copy(H); hands.add(hand);
+        const dir = H.clone().sub(Sh), len = dir.length() - 0.04, arm = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.055, len, 10), sleeve);
+        arm.quaternion.setFromUnitVectors(up, dir.clone().normalize()); arm.position.copy(Sh).addScaledVector(dir, (len / 2) / dir.length()); hands.add(arm);
+      }
+      rich.add(hands); c.cab.hands = hands; }
+    // a soft light in the cabin, so the dashboard and seats read at night
+    { const lamp = new THREE.PointLight(0xfff0dc, 0, 3.2, 1.5); lamp.position.set(0, D.roofY - 0.15, D.eyeZ + 0.2); rich.add(lamp); c.cab.lamp = lamp; }
     c.body.add(rich); c.cab.rich = rich;
     for (const p of c.cab.parts.d.concat(c.cab.parts.s, dosrc ? c.cab.parts.w : [])) p.visible = false;
   } catch (e) { c.cab.err = e && e.message; /* keep the simple cabin */ }
@@ -9557,6 +9597,20 @@ function cabinsTick(dt) {
   const cx = camera.position.x, cz = camera.position.z, d = c => Math.hypot(c.g.position.x - cx, c.g.position.z - cz);
   const near = cars.filter(c => c === driving || (!phone && d(c) < 28)).sort((a, b) => (a === driving ? -1 : b === driving ? 1 : d(a) - d(b))).slice(0, phone ? 1 : 6);
   for (const c of cars) { if (near.includes(c)) richCabin(c); else if (c.cab.rich && d(c) > 40) plainCabin(c); }
+  cabinDriver();
+}
+
+// The glass by position: once a car's cabin is measured, each shell mesh learns where the windows are.
+function glassBoxes(c) {
+  const D = cabinDims(c), shell = c.body.children[0]; c.g.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert();
+  shell.traverse(o => { if (!o.isMesh) return; const M = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
+    for (const m of [].concat(o.material)) { const u = m.userData.tint; if (!u || !u.uGD2) continue; u.uGM.value.copy(M); u.uGD1.value.set(D.belt, D.roofY, D.wsZ, D.wsLow); u.uGD2.value.set(D.backZ, D.half, 1, 0); } });
+}
+// Only the car you drive has your hands on its wheel, and its cabin light on after dark.
+function cabinDriver() {
+  for (const c of [driving].concat(PARKED_CARS, TRAFFIC)) { if (!c || !c.cab || !c.cab.hands) continue; const mine = c === driving;
+    c.cab.hands.visible = mine; if (c.cab.lamp) c.cab.lamp.intensity = mine && typeof DAY !== "undefined" ? 2.2 * (1 - DAY.light) + 0.3 : 0; }
 }
 
 async function makeCar(kind, paint) {
@@ -10002,6 +10056,8 @@ function carFade() {
     if (Math.abs(dx) > 8 || Math.abs(dz) > 8) { if (c.faded) setCarFade(c, false); continue; }
     const fx = Math.sin(c.yaw || 0), fz = Math.cos(c.yaw || 0), a = dx * fx + dz * fz, sd = dx * fz - dz * fx;
     const inside = Math.abs(a) < c.kind.len / 2 + 0.4 && Math.abs(sd) < c.kind.len * 0.24 + 0.4 && cp.y < c.g.position.y + 2.2 && !(cam.view === 4 && c === driving);
+    if (c === driving && c.faded) { setCarFade(c, false); continue; }   // the car you drive never goes see-through: the camera stays behind it
+    if (c === driving) continue;
     if (inside !== !!c.faded) setCarFade(c, inside);
   }
 }
