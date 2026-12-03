@@ -2315,7 +2315,9 @@ async function roamRadio() {
     const g = ac.createGain(); g.gain.value = 0.85; src.connect(g); g.connect(music.master);
     music.buffer = buf; music.t0 = ac.currentTime + 0.05; music.started = true;
     src.start(music.t0); music.sources.push(src);
-    if (typeof RADIO !== "undefined") { RADIO.now = d; RADIO.len = buf.duration; RADIO.draw && RADIO.draw(); }
+    if (typeof RADIO !== "undefined") { RADIO.now = d; RADIO.len = buf.duration; RADIO.draw && RADIO.draw();
+      // no artwork on hand for this one yet: ask Feelz Machine for the song's own cover
+      if (!d.cover && d.trackId && ONLINE) ONLINE.from("tracks").select("cover_artwork_url").eq("id", d.trackId).maybeSingle().then(({ data }) => { if (data && data.cover_artwork_url) { d.cover = data.cover_artwork_url; RADIO.draw && RADIO.draw(); if (typeof miniDraw === "function") miniDraw(); } }).catch(() => null); }
     toast("Now playing: " + d.song, 2.5);
     await new Promise(r => { src.onended = r; });
     music.sources = music.sources.filter(s => s !== src);
@@ -9034,7 +9036,9 @@ function paintCar(m, kind, paint) {
   const tint = paint || (taxiWhite ? "#f4f4f2" : CAR_PAINTS[Math.floor(Math.random() * CAR_PAINTS.length)]);
   const hue = paint || taxiWhite ? 0 : (Math.random() * 2 - 1) * Math.PI;
   // Paint has a shine: polished, not the raw scan's matte finish.
-  const gloss = (mt, floor, glass) => { const t = tintMaterial(mt, { tint, hue, lo: 0.42, hi: 0.72, under: 1, floor, glass }); t.roughnessMap = null; t.roughness = 0.3; t.metalness = 0.18; t.envMapIntensity = 1.3; return t; };
+  // Real car paint on PC: a metallic base under a glossy clear coat that mirrors the sky. Phones keep it simpler.
+  const base = mt => phone || !THREE.MeshPhysicalMaterial ? mt : new THREE.MeshPhysicalMaterial({ map: mt.map, normalMap: mt.normalMap, color: mt.color, emissive: mt.emissive, emissiveMap: mt.emissiveMap, side: mt.side });
+  const gloss = (mt, floor, glass) => { const t = tintMaterial(base(mt), { tint, hue, lo: 0.42, hi: 0.72, under: 1, floor, glass }); t.roughnessMap = null; t.metalnessMap = null; t.roughness = 0.32; t.metalness = phone ? 0.18 : 0.45; t.envMapIntensity = phone ? 1.3 : 1.7; if (t.isMeshPhysicalMaterial) { t.clearcoat = 1; t.clearcoatRoughness = 0.05; } return t; };
   m.traverse(o => {
     if (!o.isMesh) return;
     const floor = null;
@@ -9751,11 +9755,14 @@ function tintMaterial(mat, { tint = "#ffffff", amt = 1, all = false, hue = 0, gl
         tW *= 1.0 - tLow;
         vec3 tC = uAll > 0.5 ? uTint * (0.25 + 1.1 * tL) : uTint * (0.3 + 0.85 * tL);
         diffuseColor.rgb = mix(diffuseColor.rgb, tC, tW * uAmt);
+        float gW = 0.0;
         if (uGlass.y > uGlass.x) {   // cars: the dark panes in the window band are glass you can see through
-          float gW = (1.0 - smoothstep(0.16, 0.3, tL)) * (1.0 - smoothstep(0.25, 0.45, tSat)) * smoothstep(uGlass.x, uGlass.x + uGlass.z, vTintY) * (1.0 - smoothstep(uGlass.y - uGlass.z, uGlass.y, vTintY));
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.08, 0.1), gW);
-          diffuseColor.a *= 1.0 - 0.75 * gW;
+          gW = (1.0 - smoothstep(0.24, 0.4, tL)) * (1.0 - smoothstep(0.3, 0.55, tSat)) * smoothstep(uGlass.x, uGlass.x + uGlass.z, vTintY) * (1.0 - smoothstep(uGlass.y - uGlass.z, uGlass.y, vTintY));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.05, 0.07), gW);
+          diffuseColor.a *= 1.0 - 0.8 * gW;
         }`)
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.03, gW);   // glass is mirror-smooth: it catches the sky`)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
         if (uUnder > 0.0) {   // cars: whatever faces the road (wheel arches, the underside) is black
           float uY = normalize((vec4(normal, 0.0) * viewMatrix).xyz).y;
@@ -10923,6 +10930,7 @@ addEventListener("resize", () => { if (RADIO.open && !(document.activeElement &&
 setInterval(() => { if (RADIO.btn && !(state === "play" && mission && mission.def.free)) RADIO.btn.style.display = "none"; }, 400);
 const fmtT = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 function radioTick() {
+  if (!albumCovers.done && ONLINE && S.missions) albumCovers();   // the real artwork, before the phone is ever opened
   const free = state === "play" && mission && mission.def.free;
   if (RADIO.btn) RADIO.btn.style.display = free ? "block" : "none";
   { const mp = $("miniPlayer"); if (mp) mp.style.visibility = free ? "" : "hidden"; }   // the map and menus stay clear; the song plays on
