@@ -11263,14 +11263,20 @@ function engineTick(dt) {
   const ac = music.ac; if (!ac || ac.state !== "running") return;
   if (!ENGINE.voices) ENGINE.voices = [engineVoice(ac), engineVoice(ac)];
   const [mine, pass] = ENGINE.voices, now = ac.currentTime;
+  // A gearbox: five gears, each taking a band of speed. In each gear the revs climb from low to high, then the
+  // next gear drops them back down, so the note rises, dips at the shift and rises again, as a real car does.
+  const GEARS = [0, 4, 8, 12.5, 17, 24];
   const set = (v, spd, vol) => {
-    const k = clamp(spd / 18, 0, 1.2);
-    v.o1.frequency.setTargetAtTime(48 + k * 70, now, 0.08); v.o2.frequency.setTargetAtTime(96 + k * 140, now, 0.08);
-    v.lp.frequency.setTargetAtTime(300 + k * 900, now, 0.1); v.bp.frequency.setTargetAtTime(700 + k * 1400, now, 0.1);
-    v.out.gain.setTargetAtTime(vol, now, 0.12);
+    const sp = Math.abs(spd); let g = 0; while (g < GEARS.length - 2 && sp > GEARS[g + 1]) g++;
+    const rev = clamp((sp - GEARS[g]) / (GEARS[g + 1] - GEARS[g]), 0, 1.15), rpm = 0.22 + rev * 0.78 - g * 0.04;   // idle to redline in each gear, a touch lower in the high gears
+    const shift = v.gear !== undefined && v.gear !== g; v.gear = g;
+    const tc = shift ? 0.05 : 0.12;   // the revs drop quickly at a shift, then build smoothly
+    v.o1.frequency.setTargetAtTime(42 + rpm * 85, now, tc); v.o2.frequency.setTargetAtTime(84 + rpm * 170, now, tc);
+    v.lp.frequency.setTargetAtTime(280 + rpm * 700 + g * 60, now, 0.1); v.bp.frequency.setTargetAtTime(600 + rpm * 900, now, 0.1);
+    v.out.gain.setTargetAtTime(vol * (0.75 + rpm * 0.3), now, 0.12);
   };
   const c = carDriving() && GILL_CARS.driving;
-  if (c && state === "play") { const sp = c.v || 0; set(mine, sp, 0.05 + clamp(sp / 18, 0, 1) * 0.07); } else set(mine, 0, 0);
+  if (c && state === "play") { const sp = c.v || 0; set(mine, sp, 0.06 + clamp(sp / 24, 0, 1) * 0.02); }   // louder with the revs, barely with the speed else set(mine, 0, 0);
   // the nearest car on the road
   let best = null, bd = 40;
   if (state === "play" && koda) for (const t of GILL_CARS.TRAFFIC) { if (!t.g.visible) continue; const d = Math.hypot(t.g.position.x - koda.pos.x, t.g.position.z - koda.pos.z); if (d < bd) { bd = d; best = t; } }
