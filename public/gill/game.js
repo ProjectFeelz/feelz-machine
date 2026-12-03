@@ -807,6 +807,8 @@ async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = fals
         const c = o.material.color, l = (c.r + c.g + c.b) / 3;
         c.lerp(tmpTint.copy(tint).multiplyScalar(Math.max(0.35, l * 1.6)), 0.45);
       }
+      // walls read as plaster, brick and paint, not wet moulded plastic: an even matte finish, almost no bumps
+      if (!/glass|window/i.test(o.material.name || "")) { o.material.roughnessMap = null; o.material.metalnessMap = null; o.material.roughness = Math.max(o.material.roughness ?? 0.8, 0.82); o.material.metalness = 0; if (o.material.normalMap && o.material.normalScale) o.material.normalScale.set(0.12, 0.12); }
       glassSheen(o.material);
       mats.push(o.material);
     }
@@ -2416,7 +2418,7 @@ function audioCtx() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
     music.ac = new AC();
-    music.master = music.ac.createGain(); music.master.gain.value = 0.9;
+    music.master = music.ac.createGain(); music.master.gain.value = music.muted ? 0 : musicGain();   // the level you set in the menu, from the first note
     music.master.connect(music.ac.destination);
   }
   if (music.ac.state === "suspended") music.ac.resume().catch(() => {});
@@ -2507,7 +2509,9 @@ function partIn(i) {
 }
 // Volume: music and sounds each have their own level (pause menu), kept with the save.
 function musicLevel() { return save.vol && save.vol.music != null ? save.vol.music : 0.9; }
-function setMuted(m) { music.muted = m; if (music.master) music.master.gain.value = m ? 0 : musicLevel(); }
+// ears hear loudness in steps, not straight lines: the slider's half way is about a quarter of the power
+const musicGain = () => musicLevel() * musicLevel();
+function setMuted(m) { music.muted = m; if (music.master) music.master.gain.value = m ? 0 : musicGain(); }
 function sfxOut() {
   const ac = music.ac;
   if (!music.sfx) { music.sfx = ac.createGain(); music.sfx.connect(ac.destination); }
@@ -8701,7 +8705,7 @@ function seatWalker(w, s) {
   vm.value = Math.round(musicLevel() * 100); vs.value = Math.round((save.vol && save.vol.sfx != null ? save.vol.sfx : 1) * 100);
   const apply = () => {
     save.vol = { music: vm.value / 100, sfx: vs.value / 100 }; writeSave();
-    if (music.master && !music.muted) music.master.gain.value = save.vol.music;
+    if (music.master && !music.muted) music.master.gain.value = musicGain();
     if (music.sfx) music.sfx.gain.value = save.vol.sfx;
   };
   vm.addEventListener("input", apply); vs.addEventListener("input", () => { apply(); if (music.ac) sfxHit(false); });
@@ -9567,7 +9571,12 @@ async function richCabin(c) {
       const { holder, m, b } = fitModel(dsrc, A.iw * 0.98, Math.PI);
       m.position.set(-(b.min.x + b.max.x) / 2, A.top + 0.1 - b.max.y, A.wsLow - 0.02 - b.max.z); rich.add(holder);
     }
-    for (const [x, z, w, front] of G.seats) {
+    // small cars: the back is blacked out behind the front seats; vans and buses get every row of seats
+    const bus = ["v-quantum", "v-kombi", "v-bus"].includes(c.kind.m);
+    if (!bus) { const zb = cockpitEye(D).eye[2] - 0.15, p = new THREE.Mesh(new THREE.BoxGeometry(D.half * 2 - 0.06, D.roofY - D.floorY, 0.04), new THREE.MeshBasicMaterial({ color: 0x050507 })); p.position.set(0, (D.roofY + D.floorY) / 2, zb); rich.add(p); }
+    c.cab.rows = [];
+    for (const [x, z, w, front] of G.seats.filter(s2 => bus || s2[3])) {
+      if (!front) c.cab.rows.push([x, z, w]);
       const src = front ? fsrc : bsrc; if (!src) continue;
       const f = fitModel(src, w * (front ? 1.0 : 0.98), 0); let { holder, m, b } = f;   // facing forward, toward the dashboard
       // no taller than the shoulders: from behind them you see over the headrests to the dashboard
@@ -11988,7 +11997,7 @@ function dropStolenCar() {
   for (let i = PARKED_CARS.length - 1; i >= 0; i--) if (PARKED_CARS[i].stolenFrom) { scene.remove(PARKED_CARS[i].g); PARKED_CARS.splice(i, 1); }
 }
 function townTick(dt) {
-  try { driversTick(dt); } catch (e) {}
+  try { driversTick(dt); paxTick(dt); } catch (e) {}
   if (GG) try { ggStreamTick(dt); ggTrainTick(dt); ggLampTick(); } catch (e) {}
   try { cabinsTick(dt); } catch (e) {}
   warpTick(dt); actionTick(dt); prankTick(dt); popTick(); if (typeof flyTick === "function") flyTick(dt);
@@ -12954,4 +12963,21 @@ function driversTick(dt) {
   }
   // a car taken over by a player: its driver gets out of the way
   const d = GILL_CARS.driving; if (d && d.driver) { d.body.remove(d.driver.root); d.driver = null; }
+}
+// Buses and minibus taxis carry passengers: people sat in the rows, a few to each, when you're close enough to see in.
+async function addPassengers(c) {
+  if (c.paxDone || !c.cab || !c.cab.rich || !c.cab.rows || !c.cab.rows.length) return; c.paxDone = true;
+  const D = c.cab.D, n = Math.min(c.cab.rows.length * 2, phone ? 3 : 8); c.pax = [];
+  for (let i = 0; i < n; i++) {
+    const [x, z, w] = c.cab.rows[i % c.cab.rows.length], side = i < c.cab.rows.length ? -1 : 1;
+    const a = await makeActor("townsfolk/" + TOWNSFOLK[Math.floor(Math.random() * TOWNSFOLK.length)] + ".glb", 1.62).catch(() => null); if (!a) continue;
+    a.play("idle"); a.seated = { kind: "car", lift: D.seatTop + 0.06 - (a.hipsH || 0.95) }; a.pos.set(x + side * w * 0.25, 0, z + 0.05); a.root.rotation.y = 0; a.yaw = 0;
+    c.body.add(a.root); c.pax.push(a);
+  }
+}
+function paxTick(dt) {
+  for (const c of TRAFFIC.concat(PARKED_CARS)) { if (!["v-quantum", "v-kombi", "v-bus"].includes(c.kind && c.kind.m)) continue;
+    const near = c.g && c.g.visible && Math.hypot(c.g.position.x - koda.pos.x, c.g.position.z - koda.pos.z) < 60;
+    if (near && !c.paxDone) addPassengers(c);
+    if (c.pax) for (const a of c.pax) { a.root.visible = near; if (near) { a.update(dt); a.last.copy(a.pos); } } }
 }
