@@ -6,7 +6,7 @@ import { ArrowLeft } from 'lucide-react';
 
 const COMPANY     = 'Feelz Machine';
 const CONTACT     = 'legal@projectfeelz.com';
-const LAST_UPDATED = 'November 2026';
+const LAST_UPDATED = 'December 2026';
 
 function Section({ title, children }) {
   return (
@@ -124,7 +124,9 @@ export default function TermsOfUse() {
           <p><strong className="text-white/70">Points, credits and items.</strong> XP, RP, credits, skills, outfits, dances, journal pages and anything else you earn or unlock in a game are part of the game. They have no cash value. They cannot be sold, transferred, moved between accounts or paid out. We may change how they are earned, what things cost and what they unlock, and we may remove any that were earned by cheating or by mistake.</p>
           <p><strong className="text-white/70">Money off music.</strong> Where an artist allows it, you can use game credits for a voucher that takes money off that artist's song. The artist sets the discount and it comes off the artist's own price. A voucher is not cash and cannot be exchanged for cash.</p>
           <p><strong className="text-white/70">Leaderboards.</strong> Runs posted while you are signed in appear on public leaderboards with your display name and score. Your email address is never shown.</p>
-          <p><strong className="text-white/70">Online co-op.</strong> Up to six people can play one mission together by sharing a game code. While a game is running, the players in it see each other's display name, character and position. There is no chat or voice. Only share a code with people you know. Parents and guardians of players under 18 should supervise online play.</p>
+          <p><strong className="text-white/70">Playing together.</strong> Players can play together in rooms, joined by sharing a room code, and in the shared world. Players in a room see each other's in-game name, character and position, and can chat in text. Chat needs a {COMPANY} account. Voice chat is only for players 18 and over who have their birth date on their account, and voice is never recorded. Only share a room code with people you know. Parents and guardians of players under 18 should supervise online play.</p>
+          <p><strong className="text-white/70">Chat and activity are monitored.</strong> To keep players safe, everything you write in game chat, and what you do with other players (joining rooms, building in shared worlds, market sales, taking another player's car or pet, pranks and reports), is recorded with your account and checked automatically. Messages asking for contact details, meet-ups or pictures, keeping secrets, or making threats are flagged for our team to review. Players under 18, or who have not given their age, cannot send phone numbers, email addresses or social media handles in chat.</p>
+          <p><strong className="text-white/70">Reporting and enforcement.</strong> You can mute or report any player from the chat. Reports, and the chat around them, are kept for our team to review. We may mute a player, ban them from online play for a time or for good, or close their account, for breaking these Terms or for anything we believe puts other players at risk. Where the law requires it, or where a child may be in danger, we will share records with the police or other authorities.</p>
           <p><strong className="text-white/70">Streams from games.</strong> When a signed-in player finishes a mission, it counts as one stream of that mission's song, at most once per song per player every 10 minutes. Plays by the artist who owns the song are not counted. These streams follow the same rules as any other stream, including section 17.</p>
           <p><strong className="text-white/70">Fair play.</strong> Runs are checked before they are posted. You may not cheat, use bots or scripts, alter the game, or post results you did not play for. We may remove scores, reset progress and suspend accounts that do.</p>
           <p><strong className="text-white/70">Your health.</strong> The games use flashing light effects, lightning and screen shake. A very small number of people may have a seizure when exposed to flashing lights. If you or anyone in your family has a history of epilepsy or seizures, speak to a doctor before playing. Stop playing at once if you feel dizzy or have blurred vision, eye or muscle twitches, or any loss of awareness. Take regular breaks, and keep aware of your surroundings while you play.</p>
@@ -171,6 +173,7 @@ export default function TermsOfUse() {
         </Section>
 
         <Section title="17. Prohibited Uses">
+          <p>In games and chat you may not: (a) ask any player for their phone number, address, school, pictures or social media, or to meet up; (b) bully, threaten or harass anyone; (c) share sexual, violent or hateful content; (d) pretend to be someone else, or get around a mute or ban.</p>
           <p>You may not: (a) use bots, scripts, or automated tools to artificially inflate stream counts, follower counts, game scores, or engagement metrics, including through Feelz Games; (b) attempt to gain unauthorised access to other accounts or Platform systems; (c) scrape or harvest Platform data without permission; (d) use the Platform to transmit spam; (e) attempt to reverse engineer the Platform.</p>
           <p>We use automated and manual systems to detect fraud. Accounts found manipulating metrics will be suspended and may have earnings reversed.</p>
         </Section>

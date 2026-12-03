@@ -23,6 +23,8 @@ const REAL = window.GILL_REAL || {};   // real street layouts (real.js), from Op
 const MODELS = "../run/assets/models/";
 const $ = id => document.getElementById(id);
 const phone = !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
+// A strong PC fills the city: more traffic, more people, more animals. Phones keep it light.
+const BUSY = !phone && (navigator.hardwareConcurrency || 4) >= 6 && !/[?&]light=1/.test(location.search);
 
 // The rebuilt city first (made in Meshy, clean and lived in), then the older Feelz Run blocks.
 const BUILDINGS = ["matchbox", "rdp", "spaza", "flats", "townhouse", "cafe", "church", "taxirank", "filling", "warehouse", "tuscan", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco", "tenement", "hostel", "kodas-building", "lc-b1", "lc-b2", "lc-b4", "lc-b5", "lc-b6", "lc-b7",
@@ -6210,7 +6212,7 @@ async function buildPlace() {
     return;
   }
   // In a room, everyone sees it straight away.
-  if (coop.ch) { coop.ch.send({ type: "broadcast", event: "piece", payload: { rec } }); coopPiece(rec, made); }
+  if (coop.ch) { coop.ch.send({ type: "broadcast", event: "piece", payload: { rec } }); coopPiece(rec, made); if (typeof gillLog === "function") gillLog("build", rec.kind + (rec.model ? ":" + rec.model : ""), { x: Math.round(rec.x), z: Math.round(rec.z) }); }
   const table = saveTable();
   if (!table) return;
   if (table === "gill_world_items") { rec.world_id = myWorld.id; worldMade.push(made); }
@@ -7020,7 +7022,7 @@ async function updateAmbient(dt) {
       const r = rng(q.id.charCodeAt(2) * 77 + Math.floor(performance.now() / 60000));
       const jobs = [];
       for (const st of stalls.filter(s => s.q === q)) jobs.push(makeActor("townsfolk/" + TOWNSFOLK[Math.floor(r() * TOWNSFOLK.length)] + ".glb", 1.65).then(a => { if (!a || ambientQ !== q) return; a.pos.set(st.x, floorAt(st.x, st.z), st.z); a.face(st.yaw + Math.PI, 1); a.play("idle"); scene.add(a.root); ambient.push({ a, job: "sell", q, line: SELLER_LINES[Math.floor(r() * SELLER_LINES.length)] }); }).catch(() => null));
-      for (let i = 0; i < (phone ? 6 : 10); i++) jobs.push(makeActor("townsfolk/" + TOWNSFOLK[Math.floor(r() * TOWNSFOLK.length)] + ".glb", 1.65).then(a => { if (!a || ambientQ !== q) return; const s = freeSpot(q.x0 + 10 + r() * (q.w - 20), q.z0 + 10 + r() * (q.d - 20), 0.8, r); a.pos.set(s.x, floorAt(s.x, s.z), s.z); a.play("idle"); scene.add(a.root); ambient.push({ a, job: "walk", q, to: null, wait: r() * 3 }); }).catch(() => null));
+      for (let i = 0; i < (phone ? 6 : BUSY ? 22 : 10); i++) jobs.push(makeActor("townsfolk/" + TOWNSFOLK[Math.floor(r() * TOWNSFOLK.length)] + ".glb", 1.65).then(a => { if (!a || ambientQ !== q) return; const s = freeSpot(q.x0 + 10 + r() * (q.w - 20), q.z0 + 10 + r() * (q.d - 20), 0.8, r); a.pos.set(s.x, floorAt(s.x, s.z), s.z); a.play("idle"); scene.add(a.root); ambient.push({ a, job: "walk", q, to: null, wait: r() * 3 }); }).catch(() => null));
       await Promise.all(jobs);
     }
     ambientBusy = false;
@@ -7186,8 +7188,10 @@ async function coopJoin(code, shard = 1) {
   code = (code || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
   if (!ONLINE) { coopRender(); return; }
   if (code.length !== 4) { $("coopStatus").textContent = "A room code is four letters."; return; }
+  if (typeof safetyStatus === "function") { await safetyStatus(); if (safetyBanned()) { $("coopStatus").textContent = "Your account can't play online right now."; return; } }
   await coopLeave();
   coop.code = code; coop.shard = shard; coop.joinedAt = Date.now(); coop.checked = false;
+  setTimeout(() => { if (typeof gillLog === "function" && coop.ch) gillLog("join", code); }, 1500);
   const ch = ONLINE.channel("gill-room-" + code + (shard > 1 ? "-" + shard : ""), { config: { broadcast: { self: false }, presence: { key: coop.id } } });
   ch.on("broadcast", { event: "pos" }, ({ payload: m }) => coopPos(m));
   voiceWire(ch);
@@ -7518,18 +7522,20 @@ async function renderShop() {
    In a room: everyone can type (T or the Chat button). Voice is for adults only: the button
    shows when your Feelz Machine account has a birth date showing 18 or over. */
 const CHAT_BAD = /\b(fuck|shit|bitch|cunt|nigg|fag|dick|pussy|slut|whore)\w*/gi;
-function chatShow(name, colour, text) {
-  if (typeof PHONE_CHAT !== "undefined") { PHONE_CHAT.push({ name: name.replace(/ \(you\)$/, ""), text, me: / \(you\)$/.test(name) }); if (RADIO.open && RADIO.app === "chat") RADIO.draw(); }
+function chatShow(name, colour, text, cid) {
+  if (cid && typeof SAFETY !== "undefined" && SAFETY.muted.has(cid)) return;
+  if (typeof PHONE_CHAT !== "undefined") { PHONE_CHAT.push({ name: name.replace(/ \(you\)$/, ""), text, me: / \(you\)$/.test(name), cid: cid || null }); if (RADIO.open && RADIO.app === "chat") RADIO.draw(); }
   const p2 = document.createElement("p");
   p2.innerHTML = `<b style="color:${hexCol(colour)}"></b><span></span>`;
   p2.querySelector("b").textContent = name; p2.querySelector("span").textContent = text;
   const log = $("chatLog"); log.appendChild(p2); while (log.children.length > 6) log.firstChild.remove();
   setTimeout(() => { p2.style.opacity = "0"; setTimeout(() => p2.remove(), 700); }, 9000);
 }
-function chatSend() {
+async function chatSend() {
   const box = $("chatInput"), text = box.value.trim().slice(0, 120).replace(CHAT_BAD, m => "*".repeat(m.length));
   box.value = ""; $("chatBox").classList.add("hidden"); box.blur();
   if (!text || !coop.ch) return;
+  if (!(await safeChatSend(text))) return;   // logged, checked, and refused for muted or banned players
   coop.ch.send({ type: "broadcast", event: "chat", payload: { id: coop.id, c: coop.colour, text } });
   chatShow(coopName() + " (you)", COOP_COLOURS[coop.colour], text);
 }
@@ -7568,7 +7574,7 @@ async function voiceToggle() {
 }
 $("btnVoice").addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); voiceToggle(); });
 function voiceWire(ch) {
-  ch.on("broadcast", { event: "chat" }, ({ payload: m }) => { const text = String(m.text || "").slice(0, 120).replace(CHAT_BAD, x => "*".repeat(x.length)); chatShow(["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][m.c % 6], COOP_COLOURS[m.c % COOP_COLOURS.length], text); });
+  ch.on("broadcast", { event: "chat" }, ({ payload: m }) => { const text = String(m.text || "").slice(0, 120).replace(CHAT_BAD, x => "*".repeat(x.length)); chatShow(["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][m.c % 6], COOP_COLOURS[m.c % COOP_COLOURS.length], text, m.id); });
   // Someone switched voice on: if mine is on too, call them (the one with the lower id calls).
   ch.on("broadcast", { event: "voice-hello" }, async ({ payload: m }) => {
     if (!voice.on || m.from === coop.id) return;
@@ -8108,7 +8114,7 @@ function tame(dog) {
 }
 // Who lives where: herds on the open land, deer by the gardens, foxes and wolves out east, strays in the townships.
 async function placeAnimals() {
-  const r = rng(9090), jobs = [], n = phone ? 0.5 : 1;
+  const r = rng(9090), jobs = [], n = phone ? 0.5 : BUSY ? 2 : 1;
   const open = (x, z) => !inPlace(x, z) && !onRoad(x, z, 2) && !onRiver(x, z, 2) && ridgeAt(x, z) < 0.3 && !blocked(x, z, 1);
   const herd = (kind, cx, cz, count, opts) => { for (let i = 0; i < Math.round(count * n); i++) { for (let t = 0; t < 12; t++) { const x = cx + (r() - 0.5) * 40, z = cz + (r() - 0.5) * 40; if (open(x, z)) { jobs.push(spawnAnimal(kind, x, z, opts)); break; } } } };
   const Q = id => S.quadrants.find(q => q.id === id), edge = (q, side) => ({ x: side === "w" ? q.x0 - 22 : side === "e" ? q.x0 + q.w + 22 : q.x0 + q.w / 2, z: side === "n" ? q.z0 - 22 : side === "s" ? q.z0 + q.d + 22 : q.z0 + q.d / 2 });
@@ -8325,7 +8331,7 @@ async function lifeStart() {
 /* ---------- people on the pavements: the streets between places are never empty ----------
    A handful of townsfolk walk the pavements near Koda wherever he is; anyone left far behind
    steps out and comes back on a pavement ahead of him. */
-const WALKERS = [], WALKER_N = phone ? 6 : 14;
+const WALKERS = [], WALKER_N = phone ? 6 : BUSY ? 32 : 14;
 let walkersBusy = false;
 function pavementNear(x, z, rMin, rMax) {
   for (let t = 0; t < 30; t++) {
@@ -8673,6 +8679,7 @@ async function stealPet(rp, who) {
   const kind = rp.kind, ownerId = rp.ownerId;
   const o = coop.others.get(ownerId); if (o) { dropRemotePet(o); o.stolenPet = kind; }
   coop.ch.send({ type: "broadcast", event: "petsteal", payload: { to: ownerId, from: coop.id, kind } });
+  if (typeof gillLog === "function") gillLog("pet", "took a " + kind, { victim: ownerId });
   if (LIFE.pet) { LIFE.pet.pet = false; LIFE.pet.stray = true; }
   const a = await spawnAnimal(kind, koda.pos.x - 1.2, koda.pos.z - 1.2, { pet: true, speed: 3 });
   if (a) { LIFE.pet = a; life.pet = kind; lifeSave(); }
@@ -9211,7 +9218,7 @@ function updateLights() {
 }
 
 // Traffic: cars driving the network near you, on the left as in South Africa.
-const TRAFFIC = [], TRAFFIC_N = phone ? 6 : 12;
+const TRAFFIC = [], TRAFFIC_N = phone ? 6 : BUSY ? 30 : 12;
 let trafficBusy = false;
 function spotOnNet(x, z, rMin, rMax) {
   // only the stretches that come within reach: across a whole city, a random pick would almost never land near him
@@ -9401,7 +9408,7 @@ async function makeParked() {
     c.home = p; c.x = p.x; c.z = p.z; c.yaw = p.yaw; hoverPose(c, 0.016, p.x, p.z, p.yaw, 0); PARKED_CARS.push(c);
   }
   // Bays along the streets, each with its marked pad.
-  for (const b of parkingBays(phone ? 10 : 26)) {
+  for (const b of parkingBays(phone ? 10 : BUSY ? 44 : 26)) {
     const pad = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 5.4), bayMat); pad.rotation.set(-Math.PI / 2, 0, b.yaw); pad.position.set(b.x, terrainAt(b.x, b.z) + 0.04, b.z);
     pad.receiveShadow = true; scene.add(pad); FAR_CULL.push(pad);
     if (Math.random() < 0.3) continue;   // some bays stand empty
@@ -10862,6 +10869,8 @@ function playerCmd(p, i) {
   if (p === "close") return togglePlayer(false);
   if (p === "app") { RADIO.app = i; return RADIO.draw(); }
   if (p === "chatsend") { const box = $("phoneChat"); if (box && box.value.trim()) { if (!coop.ch) { toast("Join or make a room in Play together, then chat here.", 3); return; } $("chatInput").value = box.value; box.value = ""; chatSend(); } return RADIO.draw(); }
+  if (p === "report") { safetyReport(i); return; }
+  if (p === "mute") { safetyMute(i); return RADIO.draw(); }
   if (p === "zap") { prankZap(i); return RADIO.draw(); }
   if (p === "voice") { voiceToggle().then(() => RADIO.draw()); return; }
   if (p === "style") { RADIO.style = i === "walkman" || i === "phone" ? i : RADIO.style === "phone" ? "walkman" : "phone"; try { localStorage.setItem("gill.player", RADIO.style); } catch (e) { /* no storage */ } return RADIO.draw(); }
@@ -10880,7 +10889,7 @@ function phoneApp() {
   if (RADIO.app === "drone") return prankApp();
   if (RADIO.app === "chat") {
     if (!inRoom) return `<div class="app"><p class="note2" style="margin-top:60px">Chat is with friends in your room. Open Play together, make a room or join one, and chat here.</p></div>`;
-    return `<div class="app"><div class="msgs" id="phoneMsgs">${PHONE_CHAT.slice(-30).map(m => `<div class="msg ${m.me ? "me" : ""}"><b>${esc2(m.name)}</b>${esc2(m.text)}</div>`).join("") || `<p class="note2">No messages yet. Say hi.</p>`}</div><div class="send"><input id="phoneChat" maxlength="120" placeholder="Message the room" autocomplete="off"><button data-p="chatsend">Send</button></div></div>`;
+    return `<div class="app"><div class="msgs" id="phoneMsgs">${PHONE_CHAT.map((m, i) => [m, i]).slice(-30).map(([m, i]) => `<div class="msg ${m.me ? "me" : ""}"><b>${esc2(m.name)}</b>${esc2(m.text)}${m.me ? "" : `<span style="display:flex;gap:6px;margin-top:4px"><button data-p="mute" data-i="${i}" style="font:600 10px Inter,Arial;padding:2px 7px;border-radius:6px;border:1px solid rgba(255,255,255,.2);background:transparent;color:#cbbfe6">Mute</button><button data-p="report" data-i="${i}" style="font:600 10px Inter,Arial;padding:2px 7px;border-radius:6px;border:1px solid rgba(227,166,75,.5);background:transparent;color:#e3a64b">Report</button></span>`}</div>`).join("") || `<p class="note2">No messages yet. Say hi.</p>`}<p class="note2" style="font-size:10px;opacity:.6">Chat is kept and checked to keep everyone safe.</p></div><div class="send"><input id="phoneChat" maxlength="120" placeholder="Message the room" autocomplete="off"><button data-p="chatsend">Send</button></div></div>`;
   }
   if (!inRoom) return `<div class="app"><p class="note2" style="margin-top:60px">Voice is with friends in your room. Open Play together, make a room or join one, then talk here.</p></div>`;
   if (!voice.ok) return `<div class="app"><p class="note2" style="margin-top:60px">Voice is for players 18 and over. Add your birth date to your Feelz Machine account to switch it on.</p></div>`;
@@ -10915,6 +10924,7 @@ const fmtT = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 6
 function radioTick() {
   const free = state === "play" && mission && mission.def.free;
   if (RADIO.btn) RADIO.btn.style.display = free ? "block" : "none";
+  { const mp = $("miniPlayer"); if (mp) mp.style.visibility = free ? "" : "hidden"; }   // the map and menus stay clear; the song plays on
   // The phone stays open in build mode too (T opens chat there); a mission or a menu puts it away.
   if (!free && !(state === "build" && mission && mission.def.free) && RADIO.open) togglePlayer(false);
   if ((radioTick.mt = (radioTick.mt || 0) + 1) % 30 === 0) miniDraw();
@@ -10976,7 +10986,7 @@ async function makeWild() {
   const r = rng(4242), open = (x, z, pad = 2) => !inPlace(x, z) && !onRoad(x, z, pad) && !onRiver(x, z, pad) && ridgeAt(x, z) < 0.3 && !blocked(x, z, 1);
   const trees = ["commontree_1", "commontree_2", "commontree_3", "commontree_4", "commontree_5", "twistedtree_1", "twistedtree_3"];
   const centres = [];
-  for (let t = 0; t < 400 && centres.length < (phone ? 4 : 7); t++) {
+  for (let t = 0; t < 400 && centres.length < (phone ? 4 : BUSY ? 10 : 7); t++) {
     const x = 30 + r() * (WORLD_W - 60), z = 30 + r() * (WORLD_H - 60);
     if (open(x, z, 18) && !centres.some(c => Math.hypot(c.x - x, c.z - z) < 70)) centres.push({ x, z });
   }
@@ -11129,7 +11139,7 @@ async function marketCmd(d) {
     if (d.buy) {
       const { data, error } = await ONLINE.rpc("gill_market_buy", { p_id: +d.buy });
       if (error) toast(/Not enough/.test(error.message) ? "Not enough credits." : /first/.test(error.message) ? "Someone got there first." : "Couldn't buy that. Try again.", 2.5);
-      else { credits = data.credits; giveItem(data.item, data.qty); popText(`+${data.qty} ${(ITEMS[data.item] || [data.item])[0].toUpperCase()}`); sfxUnlock(); }
+      else { credits = data.credits; giveItem(data.item, data.qty); if (typeof gillLog === "function") gillLog("market", "bought " + data.qty + " " + data.item, { id: +d.buy }); popText(`+${data.qty} ${(ITEMS[data.item] || [data.item])[0].toUpperCase()}`); sfxUnlock(); }
     }
     if (d.sell) {
       const k = d.sell, q = Math.max(1, Math.min(+$("q_" + k).value || 1, life.items[k] || 0, 99)), p = Math.max(1, Math.min(+$("p_" + k).value || 1, 5000));
@@ -11138,7 +11148,7 @@ async function marketCmd(d) {
         const nm = (window.GILL_ME && window.GILL_ME.name) || (typeof coop !== "undefined" && coop.name) || "A player";
         const { error } = await ONLINE.rpc("gill_market_list", { p_item: k, p_qty: q, p_price: p, p_name: nm });
         if (error) toast(/20 lots/.test(error.message) ? "You have 20 lots up already." : "Couldn't put that up for sale. Try again.", 2.5);
-        else { life.items[k] -= q; lifeSave(); drawHotbar(); toast(`On sale: ${q} ${ITEMS[k][0].toLowerCase()} for ${money(p)}.`, 2.5); MKT.tab = "mine"; }
+        else { if (typeof gillLog === "function") gillLog("market", `listed ${q} ${k} for ${p}`, { item: k, qty: q, price: p }); life.items[k] -= q; lifeSave(); drawHotbar(); toast(`On sale: ${q} ${ITEMS[k][0].toLowerCase()} for ${money(p)}.`, 2.5); MKT.tab = "mine"; }
       }
     }
     if (d.cancel) {
@@ -11339,7 +11349,7 @@ function carTheftOk(c) {
   const id = c.ownerId; c.stolenFrom = id; c.ownerId = null; c.mine = false;
   REMOTE_CARS.delete(id); CAR_IGNORE[id] = c.key;
   try { coop.ch.send({ type: "broadcast", event: "carsteal", payload: { to: id, from: coop.id, m: c.kind.m } }); } catch (e) { /* offline */ }
-  startTheft(id, who, "car");
+  startTheft(id, who, "car"); gillLog("theft", "took " + nm + "'s " + c.kind.name, { victim: id });
   return true;
 }
 // The owner's side: their parked car drives off with someone else.
@@ -11363,7 +11373,7 @@ function dropStolenCar() {
   for (let i = PARKED_CARS.length - 1; i >= 0; i--) if (PARKED_CARS[i].stolenFrom) { scene.remove(PARKED_CARS[i].g); PARKED_CARS.splice(i, 1); }
 }
 function townTick(dt) {
-  warpTick(dt); actionTick(dt); prankTick(dt);
+  warpTick(dt); actionTick(dt); prankTick(dt); popTick();
   if (typeof garageTick === "function") garageTick(dt);
   if (typeof houseDoorsTick === "function") houseDoorsTick(dt);
   if (typeof kitTick === "function") kitTick(dt);
@@ -11513,7 +11523,7 @@ function prankApp() {
 function prankZap(i) {
   if (Date.now() < PRANK.next) return;
   const t = prankTargets()[+i]; if (!t) return;
-  PRANK.next = Date.now() + PRANK_WAIT;
+  PRANK.next = Date.now() + PRANK_WAIT; gillLog("zap", t.name, { target: t.id });
   if (t.id === "npc") { prankFly(t.p.a.pos.x, t.p.a.pos.z, () => { try { t.p.a.play(t.p.a.has("hit") ? "hit" : "idle", { once: true }); } catch (e) { /* fine */ } popText("ZAP!"); }); return; }
   const o = coop.others.get(t.id); if (!o) return;
   try { coop.ch.send({ type: "broadcast", event: "dronezap", payload: { to: t.id, x: o.root.position.x, z: o.root.position.z } }); } catch (e) { /* offline */ }
@@ -11552,6 +11562,65 @@ function prankTick(dt) {
     f.g.rotation.y += dt * 3;
   }
   if (RADIO.open && RADIO.app === "drone" && (prankTick.t = (prankTick.t || 0) - dt) <= 0) { prankTick.t = 1; RADIO.draw(); }
+}
+
+/* ---------- keeping everyone safe online ----------
+   Everything said and done with other players goes in the log on our side: chat, reports,
+   market sales, thefts, zaps, joining rooms. The server flags chat that asks for contact details,
+   meet-ups, pictures or secrets, and threats. Chat needs a Feelz Machine account; muted and
+   banned players are held back by the server, not just here. Players who aren't confirmed adults
+   can't send phone numbers, emails or social handles at all. */
+const SAFETY = { st: null, muted: new Set(), pop: 0, popCh: null, logged: false };
+const CONTACT_RE = /(\+?\d[\d\s().-]{7,}\d)|([a-z0-9._%+-]+\s*(@|\(at\)| at )\s*[a-z0-9.-]+\s*(\.|dot)\s*(com|co|net|org|za|io))|\b(insta(gram)?|snap(chat)?|whats ?app|tik ?tok|telegram|discord|kik|facebook|messenger|my number|dm me|add me on)\b/i;
+const roomName = () => (typeof coop !== "undefined" && coop.ch) ? coop.code + (coop.shard > 1 ? "-" + coop.shard : "") : null;
+async function gillLog(kind, body = null, data = {}) {
+  if (!ONLINE) return null;
+  try {
+    const { data: r, error } = await ONLINE.rpc("gill_log", { p_kind: kind, p_body: body, p_data: data, p_room: roomName(), p_cid: coop.id, p_player: coopName() });
+    if (error) return null; return r;
+  } catch (e) { return null; }
+}
+async function safetyStatus() {
+  if (!ONLINE) return null;
+  try { const { data } = await ONLINE.rpc("gill_my_status"); SAFETY.st = data || null; } catch (e) { SAFETY.st = null; }
+  return SAFETY.st;
+}
+const safetyBanned = () => !!(SAFETY.st && SAFETY.st.banned);
+async function safeChatSend(text) {
+  if (!text || !coop.ch) return false;
+  if (!SAFETY.st) await safetyStatus();
+  if (!SAFETY.st || !SAFETY.st.signed_in) { toast("Sign in to Feelz Machine to chat.", 3); return false; }
+  if (!SAFETY.st.adult && CONTACT_RE.test(text)) { toast("Phone numbers, emails and social handles can't be shared in chat.", 3.5); gillLog("blocked", text); return false; }
+  const r = await gillLog("chat", text, { c: coop.colour });
+  if (!r) { toast("Chat isn't available right now. Try again.", 2.5); return false; }
+  if (r.ok === false) { toast(r.why === "muted" ? "You're muted in chat for now." : r.why === "banned" ? "Your account can't chat right now." : r.why === "slow" ? "Slow down a little." : "Sign in to Feelz Machine to chat.", 3); return false; }
+  return true;
+}
+async function safetyReport(i) {
+  const m = PHONE_CHAT[+i]; if (!m || m.me) return;
+  if (!SAFETY.st || !SAFETY.st.signed_in) { toast("Sign in to Feelz Machine to report someone.", 3); return; }
+  const evidence = PHONE_CHAT.slice(-25).map(q => ({ name: q.name, text: q.text, me: !!q.me, cid: q.cid || null }));
+  try { const { error } = await ONLINE.rpc("gill_report", { p_room: roomName(), p_cid: m.cid || "", p_name: m.name, p_reason: "Reported from chat: " + m.text.slice(0, 200), p_evidence: evidence }); if (error) throw error; toast("Reported. We'll look at it. You can mute them too.", 3.5); }
+  catch (e) { toast("Couldn't send the report. Try again.", 2.5); }
+}
+function safetyMute(i) {
+  const m = PHONE_CHAT[+i]; if (!m || m.me || !m.cid) return;
+  SAFETY.muted.add(m.cid);
+  for (let k = PHONE_CHAT.length - 1; k >= 0; k--) if (PHONE_CHAT[k].cid === m.cid) PHONE_CHAT.splice(k, 1);
+  toast(`${m.name} is muted. You won't see their messages.`, 3);
+}
+// How many people are in the world right now: everyone playing joins one presence channel.
+function popTick() {
+  if (!ONLINE || SAFETY.popCh || state !== "play" || !(mission && mission.def.free)) return;
+  try {
+    const ch = ONLINE.channel("gill-world", { config: { presence: { key: coop.id } } });
+    const count = () => { SAFETY.pop = Object.keys(ch.presenceState()).length; const el = $("popChip"); if (el) el.textContent = `● ${SAFETY.pop} online`; };
+    ch.on("presence", { event: "sync" }, count);
+    ch.subscribe(s => { if (s === "SUBSCRIBED") ch.track({ at: Date.now() }); });
+    SAFETY.popCh = ch;
+    if (!$("popChip")) { const c = document.createElement("div"); c.id = "popChip"; c.textContent = "● online"; c.style.cssText = "font:700 11px Inter,Arial,sans-serif;color:#b9f5c9;background:rgba(11,8,20,.8);border:1px solid rgba(89,196,138,.35);border-radius:999px;padding:5px 10px;white-space:nowrap"; const row = document.querySelector(".hud-row"); if (row) row.insertBefore(c, row.firstChild); else { c.style.position = "fixed"; c.style.top = "10px"; c.style.left = "50%"; c.style.transform = "translateX(-50%)"; c.style.zIndex = 30; document.body.appendChild(c); } }
+    if (!SAFETY.logged) { SAFETY.logged = true; safetyStatus(); gillLog("session"); }
+  } catch (e) { /* offline */ }
 }
 
 /* ---------- the Ghosthouse hub look ----------

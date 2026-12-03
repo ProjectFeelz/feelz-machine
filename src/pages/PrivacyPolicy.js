@@ -6,7 +6,7 @@ import { ArrowLeft } from 'lucide-react';
 
 const COMPANY      = 'Feelz Machine';
 const CONTACT      = 'privacy@projectfeelz.com';
-const LAST_UPDATED = 'November 2026';
+const LAST_UPDATED = 'December 2026';
 
 function Section({ title, children }) {
   return (
@@ -65,6 +65,7 @@ export default function PrivacyPolicy() {
           <p><strong className="text-white/70">Usage data:</strong> We collect standard web analytics including pages visited, session duration, and referring URLs to understand how the Platform is used and to improve it.</p>
           <p><strong className="text-white/70">Device & technical data:</strong> Browser type, operating system, IP address, and device identifiers may be collected for security, fraud prevention, and analytics purposes.</p>
           <p><strong className="text-white/70">Games:</strong> If you play Feelz Games signed in, we store your game profile (display name, level, XP, RP, credits, unlocked skills and items, journal pages and best scores) and each run you post (mission, score, time and what you collected). A finished mission is recorded as a stream of its song, as described in our Terms of Use. If you play as a guest, your progress is kept only in your browser and is not sent to us. In online co-op, your display name, character and position are passed to the other players in that game while it runs; this is not stored and there is no chat or voice.</p>
+          <p><strong className="text-white/70">Game chat and activity:</strong> When you chat or play with other people in GHOST-HOUSE, we record each chat message and what you do with other players (joining rooms, building in shared worlds, market sales, taking another player's car or pet, pranks and reports), with your account, your in-game name, the room and the time. Messages are checked automatically for requests for contact details, meet-ups or pictures, secrecy and threats, and flagged ones are reviewed by our team. We count how many people are playing at once. Voice chat is live only and is never recorded.</p>
           <p><strong className="text-white/70">Notifications:</strong> If you grant push notification permission, we store your push subscription token to deliver notifications about new music from artists you follow, platform updates, and engagement activity.</p>
         </Section>
 
@@ -105,6 +106,7 @@ export default function PrivacyPolicy() {
           <p>We retain your account data and uploaded content for as long as your account is active. If you delete your account, we will delete your personal data and remove your public profile and content from active circulation within a reasonable period. Some residual data may remain in encrypted backups for up to 90 days.</p>
           <p>Stream and analytics data may be retained in anonymised or aggregated form after account deletion for platform analytics purposes.</p>
           <p>Transaction records are retained for 7 years for accounting and legal compliance purposes.</p>
+          <p>Game chat and activity records are kept for 90 days and then deleted. Records that were flagged, reported, or connected to a mute or ban are kept for as long as we need them to keep players safe, to deal with the report, or where the law requires, and may be shared with the police or other authorities where a player may be at risk.</p>
         </Section>
 
         <Section title="7. Security">
@@ -119,6 +121,7 @@ export default function PrivacyPolicy() {
 
         <Section title="9. Children's Privacy">
           <p>The Platform is not directed at children under 13. We do not knowingly collect personal data from children under 13. If we become aware that a child under 13 has provided personal data, we will delete it promptly. If you believe we have data from a child under 13, contact us at {CONTACT}.</p>
+          <p>Because children play our games, game chat is monitored as described in section 2, players under 18 or who have not given their age cannot share contact details in chat, and voice chat is only for adults.</p>
           <p>Feelz Games can be played as a guest without an account. Guest progress stays on the device, and we do not ask a guest player for any personal details.</p>
         </Section>
 

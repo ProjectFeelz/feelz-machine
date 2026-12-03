@@ -9,6 +9,7 @@ import AdminBoost from './AdminBoost';
 import AdminCompetitions from './AdminCompetitions';
 import AdminModeration from './AdminModeration';
 import AdminSchoolSessions from './AdminSchoolSessions';
+import AdminGameWatch from './AdminGameWatch';
 import { useAuth } from '../contexts/AuthContext';
 import { ArrowLeft, Layers } from 'lucide-react';
 
@@ -32,7 +33,7 @@ export default function AdminContent() {
   // Checked against the tabs that exist rather than trusted. It comes from the
   // URL, so an unrecognised value would set `tab` to a string no panel matches
   // and render a header above nothing at all.
-  const TABS = ['boost', 'competitions', 'schoolsessions', 'moderation'];
+  const TABS = ['boost', 'competitions', 'schoolsessions', 'moderation', 'gamewatch'];
   const asked = searchParams.get('tab');
   const initialTab = TABS.includes(asked) ? asked : 'boost';
   const [tab, setTab] = useState(initialTab);
@@ -65,6 +66,7 @@ export default function AdminContent() {
           <Tab active={tab === 'competitions'} onClick={() => switchTab('competitions')}>Competitions</Tab>
           <Tab active={tab === 'schoolsessions'} onClick={() => switchTab('schoolsessions')}>Sessions</Tab>
           <Tab active={tab === 'moderation'}   onClick={() => switchTab('moderation')}>Moderation</Tab>
+          <Tab active={tab === 'gamewatch'}    onClick={() => switchTab('gamewatch')}>Game watch</Tab>
         </div>
       </div>
 
@@ -72,6 +74,7 @@ export default function AdminContent() {
       <div className={tab === 'competitions' ? '' : 'hidden'}>{mounted.competitions && <AdminCompetitions embedded />}</div>
       <div className={tab === 'schoolsessions' ? '' : 'hidden'}>{mounted.schoolsessions && <AdminSchoolSessions embedded />}</div>
       <div className={tab === 'moderation'   ? '' : 'hidden'}>{mounted.moderation   && <AdminModeration   embedded />}</div>
+      <div className={tab === 'gamewatch'    ? '' : 'hidden'}>{mounted.gamewatch    && <AdminGameWatch />}</div>
     </div>
   );
 }
