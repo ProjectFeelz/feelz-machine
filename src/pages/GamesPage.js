@@ -15,6 +15,7 @@
 import React, { useEffect, useState } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { useNavigate } from 'react-router-dom';
+import { supabase } from '../supabaseClient';
 import {
   Gamepad2, Play, Users, Music, Sparkles, Ticket, Radio, Lock, ChevronRight, Hammer, Map as MapIcon, Swords,
 } from 'lucide-react';
@@ -55,8 +56,8 @@ const GAMES = [
   },
   {
     id: 'gill',
-    title: 'G.I.L.L.',
-    tagline: 'Good Intentions Last Longest',
+    title: 'GHOST-HOUSE',
+    tagline: 'Set to G.I.L.L. by Big Feelz',
     description: 'An open city set to the songs of Big Feelz. Bring each quadrant back to life to the music, roam free, ride, build, and play together with your family and friends.',
     image: `${GILL}cover-action.webp`,
     href: GILL,
@@ -84,6 +85,29 @@ function GillScenes({ className = '' }) {
       className={`${className} object-cover transition-opacity duration-[1500ms] ${i === shown ? 'opacity-100 fg-kenburns' : 'opacity-0'}`} />
   ));
 }
+
+// How many people are in GHOST-HOUSE right now: every open game joins one presence channel.
+function usePlaying() {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const ch = supabase.channel('ghosthouse-online');
+    ch.on('presence', { event: 'sync' }, () => setN(Object.keys(ch.presenceState()).length)).subscribe();
+    return () => { supabase.removeChannel(ch); };
+  }, []);
+  return n;
+}
+
+function PlayingNow({ className = '' }) {
+  const n = usePlaying();
+  if (!n) return null;
+  return (
+    <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-300 ${className}`}>
+      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" /> {n} playing now
+    </span>
+  );
+}
+
+const PLAY_NOTE = 'Runs best on newer phones and on PC.';
 
 const COMING = 1;   // empty spaces on the phone shelf, so it reads as a catalogue that grows
 
@@ -207,7 +231,7 @@ function DesktopGames() {
           ))}
         </section>
 
-        {/* ── G.I.L.L. ───────────────────────────────────────────────────── */}
+        {/* ── GHOST-HOUSE ───────────────────────────────────────────────────── */}
         {GAMES.filter(g => g.status).map(g => (
           <section key={g.id} className="mt-12 relative h-[460px] rounded-3xl overflow-hidden border border-amber-300/25 group cursor-pointer" onClick={() => go(g.href)}>
             {g.id === 'gill'
@@ -231,9 +255,10 @@ function DesktopGames() {
               </div>
               <button type="button" onClick={(e) => { e.stopPropagation(); go(g.href); }}
                 className="fg-play mt-6 self-start inline-flex items-center gap-2 px-8 py-4 rounded-full bg-gradient-to-b from-amber-300 to-amber-500 text-black text-base font-black tracking-wide">
-                <Play className="w-5 h-5 fill-black" /> PLAY G.I.L.L.
+                <Play className="w-5 h-5 fill-black" /> PLAY {g.title}
               </button>
-              <p className="mt-3 text-[11px] text-white/45">Free for everyone. New things land every week.</p>
+              {g.id === 'gill' && <PlayingNow className="mt-3" />}
+              <p className="mt-3 text-[11px] text-white/45">Free for everyone. New things land every week.{g.id === 'gill' && ` ${PLAY_NOTE}`}</p>
             </div>
           </section>
         ))}
@@ -344,6 +369,7 @@ function PhoneGames({ open }) {
               <span className="mt-4 w-full inline-flex items-center justify-center gap-2 py-3.5 rounded-full bg-white text-black text-sm font-black tracking-wide">
                 <Play className="w-4 h-4 fill-black" /> PLAY {g.title}
               </span>
+              {g.id === 'gill' && <p className="mt-2 text-center text-[10px] text-white/55">{PLAY_NOTE} <PlayingNow className="ml-1" /></p>}
             </div>
           </button>
         ))}
