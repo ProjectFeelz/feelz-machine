@@ -4192,7 +4192,25 @@ function driveCar(dt) {
   if (Math.abs(CAR.v) < 0.05 && Math.abs(ahead) < 0.15) CAR.v = 0;
   // steering: needs the car moving, tighter slow, gentler fast, the other way in reverse
   const steer = Math.abs(right) > 0.12 ? right : 0, sp = Math.abs(CAR.v);
-  CAR.yaw += steer * (1.9 / (1 + sp / 9)) * Math.min(1, sp / 3.5) * Math.sign(CAR.v || 1) * dt;
+  CAR.yaw += steer * (2.4 / (1 + sp / 14)) * Math.min(1, sp / 3.5) * Math.sign(CAR.v || 1) * dt;
+  // Assisted turning: steer at a junction or bend and the car finds the road you're turning onto and swings
+  // round onto it in a smooth curve, easing off the speed for the corner, then straightens up along it.
+  if (steer && CAR.v > 2) {
+    const ax = koda.pos.x + Math.sin(CAR.yaw) * 7, az = koda.pos.z + Math.cos(CAR.yaw) * 7;
+    let best = null;
+    for (const r of WD.roads) for (let k = 0; k + 1 < r.points.length; k++) {
+      const [px, pz] = r.points[k], [qx, qz] = r.points[k + 1], vx = qx - px, vz = qz - pz, L = vx * vx + vz * vz || 1;
+      if (Math.min(px, qx) > ax + 14 || Math.max(px, qx) < ax - 14 || Math.min(pz, qz) > az + 14 || Math.max(pz, qz) < az - 14) continue;
+      const t = clamp(((ax - px) * vx + (az - pz) * vz) / L, 0, 1), dd = Math.hypot(px + vx * t - ax, pz + vz * t - az); if (dd > r.width / 2 + 5) continue;
+      for (const yaw of [Math.atan2(vx, vz), Math.atan2(-vx, -vz)]) { const diff = Math.atan2(Math.sin(yaw - CAR.yaw), Math.cos(yaw - CAR.yaw));
+        // the way the stick points (a positive steer turns left here), more than a nudge, less than a U-turn
+        if (Math.sign(diff) === Math.sign(steer) && Math.abs(diff) > 0.3 && Math.abs(diff) < 2.1 && (!best || dd < best.dd)) best = { yaw, diff, dd }; } }
+    if (best) {
+      CAR.yaw += clamp(best.diff, -1, 1) * Math.min(1, dt * 2.6) * Math.abs(steer);
+      const corner = 8 + 10 * (1 - Math.min(1, Math.abs(best.diff) / 1.57));   // a right-angle turn at about 30 km/h
+      if (CAR.v > corner) CAR.v = Math.max(corner, CAR.v - 14 * dt);
+    }
+  }
   // no steering: ease into the line of the street (whichever way along it is nearer)
   if (!steer && sp > 3) { const rd = roadDirAt(koda.pos.x, koda.pos.z); if (rd !== null) { const a = Math.abs(angleLerp(0, rd - CAR.yaw, 1)) < Math.PI / 2 ? rd : rd + Math.PI; if (Math.abs(angleLerp(0, a - CAR.yaw, 1)) < 0.45) CAR.yaw = angleLerp(CAR.yaw, a, Math.min(1, dt * 1.6)); } }
   STEP_UP = 0.9;
@@ -11970,6 +11988,7 @@ function dropStolenCar() {
   for (let i = PARKED_CARS.length - 1; i >= 0; i--) if (PARKED_CARS[i].stolenFrom) { scene.remove(PARKED_CARS[i].g); PARKED_CARS.splice(i, 1); }
 }
 function townTick(dt) {
+  try { driversTick(dt); } catch (e) {}
   if (GG) try { ggStreamTick(dt); ggTrainTick(dt); ggLampTick(); } catch (e) {}
   try { cabinsTick(dt); } catch (e) {}
   warpTick(dt); actionTick(dt); prankTick(dt); popTick(); if (typeof flyTick === "function") flyTick(dt);
@@ -12912,3 +12931,27 @@ RADIO.draw = function () {
 // the phone's own close button closes the bag too
 const _toggle = togglePlayer;
 togglePlayer = function (on = !RADIO.open) { _toggle(on); if (!on && life.packPaused) { life.packPaused = false; state = "play"; lastT = performance.now(); drawHotbar(); } };
+
+/* ---------- people at the wheel ----------
+   Every car and bike out on the road has someone driving it: one of the townsfolk, sat in the driver's seat
+   (or astride the scooter) with their hands out to the wheel, so no car drives itself through the city. */
+async function addDriver(c) {
+  if (c.driver || c.driverLoading || c === GILL_CARS.driving) return; c.driverLoading = true;
+  const a = await makeActor("townsfolk/" + TOWNSFOLK[Math.floor(Math.random() * TOWNSFOLK.length)] + ".glb", 1.62).catch(() => null);
+  c.driverLoading = false; if (!a || !TRAFFIC.includes(c)) return;
+  a.play("idle");
+  if (c.kind.ride) { a.seated = { kind: "scooter", lift: 0.82 - (a.hipsH || 0.95) }; a.pos.set(0, 0, -0.15); }
+  else { const D = (c.cab && c.cab.D) || cabinDims(c); a.seated = { kind: "car", lift: D.seatTop + 0.06 - (a.hipsH || 0.95) }; a.pos.set(D.seatX, 0, D.eyeZ - 0.05); }
+  a.root.rotation.y = 0; a.yaw = 0;
+  c.body.add(a.root); c.driver = a;
+}
+function driversTick(dt) {
+  if (!koda) return;
+  for (const c of TRAFFIC) {
+    if (!c.driver) { if (c.g.visible) addDriver(c); continue; }
+    const near = c.g.visible && Math.hypot(c.g.position.x - koda.pos.x, c.g.position.z - koda.pos.z) < 150;
+    c.driver.root.visible = near; if (near) { c.driver.update(dt); c.driver.last.copy(c.driver.pos); }
+  }
+  // a car taken over by a player: its driver gets out of the way
+  const d = GILL_CARS.driving; if (d && d.driver) { d.body.remove(d.driver.root); d.driver = null; }
+}
