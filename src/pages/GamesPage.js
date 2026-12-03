@@ -87,12 +87,27 @@ function GillScenes({ className = '' }) {
 }
 
 // How many people are in GHOST-HOUSE right now: every open game joins one presence channel.
+// One channel for the whole page, however many places show the count: the realtime client hands
+// back the same channel for the same name, and a second listener can't be added once it has joined.
+const playing = { ch: null, n: 0, subs: new Set() };
 function usePlaying() {
-  const [n, setN] = useState(0);
+  const [n, setN] = useState(playing.n);
   useEffect(() => {
-    const ch = supabase.channel('ghosthouse-online');
-    ch.on('presence', { event: 'sync' }, () => setN(Object.keys(ch.presenceState()).length)).subscribe();
-    return () => { supabase.removeChannel(ch); };
+    playing.subs.add(setN);
+    if (!playing.ch) {
+      try {
+        const ch = supabase.channel('ghosthouse-online');
+        ch.on('presence', { event: 'sync' }, () => {
+          playing.n = Object.keys(ch.presenceState()).length;
+          playing.subs.forEach(f => f(playing.n));
+        }).subscribe();
+        playing.ch = ch;
+      } catch (e) { /* the count is a nicety: the page never fails over it */ }
+    }
+    return () => {
+      playing.subs.delete(setN);
+      if (!playing.subs.size && playing.ch) { supabase.removeChannel(playing.ch); playing.ch = null; }
+    };
   }, []);
   return n;
 }
