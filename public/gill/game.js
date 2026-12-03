@@ -1508,7 +1508,7 @@ const GG_MODEL = { rdp: ["rdp", 4.2, 9], rdp2: ["rdp2", 4.6, 10], matchbox: ["ma
   hospital: ["hospital", 12, 22], firestation: ["firestation", 8, 16], studio: ["studio", 6, 12], gym: ["gym", 7, 14], mall: ["mall", 12, 30], ghosthouse: ["ghosthouse", 12, 18],
   taxirank: ["taxirank", 6, 24], filling: ["filling", 6, 18], trainstation: ["trainstation", 9, 34] };
 const GG_HOUSES = GG ? GG.towns.flatMap(t => t.houses.map(h => ({ ...h, town: t.id, made: null, busy: false }))) : [];
-const GG_R = phone ? 300 : 420;   // how far away houses stand
+const GG_R = phone ? 240 : 360;   // how far away houses stand
 // Each house's look: 0 as built, 1 to 5 one of the house colours, so no two neighbours match.
 const GG_LOOK = new Map();
 for (const h of GG_HOUSES) GG_LOOK.set(paintKey(h.x, h.z), h.look || 0);
@@ -1674,7 +1674,7 @@ GG_MODEL.trafficlight = ["trafficlight", 5.2, 1.6];
 const GG_LAMPS = [];
 function ggLampTick() {
   if (!GG || !koda) return;
-  if (!GG_LAMPS.length) for (let i = 0; i < (phone ? 4 : 8); i++) { const l = new THREE.PointLight(0xffc98a, 0, 28, 1.2); scene.add(l); GG_LAMPS.push(l); }
+  if (!GG_LAMPS.length) for (let i = 0; i < (phone ? 0 : 2); i++) { const l = new THREE.PointLight(0xffc98a, 0, 28, 1.2); scene.add(l); GG_LAMPS.push(l); }
   const night = 1 - DAY.light; if (night < 0.15) { for (const l of GG_LAMPS) l.intensity = 0; return; }
   const p = koda.pos, near = lamps.filter(l => Math.abs(l.x - p.x) < 60 && Math.abs(l.z - p.z) < 60).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
   GG_LAMPS.forEach((l, i) => { const m = near[i]; if (!m) { l.intensity = 0; return; } l.position.set(m.x, m.y - 0.3, m.z); l.intensity = 70 * night; });
@@ -9373,7 +9373,7 @@ function paintCar(m, kind, paint) {
     const floor = null;
     // the window band, in the model's own units: from the waist of the body to just under the roof
     if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-    const yb = o.geometry.boundingBox, hgt = yb.max.y - yb.min.y, glass = kind.ride ? null : [yb.min.y + hgt * 0.57, yb.min.y + hgt * 0.92];
+    const yb = o.geometry.boundingBox, hgt = yb.max.y - yb.min.y, glass = kind.ride || OPEN_CARS.has(kind.m) ? null : [yb.min.y + hgt * 0.57, yb.min.y + hgt * 0.92];
     o.material = Array.isArray(o.material) ? o.material.map(x => gloss(x, floor, glass)) : gloss(o.material, floor, glass);
   });
 }
@@ -9386,6 +9386,8 @@ const glowTex = (() => {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 })();
 const glowMat = new THREE.MeshBasicMaterial({ color: 0x5fe8ff, map: glowTex, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 });
+// Cars remade in Meshy with real open windows and their own interior: no painted-glass guessing, no added cabin.
+const OPEN_CARS = new Set(["v-golf"]);
 /* ---------- the inside of every car ----------
    Meshy's cars are shells: nothing inside, and from the driver's seat you saw straight out through
    the far side. Each kind of car is measured once (rays from inside find the windscreen, the roof,
@@ -9561,7 +9563,7 @@ function fitModel(src, width, rotY) {
 // front doors from the dashboard back to the front seats' backs; rear doors on cars long enough for a rear row
 function doorSpans(D) { const f1 = D.wsLow - 0.25, f0 = Math.max(D.backZ + 0.2, D.eyeZ - 0.55), out = [[f0, f1]]; if (f0 - D.backZ > 0.7) out.push([Math.max(D.backZ + 0.1, f0 - 0.95), f0 - 0.03]); return out; }
 async function richCabin(c) {
-  if (!c.cab || c.cab.rich || c.cab.loading) return; c.cab.loading = true;
+  if (!c.cab || c.cab.rich || c.cab.loading || OPEN_CARS.has(c.kind.m)) return; c.cab.loading = true;
   try {
     const name = CAB_DASH[c.kind.m] || "x-dash-modern", G = c.cab.G, D = G.D, A = G.dashAt;
     const [dsrc, fsrc, bsrc, dosrc] = await Promise.all([staticModel(name), staticModel("x-seat-front"), staticModel("x-seat-bench"), staticModel("x-door")]);
@@ -9656,7 +9658,8 @@ async function makeCar(kind, paint) {
   scene.add(g);
   const car = { g, body, glow, kind, t: Math.random() * 10, v: 0, yaw: 0, roll: 0, pitch: 0 };
   if (!phone) { try { fitCabin(car); } catch (e) { /* no cabin, still a car */ } }
-  if (!car.kind.ride) { try { glassBoxes(car); } catch (e) { /* the old window guess stays */ } }
+  if (!car.kind.ride && !OPEN_CARS.has(car.kind.m)) { try { glassBoxes(car); } catch (e) { /* the old window guess stays */ } }
+  if (OPEN_CARS.has(car.kind.m) && car.cab) for (const k in car.cab.parts) for (const p of car.cab.parts[k]) if (k !== "b") p.visible = false;
   return car;
 }
 // Hover feel: bob, lean into turns, nose down when slowing.
@@ -10356,7 +10359,7 @@ function tintMaterial(mat, { tint = "#ffffff", amt = 1, all = false, hue = 0, gl
             // where the windows are, measured on the car itself: the windscreen, the side windows and the back
             // window are glass all over, whatever the paint picture shows there, with a frame of pillar round each
             float belt = uGD1.x, roof = uGD1.y, wsZ = uGD1.z, wsLow = uGD1.w, backZ = uGD2.x, hw = uGD2.y;
-            float band = smoothstep(belt + 0.03, belt + 0.07, vGB.y) * (1.0 - smoothstep(roof - 0.1, roof - 0.06, vGB.y));
+            float band = smoothstep(belt + 0.03, belt + 0.07, vGB.y) * (1.0 - smoothstep(roof - 0.22, roof - 0.16, vGB.y));   // stops well short of the roof, so its edges and rails stay solid
             float ax = abs(vGB.x);
             float front = step(wsZ - 0.25, vGB.z) * step(vGB.z, wsLow + 0.15) * (1.0 - smoothstep(hw - 0.2, hw - 0.12, ax));
             float side = smoothstep(hw - 0.3, hw - 0.22, ax) * step(backZ + 0.3, vGB.z) * step(vGB.z, wsZ - 0.18);
@@ -12964,7 +12967,7 @@ function driversTick(dt) {
   if (!koda) return;
   for (const c of TRAFFIC) {
     if (!c.driver) { if (c.g.visible) addDriver(c); continue; }
-    const near = c.g.visible && Math.hypot(c.g.position.x - koda.pos.x, c.g.position.z - koda.pos.z) < 150;
+    const near = c.g.visible && Math.hypot(c.g.position.x - koda.pos.x, c.g.position.z - koda.pos.z) < 70;
     c.driver.root.visible = near; if (near) { c.driver.update(dt); c.driver.last.copy(c.driver.pos); }
   }
   // a car taken over by a player: its driver gets out of the way
