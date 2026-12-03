@@ -29,7 +29,8 @@ const BUILDINGS = ["matchbox", "rdp", "spaza", "flats", "townhouse", "cafe", "ch
   "mc-b2", "mc-b4", "mc-b6", "mc-b7", "mc-b8", "rc-b1", "rc-b3", "rc-b4", "rc-b5", "uc-b1", "uc-b2", "uc-b3", "uc-b4",
   "de-b1", "de-b3", "de-b4",
   "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation",
-  "phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall"];
+  "phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall",
+  "firestation", "safetystation", "library", "apartments", "shopstrip", "hospital", "watertower", "studio", "radiostation", "gym"];
 const ENEMIES = { sentinel: 2.1, guard: 1.85, "street-warden": 1.9, hunter: 1.85, handler: 1.9, gilded: 2.0 };
 const TOWNSFOLK = ["neighbour_1_elder", "neighbour_2_woman", "neighbour_3_man", "family_mother", "dock_foreman",
   "musician_street", "musician_can_drum", "musician_wire_guitar", "koda_brother", "crew_4_heavy"];
@@ -284,22 +285,32 @@ function fetchBuffer(url) {
 // On a phone every picture on a model is drawn at no more than 512 pixels: a quarter of the
 // graphics memory, which is what stops iPhones from closing the page, and less heat.
 const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-const TEX_MAX = phone ? 512 : 0;
+// iPhones get less again: pictures at 256, and only the colour picture on each model (no bump,
+// shine or metal maps), so the whole city fits in the memory Safari gives a page.
+const TEX_MAX = iOS ? 256 : phone ? 512 : 0;
 const shrunk = new WeakSet();
 function shrinkTextures(root) {
   if (!TEX_MAX) return;
   root.traverse(o => {
     if (!o.isMesh) return;
+    if (iOS) for (const mat of Array.isArray(o.material) ? o.material : [o.material]) for (const k of ["normalMap", "roughnessMap", "metalnessMap", "aoMap"]) if (mat && mat[k]) { const t = mat[k]; mat[k] = null; if (t.image && t.image.close) t.image.close(); t.dispose(); mat.needsUpdate = true; }
     for (const mat of Array.isArray(o.material) ? o.material : [o.material]) for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "aoMap"]) {
       const t = mat && mat[k], img = t && t.image; if (!img || shrunk.has(t)) continue;
       const w = img.width || 0, h = img.height || 0; if (Math.max(w, h) <= TEX_MAX) { shrunk.add(t); continue; }
       const sc = TEX_MAX / Math.max(w, h), c = document.createElement("canvas"); c.width = Math.max(1, Math.round(w * sc)); c.height = Math.max(1, Math.round(h * sc));
-      try { c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); t.image = c; t.needsUpdate = true; } catch (e) { /* keep it as it is */ }
+      try { c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); t.image = c; t.needsUpdate = true; if (img.close) img.close(); } catch (e) { /* keep it as it is */ }
       shrunk.add(t);
     }
   });
 }
+// On an iPhone models are built one at a time, so the memory each one needs while it's being
+// unpacked is never needed for many at once.
+let glbQueue = Promise.resolve();
 async function loadGLB(url) {
+  if (iOS) { const run = glbQueue.then(() => loadGLB1(url)); glbQueue = run.catch(() => null); return run; }
+  return loadGLB1(url);
+}
+async function loadGLB1(url) {
   const buf = await fetchBuffer(url);
   const g = await loader.parseAsync(buf.slice(0), new URL(url, location.href).href);
   shrinkTextures(g.scene);
@@ -308,13 +319,13 @@ async function loadGLB(url) {
 }
 const staticCache = {};
 // G.I.L.L.'s own pieces (from the F.I.L.L. kit) live with the game; the rest come from Feelz Run.
-const OWN_MODELS = new Set(["phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "dt-large", "dt-medium", "dt-small", "d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
+const OWN_MODELS = new Set(["firestation", "safetystation", "library", "apartments", "shopstrip", "hospital", "watertower", "studio", "radiostation", "gym", "x-tunnel", "x-cave", "x-cliff", "x-hill", "x-roadbridge", "x-railbridge", "x-station", "x-train", "ghosthouse", "x-stairs", "mk-board", "w-hen", "w-beehive", "w-mushrooms", "w-log", "w-boulders", "int-kitchen", "int-bathroom", "int-bookshelf", "int-lamp", "int-plant", "int-rug", "int-shopcounter", "int-grocershelf", "int-barcounter", "int-pooltable", "int-arcade", "int-djbooth", "int-studiodesk", "v-quantum", "v-kombi", "v-golf", "v-jetta", "v-citi", "v-corolla", "phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "dt-large", "dt-medium", "dt-small", "d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
   "mc-b3", "uc-b5", "de-b2", "generator", "handcart", "washline", "chimney", "vent", "hauler", "shuttle", "skiff", "conveyor", "fountain", "firepit", "rocks",
   "commtower", "lockup", "shelter", "station", "elevator", "skydeck", "tenement2", "hostel2",
   "k-corner", "k-pillar", "k-wall", "k-win-open", "k-win-closed", "k-win-half", "k-roof-flat", "k-roof-gentle", "k-roof-steep", "k-switchback", "k-walkway", "k-lift", "k-washpost",
   "obelisk", "climbtower", "checkpoint", "veilheart",
   "pump", "lampfall", "trafficfall", "carwreck", "cat", "cat2", "busstop", "watertank", "produce", "dish", "phonebox", "barrels", "planter",
-  "matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-polo", "v-golf", "v-jetta", "v-citi", "v-corolla", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco"]);
+  "matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-golf", "v-jetta", "v-citi", "v-corolla", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco"]);
 // Made for the real places in Meshy: they keep their own colours (no district tint).
 /* House paint: the walls take the colour, by the way they face. Anything upright and lit enough
    (plaster, brick, wood) is painted, keeping its texture's shading; roofs, the ground and dark
@@ -369,7 +380,7 @@ function paintMaterial(mat, colour) {
   return m;
 }
 
-const OWN_LOOK = new Set(["phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "station", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-polo", "v-golf", "v-jetta", "v-citi", "v-corolla", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco"]);
+const OWN_LOOK = new Set(["phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "station", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-golf", "v-jetta", "v-citi", "v-corolla", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco"]);
 function staticModel(name) {
   if (!staticCache[name]) staticCache[name] = loadGLB((OWN_MODELS.has(name) ? "models/world/" : MODELS + "world/") + name + ".glb").then(g => {
     // Sharper walls at an angle, less shimmer: anisotropic filtering on every texture.
@@ -831,7 +842,7 @@ async function buildCity(onProgress) {
       // townhouses; Maboneng's new blocks mix flats and cafes with the brick ones.
       if (!real.rebuilt) {
         real.rebuilt = true;
-        const S2 = { church: [12, 11], filling: [20, 6], flats: [13, 13], cafe: [10, 9], townhouse: [13, 8],
+        const S2 = { firestation: [16, 8], safetystation: [12, 6], library: [16, 8], apartments: [14, 16], shopstrip: [20, 5], hospital: [22, 12], watertower: [8, 16], studio: [12, 6], radiostation: [10, 10], gym: [14, 7], church: [12, 11], filling: [20, 6], flats: [13, 13], cafe: [10, 9], townhouse: [13, 8],
           shebeen: [11, 4.6], tuckshop: [6, 3.5], barbershop: [7, 3.4], wendy: [5, 2.9], rdp2: [9, 6.8], clinic: [15, 5.2], school: [20, 5.6], hall: [14, 7], carwash: [13, 5], office: [16, 42], shisanyama: [14, 5], phoneshop: [6, 3.2], churchhall: [13, 8.5], hostelblock: [22, 7], mall: [30, 12] };
         const set2 = (b, m) => { b.model = m; b.foot = S2[m][0]; b.w = b.d = S2[m][0]; b.h = S2[m][1]; };
         const homes = real.buildings.filter(b => !b.landmark && !b.room && ["matchbox", "rdp"].includes(b.model));
@@ -840,12 +851,17 @@ async function buildCity(onProgress) {
           if (homes[9]) set2(homes[9], "filling");
           // The street's own life: a shebeen, a tuckshop, a barber in a container, the clinic,
           // the school, the hall and a car wash, and some of the houses built up a storey.
-          const extra = { 8: "shisanyama", 12: "phoneshop", 21: "churchhall", 25: "hostelblock", 29: "shisanyama", 5: "shebeen", 7: "tuckshop", 11: "barbershop", 15: "clinic", 19: "school", 23: "hall", 4: "carwash", 27: "carwash", 13: "wendy", 30: "tuckshop", 33: "shebeen", 36: "barbershop" };
+          const extra = { 17: "studio", 31: "gym", 39: "library", 41: "safetystation", 43: "shopstrip", 47: "firestation", 8: "shisanyama", 12: "phoneshop", 21: "churchhall", 25: "hostelblock", 29: "shisanyama", 5: "shebeen", 7: "tuckshop", 11: "barbershop", 15: "clinic", 19: "school", 23: "hall", 4: "carwash", 27: "carwash", 13: "wendy", 30: "tuckshop", 33: "shebeen", 36: "barbershop" };
           for (const i in extra) if (homes[i]) set2(homes[i], extra[i]);
           homes.forEach((h, i) => { if (i > 1 && i % 6 === 2 && h.model === "rdp") set2(h, "rdp2"); });
           real.extras = (real.extras || []).concat([{ model: "rankbig", x: q.x0 + q.w / 2 + 9, z: q.z0 + q.d / 2 - 9, yaw: 0, h: 5.5, foot: 22 }]);
         }
         if (real.style === "suburb") for (const b of real.buildings) if (b.model === "dt" && (b.fl || 3) <= 3) set2(b, "townhouse");
+        // Every place gets its own civic life: a fire station, a safety station, a library, shops,
+        // and in the bigger places a hospital, apartments, a radio station, a studio and a gym.
+        { const dts = real.buildings.filter(b => b.model === "dt" || b.model === "townhouse"), pick = ["shopstrip", "library", "firestation", "safetystation", "apartments", "hospital", "studio", "radiostation", "gym", "watertower"];
+          const many = ["cbd", "pretoria", "maboneng", "hatfield", "mall"].includes(real.style) ? 6 : 3;
+          for (let i = 0; i < Math.min(many, dts.length); i++) set2(dts[Math.floor((i + 0.5) * dts.length / many)], pick[(i + (q.id ? q.id.charCodeAt(q.id.length - 1) : 0)) % pick.length]); }
         if (real.style === "maboneng") real.buildings.filter(b => b.model === "dt").forEach((b, i) => { if (i % 3 === 0) set2(b, "flats"); else if (i % 3 === 1) set2(b, "cafe"); });
         // The CBDs get glass office towers among their blocks.
         if (["cbd", "pretoria"].includes(real.style)) real.buildings.filter(b => b.model === "dt" && (b.fl || 3) >= 5).forEach((b, i) => { if (i % 3 === 0) set2(b, "office"); });
@@ -2585,7 +2601,7 @@ const ROOM_NAMES = { matchbox: "little matchbox house", rdp: "RDP house", spaza:
 function describeSpot(qd, x, z) {
   const c = zoneCenter(qd.q), dx = x - c.x, dz = z - c.y;
   const side = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? "east" : "west") : (dz > 0 ? "south" : "north");
-  for (const b of nearBlocks(x, z, 0.5)) if (b.interior && x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ) return `inside the ${ROOM_NAMES[b.building] || "building with the green door"} on the ${side} side`;
+  for (const b of nearBlocks(x, z, 0.5)) if (b.interior && x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ) return `inside the ${ROOM_NAMES[b.building] || "building with the front door"} on the ${side} side`;
   for (const b of nearBlocks(x, z, 0.5)) if (b.holds && SEARCHABLE[b.prop] && x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) return `in ${SEARCHABLE[b.prop]} on the ${side} side`;
   if (underRoof(x, z)) return `under an awning on the ${side} side`;
   let best = null, bd = 7;
@@ -5054,7 +5070,7 @@ function firstPerson(dt, snap) {
   if (drv) { cam.heading = angleLerp(cam.heading, koda.yaw, Math.min(1, dt * 3)); }
   const fx = Math.sin(h), fz = Math.cos(h);
   const eyeY = drv ? drv.g.position.y + (drv.kind.eye || 1.0) : koda.pos.y + 1.6;
-  const fwd = drv ? (drv.kind.seat || 0.2) : 0.22, side = drv ? -0.38 : 0;
+  const fwd = drv ? (drv.kind.seat || 0.2) : 0.22, side = drv && !drv.kind.ride ? 0.38 : 0;   // right-hand drive, as at home
   camera.position.set(koda.pos.x + fx * fwd - fz * side, eyeY, koda.pos.z + fz * fwd + fx * side);
   camera.lookAt(camera.position.x + fx * 10, eyeY - Math.tan(p) * 10, camera.position.z + fz * 10);
   { const nr = 0.08, fov = 62; if (camera.near !== nr || camera.fov !== fov) { camera.near = nr; camera.fov = fov; camera.updateProjectionMatrix(); } }
@@ -5431,7 +5447,7 @@ const lampPoleMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1f, metalness:
 // Everything you can place. w, d, h in metres.
 const ENFORCER_NAMES = { sentinel: "Sentinel", guard: "Guard", "street-warden": "Street warden", hunter: "Hunter", handler: "Handler", gilded: "Gilded" };
 // Real-life sizes for the rebuilt city's buildings in the builder (metres: footprint and height).
-const BUILD_SIZE = { phoneshop: { w: 6, h: 3.2 }, shisanyama: { w: 14, h: 5 }, churchhall: { w: 13, h: 8.5 }, hostelblock: { w: 22, h: 7 }, mall: { w: 30, h: 12 }, rankbig: { w: 22, h: 5.5 }, ranksmall: { w: 12, h: 4 }, shebeen: { w: 11, h: 4.6 }, tuckshop: { w: 6, h: 3.5 }, barbershop: { w: 7, h: 3.4 }, wendy: { w: 5, h: 2.9 }, rdp2: { w: 9, h: 6.8 }, clinic: { w: 15, h: 5.2 }, school: { w: 20, h: 5.6 }, hall: { w: 14, h: 7 }, carwash: { w: 13, h: 5 }, office: { w: 16, h: 42 }, trainstation: { w: 24, h: 8.5 }, matchbox: { w: 11, h: 5.5 }, rdp: { w: 10, h: 5 }, spaza: { w: 7, h: 3.4 }, flats: { w: 14, h: 13 }, townhouse: { w: 13, h: 8 }, cafe: { w: 11, h: 9 }, church: { w: 12, h: 11 }, taxirank: { w: 18, h: 4.5 }, filling: { w: 20, h: 6 }, warehouse: { w: 18, h: 14 }, tuscan: { w: 18, h: 12 }, "lc-flats": { w: 14, h: 10.5 }, "lc-tavern": { w: 10, h: 7.5 }, "lc-hostel": { w: 20, h: 7.5 }, "lc-rows": { w: 22, h: 7 }, "mc-apt5": { w: 13, h: 17 }, "mc-deco": { w: 15, h: 21 } };
+const BUILD_SIZE = { firestation: { w: 16, h: 8 }, safetystation: { w: 12, h: 6 }, library: { w: 16, h: 8 }, apartments: { w: 14, h: 16 }, shopstrip: { w: 20, h: 5 }, hospital: { w: 22, h: 12 }, watertower: { w: 8, h: 16 }, studio: { w: 12, h: 6 }, radiostation: { w: 10, h: 10 }, gym: { w: 14, h: 7 }, phoneshop: { w: 6, h: 3.2 }, shisanyama: { w: 14, h: 5 }, churchhall: { w: 13, h: 8.5 }, hostelblock: { w: 22, h: 7 }, mall: { w: 30, h: 12 }, rankbig: { w: 22, h: 5.5 }, ranksmall: { w: 12, h: 4 }, shebeen: { w: 11, h: 4.6 }, tuckshop: { w: 6, h: 3.5 }, barbershop: { w: 7, h: 3.4 }, wendy: { w: 5, h: 2.9 }, rdp2: { w: 9, h: 6.8 }, clinic: { w: 15, h: 5.2 }, school: { w: 20, h: 5.6 }, hall: { w: 14, h: 7 }, carwash: { w: 13, h: 5 }, office: { w: 16, h: 42 }, trainstation: { w: 24, h: 8.5 }, matchbox: { w: 11, h: 5.5 }, rdp: { w: 10, h: 5 }, spaza: { w: 7, h: 3.4 }, flats: { w: 14, h: 13 }, townhouse: { w: 13, h: 8 }, cafe: { w: 11, h: 9 }, church: { w: 12, h: 11 }, taxirank: { w: 18, h: 4.5 }, filling: { w: 20, h: 6 }, warehouse: { w: 18, h: 14 }, tuscan: { w: 18, h: 12 }, "lc-flats": { w: 14, h: 10.5 }, "lc-tavern": { w: 10, h: 7.5 }, "lc-hostel": { w: 20, h: 7.5 }, "lc-rows": { w: 22, h: 7 }, "mc-apt5": { w: 13, h: 17 }, "mc-deco": { w: 15, h: 21 } };
 // Townsfolk with a job, for the People pieces.
 const ROLES = {
   vendor: { name: "Vendor", lines: ["Fresh vetkoek! Two for R5.", "Mangoes, sweet ones, come see.", "Airtime, sweets, cooldrink. What you need?"] },
@@ -5444,7 +5460,7 @@ const ROLES = {
   guard: { name: "Security guard", lines: ["Move along, nothing to see.", "I keep this block safe. Mostly."] }
 };
 const PIECES = [
-  ...BUILDINGS.map(m => { const s = BUILD_SIZE[m] || { w: 20, h: 16 }; return { kind: "building", model: m, name: { phoneshop: "Phone shop", shisanyama: "Shisanyama", churchhall: "Church hall", hostelblock: "Hostel block", mall: "Mall entrance", rankbig: "Taxi rank", ranksmall: "Small taxi rank", shebeen: "Shebeen", tuckshop: "Tuckshop", barbershop: "Container barber", wendy: "Wendy house", rdp2: "Double storey RDP", clinic: "Clinic", school: "School", hall: "Community hall", carwash: "Car wash", office: "Office tower", trainstation: "Train station", tenement: "Tenement", hostel: "Hostel", "kodas-building": "Koda's building", matchbox: "Matchbox house", rdp: "RDP house", spaza: "Spaza shop", flats: "Block of flats", townhouse: "Townhouse", cafe: "Corner cafe", church: "Church", taxirank: "Taxi rank", filling: "Filling station", warehouse: "Brick warehouse", tuscan: "Tuscan villa", "lc-flats": "Face brick flats", "lc-tavern": "Corner tavern", "lc-hostel": "Hostel block", "lc-rows": "Row houses", "mc-apt5": "Apartment block", "mc-deco": "Art deco block" }[m] || m.toUpperCase(), cat: "Buildings", w: s.w, d: s.d || s.w, h: s.h }; }),
+  ...BUILDINGS.map(m => { const s = BUILD_SIZE[m] || { w: 20, h: 16 }; return { kind: "building", model: m, name: { firestation: "Fire station", safetystation: "Safety station", library: "Library", apartments: "Apartments", shopstrip: "Shopping strip", hospital: "Hospital", watertower: "Water tower", studio: "Music studio", radiostation: "Radio station", gym: "Boxing gym", phoneshop: "Phone shop", shisanyama: "Shisanyama", churchhall: "Church hall", hostelblock: "Hostel block", mall: "Mall entrance", rankbig: "Taxi rank", ranksmall: "Small taxi rank", shebeen: "Shebeen", tuckshop: "Tuckshop", barbershop: "Container barber", wendy: "Wendy house", rdp2: "Double storey RDP", clinic: "Clinic", school: "School", hall: "Community hall", carwash: "Car wash", office: "Office tower", trainstation: "Train station", tenement: "Tenement", hostel: "Hostel", "kodas-building": "Koda's building", matchbox: "Matchbox house", rdp: "RDP house", spaza: "Spaza shop", flats: "Block of flats", townhouse: "Townhouse", cafe: "Corner cafe", church: "Church", taxirank: "Taxi rank", filling: "Filling station", warehouse: "Brick warehouse", tuscan: "Tuscan villa", "lc-flats": "Face brick flats", "lc-tavern": "Corner tavern", "lc-hostel": "Hostel block", "lc-rows": "Row houses", "mc-apt5": "Apartment block", "mc-deco": "Art deco block" }[m] || m.toUpperCase(), cat: "Buildings", w: s.w, d: s.d || s.w, h: s.h }; }),
   { kind: "clue", name: "Clue spot", cat: "Story", w: 1, d: 1, h: 1.2 },
   { kind: "crate", name: "Crate", cat: "Cover", w: 1.1, d: 1.1, h: 0.95, prop: "crate" },
   { kind: "stack", name: "Crate stack", cat: "Cover", w: 1.2, d: 1.2, h: 2, prop: "stack" },
@@ -5543,6 +5559,33 @@ const PIECES = [
   { kind: "kit", model: "bleacher", name: "Grandstand", cat: "Sport", w: 6, d: 3.5, h: 2.6, grid: 0.5, uniform: true, cost: { metal: 4 } },
   { kind: "kit", model: "junglegym", name: "Jungle gym", cat: "Sport", w: 3.5, d: 2.5, h: 3, grid: 0.5, uniform: true, cost: { metal: 3, wood: 1 } },
   { kind: "kit", model: "couchset", name: "Lounge set", cat: "Home", w: 3, d: 2.4, h: 1, grid: 0.25, uniform: true, cost: { wood: 2 } },
+  { kind: "kit", model: "int-kitchen", name: "Kitchen", cat: "Home", w: 2.6, d: 0.7, h: 1, grid: 0.25, uniform: true, cost: { wood: 3, metal: 2 } },
+  { kind: "kit", model: "int-bathroom", name: "Bathroom", cat: "Home", w: 2.6, d: 1, h: 2.1, grid: 0.25, uniform: true, cost: { stone: 2, metal: 2 } },
+  { kind: "kit", model: "int-bookshelf", name: "Bookshelf", cat: "Home", w: 1.1, d: 0.4, h: 2, grid: 0.25, uniform: true, cost: { wood: 2 } },
+  { kind: "kit", model: "int-lamp", name: "Floor lamp", cat: "Home", w: 0.5, d: 0.5, h: 1.7, grid: 0.25, uniform: true, cost: { metal: 1 } },
+  { kind: "kit", model: "int-plant", name: "House plant", cat: "Home", w: 0.8, d: 0.8, h: 1.3, grid: 0.25, uniform: true, cost: { wood: 1 } },
+  { kind: "kit", model: "int-rug", name: "Patterned rug", cat: "Home", w: 2.4, d: 1.6, h: 0.03, grid: 0.25, uniform: true, walk: true, cost: { wood: 1 } },
+  { kind: "kit", model: "int-shopcounter", name: "Shop counter", cat: "Market", w: 2, d: 0.8, h: 1.2, grid: 0.25, uniform: true, cost: { wood: 2 } },
+  { kind: "kit", model: "int-grocershelf", name: "Grocery shelf", cat: "Market", w: 2, d: 0.5, h: 2, grid: 0.25, uniform: true, cost: { wood: 2, metal: 1 } },
+  { kind: "kit", model: "int-barcounter", name: "Bar counter", cat: "Market", w: 3, d: 1.2, h: 1.6, grid: 0.25, uniform: true, cost: { wood: 3 } },
+  { kind: "kit", model: "int-pooltable", name: "Pool table", cat: "Home", w: 2.4, d: 1.4, h: 0.9, grid: 0.25, uniform: true, cost: { wood: 3 } },
+  { kind: "kit", model: "int-arcade", name: "Arcade machine", cat: "Home", w: 0.8, d: 0.8, h: 1.8, grid: 0.25, uniform: true, cost: { metal: 2, glass: 1 } },
+  { kind: "kit", model: "int-djbooth", name: "DJ booth", cat: "Home", w: 2, d: 1, h: 1.6, grid: 0.25, uniform: true, cost: { metal: 2, wood: 1 } },
+  { kind: "kit", model: "int-studiodesk", name: "Studio desk", cat: "Home", w: 2, d: 1, h: 1.4, grid: 0.25, uniform: true, cost: { wood: 2, glass: 1 } },
+  { kind: "kit", model: "mk-board", name: "Market board", cat: "Market", w: 3, d: 2, h: 3, grid: 0.5, uniform: true, cost: { wood: 4 } },
+  { kind: "kit", model: "w-log", name: "Fallen log", cat: "Nature", w: 3, d: 0.9, h: 0.8, grid: 0.25, uniform: true, cost: { wood: 1 } },
+  { kind: "kit", model: "w-boulders", name: "Boulders", cat: "Nature", w: 2.6, d: 2.2, h: 1.6, grid: 0.25, uniform: true, cost: { stone: 2 } },
+  { kind: "kit", model: "w-beehive", name: "Beehive", cat: "Nature", w: 0.7, d: 0.6, h: 1.6, grid: 0.25, uniform: true, cost: { wood: 2 } },
+  { kind: "kit", model: "x-tunnel", name: "Road tunnel", cat: "Landmarks", w: 14, d: 8, h: 9, grid: 1, uniform: true, pass: true, cost: { stone: 12 } },
+  { kind: "kit", model: "x-cave", name: "Cave mouth", cat: "Nature", w: 8, d: 6, h: 6, grid: 1, uniform: true, pass: true, cost: { stone: 8 } },
+  { kind: "kit", model: "x-cliff", name: "Cliff block", cat: "Nature", w: 6, d: 6, h: 6, grid: 1, uniform: true, stack: true, walk: true, cost: { stone: 6 } },
+  { kind: "kit", model: "x-hill", name: "Grassy hill", cat: "Nature", w: 10, d: 10, h: 3, grid: 1, uniform: true, walk: true, cost: { stone: 4 } },
+  { kind: "kit", model: "x-stairs", name: "Stone stairs", cat: "Climb", w: 3, d: 5, h: 3, grid: 0.5, uniform: true, walk: true, cost: { stone: 4 } },
+  { kind: "kit", model: "x-roadbridge", name: "Road bridge", cat: "Roads", w: 8, d: 20, h: 6, grid: 1, uniform: true, walk: true, cost: { stone: 12, metal: 4 } },
+  { kind: "kit", model: "x-railbridge", name: "Rail bridge", cat: "Industrial", w: 5, d: 20, h: 6, grid: 1, uniform: true, walk: true, cost: { metal: 12 } },
+  { kind: "kit", model: "x-station", name: "Station platform", cat: "Street", w: 14, d: 5, h: 4.5, grid: 0.5, uniform: true, cost: { stone: 6, metal: 4 } },
+  { kind: "kit", model: "x-train", name: "Hover train", cat: "Industrial", w: 3.2, d: 18, h: 4, grid: 0.5, uniform: true, cost: { metal: 14, glass: 4 } },
+  { kind: "kit", model: "ghosthouse", name: "Ghost House HQ", cat: "Landmarks", w: 18, d: 14, h: 11, grid: 1, uniform: true, cost: { stone: 14, metal: 8, glass: 6 } },
   { kind: "kit", model: "doublebed", name: "Double bed", cat: "Home", w: 2.8, d: 2.2, h: 1.2, grid: 0.25, uniform: true, cost: { wood: 2 } },
   { kind: "kit", model: "kitchentable", name: "Kitchen table", cat: "Home", w: 1.8, d: 1.6, h: 1, grid: 0.25, uniform: true, cost: { wood: 2 } },
   { kind: "kit", model: "desk", name: "Study desk", cat: "Home", w: 1.6, d: 1.2, h: 1.3, grid: 0.25, uniform: true, cost: { wood: 1, glass: 1 } },
@@ -5730,7 +5773,18 @@ async function makePiece(rec) {
   }
   if (rec.interior && made.meshes.length) {
     // A lit doorway on the wall it was set on (the side Koda stood at), on the building's real outline.
-    const door = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 2.4), new THREE.MeshBasicMaterial({ color: 0x7fe39a, transparent: true, opacity: 0.75, side: THREE.DoubleSide }));
+    // A real front door: a frame, and a wooden door on hinges that opens as Koda comes up to it
+    // and shuts behind him.
+    const door = new THREE.Group();
+    { const fm = new THREE.MeshStandardMaterial({ color: 0x2a2433, roughness: 0.6 }), wd = new THREE.MeshStandardMaterial({ color: 0x6b4630, roughness: 0.55 });
+      for (const sx of [-0.75, 0.75]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.5, 0.16), fm); p.position.set(sx, 0.05, 0); door.add(p); }
+      const lin = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.14, 0.16), fm); lin.position.set(0, 1.3, 0); door.add(lin);
+      const back = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 2.4), new THREE.MeshBasicMaterial({ color: 0x0b0814 })); back.position.z = -0.07; door.add(back);
+      const hinge = new THREE.Group(); hinge.position.set(-0.69, 0, 0.02); door.add(hinge);
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.38, 2.36, 0.06), wd); leaf.position.set(0.69, 0, 0); hinge.add(leaf);
+      for (const y of [0.55, -0.45]) { const pn = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.7, 0.02), fm); pn.position.set(0.69, y, 0.04); hinge.add(pn); }
+      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshStandardMaterial({ color: 0xd9b64a, metalness: 0.8, roughness: 0.3 })); knob.position.set(1.22, -0.05, 0.06); hinge.add(knob);
+      door.userData.hinge = hinge; HOUSE_DOORS.push(door); }
     const bb = made.blocks[0] || { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 };
     const a = rec.door != null ? rec.door : (rec.rot || 0), fx = Math.sin(a), fz = Math.cos(a);
     // Walk out from the middle in that direction until the outline: the door sits there.
@@ -5744,6 +5798,17 @@ async function makePiece(rec) {
     const bk0 = made.blocks[0]; await furnish(made, rec, x, z, base, bk0 ? Math.min(bk0.maxX - bk0.minX, bk0.maxZ - bk0.minZ) * 0.75 : Math.min(w, d) * 0.6);
   }
   return made;
+}
+// Front doors open when Koda is close and swing shut when he's gone.
+const HOUSE_DOORS = [];
+function houseDoorsTick(dt) {
+  if (!koda) return;
+  for (const d of HOUSE_DOORS) {
+    if (!d.parent) continue;
+    const near = Math.abs(d.position.x - koda.pos.x) < 2.4 && Math.abs(d.position.z - koda.pos.z) < 2.4;
+    const h = d.userData.hinge, want = near ? -1.45 : 0;
+    if (Math.abs(h.rotation.y - want) > 0.001) h.rotation.y += (want - h.rotation.y) * Math.min(1, dt * 6);
+  }
 }
 function unmakePiece(made) {
   made.gone = true;
@@ -5767,13 +5832,18 @@ function furnitureKit() {
   return furnKit;
 }
 const FURNISH = {
-  home: [["Carpet_1", 0, 0.1, 0], ["Couch_Large1", 0, 0.32, Math.PI], ["Table_RoundSmall", 0, 0.05, 0], ["Light_Floor1", 0.32, 0.32, 0], ["Kitchen_Fridge", -0.36, -0.36, 0], ["Kitchen_Oven", -0.22, -0.36, 0], ["Kitchen_Sink", -0.1, -0.36, 0], ["Bed_Single", 0.3, -0.25, 0], ["NightStand_1", 0.38, -0.05, 0], ["Houseplant_2", -0.36, 0.32, 0]],
+  home: [["m:int-kitchen", -0.15, -0.38, 0, 0, 2.4], ["Kitchen_Fridge", -0.4, -0.38, 0], ["m:int-bookshelf", -0.38, 0.12, Math.PI / 2, 0, 1.9], ["m:int-plant", 0.38, 0.38, 0, 0, 1.2], ["Carpet_1", 0, 0.1, 0], ["Couch_Large1", 0, 0.32, Math.PI], ["Table_RoundSmall", 0, 0.05, 0], ["Light_Floor1", 0.32, 0.32, 0], ["Bed_Single", 0.3, -0.25, 0], ["NightStand_1", 0.38, -0.05, 0]],
   shop: [["Shelf_Large", -0.15, -0.36, 0], ["Shelf_1", 0.3, -0.36, 0], ["Kitchen_Fridge", -0.36, 0, Math.PI / 2], ["Table_RoundLarge", 0.1, 0.15, 0], ["Stool", 0.25, 0.3, 0], ["Trashcan_Green", 0.36, 0.3, 0]],
   office: [["Carpet_Round", 0, 0, 0], ["Table_RoundLarge", 0, 0, 0], ["Chair_1", -0.12, 0.1, Math.PI], ["Chair_2", 0.12, 0.1, Math.PI], ["Chair_1", 0, -0.12, 0], ["Light_Desk", 0, 0, 0, 1.13], ["Bookshelf", -0.3, -0.38, 0], ["Houseplant_5", 0.36, -0.36, 0], ["Drawer_1", 0.3, 0.36, Math.PI]],
   gallery: [["Couch_Large1", -0.25, 0.25, Math.PI], ["Couch_Small1", 0.25, 0.25, Math.PI], ["Table_RoundSmall", 0, 0.05, 0], ["Stool", -0.2, -0.3, 0], ["Stool", 0, -0.3, 0], ["Stool", 0.2, -0.3, 0], ["Kitchen_Cabinet1", -0.36, -0.38, 0], ["Houseplant_5", 0.38, -0.38, 0]],
+  tavern: [["m:int-barcounter", 0, -0.34, 0, 0, 3], ["m:int-pooltable", 0, 0.12, 0, 0, 2.4], ["m:int-arcade", 0.38, 0.3, Math.PI, 0, 1.8], ["m:int-djbooth", -0.34, 0.3, Math.PI / 2, 0, 2], ["Stool", 0.25, -0.15, 0], ["m:int-plant", -0.38, -0.38, 0, 0, 1.3]],
+  store: [["m:int-shopcounter", 0, 0.25, Math.PI, 0, 2], ["m:int-grocershelf", -0.25, -0.36, 0, 0, 2], ["m:int-grocershelf", 0.25, -0.36, 0, 0, 2], ["Kitchen_Fridge", -0.36, 0.05, Math.PI / 2], ["Trashcan_Green", 0.36, 0.3, 0]],
+  studio: [["m:int-studiodesk", 0, -0.3, 0, 0, 2], ["m:int-djbooth", 0.3, 0.2, -Math.PI / 2, 0, 2], ["m:int-rug", 0, 0.05, 0, 0, 2.4], ["Couch_Large1", -0.25, 0.32, Math.PI], ["m:int-lamp", 0.38, -0.38, 0, 0, 1.7], ["m:int-plant", -0.38, -0.38, 0, 0, 1.3]],
+  library: [["m:int-bookshelf", -0.3, -0.38, 0, 0, 2], ["m:int-bookshelf", 0, -0.38, 0, 0, 2], ["m:int-bookshelf", 0.3, -0.38, 0, 0, 2], ["Table_RoundLarge", 0, 0.1, 0], ["Chair_1", -0.12, 0.2, Math.PI], ["Chair_2", 0.12, 0.2, Math.PI], ["m:int-lamp", 0.38, 0.3, 0, 0, 1.7], ["m:int-plant", -0.38, 0.3, 0, 0, 1.3]],
+  gym: [["m:int-rug", 0, 0, 0, 0, 3], ["Stool", -0.3, 0.3, 0], ["m:int-plant", 0.38, -0.38, 0, 0, 1.3], ["Bench", 0.25, 0.3, 0]],
   villa: [["Fireplace", 0, -0.38, 0], ["Carpet_1", 0, 0, Math.PI / 2], ["Couch_Large1", 0, 0.2, Math.PI], ["Couch_Small1", -0.3, 0, Math.PI / 2], ["Table_RoundSmall", 0, -0.05, 0], ["Bookshelf", 0.36, 0, -Math.PI / 2], ["Houseplant_2", -0.36, -0.36, 0]]
 };
-const ROOM_KIND = { matchbox: "home", rdp: "home", "kodas-building": "home", spaza: "shop", warehouse: "gallery", tuscan: "villa" };
+const ROOM_KIND = { shebeen: "tavern", "lc-tavern": "tavern", tuckshop: "store", phoneshop: "store", shopstrip: "store", studio: "studio", radiostation: "studio", library: "library", gym: "gym", wendy: "home", rdp2: "home", apartments: "home", matchbox: "home", rdp: "home", "kodas-building": "home", spaza: "store", warehouse: "gallery", tuscan: "villa" };
 async function furnish(made, rec, x, z, base, size) {
   const kit = await furnitureKit(); if (!kit) return;
   const kind = ROOM_KIND[rec.model] || (/^(dt|uc|mc)/.test(rec.model || "") ? "office" : "home");
@@ -5785,9 +5855,10 @@ async function furnish(made, rec, x, z, base, size) {
     const hit = ray.intersectObjects(shell, true).find(h => h.face && h.face.normal && Math.abs(h.face.normal.y) > 0.3);
     return hit ? hit.point.y : base;
   };
-  for (const [name, fx, fz, rot, up] of FURNISH[kind]) {
-    const src = kit[name]; if (!src) continue;
-    const m = src.clone(true); m.scale.multiplyScalar(S);
+  for (const [name, fx, fz, rot, up, msz] of FURNISH[kind]) {
+    let m;
+    if (name.startsWith("m:")) { const src = await staticModel(name.slice(2)); if (!src) continue; m = src.clone(true); const sz = new THREE.Box3().setFromObject(m).getSize(new THREE.Vector3()); m.scale.multiplyScalar((msz || 1.5) / Math.max(0.01, sz.x, sz.y, sz.z)); }
+    else { const src = kit[name]; if (!src) continue; m = src.clone(true); m.scale.multiplyScalar(S); }
     const lx = fx * size, lz = fz * size, px = x + lx * cs + lz * sn, pz = z - lx * sn + lz * cs;
     m.position.set(px, 0, pz); m.rotation.y = yaw + rot; m.updateMatrixWorld(true);
     // stand it on its feet: its lowest point on the floor (or on the table, for a desk lamp)
@@ -5797,7 +5868,7 @@ async function furnish(made, rec, x, z, base, size) {
     scene.add(m); made.meshes.push(m);
     // the big pieces are solid; small ones you can walk round or jump on
     const bb = new THREE.Box3().setFromObject(m), hgt = bb.max.y - bb.min.y;
-    if (hgt > 0.5 && !/Carpet|Light|Houseplant/.test(name)) { const blk = { minX: bb.min.x, maxX: bb.max.x, minZ: bb.min.z, maxZ: bb.max.z, top: bb.max.y, base, mats: [], faded: false, piece: made }; blockers.push(blk); made.blocks.push(blk); }
+    if (hgt > 0.5 && !/Carpet|Light|Houseplant|int-rug|int-lamp|int-plant/.test(name)) { const blk = { minX: bb.min.x, maxX: bb.max.x, minZ: bb.min.z, maxZ: bb.max.z, top: bb.max.y, base, mats: [], faded: false, piece: made }; blockers.push(blk); made.blocks.push(blk); }
   }
 }
 const cityPickMat = new THREE.MeshBasicMaterial({ visible: false });   // never drawn, only clicked
@@ -5908,7 +5979,8 @@ function stopBuild() {
 }
 function renderBuildBar() {
   $("buildCats").innerHTML = catList().map(c => `<button class="bcat${c === B.cat ? " on" : ""}" data-c="${c}">${c}</button>`).join("");
-  $("buildItems").innerHTML = catPieces().map((p, i) => `<button class="bitem${i === B.i ? " on" : ""}" data-i="${i}">${p.kind === "building" && p.model ? `<img src="thumbs/${p.model}.webp" alt="" onerror="this.remove()">` : p.model && p.kind !== "enforcer" ? `<img src="thumbs/${p.model}.webp" alt="" onerror="this.replaceWith(Object.assign(document.createElement('i'), { textContent: '■' }))">` : `<i>${{ Cover: "▣", Climb: "☰", Nature: "♣", Blocks: "◼", Ground: "▦", Enforcers: "☗", Stores: "$", Animals: "♞", Street: "▥", Wreckage: "✕", Roads: "▬", People: "☺" }[p.cat] || "■"}</i>`}<span>${p.name}</span></button>`).join("");
+  $("buildItems").innerHTML = catPieces().map((p, i) => `<button class="bitem${i === B.i ? " on" : ""}" data-i="${i}">${(p.kind === "building" || p.kind === "kit") && p.model ? `<img src="thumbs/${p.model}.webp" data-thumb="m:${p.model}" alt="">` : (p.kind === "block" || p.kind === "tile") ? `<img data-thumb="b:${p.mat || "stone"}|${/^#/.test(p.model || "") ? p.model : ""}" alt="">` : p.model && p.kind !== "enforcer" ? `<img src="thumbs/${p.model}.webp" data-thumb="m:${p.model}" alt="">` : `<i>${{ Cover: "▣", Climb: "☰", Nature: "♣", Blocks: "◼", Ground: "▦", Enforcers: "☗", Stores: "$", Animals: "♞", Street: "▥", Wreckage: "✕", Roads: "▬", People: "☺" }[p.cat] || "■"}</i>`}<span>${p.name}</span></button>`).join("");
+  if (typeof thumbFill === "function") thumbFill($("buildItems"));
   $("buildName").textContent = (catPieces()[B.i] || {}).name || "";
 }
 // How many pieces sit in one row of the bar, so up and down on the d-pad move a row.
@@ -7599,6 +7671,7 @@ function openPack(chestKey) {
 }
 function closePack() { housesOpen = false; $("pack").classList.add("hidden"); if (life.packPaused) { life.packPaused = false; state = "play"; lastT = performance.now(); } drawHotbar(); }
 function drawPack() {
+  setTimeout(() => { if (typeof thumbFill === "function") thumbFill($("packCard")); }, 0);
   const mats = MATS.map(m => `<span class="it">${({ wood: "🪵", stone: "🪨", sand: "⏳", metal: "⚙️", glass: "💎" })[m]} ${m} ${creative() ? "∞" : inv[m] || 0}</span>`).join("");
   const items = Object.keys(life.items).filter(k => life.items[k] > 0 && ITEMS[k]).map(k => `<span class="it">${ITEMS[k][1]} ${ITEMS[k][0]} ×${life.items[k]}</span>`).join("") || `<span class="it">Nothing yet. Gather, farm and fish to fill it.</span>`;
   const can = need => creative() || Object.entries(need).every(([k, n]) => (MATS.includes(k) ? inv[k] || 0 : life.items[k] || 0) >= n);
@@ -8104,6 +8177,7 @@ function ownedMarks() {
   const mine = life.ownedHorse ? horses.find(h => h.key === life.ownedHorse) : null;
   if (mine) out.push({ x: mine.pos.x, z: mine.pos.z, col: "#c98a4a", label: "YOUR HORSE" });
   if (typeof coop !== "undefined" && coop.bounties) for (const [id] of coop.bounties) { const o = coop.others.get(id); if (o) out.push({ x: o.root.position.x, z: o.root.position.z, col: "#ff3b30", label: "BOUNTY", r: 5 }); }
+  if (typeof HQ !== "undefined" && HQ.x) out.push({ x: HQ.x, z: HQ.z, col: "#c77dff", label: "GHOST HOUSE", r: 6 });
   if (LIFE.pet && LIFE.pet.root) out.push({ x: LIFE.pet.root.position.x, z: LIFE.pet.root.position.z, col: "#ffb3d1", label: "PET", r: 3 });
   if (typeof WILD !== "undefined") for (const w of WILD.spots) if (w.kind === "forest") out.push({ x: w.x, z: w.z, col: "#4caf50", label: "FOREST", r: 4 });
   if (typeof MARKETS !== "undefined") for (const m of MARKETS) out.push({ x: m.x, z: m.z, col: "#c77dff", label: "MARKET", r: 4 });
@@ -9267,7 +9341,7 @@ function carAction() {
   const ti = TRAFFIC.indexOf(c);
   if (ti >= 0) { TRAFFIC.splice(ti, 1); c.x = c.g.position.x; c.z = c.g.position.z; c.yaw = c.yaw || 0; c.e = null; pushMsg("note", "A government car, free for anyone since the Veil broke. It drives itself safely. Park it at your house once and it's registered to you.", 5); }
   else PARKED_CARS.splice(PARKED_CARS.indexOf(c), 1);
-  driving = c; if (c.mine || !c.stolenFrom) setTimeout(coopRetrack, 0);
+  driving = c; if (c.mine || !c.stolenFrom) setTimeout(coopRetrack, 0); if (typeof carDoor === "function") carDoor(c);
   // In the car the camera comes in close behind it (or stays first person); you can still change it.
   carView.was = cam.view; if (cam.view !== 1 && cam.view !== 4) setView(1, true);
   for (const o of PARKED_CARS) if (o.mine) o.mine = false;
@@ -9277,7 +9351,7 @@ function carAction() {
 }
 const carView = { was: null };
 function leaveCar() {
-  const c = driving; if (!c) return; driving = null; if (typeof CAR !== "undefined") CAR.on = false;
+  const c = driving; if (!c) return; driving = null; if (typeof carDoor === "function") carDoor(c); if (typeof CAR !== "undefined") CAR.on = false;
   if (koda.seated && koda.seated.kind === "scooter") { koda.seated = null; koda.model.position.y = koda.baseY; koda.model.position.z = 0; }
   if (c.stolenFrom) return stolenPark(c);
   if (carView.was != null) { const w = carView.was; carView.was = null; if (cam.view === 1 && w !== 1) setView(w, true); } if (typeof saveMyFuel === "function") { c.mine = true; saveMyFuel(c); }
@@ -9342,11 +9416,11 @@ let storeOpen = false;
 function garage() { return life.garage || (life.garage = []); }
 function carStoreHTML() {
   const paint = life.carPaint || STORE_PAINTS[0];
-  const mine = garage().map((g, i) => { const k = CAR_KINDS.find(q => q.m === g.m); return k ? `<span class="it"><i style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${g.paint};vertical-align:-1px"></i> ${k.name}</span><button data-callcar="${i}">Call it here</button>` : ""; }).join("");
+  const mine = garage().map((g, i) => { const k = CAR_KINDS.find(q => q.m === g.m); return k ? `<span class="it"><img data-thumb="m:${k.m}" alt="" style="width:40px;height:40px;object-fit:contain;vertical-align:middle"> <i style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${g.paint};vertical-align:-1px"></i> ${k.name}</span><button data-callcar="${i}">Call it here</button>` : ""; }).join("");
   return `<h3>MY GARAGE</h3><div class="pack-row">${mine || `<span class="it">No car of your own yet.</span>`}<button data-carstore="1">${storeOpen ? "Close the vehicle store" : "Vehicle store"}</button></div>
     ${storeOpen ? `<h3>VEHICLE STORE \u00b7 YOU HAVE ${money(wallet())}</h3>
     <div class="pack-row">${STORE_PAINTS.map(c => `<button class="sw ${paint === c ? "on" : ""}" data-carpaint="${c}" style="background:${c}" aria-label="paint"></button>`).join("")}</div>
-    <div class="pack-row">${CAR_KINDS.filter(k => CAR_PRICE[k.m]).map(k => `<button data-buycar="${k.m}" ${wallet() >= CAR_PRICE[k.m] ? "" : "disabled"}>${k.name} <small>${money(CAR_PRICE[k.m])}</small></button>`).join("")}</div>
+    <div class="pack-row">${CAR_KINDS.filter(k => CAR_PRICE[k.m]).map(k => `<button data-buycar="${k.m}" ${wallet() >= CAR_PRICE[k.m] ? "" : "disabled"}><img data-thumb="m:${k.m}" alt="" style="width:64px;height:64px;display:block;margin:0 auto;object-fit:contain">${k.name} <small>${money(CAR_PRICE[k.m])}</small></button>`).join("")}</div>
     <p style="opacity:.7;font-size:12px;margin:4px 0 0">Pick a paint, then a car. It arrives next to you.</p>` : ""}`;
 }
 async function loadGarage() {
@@ -9826,8 +9900,9 @@ if ($("style")) (() => {
     const gear = save.gear || {}, cur = gearParse(gear[pick]);
     $("styleGrid").innerHTML = Object.entries(GEAR).map(([k, v]) => {
       const locked = v.earned && !jetUnlocked();
-      return `<button data-k="${k}" class="${gear[k] ? "on" : ""} ${k === pick ? "sel" : ""} ${locked ? "locked" : ""}">${locked ? "🔒 " : ""}${v.name}</button>`;
+      return `<button data-k="${k}" class="${gear[k] ? "on" : ""} ${k === pick ? "sel" : ""} ${locked ? "locked" : ""}"><img data-thumb="g:${k}" alt="" style="width:44px;height:44px;display:block;margin:0 auto 2px;object-fit:contain">${locked ? "🔒 " : ""}${v.name}</button>`;
     }).join("");
+    if (typeof thumbFill === "function") setTimeout(() => thumbFill($("styleGrid")), 0);
     const def = GEAR[pick], locked = def.earned && !jetUnlocked();
     if (locked) {
       const p = jetProgress();
@@ -10507,6 +10582,7 @@ const DASH = { blink: 0, lights: false, hazard: false, t: 0, el: null, wheel: 0 
     #dash button.blk.on { background: #7fe39a; color: #0b2414; }
     #dash .wheel { display: none; width: 120px; height: 120px; margin: -70px 10px 0; }
     #dash.cockpit .wheel { display: block; }
+    #dash.cockpit.has3d .wheel { display: none; }
   </style>
   <button class="blk" data-d="l" aria-label="left blinker">&#9664;</button>
   <div><span class="spd" id="dashSpd">0</span> <span class="unit">KM/H</span><div class="gauge"><span class="unit">FUEL</span><b><i id="dashFuel"></i></b></div></div>
@@ -11104,9 +11180,67 @@ function dropStolenCar() {
   for (let i = PARKED_CARS.length - 1; i >= 0; i--) if (PARKED_CARS[i].stolenFrom) { scene.remove(PARKED_CARS[i].g); PARKED_CARS.splice(i, 1); }
 }
 function townTick(dt) {
-  thinkTick(dt);
+  if (typeof houseDoorsTick === "function") houseDoorsTick(dt);
+  if (typeof kitTick === "function") kitTick();
+  thinkTick(dt); cabinTick(); doorsTick(dt);
   townTick.sync = (townTick.sync || 0) - dt;
   if (townTick.sync <= 0) { townTick.sync = 2; if (coop.ch) coopCarsSync(); }
+}
+
+/* ---------- inside the car, and its door ----------
+   In the cockpit view there's a cabin round you: the dash, the wheel on its column turning as you
+   steer, the pillars either side of the windscreen and a mirror. Drivers sit on the right, as at
+   home. Getting in or out, the driver's door swings open and shut. */
+const CABIN_MAT = new THREE.MeshStandardMaterial({ color: 0x1c1826, roughness: 0.8 }), TRIM_MAT = new THREE.MeshStandardMaterial({ color: 0x3b2f6e, roughness: 0.5 });
+const carWidth = c => Math.min(2.4, c.kind.len * 0.42);
+function makeCabin(c) {
+  const k = c.kind, w = carWidth(c), eye = k.eye || 1.0, seat = k.seat || 0.2, g = new THREE.Group();
+  const dash = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 0.32, 0.55), CABIN_MAT); dash.position.set(0, eye - 0.5, seat + 0.78); g.add(dash);
+  const lip = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 0.04, 0.6), TRIM_MAT); lip.position.set(0, eye - 0.33, seat + 0.76); g.add(lip);
+  const hood = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.22), CABIN_MAT); hood.position.set(-0.38, eye - 0.3, seat + 0.62); g.add(hood);
+  const col = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.4, 8), CABIN_MAT); col.rotation.x = Math.PI / 2 - 0.45; col.position.set(-0.38, eye - 0.42, seat + 0.55); g.add(col);
+  const wheel = new THREE.Group(); wheel.position.set(-0.38, eye - 0.36, seat + 0.4); wheel.rotation.x = -0.45;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.022, 8, 28), CABIN_MAT); wheel.add(rim);
+  for (const a of [0, 2.1, 4.2]) { const sp = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.17, 0.02), TRIM_MAT); sp.position.set(Math.sin(a) * 0.085, Math.cos(a) * 0.085, 0); sp.rotation.z = -a; wheel.add(sp); }
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 12), TRIM_MAT); hub.rotation.x = Math.PI / 2; wheel.add(hub);
+  g.add(wheel);
+  for (const s of [-1, 1]) { const pil = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.75, 0.08), CABIN_MAT); pil.position.set(s * w * 0.46, eye - 0.02, seat + 0.9); pil.rotation.x = -0.5; g.add(pil); }
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.95, 0.05, 0.5), CABIN_MAT); roof.position.set(0, eye + 0.34, seat + 0.55); g.add(roof);
+  const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.07, 0.03), TRIM_MAT); mirror.position.set(0, eye + 0.22, seat + 0.7); g.add(mirror);
+  g.visible = false; c.body.add(g); c.cabin = { g, wheel };
+}
+function cabinTick() {
+  const c = driving, on = !!(c && cam.view === 4 && !c.kind.ride);
+  if (c && on && !c.cabin) makeCabin(c);
+  for (const o of [c, cabinTick.last]) if (o && o.cabin) o.cabin.g.visible = on && o === c;
+  if (on) c.cabin.wheel.rotation.z = -(DASH.wheel || 0) * Math.PI / 180;
+  cabinTick.last = c;
+  if (DASH.el) DASH.el.classList.toggle("has3d", on);
+}
+// The driver's door: a panel in the car's paint, hinged at its front edge, opens and closes.
+function carDoor(c) {
+  if (!c || c.kind.ride || !c.body) return;
+  if (!c.door) {
+    const w = carWidth(c), L = Math.min(1.25, c.kind.len * 0.24), H = Math.min(0.95, (c.kind.eye || 1) * 0.75);
+    let col = 0xf4f4f2; c.body.traverse(o => { if (o.isMesh && o.material && o.material.color && col === 0xf4f4f2) col = o.material.color.getHex(); });
+    const hinge = new THREE.Group(); hinge.position.set(-w / 2, (c.kind.eye || 1) - 0.55, (c.kind.seat || 0.2) + 0.55);
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.06, H, L), new THREE.MeshStandardMaterial({ color: c.paint || col, roughness: 0.35, metalness: 0.3 }));
+    panel.position.set(0, 0, -L / 2); hinge.add(panel);
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.07, H * 0.4, L * 0.8), new THREE.MeshStandardMaterial({ color: 0x1a2230, roughness: 0.1, metalness: 0.6, transparent: true, opacity: 0.7 }));
+    glass.position.set(0, H * 0.45, -L / 2); hinge.add(glass);
+    hinge.visible = false; c.body.add(hinge); c.door = { hinge, t: 0 };
+  }
+  c.door.t = 1.1; c.door.hinge.visible = true;
+  DOORS.add(c);
+}
+const DOORS = new Set();
+function doorsTick(dt) {
+  for (const c of DOORS) {
+    const d = c.door; d.t -= dt;
+    const k = d.t > 0.8 ? (1.1 - d.t) / 0.3 : d.t > 0.3 ? 1 : Math.max(0, d.t / 0.3);
+    d.hinge.rotation.y = 1.1 * Math.min(1, k) * (k < 1 ? k * (2 - k) : 1);
+    if (d.t <= 0) { d.hinge.visible = false; DOORS.delete(c); }
+  }
 }
 
 /* ---------- the Ghosthouse hub look ----------
@@ -11149,3 +11283,98 @@ function townTick(dt) {
   }`;
   document.head.appendChild(css);
 })();
+
+/* ---------- a picture for everything ----------
+   Every piece, car and bit of gear shows what it looks like, not just its name. Pieces with a
+   picture made ahead of time use it; anything else is photographed in the game itself the first
+   time it's shown (a small studio shot of the real model), and kept for the rest of the session. */
+const THUMB = { r: null, cache: {}, q: Promise.resolve() };
+function thumbStudio(obj) {
+  // drawn by the game's own renderer into a small picture of its own (no second graphics context)
+  if (!THUMB.rt) { THUMB.rt = new THREE.WebGLRenderTarget(160, 160, { colorSpace: THREE.SRGBColorSpace }); THUMB.px = new Uint8Array(160 * 160 * 4); THUMB.cv = document.createElement("canvas"); THUMB.cv.width = THUMB.cv.height = 160; }
+  const sc = new THREE.Scene(); sc.add(new THREE.HemisphereLight(0xffffff, 0x3b2f6e, 1.5)); const d = new THREE.DirectionalLight(0xffffff, 2.4); d.position.set(4, 7, 5); sc.add(d);
+  sc.add(obj); obj.updateMatrixWorld(true);
+  const b = new THREE.Box3().setFromObject(obj), s = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3()), r = Math.max(0.05, s.length() / 2);
+  const cam = new THREE.PerspectiveCamera(32, 1, r / 100, r * 20); cam.position.set(c.x + r * 1.55, c.y + r * 0.95, c.z + r * 1.9); cam.lookAt(c);
+  const was = renderer.getRenderTarget(), cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha(), sh = renderer.shadowMap.enabled;
+  renderer.setRenderTarget(THUMB.rt); renderer.setClearColor(0x000000, 0); renderer.shadowMap.enabled = false; renderer.clear(); renderer.render(sc, cam);
+  renderer.readRenderTargetPixels(THUMB.rt, 0, 0, 160, 160, THUMB.px);
+  renderer.setRenderTarget(was); renderer.setClearColor(cc, ca); renderer.shadowMap.enabled = sh;
+  const g = THUMB.cv.getContext("2d"), im = g.createImageData(160, 160);
+  for (let y = 0; y < 160; y++) im.data.set(THUMB.px.subarray((159 - y) * 640, (160 - y) * 640), y * 640);   // the picture comes out upside down
+  g.putImageData(im, 0, 0);
+  const url = THUMB.cv.toDataURL("image/webp", 0.85); sc.remove(obj); return url;
+}
+async function thumbObject(key) {
+  const [t, n] = [key.slice(0, 1), key.slice(2)];
+  if (t === "m") { const src = await staticModel(n); return src ? src.clone(true) : null; }
+  if (t === "g") { const src = await gearModel(n); return src ? src.clone(true) : null; }
+  if (t === "b") { const [mat, col] = n.split("|"); let bm = BLOCK_MATS[mat] || BLOCK_MATS.stone; if (bm && col) { bm = bm.clone(); bm.color.set(col); } return new THREE.Mesh(new THREE.BoxGeometry(1, 0.6, 1), bm); }
+  return null;
+}
+function thumbFor(key) {
+  if (!THUMB.cache[key]) THUMB.cache[key] = (THUMB.q = THUMB.q.then(async () => { try { const o = await thumbObject(key); return o ? thumbStudio(o) : null; } catch (e) { return null; } }));
+  return THUMB.cache[key];
+}
+// Fill every <img data-thumb="kind:name"> under root that has no picture yet.
+function thumbFill(root) {
+  if (!root) return;
+  for (const im of root.querySelectorAll("img[data-thumb]")) {
+    if (im.dataset.done) continue; im.dataset.done = 1;
+    const k = im.dataset.thumb, fileOk = im.getAttribute("src");
+    const shoot = () => thumbFor(k).then(u => { if (u) im.src = u; else im.style.visibility = "hidden"; });
+    if (fileOk) im.onerror = () => { im.onerror = null; shoot(); }; else shoot();
+  }
+}
+window.GILL_THUMB = thumbFill;
+
+/* ---------- the new Meshy pieces in the world ----------
+   The forests' hens, hives, mushrooms and berry bushes, the market board, logs, boulders, cliffs,
+   a cave and a hill out in the wild, and the Ghost House itself: the central base, a landmark on
+   every map. Each one still has its drawn-in-code stand-in underneath, used if a model can't load. */
+async function swapModel(g, name, height, keep = 0) {
+  const src = await staticModel(name); if (!src) return false;
+  const m = src.clone(true), sz = new THREE.Box3().setFromObject(m).getSize(new THREE.Vector3());
+  m.scale.setScalar(height / Math.max(0.01, sz.y));
+  const b = new THREE.Box3().setFromObject(m), c = b.getCenter(new THREE.Vector3());
+  m.position.set(-c.x, -b.min.y, -c.z);
+  m.traverse(o => { if (o.isMesh) { o.castShadow = !phone; o.receiveShadow = true; } });
+  g.children.forEach((o, i) => { if (i >= keep) o.visible = false; });
+  g.add(m); g.userData.model = m; return true;
+}
+const _wildHen = wildHen, _wildHive = wildHive, _wildMushroom = wildMushroom, _marketBoard = marketBoard;
+wildHen = function (x, z) { const h = _wildHen(x, z); swapModel(h.g, "w-hen", 0.55); return h; };
+wildHive = function (x, z) { const g = _wildHive(x, z); swapModel(g, "w-beehive", 1.5); return g; };
+wildMushroom = function (x, z) { const g = _wildMushroom(x, z); swapModel(g, "w-mushrooms", 0.45); return g; };
+marketBoard = function (x, z, yaw) { _marketBoard(x, z, yaw); const mk = MARKETS[MARKETS.length - 1]; if (mk) swapModel(mk.g, "mk-board", 3.1); };
+// More in each forest: fallen logs, boulders, and at the edges a cliff, a cave and a hill.
+async function wildExtras() {
+  const r = rng(777);
+  for (const s of WILD.spots.filter(s => s.kind === "forest")) {
+    for (let i = 0; i < 3; i++) { const a = r() * 6.28, d = 5 + r() * 20; placeThing("w-log", s.x + Math.cos(a) * d, s.z + Math.sin(a) * d, r() * 6.28, 3, { h: 0.8, walk: true, pad: 0.3 }); }
+    for (let i = 0; i < 2; i++) { const a = r() * 6.28, d = 6 + r() * 22; placeThing("w-boulders", s.x + Math.cos(a) * d, s.z + Math.sin(a) * d, r() * 6.28, 2.6, { h: 1.6, pad: 0.3 }); }
+    const a = r() * 6.28, kind = ["x-cliff", "x-cave", "x-hill"][Math.floor(r() * 3)];
+    placeThing(kind, s.x + Math.cos(a) * 34, s.z + Math.sin(a) * 34, a + Math.PI, kind === "x-hill" ? 10 : kind === "x-cave" ? 8 : 6, { h: kind === "x-hill" ? 3 : 6, walk: kind !== "x-cave", pad: 0.5 });
+  }
+  // berry bushes: the Meshy bush beside the stand-in spot
+  // (berry bushes stay the nature-pack bush: the Meshy one was too dense to run well)
+}
+// The Ghost House: the central base, on open ground near the middle of the map.
+const HQ = { made: false, x: 0, z: 0 };
+async function placeHQ() {
+  if (HQ.made || !CITY.length) return; HQ.made = true;
+  const cx = WORLD_W / 2, cz = WORLD_H / 2;
+  for (let t = 0; t < 80; t++) {
+    const a = t * 0.9, d = 20 + t * 4, x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
+    if (inPlace(x, z) || onRoad(x, z, 12) || onRiver(x, z, 12) || blocked(x, z, 11)) continue;
+    let yaw = 0, best = 1e9;
+    if (typeof NET !== "undefined") for (const e of NET.edges) { const p = edgeAt(e, e.len / 2), dd = Math.hypot(p.x - x, p.z - z); if (dd < best) { best = dd; yaw = Math.atan2(p.x - x, p.z - z); } }
+    const ok = await placeThing("ghosthouse", x, z, yaw, 18, { h: 11, pad: 1 });
+    if (ok) { HQ.x = x; HQ.z = z; return; }
+  }
+}
+function kitTick() {
+  if (state !== "play" || !(mission && mission.def.free)) return;
+  if (WILD.made && !kitTick.extras) { kitTick.extras = true; setTimeout(wildExtras, 4000); }
+  if (!HQ.made) placeHQ();
+}

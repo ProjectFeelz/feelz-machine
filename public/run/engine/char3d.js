@@ -460,6 +460,24 @@ function backRun(root) {
   });
 }
 
+// The new rig's moves were made with wide arm space so the arms clear his jacket; each upper arm
+// is brought in toward his body by this much (the same as in G.I.L.L.).
+const _ai = {};
+function armsIn(root, ang) {
+  if (!_ai.f) { _ai.f = new THREE.Vector3(); _ai.q = new THREE.Quaternion(); _ai.pq = new THREE.Quaternion(); _ai.rq = new THREE.Quaternion(); }
+  if (!root.userData.armsIn) root.userData.armsIn = ["Left", "Right"].map(sd => { let f = null; root.traverse(o => { if (!f && o.isBone && new RegExp("mixamorig:?" + sd + "Arm$").test(o.name)) f = o; }); if (f) keepRest(root, f); return f; });
+  root.updateMatrixWorld(true);
+  root.getWorldQuaternion(_ai.rq);
+  _ai.f.set(0, 0, 1).applyQuaternion(_ai.rq).normalize();
+  root.userData.armsIn.forEach((bone, i) => {
+    if (!bone) return;
+    bone.parent.getWorldQuaternion(_ai.pq);
+    _ai.q.setFromAxisAngle(_ai.f, (i === 0 ? -1 : 1) * ang);
+    bone.quaternion.premultiply(_ai.pq.clone().invert().multiply(_ai.q).multiply(_ai.pq));
+    bone.updateMatrixWorld(true);
+  });
+}
+
 const FLY_POSE = { lean: 1.2, backLeg: 0.3, backKnee: 0.05, frontLeg: -1.2, frontKnee: 1.7, armOut: 1.0, armFwd: -2.1, armBack: 1.3, foreOut: 0, head: -1.0 };
   // Flying, superhero style: body leaning forward almost level, arms spread wide,
   // one leg trailing straight behind, the other knee drawn up. Built on her idle pose
@@ -567,10 +585,15 @@ const FLY_POSE = { lean: 1.2, backLeg: 0.3, backKnee: 0.05, frontLeg: -1.2, fron
     restoreRest(m.root);
     m.mixer.update(0);
     const back = !!(opts && opts.turn === 2), running = a.clip.name === "run" || a.clip.name === "sprint";
-    if (running) armSwing(m.root, back ? BACK_SWING : ARM_SWING);
-    if (back && running) backRun(m.root);
-    if (opts && opts.fly) flyPose(m.root, FLY_POSE);
-    else armClear(m.root, /^crouch/.test(a.clip.name), back);
+    if (m.def && m.def.natural) {
+      // the new rig moves properly by itself: only its arms are brought in a touch, as in G.I.L.L.
+      if (m.def.armsIn) armsIn(m.root, m.def.armsIn);
+    } else {
+      if (running) armSwing(m.root, back ? BACK_SWING : ARM_SWING);
+      if (back && running) backRun(m.root);
+      if (opts && opts.fly) flyPose(m.root, FLY_POSE);
+      else armClear(m.root, /^crouch/.test(a.clip.name), back);
+    }
     m.holder.visible = true;
     m.holder.rotation.y = (facing < 0 ? -1 : 1) * Math.PI / 2 * (opts && opts.turn !== undefined ? opts.turn : 1);
     // Frame the shot: the same metres-per-pixel as the 2D world.
@@ -745,6 +768,6 @@ const FLY_POSE = { lean: 1.2, backLeg: 0.3, backKnee: 0.05, frontLeg: -1.2, fron
 
 // Koda loads straight away; Zora and the enemies the first time they appear.
 if (typeof CHAR3D !== "undefined") {
-  for (const def of [CHAR3D.koda, CHAR3D.zora, ...Object.values(CHAR3D.enemies || {}), ...Object.values(CHAR3D.props || {}), ...Object.values(CHAR3D.townsfolk || {})]) Char3D.register(def);
+  for (const def of [CHAR3D.koda, CHAR3D.kodaNew, CHAR3D.zora, ...Object.values(CHAR3D.enemies || {}), ...Object.values(CHAR3D.props || {}), ...Object.values(CHAR3D.townsfolk || {})]) Char3D.register(def);
   if (CHAR3D.koda && Object.keys(CHAR3D.koda.clips || {}).length) Char3D.preload(CHAR3D.koda);
 }

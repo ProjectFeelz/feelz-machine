@@ -476,6 +476,10 @@ const warden3D = (id, metres) => ({ id, src: "assets/models/" + id + ".glb", met
 const CHAR3D = {
   koda: { id: "koda", src: "assets/models/koda.glb", metres: 1.62, clips: RUNNER_CLIPS },
   zora: { id: "zora", src: "assets/models/zora.glb", metres: 1.58, clips: RUNNER_CLIPS },
+  // Koda's new rig (the one G.I.L.L. uses): its run has the arms swinging clear of his body on
+  // their own, so the inward runs use it as it is. Moves it doesn't have come from the one above.
+  kodaNew: { id: "koda-new", src: "../gill/models/koda.glb", metres: 1.62, natural: true, armsIn: 0.2,
+    clips: { idle: "idle", run: "run", sprint: "sprint", jump: { clip: "jump", loop: false }, fall: "fall" } },
   // By SPRITES.enemies kind; "warden" is the Street Warden.
   enemies: {
     warden:   warden3D("street-warden", 1.96),

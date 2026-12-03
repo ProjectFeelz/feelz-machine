@@ -487,11 +487,12 @@ const Inward3D = (() => {
     // the 3D runner when it can be drawn (player one; the co-op partner keeps the tinted sheet)
     let used3 = false;
     if (r.card3 && p.id === 1) {
-      const id = mission.player === "zora" ? "zora" : "koda";
       const an = p.islide > 0 ? "slide" : p.iy > 0 ? (p.ivy > 0 ? "jump" : "fall") : "run";
+      // Koda runs in on his new rig; a move it hasn't got (the slide) comes from the older one.
+      const id = mission.player === "zora" ? "zora" : (Char3D.has("koda-new", an) ? "koda-new" : "koda");
       if (Char3D.has(id, an)) {
         const t = an === "run" ? p.animClock * 1.45 : an === "slide" ? (0.75 - p.islide) / 0.75 : an === "jump" ? Math.min(0.95, 0.25 + (1 - p.ivy / IN_JUMP) * 0.5) : p.animClock;
-        const outfit = id === "koda" && OUTFITS[playerOutfit] ? OUTFITS[playerOutfit].jacket : null;
+        const outfit = (id === "koda" || id === "koda-new") && OUTFITS[playerOutfit] ? OUTFITS[playerOutfit].jacket : null;
         const c = Char3D.render(id, "inward" + p.id, an, t, 1, { turn: 2, outfit });   // turned right round: back to the camera
         if (c) {
           const g = r.c3.getContext("2d"); g.clearRect(0, 0, r.c3.width, r.c3.height); g.drawImage(c, 0, 0);
