@@ -703,7 +703,7 @@ function clearOfRoads(b, r, maxD = 70, shrink = true, fits = () => true) {
 }
 // Real heights for the buildings that have a set number of floors, so a two storey tavern
 // never comes out the size of an office block when a street asks for something tall.
-const NATURAL_H = { phoneshop: 3.2, shisanyama: 5, churchhall: 8.5, hostelblock: 7, mall: 12, rankbig: 5.5, ranksmall: 4, shebeen: 4.6, tuckshop: 3.5, barbershop: 3.4, wendy: 2.9, rdp2: 6.8, clinic: 5.2, school: 5.6, hall: 7, carwash: 5, office: 42, trainstation: 8.5, "lc-flats": 10.5, "lc-tavern": 7.5, "lc-hostel": 7.5, "lc-rows": 7, "mc-apt5": 17, "mc-deco": 21 };
+const NATURAL_H = { firestation: 8, safetystation: 6, library: 8, apartments: 16, shopstrip: 5, hospital: 12, watertower: 16, studio: 6, radiostation: 10, gym: 7, ghosthouse: 11, phoneshop: 3.2, shisanyama: 5, churchhall: 8.5, hostelblock: 7, mall: 12, rankbig: 5.5, ranksmall: 4, shebeen: 4.6, tuckshop: 3.5, barbershop: 3.4, wendy: 2.9, rdp2: 6.8, clinic: 5.2, school: 5.6, hall: 7, carwash: 5, office: 42, trainstation: 8.5, "lc-flats": 10.5, "lc-tavern": 7.5, "lc-hostel": 7.5, "lc-rows": 7, "mc-apt5": 17, "mc-deco": 21 };
 async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = false, freeYaw = false) {
   if (NATURAL_H[name]) height = Math.min(height, NATURAL_H[name] * (0.92 + ((x * 7 + z * 13) % 1 + 1) % 1 * 0.16));
   if (!force && (ridgeAt(x, z) > 0.3 || ridgeAt(x - 8, z - 8) > 0.6 || ridgeAt(x + 8, z + 8) > 0.6 || ridgeAt(x - 8, z + 8) > 0.6 || ridgeAt(x + 8, z - 8) > 0.6)) return;
@@ -742,14 +742,22 @@ async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = fals
   });
   scene.add(m); FAR_CULL.push(m);
   const b = new THREE.Box3().setFromObject(m);
-  const blk = { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, base, mesh: m, mats, faded: false, building: name, cells: buildingCells(m, base, b), paintKey: PAINTABLE.has(name) ? paintKey(x, z) : null };
+  const blk = { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, base, mesh: m, mats, faded: false, building: name, cells: buildingCells(m, base, b, !OPEN_BUILDINGS.has(name)), paintKey: PAINTABLE.has(name) ? paintKey(x, z) : null };
   blockers.push(blk);
+  if (garageSpec(name) && typeof addGarage === "function") addGarage(blk, name);
   return blk;
 }
 /* What a body bumps into, from the building's real shape: every bit of wall, pillar or
    stair at body height (knee to head) is marked on a fine grid, and the marks are joined
    into boxes. Open ground floors, archways and doorways stay open to walk through. */
-function buildingCells(root, base, box) {
+// Buildings people walk under or through (a taxi rank, a forecourt canopy, a car wash): only their
+// posts and walls stop you. Every other building is solid right across, windows and doorways in its
+// model included: you go in only by a door the game puts there.
+const OPEN_BUILDINGS = new Set(["rankbig", "ranksmall", "carwash", "filling", "taxirank", "canopy", "trainstation", "mall", "x-station", "bleacher"]);
+// Buildings with a garage: its door width and how many (see addGarage).
+function garageSpec(name) { return { firestation: { w: 4.2, n: 2 }, ghosthouse: { w: 4.6, n: 1 }, gym: { w: 3.6, n: 1 }, studio: { w: 3.2, n: 1 } }[name] || null; }
+const GARAGE_DOORS = [];
+function buildingCells(root, base, box, solid = false) {
   const C = 0.6, lo = base + 0.35, hi = base + 1.9;
   const nx = Math.max(1, Math.ceil((box.max.x - box.min.x) / C)), nz = Math.max(1, Math.ceil((box.max.z - box.min.z) / C));
   const grid = new Uint8Array(nx * nz);
@@ -775,6 +783,12 @@ function buildingCells(root, base, box) {
       }
     }
   });
+  if (solid) {
+    // fill every cell that lies between walls both along its row and down its column
+    const rs = new Int32Array(nz).fill(-1), re = new Int32Array(nz).fill(-1), cs = new Int32Array(nx).fill(-1), ce = new Int32Array(nx).fill(-1);
+    for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) if (grid[z * nx + x]) { if (rs[z] < 0) rs[z] = x; re[z] = x; if (cs[x] < 0) cs[x] = z; ce[x] = z; }
+    for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) if (!grid[z * nx + x] && rs[z] >= 0 && x > rs[z] && x < re[z] && cs[x] >= 0 && z > cs[x] && z < ce[x]) grid[z * nx + x] = 1;
+  }
   let marked = 0; for (const g of grid) marked += g;
   // Hardly anything at body height (an odd model): treat the whole footprint as solid.
   if (marked < (nx + nz) * 0.6) return null;
@@ -1337,6 +1351,8 @@ function blocked(x, z, r, y = null, isKoda = false) {
       const inRoom = x > b.minX + r && x < b.maxX - r && z > b.minZ + r && z < b.maxZ - r;
       if (atDoor || (inRoom && typeof insideB !== "undefined" && insideB === b)) continue;
     }
+    // a garage bay: open once its door is up
+    if (b.bay && [b.bay, ...(b.bays || [])].some(y => y.open && x > y.minX + r * 0.5 && x < y.maxX - r * 0.5 && z > y.minZ + r * 0.5 && z < y.maxZ - r * 0.5)) continue;
     if (b.mud) { if (isKoda) continue; if (b.bridgeOver) continue; if (onBridge(x, z)) continue; }
     else if ((b.ramp ? rampTop(b, x, z) : b.top) <= y + STEP_UP) continue;
     if (x > b.minX - r && x < b.maxX + r && z > b.minZ - r && z < b.maxZ + r) { if (!b.cells || inCells(b.cells, x, z, r)) return b; }
@@ -5219,6 +5235,7 @@ function frame(now) {
   if (koda && (!isFinite(camera.position.x) || !isFinite(camera.position.y) || !isFinite(camera.position.z))) { cam.pull = undefined; cam.py = undefined; updateCamera(0, true); }
   skyTick(real); carsTick(real); adsTick(); jetTick(real); streetTick(real);
   if (state === "cine") cineTick(real);
+  if (typeof styleOffset === "function") styleOffset();
   if (!window.GILL_NORENDER) renderer.render(scene, camera);
   if (FILM) filmTick();
 }
@@ -7446,6 +7463,7 @@ async function renderShop() {
    shows when your Feelz Machine account has a birth date showing 18 or over. */
 const CHAT_BAD = /\b(fuck|shit|bitch|cunt|nigg|fag|dick|pussy|slut|whore)\w*/gi;
 function chatShow(name, colour, text) {
+  if (typeof PHONE_CHAT !== "undefined") { PHONE_CHAT.push({ name: name.replace(/ \(you\)$/, ""), text, me: / \(you\)$/.test(name) }); if (RADIO.open && RADIO.app === "chat") RADIO.draw(); }
   const p2 = document.createElement("p");
   p2.innerHTML = `<b style="color:${hexCol(colour)}"></b><span></span>`;
   p2.querySelector("b").textContent = name; p2.querySelector("span").textContent = text;
@@ -7463,7 +7481,7 @@ function chatOpen() { if (!coop.ch) return; $("chatBox").classList.remove("hidde
 $("btnChat").addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); chatOpen(); });
 $("chatSend").addEventListener("click", chatSend);
 $("chatInput").addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter") chatSend(); if (e.key === "Escape") { $("chatBox").classList.add("hidden"); e.target.blur(); } });
-addEventListener("keydown", e => { if (e.code === "KeyT" && coop.ch && (state === "play" || state === "build") && document.activeElement !== $("chatInput")) { e.preventDefault(); chatOpen(); } });
+addEventListener("keydown", e => { if (e.code === "KeyT" && coop.ch && (state === "play" || state === "build") && document.activeElement !== $("chatInput") && (!document.activeElement || document.activeElement.id !== "phoneChat")) { e.preventDefault(); if (typeof togglePlayer === "function") { RADIO.style = "phone"; RADIO.app = "chat"; togglePlayer(true); setTimeout(() => { const c = $("phoneChat"); if (c) c.focus(); }, 50); } else chatOpen(); } });
 // Voice: a direct audio link to each other adult in the room who has their voice on.
 const voice = { ok: false, on: false, stream: null, peers: new Map() };
 async function voiceCheck() { if (!ONLINE) return false; try { const { data } = await ONLINE.rpc("gill_voice_ok"); voice.ok = data === true; } catch (e) { voice.ok = false; } return voice.ok; }
@@ -7512,8 +7530,8 @@ function voiceWire(ch) {
 }
 function showRoomButtons() {
   const inRoom = !!coop.ch && (state === "play" || state === "build");
-  $("btnChat").classList.toggle("hidden", !inRoom);
-  $("btnVoice").classList.toggle("hidden", !(inRoom && voice.ok));
+  // chat and voice live on the phone now
+  $("btnChat").classList.add("hidden"); $("btnVoice").classList.add("hidden");
   document.body.classList.toggle("roam", !!(mission && mission.def.free));
 }
 
@@ -10665,6 +10683,20 @@ try { RADIO.style = localStorage.getItem("gill.player") || "phone"; } catch (e) 
     #player .mode { display: flex; background: rgba(0,0,0,.6); border: 1px solid rgba(255,255,255,.08); border-radius: 999px; overflow: hidden; }
     #player .mode button, #player .x { border: 0; padding: 6px 12px; background: transparent; color: rgba(255,255,255,.45); font: 700 11px Inter, Arial, sans-serif; letter-spacing: .04em; cursor: pointer; }
     #player .mode button.on { background: #fff; color: #000; }
+    #player .apps { display: flex; gap: 4px; margin: -4px 0 10px; }
+    #player .apps button { flex: 1; border: 0; border-radius: 10px; padding: 6px 0; background: rgba(0,0,0,.45); color: rgba(255,255,255,.6); font: 700 11px Inter, Arial, sans-serif; cursor: pointer; }
+    #player .apps button.on { background: rgba(255,255,255,.92); color: #000; }
+    #player .app { min-height: 330px; display: flex; flex-direction: column; gap: 8px; }
+    #player .msgs { flex: 1; max-height: 250px; overflow: auto; touch-action: pan-y; display: flex; flex-direction: column; gap: 6px; }
+    #player .msg { background: rgba(255,255,255,.1); border-radius: 12px 12px 12px 4px; padding: 6px 9px; font-size: 12px; }
+    #player .msg.me { align-self: flex-end; background: #c77dff; color: #120f1f; border-radius: 12px 12px 4px 12px; }
+    #player .msg b { display: block; font-size: 10px; opacity: .75; }
+    #player .send { display: flex; gap: 6px; }
+    #player .send input { flex: 1; min-width: 0; border-radius: 999px; border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.4); color: #fff; padding: 8px 12px; font: 600 13px Inter, Arial, sans-serif; }
+    #player .send button, #player .vbtn { border: 0; border-radius: 999px; padding: 8px 14px; background: #fff; color: #000; font: 800 12px Inter, Arial, sans-serif; cursor: pointer; }
+    #player .vbtn { width: 120px; height: 120px; border-radius: 50%; align-self: center; margin-top: 30px; font-size: 14px; }
+    #player .vbtn.on { background: #7fe39a; }
+    #player .note2 { font-size: 12px; opacity: .7; text-align: center; }
     #player .x { border-radius: 999px; background: rgba(0,0,0,.5); color: rgba(255,255,255,.7); }
     /* the Walkman: a cassette deck */
     #player .wk { width: 300px; border-radius: 18px; padding: 14px; background: linear-gradient(160deg, #3b2f6e, #1c1536); border: 2px solid #4a3aa0; box-shadow: 0 20px 50px rgba(0,0,0,.6); }
@@ -10686,7 +10718,39 @@ try { RADIO.style = localStorage.getItem("gill.player") || "phone"; } catch (e) 
   document.body.appendChild(btn); RADIO.btn = btn;
   addEventListener("keydown", e => { if (e.code === "KeyM" && state === "play" && mission && mission.def.free) togglePlayer(); });
 })();
-function togglePlayer(on = !RADIO.open) { RADIO.open = on; RADIO.el.classList.toggle("show", on); if (on) { loadLists(); RADIO.draw(); } }
+function togglePlayer(on = !RADIO.open) { RADIO.open = on; RADIO.el.classList.toggle("show", on); if (on) { loadLists(); albumCovers(); RADIO.draw(); } miniDraw(); }
+// The album's own artwork, song by song, from Feelz Machine.
+async function albumCovers() {
+  if (albumCovers.done || !ONLINE) return; albumCovers.done = true;
+  try {
+    const ids = S.missions.filter(d => d.trackId).map(d => d.trackId);
+    const { data } = await ONLINE.from("tracks").select("id,cover_artwork_url").in("id", ids);
+    for (const r of data || []) for (const d of S.missions) if (d.trackId === r.id && r.cover_artwork_url) d.cover = r.cover_artwork_url;
+    RADIO.draw(); miniDraw();
+  } catch (e) { albumCovers.done = false; }
+}
+// Put away, the phone keeps playing: a small bar shows what's on, with play and pause.
+(function makeMini() {
+  const m = document.createElement("div"); m.id = "miniPlayer";
+  m.innerHTML = `<style>
+    #miniPlayer { position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 45; display: none; align-items: center; gap: 8px; padding: 6px 8px 6px 6px; border-radius: 14px; background: rgba(11,8,20,.92); border: 1px solid rgba(199,125,255,.35); color: #fff; font: 700 12px Inter, Arial, sans-serif; max-width: 240px; cursor: pointer; }
+    #miniPlayer.show { display: flex; }
+    #miniPlayer i { width: 34px; height: 34px; border-radius: 8px; background: #1f1740 center/cover; flex: none; }
+    #miniPlayer span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #miniPlayer button { width: 30px; height: 30px; border-radius: 50%; border: 0; background: #fff; color: #000; font: 900 12px Inter, Arial, sans-serif; cursor: pointer; flex: none; }
+  </style><i></i><span></span><button data-m="play" aria-label="play or pause"></button>`;
+  document.body.appendChild(m); RADIO.mini = m;
+  m.addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); if (e.target.closest("button")) { playerCmd("play"); miniDraw(); } else togglePlayer(true); });
+})();
+function miniDraw() {
+  const m = RADIO.mini; if (!m) return;
+  const free = state === "play" && mission && mission.def.free;
+  const on = free && !RADIO.open && !!RADIO.now;
+  m.classList.toggle("show", on); if (!on) return;
+  m.querySelector("i").style.backgroundImage = `url('${String(RADIO.now.cover || "cover.webp").replace(/'/g, "%27")}')`;
+  m.querySelector("span").textContent = RADIO.now.song || "";
+  m.querySelector("button").textContent = RADIO.paused ? "▶" : "❚❚";
+}
 async function loadLists() {
   if (RADIO.lists || !ONLINE) return;
   try {
@@ -10709,6 +10773,9 @@ async function playList(id) {
 }
 function playerCmd(p, i) {
   if (p === "close") return togglePlayer(false);
+  if (p === "app") { RADIO.app = i; return RADIO.draw(); }
+  if (p === "chatsend") { const box = $("phoneChat"); if (box && box.value.trim()) { $("chatInput").value = box.value; chatSend(); } return RADIO.draw(); }
+  if (p === "voice") { voiceToggle().then(() => RADIO.draw()); return; }
   if (p === "style") { RADIO.style = i === "walkman" || i === "phone" ? i : RADIO.style === "phone" ? "walkman" : "phone"; try { localStorage.setItem("gill.player", RADIO.style); } catch (e) { /* no storage */ } return RADIO.draw(); }
   if (p === "list") return playList(i);
   if (!(mission && mission.def.free)) return;
@@ -10717,6 +10784,19 @@ function playerCmd(p, i) {
   if (p === "play") { const ac = music.ac; if (!ac) return; RADIO.paused = !RADIO.paused; RADIO.paused ? ac.suspend() : ac.resume(); }
   RADIO.draw();
 }
+// The phone's other apps: chat with the room, and voice for adults.
+const PHONE_CHAT = [];
+function phoneApp() {
+  const esc2 = s => String(s).replace(/[<>&"]/g, "");
+  const inRoom = typeof coop !== "undefined" && !!coop.ch;
+  if (RADIO.app === "chat") {
+    if (!inRoom) return `<div class="app"><p class="note2" style="margin-top:60px">Chat is with friends in your room. Open Play together, make a room or join one, and chat here.</p></div>`;
+    return `<div class="app"><div class="msgs" id="phoneMsgs">${PHONE_CHAT.slice(-30).map(m => `<div class="msg ${m.me ? "me" : ""}"><b>${esc2(m.name)}</b>${esc2(m.text)}</div>`).join("") || `<p class="note2">No messages yet. Say hi.</p>`}</div><div class="send"><input id="phoneChat" maxlength="120" placeholder="Message the room" autocomplete="off"><button data-p="chatsend">Send</button></div></div>`;
+  }
+  if (!inRoom) return `<div class="app"><p class="note2" style="margin-top:60px">Voice is with friends in your room. Open Play together, make a room or join one, then talk here.</p></div>`;
+  if (!voice.ok) return `<div class="app"><p class="note2" style="margin-top:60px">Voice is for players 18 and over. Add your birth date to your Feelz Machine account to switch it on.</p></div>`;
+  return `<div class="app"><button class="vbtn ${voice.on ? "on" : ""}" data-p="voice">${voice.on ? "Talking<br><small>tap to mute</small>" : "Tap to talk"}</button><p class="note2">${voice.on ? "Everyone in the room with voice on can hear you." : "Your microphone stays off until you tap."}</p></div>`;
+}
 RADIO.draw = function () {
   if (!RADIO.open) return;
   const d = RADIO.now || {}, title = d.song || "Nothing playing", cover = d.cover || "cover.webp";
@@ -10724,17 +10804,26 @@ RADIO.draw = function () {
   const I = { prev: '<svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>', next: '<svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>', play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>', pause: '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>' };
   const ctl = `<div class="ctl"><button data-p="prev" aria-label="previous">${I.prev}</button><button class="big" data-p="play" aria-label="play or pause">${RADIO.paused ? I.play : I.pause}</button><button data-p="next" aria-label="next">${I.next}</button></div>`;
   const top = `<div class="top"><div class="mode"><button data-p="style" data-i="phone" class="${RADIO.style === "phone" ? "on" : ""}">Phone</button><button data-p="style" data-i="walkman" class="${RADIO.style === "walkman" ? "on" : ""}">Walkman</button></div><button class="x" data-p="close">Close</button></div>`;
+  const apps = `<div class="apps">${[["music", "♫ Music"], ["chat", "💬 Chat"], ["voice", "🎙 Voice"]].map(([k, t]) => `<button data-p="app" data-i="${k}" class="${(RADIO.app || "music") === k ? "on" : ""}">${t}</button>`).join("")}</div>`;
   const tm = `<div class="tm"><span id="plCur">0:00</span><span id="plDur">${RADIO.len ? fmtT(RADIO.len) : "0:00"}</span></div>`;
   $("playerBody").innerHTML = RADIO.style === "phone"
-    ? `<div class="ph"><div class="scr" style="--cov:url('${String(cover).replace(/'/g, "%27")}')"><div class="notch"></div>${top}<div class="art" style="background-image:url('${String(cover).replace(/'/g, "%27")}')"></div><div class="t">${title.replace(/[<>&"]/g, "")}</div><div class="a">${RADIO.listName.replace(/[<>&"]/g, "")} · Feelz Machine</div><div class="bar"><i id="plBar"></i></div>${tm}${ctl}${lists}</div></div>`
+    ? (RADIO.app && RADIO.app !== "music" ? `<div class="ph"><div class="scr" style="--cov:url('${String(cover).replace(/'/g, "%27")}')"><div class="notch"></div>${top}${apps}${phoneApp()}</div></div>` : `<div class="ph"><div class="scr" style="--cov:url('${String(cover).replace(/'/g, "%27")}')"><div class="notch"></div>${top}${apps}<div class="art" style="background-image:url('${String(cover).replace(/'/g, "%27")}')"></div><div class="t">${title.replace(/[<>&"]/g, "")}</div><div class="a">${RADIO.listName.replace(/[<>&"]/g, "")} · Feelz Machine</div><div class="bar"><i id="plBar"></i></div>${tm}${ctl}${lists}</div></div>`)
     : `<div class="wk">${top}<div class="cas"><div class="lab">${title.replace(/[<>&"]/g, "")}</div><div class="reels"><div class="reel"></div><div class="reel"></div></div></div><div class="a" style="margin-top:8px">${RADIO.listName.replace(/[<>&"]/g, "")}</div>${ctl}${lists}</div>`;
   RADIO.el.classList.toggle("paused", RADIO.paused);
+  const pc = $("phoneChat"); if (pc) { pc.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter") playerCmd("chatsend"); }); const ms = $("phoneMsgs"); if (ms) ms.scrollTop = ms.scrollHeight; }
+  miniDraw();
+  // On a short screen (a phone on its side) the whole player shrinks to fit, never cut off.
+  requestAnimationFrame(() => { const b = $("playerBody").firstElementChild; if (!b) return; const k = Math.min(1, (innerHeight - 96) / Math.max(1, b.offsetHeight)); RADIO.el.style.transformOrigin = "bottom right"; RADIO.el.style.transform = k < 1 ? `scale(${k.toFixed(3)})` : ""; });
 };
+addEventListener("resize", () => { if (RADIO.open) RADIO.draw(); });
+// The music button only shows in free roam; on the title screen and in missions it's away.
+setInterval(() => { if (RADIO.btn && !(state === "play" && mission && mission.def.free)) RADIO.btn.style.display = "none"; }, 400);
 const fmtT = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 function radioTick() {
   const free = state === "play" && mission && mission.def.free;
   if (RADIO.btn) RADIO.btn.style.display = free ? "block" : "none";
   if (!free && RADIO.open) togglePlayer(false);
+  if ((radioTick.mt = (radioTick.mt || 0) + 1) % 30 === 0) miniDraw();
   if (RADIO.open && music.ac && RADIO.len) { const bar = $("plBar"); const el = music.ac.currentTime - (music.t0 || 0); if (bar) bar.style.width = Math.min(100, (el / RADIO.len) * 100) + "%"; const cu = $("plCur"); if (cu) cu.textContent = fmtT(Math.min(el, RADIO.len)); const du = $("plDur"); if (du) du.textContent = fmtT(RADIO.len); }
 }
 
@@ -11180,6 +11269,7 @@ function dropStolenCar() {
   for (let i = PARKED_CARS.length - 1; i >= 0; i--) if (PARKED_CARS[i].stolenFrom) { scene.remove(PARKED_CARS[i].g); PARKED_CARS.splice(i, 1); }
 }
 function townTick(dt) {
+  if (typeof garageTick === "function") garageTick(dt);
   if (typeof houseDoorsTick === "function") houseDoorsTick(dt);
   if (typeof kitTick === "function") kitTick();
   thinkTick(dt); cabinTick(); doorsTick(dt);
@@ -11328,6 +11418,16 @@ function thumbFill(root) {
 }
 window.GILL_THUMB = thumbFill;
 
+// Dressing Koda: the picture slides over so he stands clear of the style menu, not behind it.
+function styleOffset() {
+  const on = typeof shown === "function" && shown("style"), card = on && document.querySelector(".style-card");
+  if (on && card) {
+    const W = innerWidth, H = innerHeight, cw = card.getBoundingClientRect().width;
+    const want = Math.round(Math.min(W * 0.3, (cw + 40) / 2));
+    if (!camera.view || camera.view.offsetX !== want || camera.view.fullWidth !== W) camera.setViewOffset(W, H, want, 0, W, H);
+  } else if (camera.view && camera.view.enabled) camera.clearViewOffset();
+}
+
 /* ---------- the new Meshy pieces in the world ----------
    The forests' hens, hives, mushrooms and berry bushes, the market board, logs, boulders, cliffs,
    a cave and a hill out in the wild, and the Ghost House itself: the central base, a landmark on
@@ -11369,7 +11469,7 @@ async function placeHQ() {
     if (inPlace(x, z) || onRoad(x, z, 12) || onRiver(x, z, 12) || blocked(x, z, 11)) continue;
     let yaw = 0, best = 1e9;
     if (typeof NET !== "undefined") for (const e of NET.edges) { const p = edgeAt(e, e.len / 2), dd = Math.hypot(p.x - x, p.z - z); if (dd < best) { best = dd; yaw = Math.atan2(p.x - x, p.z - z); } }
-    const ok = await placeThing("ghosthouse", x, z, yaw, 18, { h: 11, pad: 1 });
+    const ok = await placeBuilding("ghosthouse", x, z, yaw, 11, 18, true, true);
     if (ok) { HQ.x = x; HQ.z = z; return; }
   }
 }
@@ -11377,4 +11477,48 @@ function kitTick() {
   if (state !== "play" || !(mission && mission.def.free)) return;
   if (WILD.made && !kitTick.extras) { kitTick.extras = true; setTimeout(wildExtras, 4000); }
   if (!HQ.made) placeHQ();
+}
+
+/* ---------- garage doors ----------
+   The buildings with a garage (the fire station, the Ghost House, the boxing gym, the car wash's
+   bay) get a roll-up door on the side facing the street. It rolls up when a car or Koda comes to
+   it and the bay behind is open to drive into; it rolls down again once they've gone. */
+function addGarage(blk, name) {
+  const G = garageSpec(name), cx = (blk.minX + blk.maxX) / 2, cz = (blk.minZ + blk.maxZ) / 2;
+  // the side facing the nearest road
+  let side = "+z", best = 1e9;
+  for (const [s, px, pz] of [["+x", blk.maxX + 6, cz], ["-x", blk.minX - 6, cz], ["+z", cx, blk.maxZ + 6], ["-z", cx, blk.minZ - 6]]) {
+    for (let k = 1; k <= 6; k++) { const qx = cx + (px - cx) * k / 1.5, qz = cz + (pz - cz) * k / 1.5; if (onRoad(qx, qz, 0.5)) { const d = Math.hypot(qx - cx, qz - cz); if (d < best) { best = d; side = s; } break; } }
+  }
+  const alongX = side[1] === "z", len = alongX ? blk.maxX - blk.minX : blk.maxZ - blk.minZ, depth = alongX ? blk.maxZ - blk.minZ : blk.maxX - blk.minX;
+  const n = Math.min(G.n, Math.max(1, Math.floor(len / (G.w + 1.5)))), dep = Math.min(7, depth * 0.7), H = 3.2;
+  const mat = new THREE.MeshStandardMaterial({ color: name === "firestation" ? 0xc0392b : 0x5b5f6a, roughness: 0.55, metalness: 0.35 });
+  const ribs = new THREE.CanvasTexture((() => { const c = document.createElement("canvas"); c.width = 8; c.height = 64; const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, 8, 64); g.fillStyle = "#9a9a9a"; for (let y = 0; y < 64; y += 8) g.fillRect(0, y, 8, 2); return c; })());
+  ribs.wrapS = ribs.wrapT = THREE.RepeatWrapping; ribs.repeat.set(1, 4); mat.map = ribs;
+  for (let i = 0; i < n; i++) {
+    const off = (i - (n - 1) / 2) * (G.w + 1.2);
+    const fx = side === "+x" ? blk.maxX : side === "-x" ? blk.minX : cx + off, fz = side === "+z" ? blk.maxZ : side === "-z" ? blk.minZ : cz + off;
+    const inward = side[0] === "+" ? -1 : 1;
+    const bay = alongX ? { minX: fx - G.w / 2, maxX: fx + G.w / 2, minZ: Math.min(fz, fz + inward * dep), maxZ: Math.max(fz, fz + inward * dep), open: false }
+      : { minZ: fz - G.w / 2, maxZ: fz + G.w / 2, minX: Math.min(fx, fx + inward * dep), maxX: Math.max(fx, fx + inward * dep), open: false };
+    if (!blk.bay) blk.bay = bay; else (blk.bays || (blk.bays = [])).push(bay);
+    // the dark inside of the bay, and the door in front of it
+    const back = new THREE.Mesh(new THREE.BoxGeometry(alongX ? G.w : dep, H, alongX ? dep : G.w), new THREE.MeshStandardMaterial({ color: 0x15121d, roughness: 1, side: THREE.BackSide }));
+    back.position.set((bay.minX + bay.maxX) / 2, blk.base + H / 2, (bay.minZ + bay.maxZ) / 2); back.visible = false; scene.add(back);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(alongX ? G.w : 0.12, H, alongX ? 0.12 : G.w), mat);
+    const o = side[0] === "+" ? 0.08 : -0.08;
+    door.position.set(fx + (alongX ? 0 : o), blk.base + H / 2, fz + (alongX ? o : 0)); door.castShadow = !phone; scene.add(door);
+    GARAGE_DOORS.push({ door, back, bay, base: blk.base, H, t: 0 });
+  }
+}
+// blocked() checks blk.bay; a second bay on the same building is checked here too
+function garageTick(dt) {
+  for (const g of GARAGE_DOORS) {
+    const cxb = (g.bay.minX + g.bay.maxX) / 2, czb = (g.bay.minZ + g.bay.maxZ) / 2;
+    const who = driving ? { x: koda.pos.x, z: koda.pos.z, r: 11 } : koda ? { x: koda.pos.x, z: koda.pos.z, r: 4 } : null;
+    const near = who && Math.hypot(who.x - cxb, who.z - czb) < who.r + Math.max(g.bay.maxX - g.bay.minX, g.bay.maxZ - g.bay.minZ) / 2;
+    g.t = Math.max(0, Math.min(1, g.t + (near ? dt : -dt) * 1.2));
+    g.door.position.y = g.base + g.H / 2 + g.t * (g.H - 0.3); g.door.scale.y = 1 - g.t * 0.85;
+    g.back.visible = g.t > 0.02; g.bay.open = g.t > 0.85;
+  }
 }
