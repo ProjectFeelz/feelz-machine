@@ -319,7 +319,7 @@ async function loadGLB1(url) {
 }
 const staticCache = {};
 // G.I.L.L.'s own pieces (from the F.I.L.L. kit) live with the game; the rest come from Feelz Run.
-const OWN_MODELS = new Set(["firestation", "safetystation", "library", "apartments", "shopstrip", "hospital", "watertower", "studio", "radiostation", "gym", "x-tunnel", "x-cave", "x-cliff", "x-hill", "x-roadbridge", "x-railbridge", "x-station", "x-train", "ghosthouse", "x-stairs", "mk-board", "w-hen", "w-beehive", "w-mushrooms", "w-log", "w-boulders", "int-kitchen", "int-bathroom", "int-bookshelf", "int-lamp", "int-plant", "int-rug", "int-shopcounter", "int-grocershelf", "int-barcounter", "int-pooltable", "int-arcade", "int-djbooth", "int-studiodesk", "v-quantum", "v-kombi", "v-golf", "v-jetta", "v-citi", "v-corolla", "phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "dt-large", "dt-medium", "dt-small", "d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
+const OWN_MODELS = new Set(["v-polo", "w-berrybush", "firestation", "safetystation", "library", "apartments", "shopstrip", "hospital", "watertower", "studio", "radiostation", "gym", "x-tunnel", "x-cave", "x-cliff", "x-hill", "x-roadbridge", "x-railbridge", "x-station", "x-train", "ghosthouse", "x-stairs", "mk-board", "w-hen", "w-beehive", "w-mushrooms", "w-log", "w-boulders", "int-kitchen", "int-bathroom", "int-bookshelf", "int-lamp", "int-plant", "int-rug", "int-shopcounter", "int-grocershelf", "int-barcounter", "int-pooltable", "int-arcade", "int-djbooth", "int-studiodesk", "v-quantum", "v-kombi", "v-golf", "v-jetta", "v-citi", "v-corolla", "phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "dt-large", "dt-medium", "dt-small", "d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
   "mc-b3", "uc-b5", "de-b2", "generator", "handcart", "washline", "chimney", "vent", "hauler", "shuttle", "skiff", "conveyor", "fountain", "firepit", "rocks",
   "commtower", "lockup", "shelter", "station", "elevator", "skydeck", "tenement2", "hostel2",
   "k-corner", "k-pillar", "k-wall", "k-win-open", "k-win-closed", "k-win-half", "k-roof-flat", "k-roof-gentle", "k-roof-steep", "k-switchback", "k-walkway", "k-lift", "k-washpost",
@@ -5592,6 +5592,7 @@ const PIECES = [
   { kind: "kit", model: "mk-board", name: "Market board", cat: "Market", w: 3, d: 2, h: 3, grid: 0.5, uniform: true, cost: { wood: 4 } },
   { kind: "kit", model: "w-log", name: "Fallen log", cat: "Nature", w: 3, d: 0.9, h: 0.8, grid: 0.25, uniform: true, cost: { wood: 1 } },
   { kind: "kit", model: "w-boulders", name: "Boulders", cat: "Nature", w: 2.6, d: 2.2, h: 1.6, grid: 0.25, uniform: true, cost: { stone: 2 } },
+  { kind: "kit", model: "w-berrybush", name: "Berry bush", cat: "Nature", w: 1.4, d: 1.4, h: 1.3, grid: 0.25, uniform: true, cost: { wood: 1 } },
   { kind: "kit", model: "w-beehive", name: "Beehive", cat: "Nature", w: 0.7, d: 0.6, h: 1.6, grid: 0.25, uniform: true, cost: { wood: 2 } },
   { kind: "kit", model: "x-tunnel", name: "Road tunnel", cat: "Landmarks", w: 14, d: 8, h: 9, grid: 1, uniform: true, pass: true, cost: { stone: 12 } },
   { kind: "kit", model: "x-cave", name: "Cave mouth", cat: "Nature", w: 8, d: 6, h: 6, grid: 1, uniform: true, pass: true, cost: { stone: 8 } },
@@ -9758,6 +9759,7 @@ function boneBind(actor, name) {
   return out;
 }
 // Each piece's place, worked out from the region it sits on (bind space: up is +y, he faces +z).
+const HEAD_FIT = { cap: 0.82, headphones: 0.74, shades: 0.78, beanie: 0.84, bucket: 0.82, headband: 0.84, specs: 0.8, earrings: 0.8 };
 function gearPlace(kind, R, M) {
   const r = R.getSize(new THREE.Vector3()), c = R.getCenter(new THREE.Vector3()), m = M.getSize(new THREE.Vector3());
   let s = 1, rx = 0, ry = 0, x = c.x, y = c.y, z = c.z;
@@ -9773,6 +9775,13 @@ function gearPlace(kind, R, M) {
   if (kind === "headband") { s = r.x * 1.07 / m.x; y = R.max.y - r.y * 0.4; z = c.z - r.z * 0.02; }
   if (kind === "specs") { s = r.x * 0.68 / m.x; y = R.min.y + r.y * 0.52; z = R.max.z - m.z * s * 0.5; }
   if (kind === "earrings") { s = r.x * 1.08 / m.x; y = R.min.y + r.y * 0.42; z = c.z + r.z * 0.02; }
+  // His head's region takes in the hood round it, so head pieces measured off it came out a size
+  // too big: brought down to fit his actual head, keeping each one where it sits.
+  if (GEAR[kind] && GEAR[kind].bone === "Head") {
+    const k = HEAD_FIT[kind] || 0.8, s0 = s; s *= k;
+    if (kind === "cap" || kind === "headphones" || kind === "bucket") y -= m.y * (s0 - s) * 0.45;   // still sitting on top of his head
+    if (kind === "shades" || kind === "specs") z -= m.z * (s0 - s) * 0.5;                          // still on his face
+  }
   return { s, rx, ry, x, y, z };
 }
 // One of a pair: the triangles on one side of the model, as a model of its own.
@@ -10890,7 +10899,7 @@ async function makeWild() {
   for (const c of centres) {
     WILD.spots.push({ kind: "forest", x: c.x, z: c.z, label: "FOREST" });
     for (let i = 0; i < (phone ? 18 : 34); i++) { const a = r() * 6.28, d = 6 + r() * 30, x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d; if (open(x, z)) jobs.push(wildTree(trees[Math.floor(r() * trees.length)], x, z, 6 + r() * 6)); }
-    for (let i = 0; i < 5; i++) { const a = r() * 6.28, d = 4 + r() * 24, x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d; if (open(x, z)) { jobs.push(wildTree("bush_common_flowers", x, z, 1.3)); WILD.spots.push({ kind: "berries", x, z, t: 0 }); } }
+    for (let i = 0; i < 5; i++) { const a = r() * 6.28, d = 4 + r() * 24, x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d; if (open(x, z)) { jobs.push(placeThing("w-berrybush", x, z, r() * 6.28, 1.4, { h: 1.3, pad: 0 }).then(m => m || wildTree("bush_common_flowers", x, z, 1.3))); WILD.spots.push({ kind: "berries", x, z, t: 0 }); } }
     for (let i = 0; i < 4; i++) { const a = r() * 6.28, d = 3 + r() * 22, x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d; if (open(x, z)) { wildMushroom(x, z); WILD.spots.push({ kind: "mushroom", x, z, t: 0 }); } }
     { const x = c.x + 8, z = c.z - 6; if (open(x, z)) { wildHive(x, z); WILD.spots.push({ kind: "honey", x, z, t: 0 }); } }
   }
@@ -11423,7 +11432,7 @@ function styleOffset() {
   const on = typeof shown === "function" && shown("style"), card = on && document.querySelector(".style-card");
   if (on && card) {
     const W = innerWidth, H = innerHeight, cw = card.getBoundingClientRect().width;
-    const want = Math.round(Math.min(W * 0.3, (cw + 40) / 2));
+    const want = Math.round(Math.min(W * 0.4, (cw + 40) / 2 + W * (W < 900 ? 0.09 : 0.04)));
     if (!camera.view || camera.view.offsetX !== want || camera.view.fullWidth !== W) camera.setViewOffset(W, H, want, 0, W, H);
   } else if (camera.view && camera.view.enabled) camera.clearViewOffset();
 }
@@ -11457,7 +11466,7 @@ async function wildExtras() {
     placeThing(kind, s.x + Math.cos(a) * 34, s.z + Math.sin(a) * 34, a + Math.PI, kind === "x-hill" ? 10 : kind === "x-cave" ? 8 : 6, { h: kind === "x-hill" ? 3 : 6, walk: kind !== "x-cave", pad: 0.5 });
   }
   // berry bushes: the Meshy bush beside the stand-in spot
-  // (berry bushes stay the nature-pack bush: the Meshy one was too dense to run well)
+  // (berry bushes are placed with the forest itself, in makeWild)
 }
 // The Ghost House: the central base, on open ground near the middle of the map.
 const HQ = { made: false, x: 0, z: 0 };
