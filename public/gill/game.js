@@ -7657,13 +7657,13 @@ function toolSpeed(what) {
   @media (pointer: coarse) { .hotbar { bottom: calc(6px + var(--sab, 0px)); } .hotbar button { width: 34px; height: 34px; font-size: 17px; } }
   #pack { position: absolute; inset: 0; z-index: 45; display: flex; align-items: center; justify-content: center; background: rgba(20,15,36,.6); }
   #pack.hidden { display: none; }
-  .pack-card { width: min(760px, 94vw); max-height: 86vh; overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; background: rgba(20,15,36,.95); border: 1px solid rgba(199,125,255,.35); border-radius: 18px; padding: 18px; color: #ece8f4; }
+  .pack-card { width: min(760px, 94vw); max-height: 86vh; overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; background: rgba(20,15,36,.95); border: 1px solid rgba(106, 50, 201,.35); border-radius: 18px; padding: 18px; color: #ece8f4; }
   .pack-card, .pack-card * { touch-action: pan-y; }   /* the game stops the page scrolling; the bag must scroll on a phone */
-  .pack-card h3 { margin: 0 0 4px; font-size: 13px; letter-spacing: .18em; color: #c77dff; }
+  .pack-card h3 { margin: 0 0 4px; font-size: 13px; letter-spacing: .18em; color: #6a32c9; }
   .pack-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 14px; }
   .pack-row .it { padding: 7px 10px; border-radius: 10px; background: rgba(255,255,255,.06); font-size: 13px; }
   .pack-row button { padding: 8px 12px; border-radius: 10px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.14); color: #fff; font-weight: 700; font-size: 13px; }
-  .pack-row button.on { border-color: #c77dff; color: #e3c4ff; }
+  .pack-row button.on { border-color: #6a32c9; color: #bba4e8; }
   .pack-row button:disabled { opacity: .35; }
   .pack-row .sw { width: 30px; height: 30px; border-radius: 50%; padding: 0; }
   .pack-close { float: right; }`;
@@ -8196,10 +8196,10 @@ function ownedMarks() {
   const mine = life.ownedHorse ? horses.find(h => h.key === life.ownedHorse) : null;
   if (mine) out.push({ x: mine.pos.x, z: mine.pos.z, col: "#c98a4a", label: "YOUR HORSE" });
   if (typeof coop !== "undefined" && coop.bounties) for (const [id] of coop.bounties) { const o = coop.others.get(id); if (o) out.push({ x: o.root.position.x, z: o.root.position.z, col: "#ff3b30", label: "BOUNTY", r: 5 }); }
-  if (typeof HQ !== "undefined" && HQ.x) out.push({ x: HQ.x, z: HQ.z, col: "#c77dff", label: "GHOST HOUSE", r: 6 });
+  if (typeof HQ !== "undefined" && HQ.x) out.push({ x: HQ.x, z: HQ.z, col: "#6a32c9", label: "GHOST HOUSE", r: 6 });
   if (LIFE.pet && LIFE.pet.root) out.push({ x: LIFE.pet.root.position.x, z: LIFE.pet.root.position.z, col: "#ffb3d1", label: "PET", r: 3 });
   if (typeof WILD !== "undefined") for (const w of WILD.spots) if (w.kind === "forest") out.push({ x: w.x, z: w.z, col: "#4caf50", label: "FOREST", r: 4 });
-  if (typeof MARKETS !== "undefined") for (const m of MARKETS) out.push({ x: m.x, z: m.z, col: "#c77dff", label: "MARKET", r: 4 });
+  if (typeof MARKETS !== "undefined") for (const m of MARKETS) out.push({ x: m.x, z: m.z, col: "#6a32c9", label: "MARKET", r: 4 });
   if (job && job.kind === "taxi" && taxiMesh) out.push({ x: taxiMesh.position.x, z: taxiMesh.position.z, col: "#7fe3ff", label: "TAXI" });
   for (const c of (typeof PARKED_CARS !== "undefined" ? PARKED_CARS : [])) if (c.mine) out.push({ x: c.x, z: c.z, col: "#7fe3ff", label: "YOUR CAR" });
   return out;
@@ -8330,7 +8330,7 @@ function seatWalker(w, s) {
   const css = document.createElement("style");
   css.textContent = `.vol { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; margin: 8px 0; font-size: 12px; font-weight: 700; color: #ece8f4; pointer-events: auto; }
   .vol label { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); padding: 6px 12px; border-radius: 999px; }
-  .vol input { accent-color: #c77dff; width: 120px; }`;
+  .vol input { accent-color: #6a32c9; width: 120px; }`;
   document.head.appendChild(css);
   const vm = $("volMusic"), vs = $("volSfx");
   vm.value = Math.round(musicLevel() * 100); vs.value = Math.round((save.vol && save.vol.sfx != null ? save.vol.sfx : 1) * 100);
@@ -10595,17 +10595,17 @@ const DASH = { blink: 0, lights: false, hazard: false, t: 0, el: null, wheel: 0 
   const el = document.createElement("div"); el.id = "dash";
   el.innerHTML = `<style>
     #dash { position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 21; display: none; align-items: center; gap: 12px;
-      padding: 10px 16px; border-radius: 22px; background: rgba(20,15,36,.86); border: 1px solid rgba(199,125,255,.35); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+      padding: 10px 16px; border-radius: 22px; background: rgba(20,15,36,.86); border: 1px solid rgba(106, 50, 201,.35); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
       color: #ece8f4; font: 800 12px Inter, Arial, sans-serif; pointer-events: auto; }
     #dash.cockpit { left: 0; right: 0; bottom: 0; transform: none; border-radius: 40% 40% 0 0 / 60px 60px 0 0; justify-content: center; padding: 26px 20px calc(18px + env(safe-area-inset-bottom));
-      background: linear-gradient(#1b1430, #0d0a18); border-color: rgba(199,125,255,.25); }
+      background: linear-gradient(#1b1430, #0d0a18); border-color: rgba(106, 50, 201,.25); }
     #dash .spd { font: 900 34px/1 Inter, Arial, sans-serif; min-width: 72px; text-align: right; }
     #dash .unit { font-size: 10px; opacity: .6; letter-spacing: .12em; }
     #dash .gauge { width: 90px; }
     #dash .gauge i { display: block; height: 8px; border-radius: 4px; background: #7fe39a; }
     #dash .gauge b { display: block; height: 8px; border-radius: 4px; background: rgba(255,255,255,.12); overflow: hidden; margin-top: 4px; }
-    #dash button { width: 40px; height: 40px; border-radius: 12px; border: 1px solid rgba(199,125,255,.3); background: rgba(255,255,255,.06); color: #ece8f4; font: 900 16px Inter, Arial, sans-serif; }
-    #dash button.on { background: #c77dff; color: #140f24; }
+    #dash button { width: 40px; height: 40px; border-radius: 12px; border: 1px solid rgba(106, 50, 201,.3); background: rgba(255,255,255,.06); color: #ece8f4; font: 900 16px Inter, Arial, sans-serif; }
+    #dash button.on { background: #6a32c9; color: #ffffff; }
     #dash button.blk.on { background: #7fe39a; color: #0b2414; }
     #dash .wheel { display: none; width: 120px; height: 120px; margin: -70px 10px 0; }
     #dash.cockpit .wheel { display: block; }
@@ -10613,7 +10613,7 @@ const DASH = { blink: 0, lights: false, hazard: false, t: 0, el: null, wheel: 0 
   </style>
   <button class="blk" data-d="l" aria-label="left blinker">&#9664;</button>
   <div><span class="spd" id="dashSpd">0</span> <span class="unit">KM/H</span><div class="gauge"><span class="unit">FUEL</span><b><i id="dashFuel"></i></b></div></div>
-  <svg class="wheel" id="dashWheel" viewBox="-60 -60 120 120"><circle r="52" fill="none" stroke="#2c2340" stroke-width="12"/><circle r="52" fill="none" stroke="#c77dff" stroke-width="2" opacity=".5"/><path d="M-50 4 L-14 10 L0 22 L14 10 L50 4" fill="none" stroke="#2c2340" stroke-width="12" stroke-linejoin="round"/><circle r="12" fill="#2c2340"/><rect x="-3" y="-58" width="6" height="10" rx="2" fill="#c77dff"/></svg>
+  <svg class="wheel" id="dashWheel" viewBox="-60 -60 120 120"><circle r="52" fill="none" stroke="#2c2340" stroke-width="12"/><circle r="52" fill="none" stroke="#6a32c9" stroke-width="2" opacity=".5"/><path d="M-50 4 L-14 10 L0 22 L14 10 L50 4" fill="none" stroke="#2c2340" stroke-width="12" stroke-linejoin="round"/><circle r="12" fill="#2c2340"/><rect x="-3" y="-58" width="6" height="10" rx="2" fill="#6a32c9"/></svg>
   <button data-d="lights" aria-label="lights">&#128161;</button><button data-d="hazard" aria-label="hazards">&#9888;</button>
   <button class="blk" data-d="r" aria-label="right blinker">&#9654;</button>`;
   document.body.appendChild(el); DASH.el = el;
@@ -10698,7 +10698,7 @@ try { RADIO.style = localStorage.getItem("gill.player") || "phone"; } catch (e) 
     #player .app { min-height: 330px; display: flex; flex-direction: column; gap: 8px; }
     #player .msgs { flex: 1; max-height: 250px; overflow: auto; touch-action: pan-y; display: flex; flex-direction: column; gap: 6px; }
     #player .msg { background: rgba(255,255,255,.1); border-radius: 12px 12px 12px 4px; padding: 6px 9px; font-size: 12px; }
-    #player .msg.me { align-self: flex-end; background: #c77dff; color: #120f1f; border-radius: 12px 12px 4px 12px; }
+    #player .msg.me { align-self: flex-end; background: #6a32c9; color: #120f1f; border-radius: 12px 12px 4px 12px; }
     #player .msg b { display: block; font-size: 10px; opacity: .75; }
     #player .send { display: flex; gap: 6px; }
     #player .send input { flex: 1; min-width: 0; border-radius: 999px; border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.4); color: #fff; padding: 8px 12px; font: 600 13px Inter, Arial, sans-serif; }
@@ -10712,7 +10712,7 @@ try { RADIO.style = localStorage.getItem("gill.player") || "phone"; } catch (e) 
     #player .cas { margin-top: 8px; border-radius: 10px; padding: 10px; background: #0d0a18; border: 2px solid #2c2340; }
     #player .lab { border-radius: 6px; padding: 6px 8px; background: #f3ecff; color: #120f1f; font: 900 12px Inter, Arial, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #player .reels { display: flex; justify-content: space-around; align-items: center; margin-top: 10px; }
-    #player .reel { width: 46px; height: 46px; border-radius: 50%; border: 6px solid #c77dff; border-style: dashed; animation: wkspin 2s linear infinite; }
+    #player .reel { width: 46px; height: 46px; border-radius: 50%; border: 6px solid #6a32c9; border-style: dashed; animation: wkspin 2s linear infinite; }
     #player.paused .reel { animation-play-state: paused; }
     @keyframes wkspin { to { transform: rotate(360deg); } }
     #player .wk .ctl button { border-radius: 8px; background: #2c2340; }
@@ -10742,7 +10742,7 @@ async function albumCovers() {
 (function makeMini() {
   const m = document.createElement("div"); m.id = "miniPlayer";
   m.innerHTML = `<style>
-    #miniPlayer { position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 45; display: none; align-items: center; gap: 8px; padding: 6px 8px 6px 6px; border-radius: 14px; background: rgba(11,8,20,.92); border: 1px solid rgba(199,125,255,.35); color: #fff; font: 700 12px Inter, Arial, sans-serif; max-width: 240px; cursor: pointer; }
+    #miniPlayer { position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 45; display: none; align-items: center; gap: 8px; padding: 6px 8px 6px 6px; border-radius: 14px; background: rgba(11,8,20,.92); border: 1px solid rgba(106, 50, 201,.35); color: #fff; font: 700 12px Inter, Arial, sans-serif; max-width: 240px; cursor: pointer; }
     #miniPlayer.show { display: flex; }
     #miniPlayer i { width: 34px; height: 34px; border-radius: 8px; background: #1f1740 center/cover; flex: none; }
     #miniPlayer span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -10964,9 +10964,9 @@ function marketBoard(x, z, yaw) {
   for (const s of [-1.3, 1.3]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.6, 0.14), wood); p.position.set(s, 1.3, 0); g.add(p); }
   const c = document.createElement("canvas"); c.width = 512; c.height = 256; const k = c.getContext("2d");
   const gr = k.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, "#2a1f4a"); gr.addColorStop(1, "#120f1f"); k.fillStyle = gr; k.fillRect(0, 0, 512, 256);
-  k.strokeStyle = "#c77dff"; k.lineWidth = 8; k.strokeRect(8, 8, 496, 240);
+  k.strokeStyle = "#6a32c9"; k.lineWidth = 8; k.strokeRect(8, 8, 496, 240);
   k.fillStyle = "#f3ecff"; k.font = "900 84px Impact, Arial Black, sans-serif"; k.textAlign = "center"; k.fillText("MARKET", 256, 120);
-  k.fillStyle = "#c77dff"; k.font = "800 30px Inter, Arial, sans-serif"; k.fillText("BUY & SELL WITH PLAYERS", 256, 190);
+  k.fillStyle = "#6a32c9"; k.font = "800 30px Inter, Arial, sans-serif"; k.fillText("BUY & SELL WITH PLAYERS", 256, 190);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   const board = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.4, 0.1), [wood, wood, wood, wood, new THREE.MeshBasicMaterial({ map: t }), new THREE.MeshBasicMaterial({ map: t })]);
   board.position.y = 2.0; g.add(board);
@@ -10992,16 +10992,16 @@ const marketNear = () => koda && MARKETS.some(m => Math.hypot(m.x - koda.pos.x, 
   el.innerHTML = `<style>
     #market { position: fixed; inset: 0; z-index: 47; display: none; align-items: center; justify-content: center; background: rgba(20,15,36,.55); font-family: Inter, Arial, sans-serif; }
     #market.show { display: flex; }
-    #market .mk { width: min(640px, 94vw); max-height: 86vh; overflow: auto; touch-action: pan-y; overscroll-behavior: contain; background: rgba(20,15,36,.96); border: 1px solid rgba(199,125,255,.35); border-radius: 18px; padding: 16px; color: #f3ecff; }
+    #market .mk { width: min(640px, 94vw); max-height: 86vh; overflow: auto; touch-action: pan-y; overscroll-behavior: contain; background: rgba(20,15,36,.96); border: 1px solid rgba(106, 50, 201,.35); border-radius: 18px; padding: 16px; color: #f3ecff; }
     #market h2 { margin: 0; font: 900 20px Inter, Arial, sans-serif; letter-spacing: .06em; }
     #market .tabs { display: flex; gap: 8px; margin: 12px 0; }
-    #market button { font: 800 13px Inter, Arial, sans-serif; color: #f3ecff; background: rgba(255,255,255,.07); border: 1px solid rgba(199,125,255,.28); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
-    #market button.on, #market button.go { background: #c77dff; color: #140f24; border-color: #c77dff; }
+    #market button { font: 800 13px Inter, Arial, sans-serif; color: #f3ecff; background: rgba(255,255,255,.07); border: 1px solid rgba(106, 50, 201,.28); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
+    #market button.on, #market button.go { background: #6a32c9; color: #ffffff; border-color: #6a32c9; }
     #market button:disabled { opacity: .4; }
     #market .row { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 12px; background: rgba(255,255,255,.05); margin-bottom: 6px; }
     #market .row .n { flex: 1; min-width: 0; }
     #market .row small { opacity: .65; }
-    #market input { width: 70px; font: 800 14px Inter, Arial, sans-serif; padding: 7px; border-radius: 8px; border: 1px solid rgba(199,125,255,.35); background: #0d0a18; color: #fff; }
+    #market input { width: 70px; font: 800 14px Inter, Arial, sans-serif; padding: 7px; border-radius: 8px; border: 1px solid rgba(106, 50, 201,.35); background: #0d0a18; color: #fff; }
     #market .note { font-size: 12px; opacity: .7; margin: 6px 0 10px; }
   </style><div class="mk" id="mkCard"></div>`;
   document.body.appendChild(el); MKT.el = el;
@@ -11167,9 +11167,9 @@ const THINK = { el: null, live: [], gap: 0, v: new THREE.Vector3(), stareT: 0 };
   const el = document.createElement("div"); el.id = "think";
   el.innerHTML = `<style>
     #think { position: fixed; inset: 0; pointer-events: none; z-index: 21; }
-    #think .b { position: absolute; transform: translate(-50%, -100%); max-width: 200px; padding: 6px 10px; border-radius: 12px; background: rgba(20,15,36,.9); border: 1px solid rgba(199,125,255,.45); color: #f3ecff; font: 800 12px 'Arial Narrow', Arial, sans-serif; letter-spacing: .02em; white-space: nowrap; opacity: 0; transition: opacity .25s; }
+    #think .b { position: absolute; transform: translate(-50%, -100%); max-width: 200px; padding: 6px 10px; border-radius: 12px; background: rgba(20,15,36,.9); border: 1px solid rgba(106, 50, 201,.45); color: #f3ecff; font: 800 12px 'Arial Narrow', Arial, sans-serif; letter-spacing: .02em; white-space: nowrap; opacity: 0; transition: opacity .25s; }
     #think .b.on { opacity: 1; }
-    #think .b::after { content: ""; position: absolute; left: 50%; bottom: -6px; margin-left: -6px; border: 6px solid transparent; border-bottom: 0; border-top-color: rgba(199,125,255,.45); }
+    #think .b::after { content: ""; position: absolute; left: 50%; bottom: -6px; margin-left: -6px; border: 6px solid transparent; border-bottom: 0; border-top-color: rgba(106, 50, 201,.45); }
   </style>`;
   document.body.appendChild(el); THINK.el = el;
 })();
@@ -11350,7 +11350,7 @@ function doorsTick(dt) {
 (function hubSkin() {
   const css = document.createElement("style");
   css.textContent = `
-  :root { --gh-ink: #120f1f; --gh-deep: #1f1740; --gh-violet: #c77dff; --gh-violet-dim: #7c3fb0; --gh-bone: #f3ecff; --gh-bone-dim: #c6b7e6; --gh-faint: #9086b8; }
+  :root { --gh-ink: #120f1f; --gh-deep: #1f1740; --gh-violet: #6a32c9; --gh-violet-dim: #7c3fb0; --gh-bone: #f3ecff; --gh-bone-dim: #c6b7e6; --gh-faint: #9086b8; }
   .pack-card, #market .mk, .card, .map-card {
     background:
       repeating-linear-gradient(115deg, transparent 0 40px, rgba(7,5,12,.35) 41px 43px, transparent 44px 90px),
@@ -11358,23 +11358,23 @@ function doorsTick(dt) {
       radial-gradient(ellipse 120% 80% at 30% 20%, rgba(124,63,176,.18), transparent 55%),
       radial-gradient(ellipse 100% 70% at 80% 80%, rgba(74,58,160,.16), transparent 55%),
       linear-gradient(160deg, rgba(31,23,64,.95), rgba(9,7,16,.97) 70%) !important;
-    border: 1px solid rgba(199,125,255,.4) !important; border-radius: 6px !important;
+    border: 1px solid rgba(106, 50, 201,.4) !important; border-radius: 6px !important;
     box-shadow: -24px 0 60px rgba(0,0,0,.55), 0 10px 40px rgba(0,0,0,.4) !important;
     color: var(--gh-bone) !important; font-family: 'Arial Narrow', Arial, 'Segoe UI', sans-serif;
     backdrop-filter: blur(6px) saturate(1.2); -webkit-backdrop-filter: blur(6px) saturate(1.2);
   }
-  .pack-card h3, #market h2 { font-size: 13.5px !important; letter-spacing: .1em !important; text-transform: uppercase; font-weight: 800; color: var(--gh-violet) !important; border-bottom: 1px solid rgba(199,125,255,.25); padding: 10px 0 7px; margin: 6px 0 8px !important; }
+  .pack-card h3, #market h2 { font-size: 13.5px !important; letter-spacing: .1em !important; text-transform: uppercase; font-weight: 800; color: var(--gh-violet) !important; border-bottom: 1px solid rgba(106, 50, 201,.25); padding: 10px 0 7px; margin: 6px 0 8px !important; }
   .pack-row button, #market button, .pack-card button, .street-card button {
-    background: rgba(199,125,255,.14) !important; border: 1px solid rgba(199,125,255,.5) !important; color: var(--gh-violet) !important;
+    background: rgba(106, 50, 201,.14) !important; border: 1px solid rgba(106, 50, 201,.5) !important; color: var(--gh-violet) !important;
     border-radius: 3px !important; text-transform: uppercase; letter-spacing: .06em; font-weight: 700 !important; font-family: 'Arial Narrow', Arial, sans-serif;
   }
-  .pack-row button:hover, #market button:hover { background: rgba(199,125,255,.28) !important; }
-  .pack-row button.on, #market button.on, #market button.go, .pack-card .pack-close { background: linear-gradient(90deg, rgba(199,125,255,.55), rgba(199,125,255,.3)) !important; color: var(--gh-bone) !important; border-color: var(--gh-violet) !important; }
-  .pack-row .it { border-radius: 3px !important; background: rgba(199,125,255,.07) !important; border: 1px solid rgba(199,125,255,.15); color: var(--gh-bone-dim); }
+  .pack-row button:hover, #market button:hover { background: rgba(106, 50, 201,.28) !important; }
+  .pack-row button.on, #market button.on, #market button.go, .pack-card .pack-close { background: linear-gradient(90deg, rgba(106, 50, 201,.55), rgba(106, 50, 201,.3)) !important; color: var(--gh-bone) !important; border-color: var(--gh-violet) !important; }
+  .pack-row .it { border-radius: 3px !important; background: rgba(106, 50, 201,.07) !important; border: 1px solid rgba(106, 50, 201,.15); color: var(--gh-bone-dim); }
   .pack-row .sw { border-radius: 50% !important; }
-  .pack-nav { position: sticky; top: -18px; z-index: 2; margin: -18px -18px 10px !important; padding: 12px 18px 10px; background: linear-gradient(180deg, rgba(31,23,64,.98), rgba(18,15,31,.94)); border-bottom: 1px solid rgba(199,125,255,.25); }
+  .pack-nav { position: sticky; top: -18px; z-index: 2; margin: -18px -18px 10px !important; padding: 12px 18px 10px; background: linear-gradient(180deg, rgba(31,23,64,.98), rgba(18,15,31,.94)); border-bottom: 1px solid rgba(106, 50, 201,.25); }
   .pack-nav button { background: transparent !important; border-color: transparent !important; color: var(--gh-bone-dim) !important; font-size: 14px !important; }
-  .pack-nav button:hover { background: rgba(199,125,255,.1) !important; color: var(--gh-bone) !important; }
+  .pack-nav button:hover { background: rgba(106, 50, 201,.1) !important; color: var(--gh-bone) !important; }
   #pack { background: rgba(9,7,16,.45) !important; }
   @media (min-width: 900px) and (pointer: fine) {
     #pack { justify-content: flex-end !important; align-items: stretch !important; background: transparent !important; }
