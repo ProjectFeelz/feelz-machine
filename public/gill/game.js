@@ -54,6 +54,19 @@ function zoneAt(x, z) {
    falls between places; inside a place the ground is flat at its own height. */
 const WD = window.GILL_WORLD;
 const WORLD_W = WD.size[0], WORLD_H = WD.size[1];
+// The map maker's world (public/gill/world/gauteng.js), when the game is built from it: towns, roads,
+// every house with its address, plots for sale, spawns, safe places and water, all from one file.
+const GG = window.GILL_GAUTENG || null;
+// What lies on the ground anywhere on the map: a town's own sheet where there is one, the world's sheet
+// everywhere else. One letter per cell: m mountain, h hill, f forest, v grass, d desert, w water.
+const GGR = GG ? (() => {
+  const unrle = (s, n) => { const g = new Array(n); let i = 0; const re = /(\d*)([a-z.])/g; let k; while ((k = re.exec(s)) && i < n) { const c = k[1] ? +k[1] : 1; for (let j = 0; j < c && i < n; j++) g[i++] = k[2]; } return g; };
+  const sheet = (x0, z0, w, h, cell, rle) => { const c = Math.ceil(w / cell), r = Math.ceil(h / cell); return { x0, z0, w, h, cell, c, r, g: unrle(rle, c * r) }; };
+  const world = sheet(0, 0, GG.size[0], GG.size[1], GG.cell, GG.ground), towns = GG.towns.map(t => sheet(t.x, t.z, t.w, t.h, t.cell, t.ground));
+  const at = (x, z) => { for (const t of towns) if (x >= t.x0 && x < t.x0 + t.w && z >= t.z0 && z < t.z0 + t.h) return t.g[Math.floor((z - t.z0) / t.cell) * t.c + Math.floor((x - t.x0) / t.cell)] || "v";
+    return world.g[Math.floor(z / world.cell) * world.c + Math.floor(x / world.cell)] || "v"; };
+  return { world, towns, at };
+})() : null;
 const ROAD = 0;
 for (const z of WD.zones) {
   const q = S.quadrants.find(k => k.id === z.id);
@@ -88,6 +101,7 @@ function joinStreets(list, q) {
 // Streets through every place: each road that reaches a place carries on straight through it
 // to the far side, so the roads make one network and running through never breaks off.
 (function streetsThroughPlaces() {
+  if (GG) return;   // the map maker's towns have their own streets
   const add = [];
   for (const q of S.quadrants) {
     // Real places: their own streets, from the real map (Vilakazi Street, Fox Street, Leyds Street...).
@@ -120,6 +134,7 @@ function joinStreets(list, q) {
    from Koda's street), and where a way must cross the river it goes over a bridge. Each road
    runs on into the place's own streets, so you can drive anywhere in the city. */
 (function connectPlaces() {
+  if (GG) return;   // and their own roads between them
   const P = S.quadrants.filter(q => q.w), C = q => ({ x: q.x0 + q.w / 2, z: q.z0 + q.d / 2 });
   const RX0 = Math.min(...WD.river.map(r => r[0])), RX1 = Math.max(...WD.river.map(r => r[2]));
   const west = q => C(q).x < (RX0 + RX1) / 2;
@@ -208,8 +223,28 @@ const Q = id => S.quadrants.find(q => q.id === id);
 const MUD = -999;   // groundAt's answer for open mud
 
 // Land height: flat inside each place, blending smoothly between places over 60 m.
-const TH = { cell: 2, w: 0, h: 0, data: null };
+const TH = { cell: GG ? 6 : 2, w: 0, h: 0, data: null };
+// The map maker's land: mountains stand tall, hills roll, lakes and rivers sit low; every road and town
+// block is levelled, and the rest is smoothed so the land rises and falls instead of stepping.
+const GGH = GG ? (() => {
+  const C = 10, w = Math.ceil(WORLD_W / C) + 1, h = Math.ceil(WORLD_H / C) + 1, H = new Float32Array(w * h), flat = new Uint8Array(w * h);
+  const HT = { m: 26, h: 7, f: 0.6, v: 0, d: 0.4, w: -1.6 };
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) H[j * w + i] = HT[GGR.at(i * C, j * C)] ?? 0;
+  const mark = (x0, z0, x1, z1) => { for (let j = Math.max(0, Math.floor(z0 / C)); j <= Math.min(h - 1, Math.ceil(z1 / C)); j++) for (let i = Math.max(0, Math.floor(x0 / C)); i <= Math.min(w - 1, Math.ceil(x1 / C)); i++) flat[j * w + i] = 1; };
+  for (const t of GG.towns) for (const b of t.blocks) mark(b.x - 6, b.z - 6, b.x + b.w + 6, b.z + b.d + 6);
+  for (const r of WD.roads) { const pad = r.width / 2 + 8; for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / 4));
+    for (let s = 0; s <= n; s++) { const x = ax + (bx - ax) * s / n, z = az + (bz - az) * s / n; mark(x - pad, z - pad, x + pad, z + pad); } } }
+  for (let pass = 0; pass < 4; pass++) { const N = H.slice(); for (let j = 1; j < h - 1; j++) for (let i = 1; i < w - 1; i++) { const k = j * w + i; if (flat[k]) { N[k] = 0; continue; }
+    N[k] = (H[k] * 4 + H[k - 1] + H[k + 1] + H[k - w] + H[k + w]) / 8; } H.set(N); }
+  for (let k = 0; k < H.length; k++) if (flat[k]) H[k] = 0;
+  return { C, w, h, H };
+})() : null;
+function ggHeight(x, z) {
+  const fx = clamp(x / GGH.C, 0, GGH.w - 1.001), fz = clamp(z / GGH.C, 0, GGH.h - 1.001), i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j, D = GGH.H, W = GGH.w;
+  return (D[j * W + i] * (1 - u) + D[j * W + i + 1] * u) * (1 - v) + (D[(j + 1) * W + i] * (1 - u) + D[(j + 1) * W + i + 1] * u) * v;
+}
 function terrainRaw(x, z) {
+  if (GG) return ggHeight(x, z);
   let sw = 0, se = 0, mx = 0;
   for (const q of S.quadrants) {
     const dx = Math.max(0, q.x0 - x, x - q.x0 - q.w), dz = Math.max(0, q.z0 - z, z - q.z0 - q.d);
@@ -223,7 +258,7 @@ function terrainRaw(x, z) {
 // by its roads. Where the mud river runs past, the river is the border instead.
 const RG = { data: null };
 function ridgeRaw(x, z) {
-  if (inZoneRaw(x, z)) return 0;
+  if (GG || inZoneRaw(x, z)) return 0;
   let h = 0;
   for (const q of S.quadrants) {
     const d = Math.hypot(Math.max(0, q.x0 - x, x - q.x0 - q.w), Math.max(0, q.z0 - z, z - q.z0 - q.d));
@@ -273,7 +308,7 @@ function terrainAt(x, z) {
 }
 const roadDist = roadDistRaw;
 const onRoad = (x, z, pad = 0) => { const r = roadDist(x, z); return r.d < r.half + pad; };
-const onRiver = (x, z, pad = 0) => WD.river.some(([x0, z0, x1, z1]) => x > x0 - pad && x < x1 + pad && z > z0 - pad && z < z1 + pad);
+const onRiver = (x, z, pad = 0) => GG ? [[0, 0], [pad, 0], [-pad, 0], [0, pad], [0, -pad]].some(([a, b]) => GGR.at(x + a, z + b) === "w" && ggHeight(x + a, z + b) < -0.6) : WD.river.some(([x0, z0, x1, z1]) => x > x0 - pad && x < x1 + pad && z > z0 - pad && z < z1 + pad);
 const inZone = (x, z, pad = 0) => S.quadrants.find(q => x > q.x0 - pad && x < q.x0 + q.w + pad && z > q.z0 - pad && z < q.z0 + q.d + pad) || null;
 
 /* ---------- loading ---------- */
@@ -342,6 +377,8 @@ function housePaintFor(name, x, z) {
   const k = paintKey(x, z);
   if (k in FRIEND_PAINT) return FRIEND_PAINT[k] || null;
   if (k in HOUSE_PAINT) return HOUSE_PAINT[k] || null;
+  // the map maker gave each house a look different from its neighbours: 0 as built, 1 to 5 a colour
+  if (typeof GG_LOOK !== "undefined" && GG_LOOK.has(k)) { const l = GG_LOOK.get(k); return l ? HOUSE_COLOURS[(l * 3 + (name.length % 3)) % HOUSE_COLOURS.length] : null; }
   const h = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
   return h < 0.3 ? null : HOUSE_COLOURS[Math.floor(h * 9973) % HOUSE_COLOURS.length];   // some stay as built
 }
@@ -547,10 +584,11 @@ function photoTex(name) {
   const load = (suf, srgb) => { const t = texLoader.load(`textures/${name}_${suf}.webp`); t.wrapS = t.wrapT = THREE.RepeatWrapping; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
   return { map: load("color", true), normalMap: load("normal", false), roughnessMap: load("rough", false) };
 }
+const GG_FOREST = new THREE.Color(0x3f5a2e), GG_MUD = new THREE.Color(0x6a5a44);
 const SAND = photoTex("sand"), MUDTEX = photoTex("mud"), WETMUD = photoTex("wetmud");
 function buildGround() {
   // The land: one sheet that rises and falls with the places on it.
-  const pad = 120, W = WORLD_W + pad * 2, H = WORLD_H + pad * 2, sx = Math.round(W / 4), sz = Math.round(H / 4);
+  const pad = 120, W = WORLD_W + pad * 2, H = WORLD_H + pad * 2, sx = Math.round(W / (GG ? 12 : 4)), sz = Math.round(H / (GG ? 12 : 4));
   const geo = new THREE.PlaneGeometry(W, H, sx, sz); geo.rotateX(-Math.PI / 2);
   const p = geo.attributes.position, col = [], sandy = [];
   // Open land is dry grass; ridges are grey rock, pale at the top; sand dunes out east.
@@ -558,6 +596,13 @@ function buildGround() {
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i) + WORLD_W / 2, z = p.getZ(i) + WORLD_H / 2;
     p.setY(i, terrainAt(clamp(x, 0, WORLD_W), clamp(z, 0, WORLD_H)) - 0.05);
+    if (GG) {
+      const g = GGR.at(clamp(x, 0, WORLD_W - 1), clamp(z, 0, WORLD_H - 1)), y = p.getY(i);
+      tmp.copy(cGrass).lerp(cDry, 0.5 + 0.5 * Math.sin(x * 0.013 + z * 0.021));
+      if (g === "f") tmp.lerp(GG_FOREST, 0.7); else if (g === "d") tmp.copy(cSand); else if (g === "w") tmp.copy(GG_MUD);
+      if (y > 3) tmp.lerp(cRock, clamp((y - 3) / 8, 0, 0.9)); if (y > 20) tmp.lerp(cPeak, clamp((y - 20) / 10, 0, 0.3));
+      col.push(tmp.r, tmp.g, tmp.b); sandy.push(g === "d" ? 1 : 0); continue;
+    }
     // Colour by the nearest place's district; sand out past the East Gate.
     let best = null, bd = 1e9;
     for (const q of S.quadrants) { const d = Math.hypot(Math.max(0, q.x0 - x, x - q.x0 - q.w), Math.max(0, q.z0 - z, z - q.z0 - q.d)); if (d < bd) { bd = d; best = q; } }
@@ -620,6 +665,7 @@ function buildGround() {
   const spots = [], rr = rng(31337);
   for (let z = 4; z < WORLD_H; z += 6) for (let x = 4; x < WORLD_W; x += 6) {
     const jx = x + (rr() - 0.5) * 5, jz = z + (rr() - 0.5) * 5, h = ridgeAt(jx, jz);
+    if (GG) { if (x % 12 < 6 && z % 12 < 6 && GGR.at(jx, jz) === "m" && rr() < 0.25 && spots.length < 2500) spots.push([jx, jz, 4]); continue; }
     if (h > 3.5 && jx < 740 && rr() < 0.3) spots.push([jx, jz, h]);
   }
   const rocks = new THREE.InstancedMesh(rockGeo, rockMat, spots.length), M = new THREE.Matrix4(), Qr = new THREE.Quaternion(), E = new THREE.Euler(), Sv = new THREE.Vector3(), Pv = new THREE.Vector3();
@@ -636,7 +682,8 @@ function buildGround() {
   for (const r of WD.roads) for (let k = 0; k + 1 < r.points.length; k++) {
     const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az);
     const nx = -(bz - az) / L, nz = (bx - ax) / L;
-    for (let s = 14, side = 1; s < L - 4; s += 30, side = -side) {
+    if (GG && !r.town) break;
+    for (let s = 14, side = 1; s < L - 4; s += GG ? 42 : 30, side = -side) {
       const px = ax + (bx - ax) * s / L + nx * (r.width / 2 + 1.2) * side, pz = az + (bz - az) * s / L + nz * (r.width / 2 + 1.2) * side;
       if (onRiver(px, pz, 1) || ridgeAt(px, pz) > 0.3) continue;
       const y = terrainAt(px, pz);
@@ -763,7 +810,7 @@ async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = fals
   });
   scene.add(m); FAR_CULL.push(m);
   const b = new THREE.Box3().setFromObject(m);
-  const blk = { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, base, mesh: m, mats, faded: false, building: name, cells: buildingCells(m, base, b, !OPEN_BUILDINGS.has(name)), paintKey: PAINTABLE.has(name) ? paintKey(x, z) : null };
+  const blk = { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, base, mesh: m, mats, faded: false, building: name, cells: GG && !OPEN_BUILDINGS.has(name) ? null : buildingCells(m, base, b, !OPEN_BUILDINGS.has(name)), paintKey: PAINTABLE.has(name) ? paintKey(x, z) : null };
   blockers.push(blk);
   if (garageSpec(name) && typeof addGarage === "function") addGarage(blk, name);
   return blk;
@@ -841,6 +888,7 @@ async function placeTree(e) {
   blockers.push({ minX: e.x - 0.35, maxX: e.x + 0.35, minZ: e.z - 0.35, maxZ: e.z + 0.35, top: base + e.h, base, mats: [] });
 }
 async function buildCity(onProgress) {
+  if (GG) return ggBuildCity(onProgress);
   const jobs = [];
   for (const q of S.quadrants) {
     const r = rng(q.id.charCodeAt(1) * 977 + q.id.charCodeAt(2) * 131);
@@ -1443,6 +1491,104 @@ function freeSpot(x, z, r = 1.2, rand = Math.random) {
   return { x, z };
 }
 
+
+/* ---------- the map maker's world (GG) ----------
+   When the game is built from public/gill/world/gauteng.js, every house, shop and service on the map
+   maker's sheets is built where it was drawn, facing its street, in its own look. Only the ones near you
+   stand at any time: as you travel, the town ahead is built and the one behind is taken down, so the
+   whole of Gauteng fits on a phone. */
+const GG_MODEL = { rdp: ["rdp", 4.2, 9], rdp2: ["rdp2", 4.6, 10], matchbox: ["matchbox", 5, 9], wendy: ["wendy", 2.9, 6], townhouse: ["townhouse", 7, 13], tuscan: ["tuscan", 8, 17],
+  apartments: ["apartments", 16, 15], flats: ["flats", 14, 14], hostelblock: ["hostelblock", 10, 22], office: ["office", 40, 17], warehouse: ["warehouse", 9, 24], shopstrip: ["shopstrip", 5, 20],
+  spaza: ["spaza", 3.4, 7], tuckshop: ["tuckshop", 3.5, 6], shebeen: ["shebeen", 4.6, 11], church: ["church", 11, 18], clinic: ["clinic", 5.2, 15], school: ["school", 5.6, 20], library: ["library", 8, 16],
+  hospital: ["hospital", 12, 22], firestation: ["firestation", 8, 16], studio: ["studio", 6, 12], gym: ["gym", 7, 14], mall: ["mall", 12, 30], ghosthouse: ["ghosthouse", 12, 18],
+  taxirank: ["taxirank", 6, 24], filling: ["filling", 6, 18], trainstation: ["trainstation", 9, 34] };
+const GG_HOUSES = GG ? GG.towns.flatMap(t => t.houses.map(h => ({ ...h, town: t.id, made: null, busy: false }))) : [];
+const GG_R = phone ? 230 : 380;   // how far away houses stand
+// Each house's look: 0 as built, 1 to 5 one of the house colours, so no two neighbours match.
+const GG_LOOK = new Map();
+for (const h of GG_HOUSES) GG_LOOK.set(paintKey(h.x, h.z), h.look || 0);
+// A house faces the street it stands on: the side of its plot nearest the road.
+function ggFacing(h) {
+  let best = null;
+  for (const r of WD.roads) { if (r.town !== h.town) continue; for (let k = 0; k + 1 < r.points.length; k++) {
+    const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1;
+    const t = clamp(((h.x - ax) * vx + (h.z - az) * vz) / L, 0, 1), px = ax + vx * t, pz = az + vz * t, d = Math.hypot(px - h.x, pz - h.z);
+    if (!best || d < best.d) best = { d, px, pz }; } }
+  if (!best || best.d > 60) return (h.rot || 0) * Math.PI / 2;
+  return Math.atan2(best.px - h.x, best.pz - h.z);
+}
+async function ggMake(h) {
+  if (h.made || h.busy) return; h.busy = true;
+  const [model, ht, foot] = GG_MODEL[h.type] || ["matchbox", 5, 9];
+  h.yaw = h.yaw ?? ggFacing(h);
+  const blk = await placeBuilding(model, h.x, h.z, h.yaw, ht, Math.max(foot, Math.max(h.w, h.d)), true, false);
+  h.busy = false;
+  if (!blk) return;
+  blk.ggId = h.id; blk.address = h.address; h.made = blk;
+  if (!ggNear(h, GG_R + 140)) ggUnmake(h);   // walked off while it was loading
+}
+function ggUnmake(h) {
+  const b = h.made; if (!b) return; h.made = null;
+  if (b.mesh && b.mesh.parent) b.mesh.parent.remove(b.mesh);
+  const i = blockers.indexOf(b); if (i >= 0) { blockers.splice(i, 1); if (typeof navMark === "function") navMark(b); }
+  const f = FAR_CULL.indexOf(b.mesh); if (f >= 0) FAR_CULL.splice(f, 1);
+  if (b.mesh) b.mesh.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) m.dispose && m.dispose(); });
+}
+const ggP = () => { try { if (koda && koda.pos && koda.pos.lengthSq()) return koda.pos; } catch (e) {} return GG.spawns.start; };
+const ggNear = (h, r) => { const p = ggP(); return Math.hypot(h.x - p.x, h.z - p.z) < r; };
+// Block paving and the lakes and rivers: drawn once, they are light.
+function ggGroundExtras() {
+  const PAVE = { cbd: "mc", market: "mc", flats: "mc", services: "mc", township: "lc", industrial: "lc", suburb: "rc", base: "uc", school: "mc" };
+  for (const t of GG.towns) for (const b of t.blocks) { const kind = PAVE[b.type]; if (!kind) continue;
+    const tex = groundTexture(kind); tex.repeat.set(b.w / 8, b.d / 8);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(b.w, b.d), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 1.5 }));
+    m.rotation.x = -Math.PI / 2; m.position.set(b.x + b.w / 2, terrainAt(b.x + b.w / 2, b.z + b.d / 2) + 0.02, b.z + b.d / 2); m.receiveShadow = true; scene.add(m); }
+  // water: every wet cell's row joined into strips, one mesh for all of them
+  const pos = [], idx = [], add = (x0, z0, x1, z1) => { const n = pos.length / 3; pos.push(x0, -0.55, z0, x1, -0.55, z0, x1, -0.55, z1, x0, -0.55, z1); idx.push(n, n + 2, n + 1, n, n + 3, n + 2); };
+  const strips = (sh, skip) => { for (let j = 0; j < sh.r; j++) { let i0 = -1; for (let i = 0; i <= sh.c; i++) { const x = sh.x0 + i * sh.cell, z = sh.z0 + j * sh.cell, wet = i < sh.c && sh.g[j * sh.c + i] === "w" && !(skip && skip(x, z));
+    if (wet && i0 < 0) i0 = i; if (!wet && i0 >= 0) { add(sh.x0 + i0 * sh.cell, z, x, z + sh.cell); i0 = -1; } } } };
+  for (const t of GGR.towns) strips(t);
+  strips(GGR.world, (x, z) => GGR.towns.some(t => x >= t.x0 && x < t.x0 + t.w && z >= t.z0 && z < t.z0 + t.h));
+  if (pos.length) { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+    const water = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x2f5f78, roughness: 0.15, metalness: 0.2, transparent: true, opacity: 0.86 })); water.receiveShadow = true; scene.add(water); window.GILL_WATER = water; }
+}
+async function ggBuildCity(onProgress) {
+  ggGroundExtras();
+  const p = GG.spawns.start, near = GG_HOUSES.filter(h => Math.hypot(h.x - p.x, h.z - p.z) < GG_R).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
+  let done = 0; const q = near.slice();
+  const worker = async () => { while (q.length) { await ggMake(q.shift()); done++; onProgress && onProgress(done / near.length); } };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+}
+let ggT = 0, ggQueue = 0;
+function ggStreamTick(dt) {
+  if (!GG || (ggT -= dt) > 0) return; ggT = 1.2;
+  const p = koda.pos;
+  // take down what's far behind, then build what's ahead, nearest first, a few at a time
+  for (const h of GG_HOUSES) if (h.made && Math.hypot(h.x - p.x, h.z - p.z) > GG_R + 140) ggUnmake(h);
+  if (ggQueue > 0) return;
+  const want = GG_HOUSES.filter(h => !h.made && !h.busy && Math.hypot(h.x - p.x, h.z - p.z) < GG_R).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z)).slice(0, phone ? 6 : 14);
+  ggQueue = want.length; for (const h of want) ggMake(h).finally(() => { ggQueue--; });
+}
+// Where am I: the nearest house's street and town ("Plaatje Close, Monte Sole"), or the open road.
+function ggWhere(x, z) {
+  const t = GG.towns.find(t => x >= t.x && x < t.x + t.w && z >= t.z && z < t.z + t.h);
+  let best = null, bd = 60; for (const h of GG_HOUSES) { if (t && h.town !== t.id) continue; const d = Math.hypot(h.x - x, h.z - z); if (d < bd) { bd = d; best = h; } }
+  if (best) return { place: best.address.replace(/^\d+\s+/, ""), town: t ? t.name : "" };
+  if (t) return { place: t.name, town: t.name };
+  let road = null, rd = 40; for (const r of WD.roads) { if (r.town) continue; for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, tt = clamp(((x - ax) * vx + (z - az) * vz) / L, 0, 1), d = Math.hypot(ax + vx * tt - x, az + vz * tt - z); if (d < rd) { rd = d; road = r; } } }
+  return { place: road ? road.name : "Open veld", town: "" };
+}
+// Safe: inside a market, a clinic's or school's grounds, or your own home. Enforcers and pranks stay out.
+function ggSafe(x, z) {
+  if (!GG) return false;
+  if (GG.safe.some(s => x >= s.x && x <= s.x + s.w && z >= s.z && z <= s.z + s.d)) return true;
+  const home = typeof save !== "undefined" && save.home; return !!(home && Math.hypot(home.x - x, home.z - z) < 14);
+}
+// Knocked out: you wake at the nearest clinic or hospital.
+function ggClinic(x, z) {
+  let best = null, bd = 1e9; for (const [k, list] of Object.entries(GG.spawns)) { if (!Array.isArray(list)) continue; for (const s of list) { const d = Math.hypot(s.x - x, s.z - z); if (d < bd) { bd = d; best = s; } } }
+  return best || GG.spawns.start;
+}
 /* ---------- arm correction (ported from Feelz Run's char3d.js) ----------
    The moves were made on bodies with narrower shoulders, so arms sink into
    chests and hands fold across the middle. After each animation step the arms
@@ -3496,12 +3642,14 @@ async function songComplete() {
 }
 
 /* ---------- each frame: the quadrants ---------- */
+let ggLabelT = 0;
 function updateQuads(dt, now) {
   const q = zoneAt(koda.pos.x, koda.pos.z);
+  if (GG && !q && (ggLabelT -= dt) < 0) { ggLabelT = 1; const w = ggWhere(koda.pos.x, koda.pos.z); $("zoneName").textContent = w.place.toUpperCase(); }
   if (q !== currentQuad) {
     currentQuad = q;
     const qd = q && mission.quads.find(x => x.q === q);
-    $("zoneName").textContent = q ? q.name.toUpperCase() : "THE STREETS";
+    $("zoneName").textContent = q ? q.name.toUpperCase() : GG ? ggWhere(koda.pos.x, koda.pos.z).place.toUpperCase() : "THE STREETS";
     $("zoneSong").textContent = qd ? (qd.done ? `${qd.partName} ✓` : `Holds: ${qd.partName}`) : mission.def.song;
     if (qd && !qd.done) tip(qd.focus);
     refreshObjective();
@@ -4197,8 +4345,9 @@ function hurtKoda(n, fromX, fromZ) {
 }
 function respawn() {
   const qd = mission.quads.find(q => !q.done) || mission.quads[0] || { q: S.quadrants[0] };
-  const c = zoneCenter(qd.q);
-  const s = freeSpot(c.x, c.y + qd.q.d / 2 - 6);
+  const c = zoneCenter(qd.q), cl = GG && ggClinic(koda.pos.x, koda.pos.z);
+  const s = cl ? freeSpot(cl.x, cl.z) : freeSpot(c.x, c.y + qd.q.d / 2 - 6);   // knocked out: you wake at the nearest clinic
+  if (cl) toast("You woke up at the " + cl.name + ".", 3);
   koda.pos.set(s.x, groundAt(s.x, s.z), s.z); lastSafe.copy(koda.pos); air = null; koda.sinking = null;
   health = 5; drawHearts();
   for (const q of mission.quads) if (q.focus === "fight" && q.arena) FOCUS.fight.reset(q);
@@ -4210,7 +4359,7 @@ function respawn() {
 /* ---------- enemies ---------- */
 function alertEnemy(e) {
   if (e.state === "ko" || e.state === "alert") return;
-  if ((state === "build" || (mission && mission.def.free)) && !e.provoked) return;   // free roam and building: they leave you be
+  if ((state === "build" || (mission && mission.def.free) || (GG && ggSafe(koda.pos.x, koda.pos.z))) && !e.provoked) return;   // free roam and building: they leave you be
   e.state = "alert"; e.meter = 1; e.cool = 0.5;
   // He stops for his "there you are" moment, then gives chase. He never slides while posing.
   e.holdT = e.a.has("alert") ? Math.min(0.7, e.a.play("alert", { once: true, speed: 1.3 })) : 0;
@@ -4260,7 +4409,7 @@ function updateEnemies(dt) {
   const calm = performance.now() < calmUntil;
   anySeen = false; anySus = false; swingGap = Math.max(0, swingGap - dt);
   pickAttacker();
-  const peace = state === "build" || !!(mission && mission.def.free);
+  const peace = state === "build" || !!(mission && mission.def.free) || (GG && ggSafe(koda.pos.x, koda.pos.z));
   for (const e of enemies) {
     const a = e.a;
     const d = dist2(koda.pos, a.pos);
@@ -5459,7 +5608,7 @@ function startFreeRoam() {
   health = 5; drawHearts(); drawMixer();
   lunge = null; air = null; attackLock = 0; invuln = 0; comboStep = 0; race = null; currentQuad = null; koda.sinking = null; koda.pushing = null;
   if (!koda.parent) scene.add(koda.root);
-  const q0 = S.quadrants[0], c = zoneCenter(q0), spot = freeSpot(c.x, c.y + q0.d / 2 - 6);
+  const q0 = S.quadrants[0], c = zoneCenter(q0), spot = GG ? freeSpot(GG.spawns.start.x, GG.spawns.start.z) : freeSpot(c.x, c.y + q0.d / 2 - 6);   // new players start at Ghost House HQ
   koda.pos.set(spot.x, groundAt(spot.x, spot.z), spot.z); koda.face(Math.PI, 1); koda.play("idle");
   lastSafe.copy(koda.pos);
   applyTheme(null, 0, true);
@@ -11627,6 +11776,7 @@ function dropStolenCar() {
   for (let i = PARKED_CARS.length - 1; i >= 0; i--) if (PARKED_CARS[i].stolenFrom) { scene.remove(PARKED_CARS[i].g); PARKED_CARS.splice(i, 1); }
 }
 function townTick(dt) {
+  if (GG) try { ggStreamTick(dt); } catch (e) {}
   try { cabinsTick(dt); } catch (e) {}
   warpTick(dt); actionTick(dt); prankTick(dt); popTick(); if (typeof flyTick === "function") flyTick(dt);
   if (typeof garageTick === "function") garageTick(dt);
