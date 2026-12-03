@@ -343,9 +343,12 @@ function shrinkTextures(root) {
 // On an iPhone models are built one at a time, so the memory each one needs while it's being
 // unpacked is never needed for many at once.
 let glbQueue = Promise.resolve();
+// Meshy's bump pictures are strong: at full strength every wall, car and jacket looks ridged and blotchy like
+// moulded plastic. Every model is loaded with its bumps turned well down.
+function softBumps(g) { (g.scene || g).traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) if (m && m.normalMap && m.normalScale) m.normalScale.set(0.3, 0.3); }); return g; }
 async function loadGLB(url) {
-  if (iOS) { const run = glbQueue.then(() => loadGLB1(url)); glbQueue = run.catch(() => null); return run; }
-  return loadGLB1(url);
+  if (iOS) { const run = glbQueue.then(() => loadGLB1(url)).then(softBumps); glbQueue = run.catch(() => null); return run; }
+  return loadGLB1(url).then(softBumps);
 }
 async function loadGLB1(url) {
   const buf = await fetchBuffer(url);
@@ -1524,6 +1527,8 @@ async function ggMake(h) {
   const blk = await placeBuilding(model, h.x, h.z, h.yaw, ht, Math.max(foot, Math.max(h.w, h.d)), true, false);
   h.busy = false;
   if (!blk) return;
+  // a traffic light is solid only at its pole: the arm over the road is overhead, nothing to drive into
+  if (h.type === "trafficlight") { const i = blockers.indexOf(blk); if (i >= 0) blockers.splice(i, 1); Object.assign(blk, { minX: h.x - 0.25, maxX: h.x + 0.25, minZ: h.z - 0.25, maxZ: h.z + 0.25, cells: null }); blockers.push(blk); }
   blk.ggId = h.id; blk.address = h.address; h.made = blk;
   if (!ggNear(h, GG_R + 140)) ggUnmake(h);   // walked off while it was loading
 }
@@ -4174,7 +4179,7 @@ function driveCar(dt) {
     CAR.ltT = lt > 0.15 ? (CAR.ltT || 0) + dt : 0;
     ahead = rt > 0.08 ? Math.max(0.2, rt) : lt > 0.15 ? -Math.max(0.2, lt) : 0;
     if (lt > 0.15 && CAR.v <= 0.4 && CAR.ltT < 0.35) ahead = 0;   // a short hold stops; keep holding to back up
-    right = Math.abs(pad.sx) > 0.18 ? pad.sx : 0;
+    right = Math.abs(pad.sx) > 0.18 ? -pad.sx : 0;   // positive "right" turns the car left (see the steering below), so the stick is flipped
   }
   // off the road it's hard going: slower, slower to pick up, and it bumps about
   const offRoad = !onRoad(koda.pos.x, koda.pos.z, 1.5) && !(typeof onBridge === "function" && onBridge(koda.pos.x, koda.pos.z));
@@ -4201,7 +4206,11 @@ function driveCar(dt) {
   for (const o of GILL_CARS.TRAFFIC.concat(GILL_CARS.PARKED_CARS)) {
     if (o === me || (o.g && !o.g.visible)) continue;
     const ox = o.g ? o.g.position.x : o.x, oz = o.g ? o.g.position.z : o.z;
-    if (Math.hypot(ox - koda.pos.x, oz - koda.pos.z) < (ml + o.kind.len) * 0.32) {
+    // a box the car's own size, lined up with it: you stop when the bodies meet, not a metre round them
+    const ddx = ox - koda.pos.x, ddz = oz - koda.pos.z, al = ddx * Math.sin(CAR.yaw) + ddz * Math.cos(CAR.yaw), sd = ddx * Math.cos(CAR.yaw) - ddz * Math.sin(CAR.yaw);
+    const oy = o.g ? o.g.rotation.y : (o.yaw || 0), turned = Math.abs(Math.sin(oy - CAR.yaw)), ow = clamp(o.kind.len * 0.42, 1.7, 2.5), ol = o.kind.len, mw = clamp(ml * 0.42, 1.7, 2.5);   // buses are long, not wide
+    const oAlong = ol * (1 - turned) + ow * turned, oSide = ow * (1 - turned) + ol * turned;
+    if (Math.abs(al) < (ml + oAlong) / 2 * 0.92 && Math.abs(sd) < (mw + oSide) / 2 * 0.92) {
       if (o.g && (CAR.stuckT || 0) > 1.2) continue;   // wedged against traffic: squeeze past rather than stay jammed
       koda.pos.x = bx; koda.pos.z = bz; CAR.v = -CAR.v * 0.15; break;
     }
@@ -4918,10 +4927,14 @@ function buildRoadNet() {
     }
   }
   // Crossings and joins between roads, and road ends that reach into a place.
-  for (let i = 0; i < roadNodes.length; i++) for (let j = i + 1; j < roadNodes.length; j++) {
-    const a = RN.nodes[roadNodes[i]], b = RN.nodes[roadNodes[j]];
-    if (Math.hypot(a.x - b.x, a.z - b.z) < 9 && !RN.edges[roadNodes[i]].some(e => e[0] === roadNodes[j])) link(roadNodes[i], roadNodes[j]);
-  }
+  // (found through a grid of 10 m cells, so a whole province of roads joins up in a moment)
+  const cell = new Map(), key = (x, z) => Math.floor(x / 10) + "," + Math.floor(z / 10);
+  for (const id of roadNodes) { const n = RN.nodes[id], k = key(n.x, n.z); (cell.get(k) || cell.set(k, []).get(k)).push(id); }
+  for (const id of roadNodes) { const a = RN.nodes[id], cx = Math.floor(a.x / 10), cz = Math.floor(a.z / 10);
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (const j of cell.get((cx + dx) + "," + (cz + dz)) || []) {
+      if (j <= id) continue; const b = RN.nodes[j];
+      if (Math.hypot(a.x - b.x, a.z - b.z) < 9 && !RN.edges[id].some(e => e[0] === j)) link(id, j);
+    } }
   for (const id of roadNodes) {
     const n = RN.nodes[id];
     for (const q of S.quadrants) {
@@ -4942,12 +4955,12 @@ function roadRoute(x, z, tx, tz) {
   if (a === b) return [];
   const N = RN.nodes.length, dist = new Float64Array(N).fill(Infinity), came = new Int32Array(N).fill(-1), done = new Uint8Array(N);
   dist[a] = 0;
-  for (;;) {
-    let u = -1, ud = Infinity;
-    for (let i = 0; i < N; i++) if (!done[i] && dist[i] < ud) { ud = dist[i]; u = i; }
-    if (u < 0 || u === b) break;
-    done[u] = 1;
-    for (const [v, w] of RN.edges[u]) if (ud + w < dist[v]) { dist[v] = ud + w; came[v] = u; }
+  // shortest way by road, nearest stops first (a heap, so thousands of road points stay quick)
+  const heap = [[0, a]], push = it => { heap.push(it); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = i * 2 + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+  while (heap.length) {
+    const [ud, u] = pop(); if (done[u]) continue; done[u] = 1; if (u === b) break;
+    for (const [v, w] of RN.edges[u]) if (ud + w < dist[v]) { dist[v] = ud + w; came[v] = u; push([dist[v], v]); }
   }
   if (came[b] < 0) return [];
   const out = [];
@@ -9296,7 +9309,7 @@ function paintCar(m, kind, paint) {
   const hue = paint || taxiWhite ? 0 : (Math.random() * 2 - 1) * Math.PI;
   // Paint has a shine: polished, not the raw scan's matte finish.
   // Real car paint on PC: a metallic base under a glossy clear coat that mirrors the sky. Phones keep it simpler.
-  const base = mt => phone || !THREE.MeshPhysicalMaterial ? mt : new THREE.MeshPhysicalMaterial({ map: mt.map, normalMap: mt.normalMap, color: mt.color, emissive: mt.emissive, emissiveMap: mt.emissiveMap, side: mt.side });
+  const base = mt => phone || !THREE.MeshPhysicalMaterial ? mt : new THREE.MeshPhysicalMaterial({ map: mt.map, normalMap: mt.normalMap, normalScale: new THREE.Vector2(0.2, 0.2), color: mt.color, emissive: mt.emissive, emissiveMap: mt.emissiveMap, side: mt.side });   // smooth panels: only a hint of the scan's bumps under the clear coat
   const gloss = (mt, floor, glass) => { const t = tintMaterial(base(mt), { tint, hue, lo: 0.42, hi: 0.72, under: 1, floor, glass }); t.roughnessMap = null; t.metalnessMap = null; t.roughness = 0.32; t.metalness = phone ? 0.18 : 0.45; t.envMapIntensity = phone ? 1.3 : 1.7; if (t.isMeshPhysicalMaterial) { t.clearcoat = 1; t.clearcoatRoughness = 0.05; } return t; };
   m.traverse(o => {
     if (!o.isMesh) return;
@@ -9469,6 +9482,13 @@ function cabinGeometry(c) {
   const res = { out, rim, spokes, wheelAt: [dx, wy, wz], D, seats, dashAt: { face, wsLow: D.wsLow, top: dTop, iw } };
   CAB_GEO.set(c.kind.m, res); return res;
 }
+// The glass by position: once a car's cabin is measured, each shell mesh learns where the windows are.
+function glassBoxes(c) {
+  const D = cabinDims(c), shell = c.body.children[0]; c.g.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert();
+  shell.traverse(o => { if (!o.isMesh) return; const M = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
+    for (const m of [].concat(o.material)) { const u = m.userData.tint; if (!u || !u.uGD2) continue; u.uGM.value.copy(M); u.uGD1.value.set(D.belt, D.roofY, D.wsZ, D.wsLow); u.uGD2.value.set(D.backZ, D.half, 1, 0); } });
+}
 function fitCabin(c) {
   if (c.kind.ride || c.cab || !c.body) return;
   const G = cabinGeometry(c), g = new THREE.Group(), parts = { b: [], d: [], s: [], w: [] };
@@ -9555,6 +9575,7 @@ async function makeCar(kind, paint) {
   scene.add(g);
   const car = { g, body, glow, kind, t: Math.random() * 10, v: 0, yaw: 0, roll: 0, pitch: 0 };
   if (!phone) { try { fitCabin(car); } catch (e) { /* no cabin, still a car */ } }
+  if (!car.kind.ride) { try { glassBoxes(car); } catch (e) { /* the old window guess stays */ } }
   return car;
 }
 // Hover feel: bob, lean into turns, nose down when slowing.
@@ -10222,13 +10243,13 @@ const gearParse = v => { if (!v) return null; const [c, f] = String(v).split("|"
    for metal. Hue turns the saturated parts round the colour wheel (cars). One shader for all. */
 function tintMaterial(mat, { tint = "#ffffff", amt = 1, all = false, hue = 0, glow = 0, lo = 0.25, hi = 0.6, under = 0, floor = null, glass = null } = {}) {
   const m = mat.clone();
-  const u = { uTint: { value: new THREE.Color(tint) }, uAmt: { value: amt }, uAll: { value: all ? 1 : 0 }, uHue: { value: hue }, uGlow: { value: glow }, uLo: { value: lo }, uHi: { value: hi }, uUnder: { value: under }, uFloor: { value: floor === null ? -1e9 : floor }, uInside: { value: 0 }, uGlass: { value: new THREE.Vector3(glass ? glass[0] : 0, glass ? glass[1] : 0, glass ? (glass[1] - glass[0]) * 0.08 : 0) } };
+  const u = { uTint: { value: new THREE.Color(tint) }, uAmt: { value: amt }, uAll: { value: all ? 1 : 0 }, uHue: { value: hue }, uGlow: { value: glow }, uLo: { value: lo }, uHi: { value: hi }, uUnder: { value: under }, uFloor: { value: floor === null ? -1e9 : floor }, uInside: { value: 0 }, uGM: { value: new THREE.Matrix4() }, uGD1: { value: new THREE.Vector4() }, uGD2: { value: new THREE.Vector4() }, uGlass: { value: new THREE.Vector3(glass ? glass[0] : 0, glass ? glass[1] : 0, glass ? (glass[1] - glass[0]) * 0.08 : 0) } };
   if (glass) { m.transparent = true; m.depthWrite = true; }
   m.userData.tint = u;
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, u);
-    sh.vertexShader = "varying float vTintY;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nvTintY = position.y;");
-    sh.fragmentShader = "uniform vec3 uTint; uniform float uAmt, uAll, uHue, uGlow, uLo, uHi, uUnder, uFloor; uniform vec3 uGlass; uniform float uInside;\nvarying float vTintY;\n" + sh.fragmentShader
+    sh.vertexShader = "varying float vTintY; varying vec3 vGB; uniform mat4 uGM;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nvTintY = position.y; vGB = (uGM * vec4(position, 1.0)).xyz;");
+    sh.fragmentShader = "uniform vec3 uTint; uniform float uAmt, uAll, uHue, uGlow, uLo, uHi, uUnder, uFloor; uniform vec3 uGlass; uniform float uInside; uniform vec4 uGD1, uGD2;\nvarying float vTintY; varying vec3 vGB;\n" + sh.fragmentShader
       .replace("#include <map_fragment>", `#include <map_fragment>
         float tL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         float tMx = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), tMn = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
@@ -10247,15 +10268,34 @@ function tintMaterial(mat, { tint = "#ffffff", amt = 1, all = false, hue = 0, gl
         float gW = 0.0;
         if (uGlass.y > uGlass.x) {   // cars: the dark panes in the window band are glass you can see through
           gW = (1.0 - smoothstep(0.14, 0.26, tL)) * (1.0 - smoothstep(0.22, 0.4, tSat)) * smoothstep(uGlass.x, uGlass.x + uGlass.z, vTintY) * (1.0 - smoothstep(uGlass.y - uGlass.z, uGlass.y, vTintY));
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.05, 0.07), gW);
-          diffuseColor.a *= 1.0 - 0.72 * gW;
+          gW = smoothstep(0.3, 0.6, gW);   // a pane is glass or it isn't: no half-clear patches
+          if (uGD2.z > 0.5) {
+            // where the windows are, measured on the car itself: the windscreen, the side windows and the back
+            // window are glass all over, whatever the paint picture shows there, with a frame of pillar round each
+            float belt = uGD1.x, roof = uGD1.y, wsZ = uGD1.z, wsLow = uGD1.w, backZ = uGD2.x, hw = uGD2.y;
+            float band = smoothstep(belt + 0.03, belt + 0.07, vGB.y) * (1.0 - smoothstep(roof - 0.1, roof - 0.06, vGB.y));
+            float ax = abs(vGB.x);
+            float front = step(wsZ - 0.25, vGB.z) * step(vGB.z, wsLow + 0.15) * (1.0 - smoothstep(hw - 0.2, hw - 0.12, ax));
+            float side = smoothstep(hw - 0.3, hw - 0.22, ax) * step(backZ + 0.3, vGB.z) * step(vGB.z, wsZ - 0.18);
+            float rear = step(vGB.z, backZ + 0.2) * (1.0 - smoothstep(hw - 0.2, hw - 0.12, ax));
+            gW = band * max(front, max(side, rear));
+          }
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02, 0.03, 0.04), gW);
+          diffuseColor.a *= 1.0 - 0.65 * gW;
           // sitting inside: the shell right round you (pillars, door tops, roof edge) is dark trim, not paint;
           // the bonnet out past the windscreen keeps its colour
           if (!gl_FrontFacing || (uInside > 0.5 && length(vViewPosition) < 1.3)) { diffuseColor.rgb = mix(vec3(0.075, 0.07, 0.085), diffuseColor.rgb, gW); }
         }`)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.03, gW);   // glass is mirror-smooth: it catches the sky`)
+        roughnessFactor = mix(roughnessFactor, 0.12, gW);   // glass is smooth: a soft sheen of sky, not mirror streaks`)
+      .replace("#include <lights_physical_fragment>", `#include <lights_physical_fragment>
+        #ifdef USE_CLEARCOAT
+        material.clearcoat *= 1.0 - gW;   // the paint's clear coat stops at the glass
+        #endif`)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+        #ifndef FLAT_SHADED
+        normal = normalize(mix(normal, normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0), gW));   // glass is flat: none of the bodywork's dents and creases
+        #endif
         if (uUnder > 0.0) {   // cars: whatever faces the road (wheel arches, the underside) is black
           float uY = normalize((vec4(normal, 0.0) * viewMatrix).xyz).y;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.025), uUnder * (1.0 - smoothstep(-0.45, -0.1, uY)) * (1.0 - smoothstep(0.35, 0.6, tSat)));
@@ -12699,7 +12739,8 @@ if (GG) {
   async function buyProperty(id, price, label) {
     if (wallet() < price) { toast("Not enough credits yet. Take a job from the BAG.", 3); return false; }
     if (online()) {
-      const { data, error } = await ONLINE.rpc("gill_buy_property", { p_id: id });
+      const H = GG_HOUSES.find(h => h.id === id), Pl = GG_PLOTS.find(q => q.id === id);
+      const { data, error } = await ONLINE.rpc("gill_buy_property", { p_id: id, p_kind: H ? "home" : Pl.kind, p_town: (H || Pl).town, p_address: H ? H.address : Pl.address, p_price: price, p_type: H ? H.type : Pl.kind });
       if (missingFn(error)) { life.coins = (life.coins || 0) - price; }   // the server doesn't sell land yet: keep it on this device
       else if (error || !data) { toast(error && /Not enough|already/.test(error.message) ? error.message : "Couldn't buy it just now. Try again.", 3); if (error && /already bought/.test(error.message)) { MARKET.taken.add(id); houseOffer = null; drawPack(); } return false; }
       else { MARKET.mine = data.mine || []; MARKET.taken = new Set(data.taken || []); if (data.credits != null) credits = data.credits; drawInventory(); }
