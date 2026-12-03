@@ -100,6 +100,9 @@ const PAGE_SIZE = 100;
 // and it was about to be in-app only.
 const EMAILABLE_KINDS = new Set([
   'payment_failed', 'expired', 'ended', 'job_health',
+  // A Sessions entrant's own voting link while voting is open: a service
+  // message about their entry, sent once, with the link in it.
+  'sessions_share',
   'started', 'subscription_unmatched',
   // THE ONE THAT ACTUALLY FIRED.
   //
@@ -133,6 +136,8 @@ function buildEmail(n) {
   const cta   =
       kind === 'payment_failed'
         ? { label: 'Check your payment details', href: 'https://www.paypal.com/myaccount/autopay/' }
+    : kind === 'sessions_share'
+        ? { label: 'Open my voting page', href: (n.metadata && n.metadata.link) || `${SITE_URL}/sessions/vote` }
     : kind === 'job_health'
         // Straight to the function that is misbehaving, named in the metadata.
         ? { label: 'Open the function in Netlify',
@@ -150,7 +155,9 @@ function buildEmail(n) {
     </td></tr>
     <tr><td style="padding:22px 28px 26px;">
       <p style="margin:0;font-size:12px;line-height:1.6;color:#6b6b6b;">
-        ${kind === 'job_health'
+        ${kind === 'sessions_share'
+          ? 'This is a message about your Feelz Machine Sessions entry, sent to every entrant while voting is open.'
+          : kind === 'job_health'
           ? 'This is an automated check on Feelz Machine\'s scheduled jobs. You are getting it because you are an admin.'
           : `This is a service message about your Feelz Machine subscription, so it is sent whatever your other email settings are. Manage your plan at <a href="${esc(SITE_URL)}/hub" style="color:#8b5cf6;text-decoration:none;">feelzmachine.com</a>.`}
       </p>
@@ -159,7 +166,9 @@ function buildEmail(n) {
 </body></html>`;
 
   const text = `${title}\n\n${body}\n\n${cta.label}: ${cta.href}\n\n` +
-    (kind === 'job_health'
+    (kind === 'sessions_share'
+      ? 'A message about your Feelz Machine Sessions entry.'
+      : kind === 'job_health'
       ? 'Automated check on Feelz Machine scheduled jobs.'
       : 'This is a service message about your Feelz Machine subscription.');
 
@@ -225,7 +234,11 @@ exports.handler = async (event) => {
 
   // ── Suppressions ────────────────────────────────────────────────────────
   // Read once for the whole page rather than per message.
-  const addresses = [...new Set((profiles || []).map(p => p.email).filter(Boolean))];
+  // A Sessions entrant may have entered with an address their profile doesn't carry; that one
+  // rides on their own notification as metadata.to, and is checked against suppressions too.
+  const addresses = [...new Set((profiles || []).map(p => p.email)
+    .concat(pending.map(n => n.metadata && n.metadata.kind === 'sessions_share' ? n.metadata.to : null))
+    .filter(Boolean))];
   let suppressed = new Set();
   if (addresses.length) {
     const { data: sup, error: supErr } = await supabase
@@ -252,7 +265,7 @@ exports.handler = async (event) => {
   for (const n of pending) {
     const kind = (n.metadata && n.metadata.kind) || null;
     const profile = n.user_id ? byUser[n.user_id] : null;
-    const to = profile && profile.email;
+    const to = (profile && profile.email) || (kind === 'sessions_share' && n.metadata && n.metadata.to) || null;
 
     // Each of these closes the row out rather than leaving it pending, so a
     // message that can never be sent is not retried on every run forever.
@@ -343,4 +356,4 @@ exports.handler = async (event) => {
       dry_run: dryRun || undefined,
     }),
   };
-};
+};

@@ -217,7 +217,7 @@ export default function SchoolSessionsVotePage() {
                   {/* The entry's own page, not the track page. It is the
                       thing an entrant shares, so it is also the thing this
                       list should point at. */}
-                  <Link to={`/sessions/entry/${f.id}`}
+                  <Link to={`/sessions/entry/${f.id}`} state={{ from: 'vote' }}
                     className="w-8 h-8 rounded-full bg-white/[0.06] flex items-center justify-center flex-shrink-0 ml-2"
                     aria-label={`Open ${f.entrant_full_name}'s entry`}>
                     <Play className="w-3.5 h-3.5 text-white/60" />

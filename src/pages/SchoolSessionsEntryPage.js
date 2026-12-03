@@ -30,7 +30,7 @@
 // country" is a share nobody makes twice.
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import { Loader, Play, Pause, Check, ThumbsUp, Trophy, Share2, Lock, ArrowLeft } from 'lucide-react';
 import { supabase } from '../supabaseClient';
@@ -60,6 +60,8 @@ export default function SchoolSessionsEntryPage() {
 
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const fromVote = location.state?.from === 'vote';
   const { user } = useAuth();
   const gate = useSchoolSessions();
   const { playTrack, currentTrack, isPlaying } = usePlayer();
@@ -233,9 +235,18 @@ export default function SchoolSessionsEntryPage() {
       <div className="px-6 pt-14 pb-28 max-w-xl lg:max-w-5xl mx-auto">
       <div className="space-y-6 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-8 lg:items-start">
       <div className="space-y-6 lg:col-span-7">
-        <Link to="/sessions" className="inline-flex items-center gap-1.5 text-xs text-white/40 hover:text-white/70">
-          <ArrowLeft className="w-3.5 h-3.5" /> Sessions
-        </Link>
+        {/* Back goes where they came from. Opened from the voting list, it
+            returns to that list where they left it; while voting is open,
+            anyone else (a shared link) is sent to all the entries too. */}
+        {fromVote ? (
+          <button type="button" onClick={() => navigate(-1)} className="inline-flex items-center gap-1.5 text-xs text-white/40 hover:text-white/70">
+            <ArrowLeft className="w-3.5 h-3.5" /> All entries
+          </button>
+        ) : (
+          <Link to={phase === 'open' ? '/sessions/vote' : '/sessions'} className="inline-flex items-center gap-1.5 text-xs text-white/40 hover:text-white/70">
+            <ArrowLeft className="w-3.5 h-3.5" /> {phase === 'open' ? 'All entries' : 'Sessions'}
+          </Link>
+        )}
 
         <div className="flex items-center space-x-2.5">
           <div className="w-8 h-8 rounded-lg border border-lime-400 flex items-center justify-center text-lime-400 font-bold text-xs">FM</div>
