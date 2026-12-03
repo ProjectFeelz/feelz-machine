@@ -321,7 +321,7 @@ async function loadGLB1(url) {
 }
 const staticCache = {};
 // G.I.L.L.'s own pieces (from the F.I.L.L. kit) live with the game; the rest come from Feelz Run.
-const OWN_MODELS = new Set(["v-polo", "w-berrybush", "firestation", "safetystation", "library", "apartments", "shopstrip", "hospital", "watertower", "studio", "radiostation", "gym", "x-tunnel", "x-cave", "x-cliff", "x-hill", "x-roadbridge", "x-railbridge", "x-station", "x-train", "ghosthouse", "x-stairs", "mk-board", "w-hen", "w-beehive", "w-mushrooms", "w-log", "w-boulders", "int-kitchen", "int-bathroom", "int-bookshelf", "int-lamp", "int-plant", "int-rug", "int-shopcounter", "int-grocershelf", "int-barcounter", "int-pooltable", "int-arcade", "int-djbooth", "int-studiodesk", "v-quantum", "v-kombi", "v-golf", "v-jetta", "v-citi", "v-corolla", "phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "dt-large", "dt-medium", "dt-small", "d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
+const OWN_MODELS = new Set(["v-plane", "v-heli", "x-cockpit-plane", "x-cockpit-heli", "v-polo", "w-berrybush", "firestation", "safetystation", "library", "apartments", "shopstrip", "hospital", "watertower", "studio", "radiostation", "gym", "x-tunnel", "x-cave", "x-cliff", "x-hill", "x-roadbridge", "x-railbridge", "x-station", "x-train", "ghosthouse", "x-stairs", "mk-board", "w-hen", "w-beehive", "w-mushrooms", "w-log", "w-boulders", "int-kitchen", "int-bathroom", "int-bookshelf", "int-lamp", "int-plant", "int-rug", "int-shopcounter", "int-grocershelf", "int-barcounter", "int-pooltable", "int-arcade", "int-djbooth", "int-studiodesk", "v-quantum", "v-kombi", "v-golf", "v-jetta", "v-citi", "v-corolla", "phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "dt-large", "dt-medium", "dt-small", "d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
   "mc-b3", "uc-b5", "de-b2", "generator", "handcart", "washline", "chimney", "vent", "hauler", "shuttle", "skiff", "conveyor", "fountain", "firepit", "rocks",
   "commtower", "lockup", "shelter", "station", "elevator", "skydeck", "tenement2", "hostel2",
   "k-corner", "k-pillar", "k-wall", "k-win-open", "k-win-closed", "k-win-half", "k-roof-flat", "k-roof-gentle", "k-roof-steep", "k-switchback", "k-walkway", "k-lift", "k-washpost",
@@ -2052,7 +2052,7 @@ function pollPad() {
   }
   if ((state === "play" || state === "build") && press(8)) cycleView();
   pad.rx = g.axes[2] || 0; pad.ry = g.axes[3] || 0;
-  pad.rt = g.buttons[7] ? g.buttons[7].value || (g.buttons[7].pressed ? 1 : 0) : 0; pad.lt = g.buttons[6] ? g.buttons[6].value || (g.buttons[6].pressed ? 1 : 0) : 0; pad.sx = g.axes[0] || 0; pad.live = performance.now();
+  pad.rt = g.buttons[7] ? g.buttons[7].value || (g.buttons[7].pressed ? 1 : 0) : 0; pad.lt = g.buttons[6] ? g.buttons[6].value || (g.buttons[6].pressed ? 1 : 0) : 0; pad.sx = g.axes[0] || 0; pad.sy = g.axes[1] || 0; pad.live = performance.now();
   pad.action = btn(3); pad.jumpHeld = state === "play" && btn(0); pad.boost = state === "play" && btn(6) && !(typeof carDriving === "function" && carDriving());
   // LB and RB, held: zoom the camera out and in.
   pad.zoom = (btn(4) ? 1 : 0) - (btn(5) ? 1 : 0);
@@ -3869,6 +3869,7 @@ function updateKoda(dt) {
   if (boost.on && !sneaking) speed = 13;
   if (koda.pushing) speed = Math.min(speed, 2.4);
   speed *= water;
+  if (typeof FLY !== "undefined" && FLY.on) { koda.update(dt); return; }   // flying: the aircraft carries him
   if (lifeDriving()) { driveCar(dt); koda.update(dt); settle(); return; }
   // Running and you pull the stick the other way: a proper turn on the spot.
   const want = Math.atan2(input.x, input.z);
@@ -11373,7 +11374,7 @@ function dropStolenCar() {
   for (let i = PARKED_CARS.length - 1; i >= 0; i--) if (PARKED_CARS[i].stolenFrom) { scene.remove(PARKED_CARS[i].g); PARKED_CARS.splice(i, 1); }
 }
 function townTick(dt) {
-  warpTick(dt); actionTick(dt); prankTick(dt); popTick();
+  warpTick(dt); actionTick(dt); prankTick(dt); popTick(); if (typeof flyTick === "function") flyTick(dt);
   if (typeof garageTick === "function") garageTick(dt);
   if (typeof houseDoorsTick === "function") houseDoorsTick(dt);
   if (typeof kitTick === "function") kitTick(dt);
@@ -11466,6 +11467,8 @@ function warpTick(dt) {
 function actionLabel() {
   if (!koda || !(state === "play")) return "ACTION";
   const near = (x, z, r) => Math.hypot(x - koda.pos.x, z - koda.pos.z) < r;
+  if (typeof FLY !== "undefined" && FLY.on) return FLY.on.ground ? "GET OUT" : "LAND FIRST";
+  if (typeof craftNear === "function" && craftNear()) return "FLY";
   if (driving) return "GET OUT";
   if (koda.riding) return "GET OFF";
   if (typeof marketNear === "function" && marketNear()) return "MARKET";
@@ -11907,3 +11910,220 @@ function slideTick(dt) {
 }
 // ACTION by a slide rides it.
 { const _action = action; action = function () { if (state === "play" && slideGo()) return; return _action.apply(this, arguments); }; }
+
+/* ---------- flying: the bush plane and the helicopter ----------
+   Both wait by Ghost House HQ. Walk up and press ACTION to get in.
+   Plane:  RT (or W / up) is the throttle, LT (S / down) the brakes. Past take-off speed, the
+           left stick (or the arrow keys) flies it: left and right bank and turn, up and down
+           pitch the nose. Too slow in the air and it sinks. Touch down gently to land.
+   Heli:   the left stick (WASD) moves it, RT (Space) climbs, LT (C) comes down, and it turns to
+           face where it's going. It can hover anywhere and land anywhere.
+   V switches between the chase view and the cockpit. ACTION gets out, on the ground only.
+   Buildings are solid: fly into one and you bounce off it and lose a heart. */
+const AIR_KINDS = {
+  plane: { m: "v-plane", cockpit: "x-cockpit-plane", len: 9, name: "bush plane", top: 62, takeoff: 22, stall: 16 },
+  heli: { m: "v-heli", cockpit: "x-cockpit-heli", len: 10, name: "helicopter", top: 38 }
+};
+const FLY = { on: null, craft: [], cockpit: false, made: false, hud: null, lastHit: 0 };
+const AIR_CEIL = 320;
+async function makeCraft(kind, x, z, yaw) {
+  const K = AIR_KINDS[kind], src = await staticModel(K.m); if (!src) return null;
+  const m = src.clone(true), box = new THREE.Box3().setFromObject(m), size = box.getSize(new THREE.Vector3());
+  // Meshy builds them nose to -x, like the cars: turned so the nose points along +z.
+  const alongX = size.x >= size.z, k = K.len / Math.max(size.x, size.z);
+  m.scale.setScalar(k); if (alongX) m.rotation.y = Math.PI / 2;
+  const b2 = new THREE.Box3().setFromObject(m), c = b2.getCenter(new THREE.Vector3());
+  m.position.set(-c.x, -b2.min.y, -c.z);
+  m.traverse(o => { if (o.isMesh) { o.castShadow = !phone; o.receiveShadow = true; } });
+  const body = new THREE.Group(); body.add(m);
+  const g = new THREE.Group(); g.add(body); scene.add(g);
+  const cr = { kind, K, g, body, h: b2.max.y - b2.min.y, x, z, y: groundAt(x, z), yaw, pitch: 0, roll: 0, v: 0, vy: 0, vx: 0, vz: 0, rotor: 0, ground: true, home: { x, z, yaw } };
+  // the rotor blur: a thin spinning disc over the helicopter
+  if (kind === "heli") { const disc = new THREE.Mesh(new THREE.CircleGeometry(K.len * 0.48, 24), new THREE.MeshBasicMaterial({ color: 0x222228, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide })); disc.rotation.x = -Math.PI / 2; disc.position.y = cr.h * 0.98; g.add(disc); cr.disc = disc; }
+  placeCraft(cr);
+  return cr;
+}
+function placeCraft(cr) { cr.g.position.set(cr.x, cr.y, cr.z); cr.g.rotation.set(0, cr.yaw, 0); cr.body.rotation.set(-cr.pitch, 0, cr.roll); }
+async function placeAircraft() {
+  if (FLY.made || !(typeof HQ !== "undefined" && HQ.x)) return; FLY.made = true;
+  // A helipad and an open strip beside HQ: the first clear ground found round it.
+  const spot = (r0, need) => { for (let t = 0; t < 120; t++) { const a = t * 0.7, d = r0 + t * 3, x = HQ.x + Math.cos(a) * d, z = HQ.z + Math.sin(a) * d; if (!inPlace(x, z) && !onRoad(x, z, need) && !onRiver(x, z, need) && !blocked(x, z, need) && ridgeAt(x, z) < 0.3) return { x, z }; } return null; };
+  const hp = spot(26, 7), pp = spot(40, 9);
+  if (hp) { const c = await makeCraft("heli", hp.x, hp.z, 0); if (c) FLY.craft.push(c); }
+  if (pp) { const c = await makeCraft("plane", pp.x, pp.z, Math.PI / 2); if (c) FLY.craft.push(c); }
+}
+function craftNear(r = 6) {
+  if (!koda || FLY.on) return null;
+  let best = null, bd = r; for (const c of FLY.craft) { const d = Math.hypot(c.x - koda.pos.x, c.z - koda.pos.z); if (d < bd + c.K.len * 0.3) { bd = d; best = c; } }
+  return best;
+}
+function boardCraft(c) {
+  FLY.on = c; c.ground = true; koda.root.visible = false; FLY.cockpit = false;
+  if (typeof warpFx === "function") warpFx(c.x, c.y, c.z);
+  pushMsg("note", c.kind === "plane"
+    ? `In the ${c.K.name}. ${padLive() ? "RT is the throttle, LT the brakes; past take-off speed, the stick flies it." : "W for throttle, S for brakes; past take-off speed, the arrow keys fly it."} V for the cockpit. ACTION gets out once you've landed.`
+    : `In the ${c.K.name}. ${padLive() ? "RT climbs, LT comes down, the stick moves it." : "Space climbs, C comes down, WASD moves it."} V for the cockpit. ACTION gets out once you've landed.`, 6);
+  flyHud(true);
+}
+function leaveCraft() {
+  const c = FLY.on; if (!c) return;
+  if (!c.ground) { toast("Land first. Get down to the ground, then get out.", 2.5); return; }
+  FLY.on = null; FLY.cockpit = false; c.v = 0; c.vx = c.vz = c.vy = 0;
+  const side = freeSpot(c.x + Math.cos(c.yaw) * (c.K.len * 0.4 + 1.5), c.z - Math.sin(c.yaw) * (c.K.len * 0.4 + 1.5), 0.5);
+  koda.pos.set(side.x, groundAt(side.x, side.z), side.z); koda.root.visible = true;
+  if (typeof warpFx === "function") warpFx(koda.pos.x, koda.pos.y, koda.pos.z);
+  if (FLY.dash) FLY.dash.visible = false;
+  flyHud(false);
+}
+const padLive = () => typeof pad !== "undefined" && pad.live && performance.now() - pad.live < 2000;
+function flyInput() {
+  const k = id => keys.has(id), p = padLive();
+  const sx = p ? (Math.abs(pad.sx || 0) > 0.15 ? pad.sx : 0) : 0, sy = p ? (Math.abs(pad.sy || 0) > 0.15 ? pad.sy : 0) : 0;
+  const touch = typeof stick !== "undefined" && stick.mag ? stick : null;
+  return {
+    throttle: Math.max(p ? pad.rt || 0 : 0, k("KeyW") || k("ShiftLeft") ? 1 : 0, touch && touch.z < -0.3 ? -touch.z : 0),
+    brake: Math.max(p ? pad.lt || 0 : 0, k("KeyS") ? 1 : 0, touch && touch.z > 0.3 ? touch.z : 0),
+    turn: sx || (k("ArrowRight") || k("KeyD") ? 1 : 0) - (k("ArrowLeft") || k("KeyA") ? 1 : 0) || (touch ? touch.x : 0),
+    pitch: sy || (k("ArrowDown") ? 1 : 0) - (k("ArrowUp") ? 1 : 0),
+    up: Math.max(p ? pad.rt || 0 : 0, k("Space") ? 1 : 0, typeof flyBtn !== "undefined" && flyBtn.up ? 1 : 0),
+    down: Math.max(p ? pad.lt || 0 : 0, k("KeyC") || k("ControlLeft") ? 1 : 0, typeof flyBtn !== "undefined" && flyBtn.down ? 1 : 0),
+    mx: sx || (k("KeyD") ? 1 : 0) - (k("KeyA") ? 1 : 0) || (touch ? touch.x : 0),
+    mz: -(sy || (k("KeyS") ? 1 : 0) - (k("KeyW") ? 1 : 0)) || (touch ? -touch.z : 0)
+  };
+}
+const flyBtn = { up: false, down: false };
+// Buildings are solid in the air too: anything under a roof's height stops you.
+function airBlocked(x, z, y) {
+  for (const b of blockers) { if (x > b.minX - 1 && x < b.maxX + 1 && z > b.minZ - 1 && z < b.maxZ + 1 && y < b.top + 0.5) return b; }
+  return null;
+}
+function flyStep(dt) {
+  const c = FLY.on, I = flyInput(), gy = groundAt(c.x, c.z);
+  if (c.kind === "plane") {
+    const K = c.K;
+    c.v += (I.throttle * 14 - I.brake * (c.ground ? 18 : 6) - (c.ground ? 2 : 1.2) - c.v * 0.02) * dt;
+    c.v = clamp(c.v, 0, K.top);
+    if (c.ground) {
+      c.yaw -= I.turn * 0.9 * Math.min(1, c.v / 6) * dt;
+      c.pitch += ((c.v > K.takeoff ? Math.max(0, -I.pitch) * 0.25 + 0.05 : 0) - c.pitch) * Math.min(1, dt * 3);
+      c.roll *= 0.8;
+      if (c.v > K.takeoff && (I.pitch < -0.2 || c.v > K.takeoff + 6)) { c.ground = false; c.vy = 2; }
+    } else {
+      c.roll += (-I.turn * 0.7 - c.roll) * Math.min(1, dt * 2);
+      c.yaw -= Math.sin(c.roll) * 1.3 * dt * Math.min(1, c.v / 20);
+      c.pitch = clamp(c.pitch + (-I.pitch * 0.9 - (c.v < K.stall ? 0.5 : 0)) * dt, -0.6, 0.6);
+      c.pitch += (0 - c.pitch) * Math.min(1, dt * (I.pitch ? 0 : 0.6));
+      const lift = c.v < K.stall ? -(K.stall - c.v) * 0.9 : 0;
+      c.vy = Math.sin(c.pitch) * c.v + lift;
+      if (c.v < K.stall) c.v = Math.max(c.v, 8);
+    }
+    c.vx = Math.sin(c.yaw) * c.v * Math.cos(c.pitch); c.vz = Math.cos(c.yaw) * c.v * Math.cos(c.pitch);
+  } else {
+    // the helicopter: climbs and sinks, moves where the stick points (from the camera's view), turns to face it
+    c.rotor = Math.min(1, c.rotor + dt * (FLY.on === c ? 0.8 : -0.5));
+    const lift = c.rotor >= 1 ? (I.up - I.down) * 9 : 0;
+    c.vy += (lift - c.vy) * Math.min(1, dt * 2.5);
+    const ca = cam.heading - Math.PI, cs = Math.cos(ca), sn = Math.sin(ca);
+    let wx = I.mx * cs + I.mz * sn, wz = -I.mx * sn + I.mz * cs;
+    if (FLY.cockpit) { c.yaw -= I.mx * 1.2 * dt; wx = Math.sin(c.yaw) * I.mz; wz = Math.cos(c.yaw) * I.mz; }   // from the seat: the stick turns and pushes ahead
+    if (c.ground) { wx = 0; wz = 0; }
+    const want = Math.hypot(wx, wz) > 0.05 ? c.K.top : 0;
+    c.vx += (wx * want - c.vx) * Math.min(1, dt * 1.2); c.vz += (wz * want - c.vz) * Math.min(1, dt * 1.2);
+    const sp = Math.hypot(c.vx, c.vz);
+    if (!FLY.cockpit && sp > 2) c.yaw = angleLerp(c.yaw, Math.atan2(c.vx, c.vz), Math.min(1, dt * 1.5));
+    const fwd = c.vx * Math.sin(c.yaw) + c.vz * Math.cos(c.yaw), side = c.vx * Math.cos(c.yaw) - c.vz * Math.sin(c.yaw);
+    c.pitch += (-fwd / c.K.top * 0.25 - c.pitch) * Math.min(1, dt * 2); c.roll += (side / c.K.top * 0.25 - c.roll) * Math.min(1, dt * 2);
+    if (c.ground && c.vy > 0.5) c.ground = false;
+    if (c.disc) c.disc.rotation.z += dt * 40 * c.rotor;
+  }
+  let nx = c.x + c.vx * dt, nz = c.z + c.vz * dt, ny = c.y + c.vy * dt;
+  const ngy = groundAt(nx, nz);
+  // into a building: bounce back, lose a heart (once every couple of seconds at most)
+  const hitB = !c.ground && airBlocked(nx, nz, ny);
+  if (hitB) {
+    nx = c.x - c.vx * dt * 2; nz = c.z - c.vz * dt * 2; c.v *= 0.3; c.vx *= -0.3; c.vz *= -0.3;
+    if (performance.now() - FLY.lastHit > 2000) { FLY.lastHit = performance.now(); if (typeof hurtKoda === "function") hurtKoda(1, c.x, c.z); sfxHit(true); popText("CRASH"); }
+  }
+  // the ground: land gently, or bounce off it hard
+  if (ny <= ngy) {
+    if (!c.ground) {
+      const hard = c.vy < -9 || (c.kind === "plane" && Math.abs(c.roll) > 0.5);
+      if (hard && performance.now() - FLY.lastHit > 2000) { FLY.lastHit = performance.now(); if (typeof hurtKoda === "function") hurtKoda(1, c.x, c.z); popText("HARD LANDING"); }
+      c.ground = true; c.roll = 0; if (c.kind === "plane") c.pitch = 0;
+      if (c.kind === "heli") { c.vx *= 0.2; c.vz *= 0.2; }
+    }
+    ny = ngy; c.vy = Math.max(0, c.vy);
+  }
+  ny = Math.min(ny, AIR_CEIL);
+  if (c.ground && c.kind === "plane" && blocked(nx, nz, 1.5)) { nx = c.x; nz = c.z; c.v = 0; }
+  c.x = clamp(nx, 4, WORLD_W - 4); c.z = clamp(nz, 4, WORLD_H - 4); c.y = ny;
+  placeCraft(c);
+  // Koda rides along: the world loads round him, friends see him where the craft is
+  koda.pos.set(c.x, c.y, c.z); koda.yaw = c.yaw;
+}
+// The cockpit: a dashboard in front of the seat, and the camera behind it.
+async function cockpitDash(c) {
+  if (c.dash) return c.dash;
+  const src = await staticModel(c.K.cockpit); if (!src) return null;
+  const m = src.clone(true), box = new THREE.Box3().setFromObject(m), s = box.getSize(new THREE.Vector3());
+  // Meshy built the panels with the controls on the +z side: turned round so they face the seat. Long side across the cockpit.
+  m.rotation.y = s.x > s.z ? Math.PI : -Math.PI / 2;
+  m.scale.setScalar(1.5 / Math.max(s.x, s.z));
+  const b = new THREE.Box3().setFromObject(m), cc = b.getCenter(new THREE.Vector3()); m.position.set(-cc.x, -b.min.y, -cc.z);
+  m.traverse(o => { if (o.isMesh) { o.castShadow = false; o.frustumCulled = false; } });
+  const holder = new THREE.Group(); holder.add(m); c.body.add(holder);
+  holder.position.set(0, c.h * 0.32, c.K.len * (c.kind === "plane" ? 0.16 : 0.22));
+  c.dash = holder; return holder;
+}
+function flyCamera(dt) {
+  const c = FLY.on; if (!c) return;
+  const fwd = new THREE.Vector3(Math.sin(c.yaw), 0, Math.cos(c.yaw));
+  if (FLY.cockpit) {
+    if (c.dash) c.dash.visible = true;
+    c.body.updateMatrixWorld(true);
+    const eye = new THREE.Vector3(0, c.h * 0.62, c.K.len * (c.kind === "plane" ? 0.02 : 0.06)).applyMatrix4(c.body.matrixWorld);
+    const look = new THREE.Vector3(0, c.h * 0.55, c.K.len * 2).applyMatrix4(c.body.matrixWorld);
+    camera.position.copy(eye); camera.lookAt(look);
+  } else {
+    if (c.dash) c.dash.visible = false;
+    const back = c.K.len * 1.9, up = c.K.len * 0.65 + Math.max(0, -c.pitch) * 6;
+    const want = new THREE.Vector3(c.x - fwd.x * back, c.y + up, c.z - fwd.z * back);
+    if (want.y < groundAt(want.x, want.z) + 1.5) want.y = groundAt(want.x, want.z) + 1.5;
+    if (!FLY.camP) FLY.camP = want.clone();
+    FLY.camP.lerp(want, Math.min(1, dt * 3));
+    camera.position.copy(FLY.camP); camera.lookAt(c.x + fwd.x * 6, c.y + c.h * 0.6, c.z + fwd.z * 6);
+  }
+  // you can see a long way from up there
+  if (scene.fog) { const hi = clamp((c.y - groundAt(c.x, c.z)) / 120, 0, 1); scene.fog.far *= 1 + hi * 2.5; scene.fog.near *= 1 + hi * 2; }
+}
+function flyHud(on) {
+  if (!FLY.hud) {
+    const d = document.createElement("div"); d.id = "flyHud";
+    d.style.cssText = "position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:30;display:none;gap:14px;align-items:center;padding:8px 14px;border-radius:12px;background:rgba(11,8,20,.88);border:1px solid rgba(106,50,201,.5);color:#fff;font:700 13px Inter,Arial,sans-serif;font-variant-numeric:tabular-nums";
+    d.innerHTML = `<span id="flySpd">0 km/h</span><span id="flyAlt">0 m</span><span id="flyTip" style="font-weight:600;opacity:.7"></span>`;
+    document.body.appendChild(d); FLY.hud = d;
+    // touch: climb and come down, for the helicopter (and pulling up in the plane)
+    const mk = (txt, k, right) => { const b = document.createElement("button"); b.textContent = txt; b.className = "flybtn"; b.style.cssText = `position:fixed;right:${right}px;bottom:calc(170px + env(safe-area-inset-bottom));z-index:31;width:64px;height:64px;border-radius:50%;border:1px solid rgba(169,138,224,.5);background:rgba(11,8,20,.8);color:#fff;font:800 13px Inter,Arial;display:none`;
+      b.addEventListener("pointerdown", e => { e.preventDefault(); flyBtn[k] = true; }); for (const ev of ["pointerup", "pointercancel", "pointerleave"]) b.addEventListener(ev, () => { flyBtn[k] = false; }); document.body.appendChild(b); return b; };
+    FLY.btns = phone ? [mk("UP", "up", 96), mk("DOWN", "down", 22)] : [];
+  }
+  FLY.hud.style.display = on ? "flex" : "none";
+  for (const b of FLY.btns) b.style.display = on ? "block" : "none";
+}
+function flyTick(dt) {
+  if (!(mission && mission.def.free)) return;
+  if (!FLY.made && state === "play") placeAircraft();
+  for (const c of FLY.craft) if (c !== FLY.on && c.kind === "heli" && c.disc) { c.rotor = Math.max(0, c.rotor - dt * 0.5); c.disc.rotation.z += dt * 40 * c.rotor; }
+  if (!FLY.on || state !== "play") return;
+  flyStep(Math.min(dt, 0.05));
+  if (FLY.cockpit && !FLY.on.dash) cockpitDash(FLY.on);
+  flyCamera(dt);
+  const c = FLY.on, alt = Math.max(0, Math.round(c.y - groundAt(c.x, c.z)));
+  $("flySpd").textContent = Math.round(Math.hypot(c.vx, c.vz) * 3.6) + " km/h"; $("flyAlt").textContent = alt + " m up";
+  $("flyTip").textContent = c.kind === "plane" && c.ground ? (Math.hypot(c.vx, c.vz) < c.K.takeoff ? "Full throttle to take off" : "Pull up") : c.kind === "plane" && Math.hypot(c.vx, c.vz) < c.K.stall + 2 ? "Too slow: more throttle" : c.ground ? "On the ground" : "";
+}
+// ACTION by an aircraft gets in; in one, it gets out (once landed). V swaps the cockpit view.
+{ const _a = action; action = function () { if (state === "play" && mission && mission.def.free) { if (FLY.on) { leaveCraft(); return; } const c = craftNear(); if (c) { boardCraft(c); return; } } return _a.apply(this, arguments); }; }
+{ const _v = cycleView; cycleView = function () { if (FLY.on) { FLY.cockpit = !FLY.cockpit; FLY.camP = null; toast(FLY.cockpit ? "Cockpit view" : "Chase view", 1.2); return; } return _v.apply(this, arguments); }; }
+{ const _j = jump; jump = function () { if (FLY.on) return; return _j.apply(this, arguments); }; }
+{ const _t = attack; attack = function () { if (FLY.on) return; return _t.apply(this, arguments); }; }
