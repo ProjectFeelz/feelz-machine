@@ -8,7 +8,7 @@
   const local = !/^https?:$/.test(location.protocol) || /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   if (local || /[?&]world=(classic|file)/.test(location.search)) { window.GILL_WORLD_READY = Promise.resolve(false); return; }
   const timeout = new Promise(r => setTimeout(() => r(null), 4500));
-  const load = fetch(URL + "/rest/v1/gill_maps?select=id,map,saved_at", { headers: { apikey: KEY, Authorization: "Bearer " + KEY } }).then(r => r.ok ? r.json() : null).catch(() => null);
+  const load = fetch(URL + "/rest/v1/gill_maps?select=id,map,saved_at&id=neq.fixtures_auto", { headers: { apikey: KEY, Authorization: "Bearer " + KEY } }).then(r => r.ok ? r.json() : null).catch(() => null);
   window.GILL_WORLD_READY = Promise.race([load, timeout]).then(rows => {
     if (!rows || !rows.length || !rows.some(r => r.id === "world")) return false;
     try {

@@ -6,7 +6,7 @@ window.GILL_BUILD_WORLD = function (maps, OLD, CL) {
 const W = read("world");
 const HOUSES = { rdp: [7, 7], rdp2: [9, 7], matchbox: [8, 8], wendy: [5, 4], townhouse: [12, 8], tuscan: [16, 14], apartments: [14, 14], flats: [13, 13], hostelblock: [22, 10], office: [16, 16], warehouse: [24, 16], shopstrip: [20, 8], spaza: [6, 6], tuckshop: [6, 4], shebeen: [11, 8], church: [12, 18], clinic: [15, 10], school: [20, 12], library: [16, 12], hospital: [22, 18], firestation: [16, 12], studio: [12, 10], gym: [14, 10], mall: [30, 24], ghosthouse: [18, 14], taxirank: [24, 16], filling: [18, 14], trainstation: [34, 14] };
 const HOME = ["rdp", "rdp2", "matchbox", "wendy", "townhouse", "tuscan", "apartments", "flats", "hostelblock"];
-const ROADW = { highway: 14, main: 10, street: 8, lane: 6 };
+const ROADW = { highway: 14, main: 10, street: 8, lane: 6, driveway: 6, gravel: 7 };
 const CODES = { main: "MS", tmx7qdp1m: "SW", tmx7rh0gp: "JZ", tpretoria: "PT", tfourways: "FW", tmidrand: "MD" };
 // street names, South African style, a different list per town so no two towns share a street
 const NAMES = {

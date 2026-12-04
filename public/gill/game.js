@@ -450,7 +450,10 @@ function paintMaterial(mat, colour) {
 
 const OWN_LOOK = new Set(["phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "station", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-golf", "v-jetta", "v-citi", "v-corolla", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco"]);
 function staticModel(name) {
-  if (!staticCache[name]) staticCache[name] = loadGLB((OWN_MODELS.has(name) ? "models/world/" : MODELS + "world/") + name + ".glb").then(g => {
+  if (name === "parkbay" && typeof parkBayTemplate === "function") return staticCache[name] || (staticCache[name] = Promise.resolve(parkBayTemplate()));
+  if (name === "streetlamp") return staticCache[name] || (staticCache[name] = Promise.resolve(streetLampTemplate()));
+  if (name === "stopsign" && typeof stopSignTemplate === "function") return staticCache[name] || (staticCache[name] = Promise.resolve(stopSignTemplate()));   // drawn in code, no file
+  if (!staticCache[name]) staticCache[name] = loadGLB(name.startsWith("hi:") ? "models/world/hi/" + name.slice(3) + ".glb" : (OWN_MODELS.has(name) ? "models/world/" : MODELS + "world/") + name + ".glb").then(g => {
     // Sharper walls at an angle, less shimmer: anisotropic filtering on every texture.
     const an = Math.min(phone ? 2 : 8, renderer.capabilities.getMaxAnisotropy());
     g.scene.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap"]) if (m[k] && m[k].anisotropy !== an) { m[k].anisotropy = an; m[k].needsUpdate = true; } });
@@ -573,6 +576,14 @@ const DISTRICT_BUILDINGS = {
 const pads = {};   // place id -> its ground material (lit up when it is part of the mission)
 const DCOLOUR = { lc: 0x8c7556, mc: 0x8d9096, uc: 0x9a90a6, rc: 0x6f8a58, de: 0xcfb07a };
 const lamps = [];  // street lamps: lit at night
+const LAMP_PROPS = [];   // the road lamps, handed to the builder's list of street pieces once it's up
+function streetLampTemplate(poleGeo, poleMat, bulbGeo) {
+  if (streetLampTemplate.T) return streetLampTemplate.T;
+  const T = new THREE.Group();
+  const pole = new THREE.Mesh(poleGeo || new THREE.CylinderGeometry(0.08, 0.12, 4.2, 8), poleMat || new THREE.MeshStandardMaterial({ color: 0x1a1a1f, metalness: 0.6, roughness: 0.4 })); pole.position.y = 2.1; pole.castShadow = true; T.add(pole);
+  const bulb = new THREE.Mesh(bulbGeo || new THREE.SphereGeometry(0.24, 10, 8), lampBulbMat); bulb.position.y = 4.3; T.add(bulb);
+  return (streetLampTemplate.T = T);
+}
 const lampBulbMat = new THREE.MeshStandardMaterial({ color: 0xffd28a, emissive: 0xffb04a, emissiveIntensity: 0.2 });
 function ribbon(points, width, y, mat, step = 3) {
   // A strip laid over the land along a path of points.
@@ -678,11 +689,30 @@ function buildGround() {
   const asphalt = groundTexture("asphalt"); asphalt.repeat.set(1, 1);
   // Roads are worn tar with concrete kerbs, the same as any Joburg street.
   const roadMat = new THREE.MeshStandardMaterial({ color: 0x8a8a8e, map: asphalt, roughness: 0.8, metalness: 0, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
-  window.GILL_GROUND = { roadMat };   // the weather wets it
+  // Rain on the road: the tar darkens and goes damp (not glossy), and puddles gather in patches that mirror the sky
+  const roadWet = { value: 0 };
+  roadMat.onBeforeCompile = sh => { sh.uniforms.uWet = roadWet;
+    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vRoadW;").replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvRoadW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>
+      uniform float uWet; varying vec3 vRoadW;
+      float rH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float rN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(rH(i), rH(i + vec2(1, 0)), f.x), mix(rH(i + vec2(0, 1)), rH(i + vec2(1, 1)), f.x), f.y); }`)
+      .replace("#include <map_fragment>", `#include <map_fragment>
+      float rPud = smoothstep(0.62, 0.78, rN(vRoadW.xz * 0.18) * 0.65 + rN(vRoadW.xz * 0.9) * 0.35) * uWet;
+      diffuseColor.rgb *= 1.0 - 0.32 * uWet - 0.12 * rPud;`)
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+      roughnessFactor = mix(roughnessFactor, 0.62, uWet * 0.8); roughnessFactor = mix(roughnessFactor, 0.06, rPud);`); };
+  roadMat.customProgramCacheKey = () => "gill-road-wet";
+  window.GILL_GROUND = { roadMat, roadWet };   // the weather wets it
   const kerbMat = new THREE.MeshStandardMaterial({ color: 0xa8a39c, map: SAND.map, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });   // under the road (-4), so far off the road still wins
   const dash = (() => { const c = document.createElement("canvas"); c.width = 8; c.height = 64; const g = c.getContext("2d"); g.fillStyle = "#f2d27a"; g.fillRect(2, 0, 4, 34); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t; })();
   const dashMat = new THREE.MeshBasicMaterial({ map: dash, transparent: true, polygonOffset: true, polygonOffsetFactor: -9, polygonOffsetUnits: -9, depthWrite: false });
+  // Driveways and forecourts are paved, lighter than the tar and unlike the town's paving; gravel roads are loose stone
+  const paveTex = groundTexture("uc"), gravelTex = groundTexture("sandroad");
+  const driveMat = new THREE.MeshStandardMaterial({ color: 0xbdb6aa, map: paveTex, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
+  const gravelMat = new THREE.MeshStandardMaterial({ color: 0x9d9182, map: gravelTex, roughness: 1, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
   for (const r of WD.roads) {
+    if (r.cls === "driveway" || r.cls === "gravel") { ribbon(r.points, r.width, 0.045, r.cls === "driveway" ? driveMat : gravelMat); continue; }   // no kerb, no centre line
     // Laid right on the land, so feet stand on the road, not in it.
     ribbon(r.points, r.width + 1.2, 0.03, kerbMat);
     ribbon(r.points, r.width, 0.05, roadMat);
@@ -711,14 +741,15 @@ function buildGround() {
   for (const r of WD.roads) for (let k = 0; k + 1 < r.points.length; k++) {
     const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az);
     const nx = -(bz - az) / L, nz = (bx - ax) / L;
-    if (GG && !r.town) break;
+    if (GG && !r.town || r.cls === "driveway" || r.cls === "gravel") break;   // no lamps along driveways and gravel roads
     for (let s = 14, side = 1; s < L - 4; s += GG ? 28 : 30, side = -side) {   // a lamp every 28 m, sides taking turns
       const px = ax + (bx - ax) * s / L + nx * (r.width / 2 + 1.2) * side, pz = az + (bz - az) * s / L + nz * (r.width / 2 + 1.2) * side;
       if (onRiver(px, pz, 1) || ridgeAt(px, pz) > 0.3) continue;
       const y = terrainAt(px, pz);
-      const pole = new THREE.Mesh(poleGeo, poleMat); pole.position.set(px, y + 2.1, pz); pole.castShadow = true;
-      const bulb = new THREE.Mesh(bulbGeo, lampBulbMat); bulb.position.set(px, y + 4.3, pz);
-      scene.add(pole, bulb); lamps.push({ x: px, y: y + 4.3, z: pz });
+      // each lamp stands on its own, so the builder can move or remove it
+      const g = streetLampTemplate(poleGeo, poleMat, bulbGeo).clone(true); g.position.set(px, y, pz);
+      const l = { x: px, y: y + 4.3, z: pz };
+      scene.add(g); lamps.push(l); LAMP_PROPS.push({ id: "prop:streetlamp:" + Math.round(px) + "," + Math.round(pz), name: "streetlamp", m: g, blk: null, x: px, z: pz, yaw: 0, w: 0.5, d: 0.5, h: 4.54, lamp: l });
     }
   }
 }
@@ -800,10 +831,10 @@ function glassSheen(mat) {
   mat.customProgramCacheKey = function () { return (prevKey ? prevKey.call(this) : "") + "|sheen"; };
   mat.needsUpdate = true;
 }
-async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = false, freeYaw = false) {
+async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = false, freeYaw = false, hi = false) {
   if (NATURAL_H[name]) height = Math.min(height, NATURAL_H[name] * (0.92 + ((x * 7 + z * 13) % 1 + 1) % 1 * 0.16));
   if (!force && (ridgeAt(x, z) > 0.3 || ridgeAt(x - 8, z - 8) > 0.6 || ridgeAt(x + 8, z + 8) > 0.6 || ridgeAt(x - 8, z + 8) > 0.6 || ridgeAt(x + 8, z - 8) > 0.6)) return;
-  const src = await staticModel(name);
+  const src = (hi && await staticModel("hi:" + name)) || await staticModel(name);   // the full-detail copy close up, when there is one
   if (!src) return;
   const m = src.clone(true);
   m.rotation.y = freeYaw ? yaw : Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2);
@@ -1537,7 +1568,18 @@ const GG_MODEL = { rdp: ["rdp", 4.2, 9], rdp2: ["rdp2", 4.6, 10], matchbox: ["ma
   hospital: ["hospital", 12, 22], firestation: ["firestation", 8, 16], studio: ["studio", 6, 12], gym: ["gym", 7, 14], mall: ["mall", 12, 30], ghosthouse: ["ghosthouse", 12, 18],
   taxirank: ["taxirank", 6, 24], filling: ["filling", 6, 18], trainstation: ["trainstation", 9, 34] };
 const GG_HOUSES = GG ? GG.towns.flatMap(t => t.houses.map(h => ({ ...h, town: t.id, made: null, busy: false }))) : [];
-const GG_R = phone ? 240 : 480;   // how far away houses stand
+// Corridor Key: the real houses stand close round you (the closest in full detail on a computer); past them, out to
+// the haze, each house is a picture of itself on a box (see game_corridor.js), so the city reaches the horizon
+// for a handful of draws.
+// Every filling station gets a paved driveway in from its nearest road, so you drive onto the forecourt, not over the kerb
+if (GG) for (const h of GG_HOUSES.filter(h => h.type === "filling")) {
+  let best = null; for (const r of WD.roads) { if (r.cls === "driveway") continue; for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((h.x - ax) * vx + (h.z - az) * vz) / L)), px = ax + vx * t, pz = az + vz * t, d = Math.hypot(px - h.x, pz - h.z); if (!best || d < best.d) best = { px, pz, d }; } }
+  if (!best || best.d > 60 || best.d < 4) continue;
+  WD.roads.push({ id: "drive-" + h.id, name: "", cls: "driveway", width: 9, level: "ground", points: [[best.px, best.pz], [h.x, h.z]], tunnels: [], town: h.town, widened: true });
+}
+const GG_R = phone ? 120 : 190;   // how far away the real houses stand
+const CK_HI = 95;                 // closer than this, on a computer, a house is its full-detail copy
+const CK_HI_SET = new Set(["rdp", "rdp2", "matchbox", "wendy", "townhouse", "apartments", "hostelblock", "office", "shopstrip", "tuckshop", "shebeen", "church", "clinic", "school", "library", "studio", "gym", "taxirank", "filling", "trainstation"]);
 // Each house's look: 0 as built, 1 to 5 one of the house colours, so no two neighbours match.
 const GG_LOOK = new Map();
 for (const h of GG_HOUSES) GG_LOOK.set(paintKey(h.x, h.z), h.look || 0);
@@ -1551,13 +1593,16 @@ function ggFacing(h) {
   if (!best || best.d > 60) return (h.rot || 0) * Math.PI / 2;
   return Math.atan2(best.px - h.x, best.pz - h.z);
 }
+const ggWantHi = (h, slack = 0) => !phone && CK_HI_SET.has((GG_MODEL[h.type] || [])[0]) && ggNear(h, CK_HI + slack);
 async function ggMake(h) {
   if (h.made || h.busy) return; h.busy = true;
   const [model, ht, foot] = GG_MODEL[h.type] || ["matchbox", 5, 9];
   h.yaw = h.yaw ?? ggFacing(h);
-  const blk = await placeBuilding(model, h.x, h.z, h.yaw, ht, Math.max(foot, Math.max(h.w, h.d)), true, false);
+  h.hi = ggWantHi(h);
+  const blk = await placeBuilding(model, h.x, h.z, h.yaw, ht, Math.max(foot, Math.max(h.w, h.d)), true, false, h.hi);
   h.busy = false;
   if (!blk) return;
+  if (typeof CK !== "undefined") CK.dirty = true;
   // traffic lights are thin poles at the kerb: nothing to bump into, so they never stop a car
   if (h.type === "trafficlight") { const i = blockers.indexOf(blk); if (i >= 0) blockers.splice(i, 1); }
   blk.ggId = h.id; blk.address = h.address; h.made = blk;
@@ -1571,9 +1616,20 @@ async function ggMake(h) {
 }
 // a street fixture that's been moved or removed in the builder: a saved piece carries its name
 const ggMoved = id => placed.some(p => !p.gg && p.rec && p.rec.label === id);
+async function ggSwap(h, hi) {
+  h.busy = true;
+  const [model, ht, foot] = GG_MODEL[h.type];
+  const blk = await placeBuilding(model, h.x, h.z, h.yaw, ht, Math.max(foot, Math.max(h.w, h.d)), true, false, hi);
+  h.busy = false; if (!blk) { h.hi = hi; return; }
+  const old = h.made;
+  if (old) { if (old.mesh && old.mesh.parent) old.mesh.parent.remove(old.mesh); const i = blockers.indexOf(old); if (i >= 0) blockers.splice(i, 1); const f = FAR_CULL.indexOf(old.mesh); if (f >= 0) FAR_CULL.splice(f, 1);
+    if (old.mesh) old.mesh.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) m.dispose && m.dispose(); }); }
+  blk.ggId = h.id; blk.address = h.address; h.made = blk; h.hi = hi;
+  if (!ggNear(h, GG_R + 50)) ggUnmake(h);
+}
 function ggUnmake(h) {
   if (h.piece) { const i = placed.indexOf(h.piece); if (i >= 0) placed.splice(i, 1); h.piece = null; }
-  const b = h.made; if (!b) return; h.made = null;
+  const b = h.made; if (!b) return; h.made = null; if (typeof CK !== "undefined") CK.dirty = true;
   if (b.mesh && b.mesh.parent) b.mesh.parent.remove(b.mesh);
   const i = blockers.indexOf(b); if (i >= 0) { blockers.splice(i, 1); if (typeof navMark === "function") navMark(b); }
   const f = FAR_CULL.indexOf(b.mesh); if (f >= 0) FAR_CULL.splice(f, 1);
@@ -1616,7 +1672,10 @@ function ggStreamTick(dt) {
   if (!GG || (ggT -= dt) > 0) return; ggT = 0.6;
   const p = koda.pos;
   // take down what's far behind, then build what's ahead, nearest first, a few at a time
-  for (const h of GG_HOUSES) if (h.made && Math.hypot(h.x - p.x, h.z - p.z) > GG_R + 140) ggUnmake(h);
+  for (const h of GG_HOUSES) if (h.made && Math.hypot(h.x - p.x, h.z - p.z) > GG_R + 50) ggUnmake(h);
+  // walking up to a house: its full-detail copy takes its place (and back again as you leave), the old one standing till the new one's up
+  if (!phone) { let swaps = 0; for (const h of GG_HOUSES) { if (swaps >= 2) break; if (!h.made || h.busy || h.type === "trafficlight" || !CK_HI_SET.has((GG_MODEL[h.type] || [])[0])) continue;
+    const want = h.hi ? ggWantHi(h, 30) : ggWantHi(h); if (want !== !!h.hi) { swaps++; ggSwap(h, want); } } }
   if (ggQueue > 0) return;
   const want = GG_HOUSES.filter(h => !h.made && !h.busy && !h.gone && Math.hypot(h.x - p.x, h.z - p.z) < GG_R).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z)).slice(0, phone ? 8 : 24);
   ggQueue = want.length; for (const h of want) ggMake(h).finally(() => { ggQueue--; });
@@ -1675,7 +1734,8 @@ function ggRails() {
     ribbon(r.points, 3.4, 0.04, ballast); for (const s of [-0.75, 0.75]) ribbon(ggOffset(r.points, s), 0.12, 0.12, steel);
     const segs = []; let len = 0; for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az); segs.push({ ax, az, bx, bz, L, s0: len }); len += L; }
     if (len > 60) GG_TRAINS.push({ r, segs, len, s: Math.random() * len, dir: 1, cars: [], made: false, wait: 0 }); }
-  for (const k of GG.marks.filter(k => k.type === "station")) placeBuilding("x-station", k.x, k.z, (k.rot || 0) * Math.PI / 2, 4.5, 30, true, true);
+  // a platform stands off the road: if the road now runs over its spot (roads were widened), it steps aside to the nearest clear ground
+  for (const k of GG.marks.filter(k => k.type === "station")) { const at = { x: k.x, z: k.z }; clearOfRoads(at, 7, 30, false); placeBuilding("x-station", at.x, at.z, (k.rot || 0) * Math.PI / 2, 4.5, 30, true, true); }
 }
 function ggTrackAt(t, s) { s = clamp(s, 0, t.len); const g = t.segs.find(g => s <= g.s0 + g.L) || t.segs[t.segs.length - 1], u = (s - g.s0) / (g.L || 1);
   return { x: g.ax + (g.bx - g.ax) * u, z: g.az + (g.bz - g.az) * u, yaw: Math.atan2(g.bx - g.ax, g.bz - g.az) }; }
@@ -2363,7 +2423,7 @@ const VIEWS = ["Distance", "Close", "Top", "Shoulder", "First person"];
 const isFollow = () => cam.view === 1 || cam.view === 3 || cam.view === 4;   // Close, Shoulder and First person ride with him
 // Which views make sense where: indoors the camera can't be above the roof or far off, so Top and
 // Distance are out until he steps outside again.
-const viewsHere = () => (typeof insideB !== "undefined" && insideB) ? [3, 1, 4] : [0, 1, 2, 3, 4];
+const viewsHere = () => (typeof carDriving === "function" && carDriving()) ? [0, 1, 2] : (typeof insideB !== "undefined" && insideB) ? [3, 1, 4] : [0, 1, 2, 3, 4];   // in a car: seen from outside
 function cycleView() { const ok = viewsHere(), i = ok.indexOf(cam.view); setView(ok[(i + 1) % ok.length]); }
 const cam = { view: 0, heading: Math.PI, look: 0, pitch: 0, yawV: 0, pitchV: 0, zoom: 1, zoomV: 0 };
 // The right stick, gently: a dead zone, then a curve so small pushes turn slowly, and the turn
@@ -4241,9 +4301,10 @@ function driveCar(dt) {
   if (offRoad && CAR.v > top) CAR.v = Math.max(top, CAR.v - 12 * dt);
   if (ahead > 0.15) CAR.v = Math.min(top * Math.min(1, ahead + 0.15), CAR.v + 9 * ahead * dt);
   else if (ahead < -0.15) CAR.v = CAR.v > 0.4 ? Math.max(0, CAR.v - 22 * dt) : Math.max(-5, CAR.v - 6 * -ahead * dt);
-  else CAR.v *= Math.max(0, 1 - dt * 0.7);
+  else CAR.v -= Math.sign(CAR.v) * Math.min(Math.abs(CAR.v), (0.8 + Math.abs(CAR.v) * 0.035) * dt);   // off the pedal it rolls on, easing down as a car does
   if (Math.abs(CAR.v) < 0.05 && Math.abs(ahead) < 0.15) CAR.v = 0;
   // steering: needs the car moving, tighter slow, gentler fast, the other way in reverse
+  CAR.thr = ahead > 0.15 ? ahead : 0; CAR.brk = ahead < -0.15 && CAR.v > 0.4;   // the brake pedal lights the brake lights   // how hard the pedal is down, for the engine's note
   const steer = Math.abs(right) > 0.12 ? right : 0, sp = Math.abs(CAR.v);
   // a car turns as fast as its speed lets it: barely at a crawl, about 55 degrees a second at town speed, gentler fast,
   // so a push on the stick from standing never spins it round
@@ -5160,7 +5221,14 @@ const hexCol = n => "#" + n.toString(16).padStart(6, "0");
 function drawRadar(dt) {
   const dpr = Math.min(2, window.devicePixelRatio || 1), css = radarCv.clientWidth || 140;
   if (radarCv.width !== Math.round(css * dpr)) { radarCv.width = radarCv.height = Math.round(css * dpr); }
-  const S2 = radarCv.width, R0 = S2 / 2, range = 42, k = (R0 - 4) / range;
+  // the radar looks ahead: it centres two seconds up the road from where you're heading, and sees further the faster
+  // you go, so a turn shows before you reach it
+  const RV = drawRadar.v || (drawRadar.v = { x: koda.pos.x, z: koda.pos.z, vx: 0, vz: 0 }), ddt = Math.max(dt, 1e-3);
+  RV.vx += ((koda.pos.x - RV.x) / ddt - RV.vx) * Math.min(1, dt * 3); RV.vz += ((koda.pos.z - RV.z) / ddt - RV.vz) * Math.min(1, dt * 3); RV.x = koda.pos.x; RV.z = koda.pos.z;
+  if (!isFinite(RV.vx) || Math.hypot(RV.vx, RV.vz) > 80) RV.vx = RV.vz = 0;
+  const spd = Math.hypot(RV.vx, RV.vz), ahead = Math.min(1, spd / 3);
+  const RC = { x: koda.pos.x + RV.vx * 2 * ahead, z: koda.pos.z + RV.vz * 2 * ahead };
+  const S2 = radarCv.width, R0 = S2 / 2, range = 42 + Math.min(70, spd * 1.4), k = (R0 - 4) / range;
   radarYaw = angleLerp(radarYaw, cam.heading, Math.min(1, dt * 6));
   rc.setTransform(1, 0, 0, 1, 0, 0);
   rc.clearRect(0, 0, S2, S2);
@@ -5168,7 +5236,7 @@ function drawRadar(dt) {
   rc.beginPath(); rc.arc(R0, R0, R0 - 2, 0, 7); rc.clip();
   rc.fillStyle = "rgba(10,10,14,.78)"; rc.fillRect(0, 0, S2, S2);
   // World to radar: centred on Koda, turned so his heading points up.
-  rc.translate(R0, R0); rc.rotate(Math.PI + radarYaw); rc.scale(k, k); rc.translate(-koda.pos.x, -koda.pos.z);
+  rc.translate(R0, R0); rc.rotate(Math.PI + radarYaw); rc.scale(k, k); rc.translate(-RC.x, -RC.z);
   rc.fillStyle = "rgba(255,255,255,.05)";
   if (GG) { rc.globalAlpha = 0.85; rc.drawImage(ggMapImage(), 0, 0, WORLD_W, WORLD_H); rc.globalAlpha = 1; }
   for (const q of S.quadrants) {
@@ -5182,7 +5250,7 @@ function drawRadar(dt) {
   for (const r of WD.roads) { rc.strokeStyle = "rgba(225,222,214,.55)"; rc.lineWidth = r.width; roadLine(r); rc.stroke(); }
   rc.fillStyle = "rgba(140,96,56,.95)";
   for (const m of muds) rc.fillRect(m.minX, m.minZ, m.maxX - m.minX, m.maxZ - m.minZ);
-  for (const b of nearBlocks(koda.pos.x, koda.pos.z, range + 10)) {
+  for (const b of nearBlocks(RC.x, RC.z, range + 10)) {
     if (b.mud) continue;
     rc.fillStyle = b.top - b.base >= 3 ? "rgba(190,190,200,.55)" : "rgba(190,190,200,.22)";
     rc.fillRect(b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ);
@@ -5217,7 +5285,7 @@ function drawRadar(dt) {
   // The objective: on the radar if it's in range, pinned to the rim if not.
   const t = objectiveTarget();
   if (t) {
-    let dx = t.x - koda.pos.x, dz = t.z - koda.pos.z;
+    let dx = t.x - RC.x, dz = t.z - RC.z;
     const c = Math.cos(Math.PI + radarYaw), s2 = Math.sin(Math.PI + radarYaw);
     let px = (dx * c - dz * s2) * k, pz = (dx * s2 + dz * c) * k;
     const len = Math.hypot(px, pz), lim = R0 - 9;
@@ -5235,7 +5303,8 @@ function drawRadar(dt) {
   {
     const A = Math.PI + radarYaw, fx = Math.sin(koda.yaw), fz = Math.cos(koda.yaw);
     const sx = fx * Math.cos(A) - fz * Math.sin(A), sy = fx * Math.sin(A) + fz * Math.cos(A);
-    rc.save(); rc.translate(R0, R0); rc.rotate(Math.atan2(sx, -sy));
+    const ox = koda.pos.x - RC.x, oz = koda.pos.z - RC.z, ax = (ox * Math.cos(A) - oz * Math.sin(A)) * k, az = (ox * Math.sin(A) + oz * Math.cos(A)) * k;   // he sits back from the middle, the road ahead in front of him
+    rc.save(); rc.translate(R0 + ax, R0 + az); rc.rotate(Math.atan2(sx, -sy));
     rc.fillStyle = "#fff"; rc.strokeStyle = "#000"; rc.lineWidth = 1.5 * dpr; rc.beginPath();
     rc.moveTo(0, -8 * dpr); rc.lineTo(6 * dpr, 6 * dpr); rc.lineTo(0, 2.5 * dpr); rc.lineTo(-6 * dpr, 6 * dpr); rc.closePath(); rc.stroke(); rc.fill();
     rc.restore();
@@ -5552,6 +5621,14 @@ function updateCamera(dt, snap) {
   PIVOT.set(koda.pos.x, cam.py, koda.pos.z);
   let heading, pitch, len;
   if (top) { heading = Math.PI; pitch = 1.56; len = 52 * cam.zoom; }
+  else if (cam.view === 0 && typeof GILL_CARS !== "undefined" && GILL_CARS.driving && !GILL_CARS.driving.kind.ride) {
+    // Distance, at the wheel: straight behind the car, high and far enough back (more for a bus or a truck) to see the road ahead
+    const dc = GILL_CARS.driving, L = dc.kind.len;
+    cam.carH = snap || cam.carH === undefined ? koda.yaw : angleLerp(cam.carH, koda.yaw, Math.min(1, dt * 2.4));
+    heading = cam.carH; pitch = 0.26; len = (L * 1.5 + 6.5) * cam.zoom;
+    // looking over its roof at the road ahead: the arm hangs from above and in front of the driver
+    PIVOT.y += L * 0.34; PIVOT.x += Math.sin(cam.carH) * L * 0.3; PIVOT.z += Math.cos(cam.carH) * L * 0.3;
+  }
   else if (isFollow()) {
     heading = cam.heading;
     pitch = clamp((sh ? 0.1 : 0.2) + cam.pitch + (state === "build" ? 0.42 : 0), -0.3, 1.3);
@@ -6027,6 +6104,8 @@ const PIECES = [
   { kind: "kit", model: "x-hill", name: "Grassy hill", cat: "Nature", w: 10, d: 10, h: 3, grid: 1, uniform: true, walk: true, cost: { stone: 4 } },
   { kind: "kit", model: "x-stairs", name: "Stone stairs", cat: "Climb", w: 3, d: 5, h: 3, grid: 0.5, uniform: true, walk: true, cost: { stone: 4 } },
   { kind: "kit", model: "barrier", name: "Traffic barrier", cat: "Roads", w: 4, d: 0.6, h: 1.1, grid: 0.5, uniform: true, cost: { metal: 2 } },
+  { kind: "kit", model: "stopsign", name: "Stop sign", cat: "Roads", w: 0.75, d: 0.08, h: 2.48, grid: 0.25, cost: { metal: 1 } },
+  { kind: "kit", model: "streetlamp", name: "Road lamp", cat: "Roads", w: 0.5, d: 0.5, h: 4.54, grid: 0.25, cost: { metal: 1 } },
   { kind: "kit", model: "roadsign", name: "Road sign", cat: "Roads", w: 1.6, d: 0.4, h: 3.2, grid: 0.5, uniform: true, cost: { metal: 1, wood: 1 } },
   { kind: "kit", model: "x-roadbridge", name: "Road bridge", cat: "Roads", w: 8, d: 20, h: 6, grid: 1, uniform: true, walk: true, cost: { stone: 12, metal: 4 } },
   { kind: "kit", model: "x-railbridge", name: "Rail bridge", cat: "Industrial", w: 5, d: 20, h: 6, grid: 1, uniform: true, walk: true, cost: { metal: 12 } },
@@ -6260,6 +6339,7 @@ function houseDoorsTick(dt) {
 }
 function unmakePiece(made) {
   made.gone = true;
+  if (made.city && made.city.prop && made.city.prop.lamp) { const i = lamps.indexOf(made.city.prop.lamp); if (i >= 0) lamps.splice(i, 1); }   // a road lamp taken away stops lighting that spot
   if (made.city && made.city.dt) downtownHide(made.city.dt);
   for (const h of [made.horse, ...(made.hitch || [])]) if (h) { if (koda && koda.riding === h) dismount(); removeHorse(h); }
   for (let i = critters.length - 1; i >= 0; i--) if (critters[i].made === made) critters.splice(i, 1);
@@ -6334,10 +6414,16 @@ function cityPieces() {
     made.blocks[0].piece = made;
     placed.push(made);
   }
-  // The street's own pieces too: bus shelters, benches, bins, carts, fences, washing lines.
+  cityProps();
+}
+// The street's own pieces too: bus shelters, benches, bins, carts, fences, washing lines, billboards, stop signs.
+// Run again whenever more of them are put up, so every one of them can be moved or removed in the builder.
+function cityProps() {
+  if (typeof LAMP_PROPS !== "undefined" && LAMP_PROPS.length) { STREET_PROPS.push(...LAMP_PROPS); LAMP_PROPS.length = 0; }
+  const moved = new Set(placed.map(p => p.rec.label).filter(l => l && l.startsWith("prop:")));
   for (const sp of STREET_PROPS) {
     if (sp.made) continue;
-    if (moved.has(sp.id)) { if (sp.m.parent) sp.m.parent.remove(sp.m); if (sp.blk) { const i = blockers.indexOf(sp.blk); if (i >= 0) { blockers.splice(i, 1); navMark(sp.blk); } } sp.made = true; continue; }
+    if (moved.has(sp.id)) { if (sp.m.parent) sp.m.parent.remove(sp.m); if (sp.lamp) { const li = lamps.indexOf(sp.lamp); if (li >= 0) lamps.splice(li, 1); } if (sp.blk) { const i = blockers.indexOf(sp.blk); if (i >= 0) { blockers.splice(i, 1); navMark(sp.blk); } } sp.made = true; continue; }
     const rec = { kind: "kit", model: sp.name, label: sp.id, x: sp.x, z: sp.z, rot: sp.yaw, w: +sp.w.toFixed(2), d: +sp.d.toFixed(2), h: +sp.h.toFixed(2), interior: false, y: null };
     const made = { rec, meshes: [sp.m], blocks: sp.blk ? [sp.blk] : [], roofs: [], lamps: [], city: { prop: sp } };
     if (sp.blk) sp.blk.piece = made;
@@ -6364,6 +6450,8 @@ async function loadPieces() {
     const { data, error } = await ONLINE.from("gill_world_pieces").select("id,kind,model,label,x,z,rot,w,d,h,interior,door,y").limit(5000);
     if (error || !data) return;
     for (const rec of data) placed.push(await makePiece(rec));
+    // street pieces already standing that were moved or removed in the builder
+    for (const m of placed.slice()) if (m.city && m.city.prop && !m.gg && placed.some(p => !p.city && p.rec.label === m.rec.label)) { unmakePiece(m); placed.splice(placed.indexOf(m), 1); }
     // traffic lights already standing that were moved or removed in the builder
     if (typeof GG_HOUSES !== "undefined") for (const h of GG_HOUSES) if (h.type === "trafficlight" && ggMoved(h.id)) { h.gone = true; ggUnmake(h); }
   } catch (e) { /* the city still plays without them */ }
@@ -7691,6 +7779,8 @@ function coopUnpiece(key) {
 }
 (function coopControls() {
   $("coopBtn").addEventListener("click", () => { $("coop").classList.remove("hidden"); coopRender(); });
+  // the room pill in the corner opens the room panel mid-game too
+  $("coopPill").style.cursor = "pointer"; $("coopPill").style.pointerEvents = "auto"; $("coopPill").addEventListener("click", () => { $("coop").classList.remove("hidden"); coopRender(); });
   $("coopX").addEventListener("click", () => $("coop").classList.add("hidden"));
   $("coopClose").addEventListener("click", () => {
     $("coop").classList.add("hidden");
@@ -8209,10 +8299,18 @@ function lifePadPoll(dt) {
   // the phone (and the bag on it) or a shop panel open: the pad works them, not the tools in your hands
   const packOpen = (typeof RADIO !== "undefined" && RADIO.open) || (typeof STREET !== "undefined" && STREET.open) || !$("pack").classList.contains("hidden");
   if (packOpen) { if (press(1) && typeof RADIO !== "undefined" && RADIO.open && !(typeof STREET !== "undefined" && STREET.open)) closePack(); }
+  else if (state === "play" && mission && mission.def.free && typeof carDriving === "function" && carDriving()) {
+    // at the wheel: LB and RB the indicators (both together, the hazards), d-pad left the lights, d-pad down the map
+    if (btn(4) && btn(5)) { if (!lifePad.both) { lifePad.both = true; dashCmd("hazard"); } }
+    else { if (lifePad.both && !btn(4) && !btn(5)) lifePad.both = false;
+      if (!lifePad.both) { if (lifePad.prev[4] && !btn(4)) dashCmd("l"); if (lifePad.prev[5] && !btn(5)) dashCmd("r"); } }
+    if (press(14)) dashCmd("lights");
+    if (press(13) && typeof openMapView === "function") openMapView();
+  }
   else if (state === "play" && mission && mission.def.free) {
     if (press(15)) { life.sel = (life.sel + 1) % HOTBAR.length; drawHotbar(); }
     if (press(14)) { life.sel = (life.sel - 1 + HOTBAR.length) % HOTBAR.length; drawHotbar(); }
-    if (press(13) && typeof openMapView === "function") openMapView();   // d-pad down: the big map (the bag is on the phone: Select)
+    if (press(13) && typeof openMapView === "function") openMapView();   // d-pad down: the big map (the bag is on the phone: d-pad up)
     for (const [k, i] of [[0, 4], [1, 5]]) {
       if (btn(i)) lifePad.held[k] += dt;
       else { if (lifePad.prev[i] && lifePad.held[k] < 0.22) { life.sel = (life.sel + (k ? 1 : -1) + HOTBAR.length) % HOTBAR.length; drawHotbar(); } lifePad.held[k] = 0; }
@@ -9428,7 +9526,7 @@ function skyTick(dt) {
   // Clouds and rain take the edge off the sun (the clock sets the light fresh each frame while playing).
   if (state === "play" || state === "build") { sun.intensity *= 1 - W.dark * 0.55; hemi.intensity *= 1 - W.dark * 0.2; }
   // Wet streets shine after rain.
-  if (window.GILL_GROUND) window.GILL_GROUND.roadMat.roughness = 0.8 - W.wet * 0.5;
+  if (window.GILL_GROUND) { window.GILL_GROUND.roadMat.roughness = 0.85; if (window.GILL_GROUND.roadWet) window.GILL_GROUND.roadWet.value = W.wet; }   // damp tar and puddles (the road's own shader)
   // A light colour grade so the picture stays rich, on phones especially.
   const cv = renderer.domElement, grade = phone ? "saturate(1.22) contrast(1.1)" : "saturate(1.12) contrast(1.06)";
   if (cv.style.filter !== grade) cv.style.filter = grade;
@@ -9807,7 +9905,7 @@ function hoverPose(car, dt, x, z, yaw, v) {
    (it rebuilds itself when the road count changes). */
 const NET = { nodes: [], edges: [], sig: "" };
 function buildTrafficNet() {
-  const roads = WD.roads, sig = roads.length + ":" + roads.reduce((n, r) => n + r.points.length, 0);
+  const roads = WD.roads.filter(r => r.cls !== "driveway"), sig = roads.length + ":" + roads.reduce((n, r) => n + r.points.length, 0);   // traffic keeps off driveways
   if (sig === NET.sig) return; NET.sig = sig;
   const segs = [];
   roads.forEach((r, ri) => { for (let k = 0; k + 1 < r.points.length; k++) segs.push({ ri, k, a: r.points[k], b: r.points[k + 1] }); });
@@ -9937,6 +10035,7 @@ function updateLights() {
 // Traffic: cars driving the network near you, on the left as in South Africa.
 const TRAFFIC = [], TRAFFIC_N = phone ? 3 : BUSY ? 8 : 5;   // kept low until faraway cars become flat pictures (Corridor Key)
 let trafficBusy = false;
+const _spV = new THREE.Vector3();
 function spotOnNet(x, z, rMin, rMax) {
   // only the stretches that come within reach: across a whole city, a random pick would almost never land near him
   const near = NET.edges.filter(e => e.len >= 20 && Math.hypot((e.n0.x + e.n1.x) / 2 - x, (e.n0.z + e.n1.z) / 2 - z) < rMax + e.len / 2);
@@ -9945,6 +10044,8 @@ function spotOnNet(x, z, rMin, rMax) {
     const e = near[Math.floor(Math.random() * near.length)];
     const s = 8 + Math.random() * (e.len - 16), p = edgeAt(e, s), d = Math.hypot(p.x - x, p.z - z);
     if (d < rMin || d > rMax) continue;
+    // never popping up in plain sight: a new car turns up behind you or off to the side, out of the picture
+    { camera.getWorldDirection(_spV); const vx = p.x - camera.position.x, vz = p.z - camera.position.z, L = Math.hypot(vx, vz) || 1; if ((vx * _spV.x + vz * _spV.z) / L / (Math.hypot(_spV.x, _spV.z) || 1) > 0.35) continue; }
     // never on top of another car: at least 30 m from any on the same stretch, 12 m from any at all
     if (TRAFFIC.some(c => c.e && Math.hypot(c.g.position.x - p.x, c.g.position.z - p.z) < (c.e === e ? 30 : 12))) continue;
     return { e, s, dir: Math.random() < 0.5 ? 1 : -1 };
@@ -9971,7 +10072,7 @@ async function updateTraffic(dt) {
   if (!NET.edges.length) return;
   if (TRAFFIC.length < (GG ? ggCars() : TRAFFIC_N) && !trafficBusy) {
     trafficBusy = true;
-    const sp = spotOnNet(koda.pos.x, koda.pos.z, 35, 120);
+    const sp = spotOnNet(koda.pos.x, koda.pos.z, 60, 150);
     if (sp) { const c = await makeCar(CAR_KINDS[Math.floor(Math.random() * CAR_KINDS.length)]); if (c) { placeOnNet(c, sp); TRAFFIC.push(c); } }
     trafficBusy = false;
   }
@@ -9984,7 +10085,7 @@ async function updateTraffic(dt) {
     const lane = c.e.width / 4 + c.kerb * Math.max(0, c.e.width / 4 - 1.2);
     const lx = fz * lane, lz = -fx * lane;
     const cx = p.x + lx, cz = p.z + lz;
-    if (Math.hypot(cx - koda.pos.x, cz - koda.pos.z) > 160) { const sp = spotOnNet(koda.pos.x, koda.pos.z, 50, 120); if (sp) placeOnNet(c, sp); continue; }
+    if (Math.hypot(cx - koda.pos.x, cz - koda.pos.z) > 200) { const sp = spotOnNet(koda.pos.x, koda.pos.z, 60, 150); if (sp) placeOnNet(c, sp); continue; }
     let want = GG ? c.speed * ggLimit(c.e, cx, cz) / 11 : c.speed;   // each road's own limit: fast on the N roads, slow in the townships and past schools
     // Stop for Koda, or anyone, standing or walking in front. Someone just standing in the road
     // gets a few seconds, then the car eases round them rather than waiting all night.
@@ -10099,15 +10200,21 @@ const bayTex = (() => {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 })();
 const bayMat = new THREE.MeshStandardMaterial({ map: bayTex, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -7, polygonOffsetUnits: -7 });
+// a marked parking bay, flat on the ground
+function parkBayTemplate() {
+  if (parkBayTemplate.T) return parkBayTemplate.T;
+  const T = new THREE.Group(), pad = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 5.4), bayMat); pad.rotation.x = -Math.PI / 2; pad.position.y = 0.04; pad.receiveShadow = true; T.add(pad);
+  return (parkBayTemplate.T = T);
+}
 function parkingBays(max) {
   const out = [], r = rng(777);
   for (const e of NET.edges) {
     if (e.width < 7 || e.len < 40) continue;
     for (let s = 18; s < e.len - 18 && out.length < max; s += 32 + r() * 30) {
       if (r() < 0.45) continue;
-      const p = edgeAt(e, s), side = r() < 0.5 ? 1 : -1, off = e.width / 2 + 1.7;
+      const p = edgeAt(e, s), side = r() < 0.5 ? 1 : -1, off = Math.max(e.width / 2, roadDist(p.x, p.z).half) + 1.7;   // beside the road as it's drawn now, however wide
       const x = p.x - p.uz * off * side, z = p.z + p.ux * off * side;
-      if (onRiver(x, z, 3) || blocked(x, z, 2.3) || NET.nodes.some(n => n.ends.length >= 3 && Math.hypot(n.x - x, n.z - z) < 16) || out.some(b => Math.hypot(b.x - x, b.z - z) < 7)) continue;
+      if (onRoad(x, z, 1.0) || onRiver(x, z, 3) || blocked(x, z, 2.3) || NET.nodes.some(n => n.ends.length >= 3 && Math.hypot(n.x - x, n.z - z) < 16) || out.some(b => Math.hypot(b.x - x, b.z - z) < 7)) continue;
       out.push({ x, z, yaw: Math.atan2(p.ux, p.uz) + (side > 0 ? 0 : Math.PI) });
     }
   }
@@ -10125,9 +10232,13 @@ async function makeParked() {
     c.home = p; c.x = p.x; c.z = p.z; c.yaw = p.yaw; hoverPose(c, 0.016, p.x, p.z, p.yaw, 0); PARKED_CARS.push(c);
   }
   // Bays along the streets, each with its marked pad.
-  for (const b of parkingBays(phone ? 10 : BUSY ? 44 : 26)) {
-    const pad = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 5.4), bayMat); pad.rotation.set(-Math.PI / 2, 0, b.yaw); pad.position.set(b.x, terrainAt(b.x, b.z) + 0.04, b.z);
-    pad.receiveShadow = true; scene.add(pad); FAR_CULL.push(pad);
+  for (const b0 of parkingBays(phone ? 10 : BUSY ? 44 : 26)) {
+    // each bay can be moved or taken away in the builder or the map maker, saved under its name
+    const id = "prop:parkbay:" + Math.round(b0.x) + "," + Math.round(b0.z), mv = placed.find(p => !p.city && p.rec && p.rec.label === id);
+    if (mv && mv.rec.y != null && mv.rec.y <= -90) continue;
+    const b = mv ? { x: mv.rec.x, z: mv.rec.z, yaw: mv.rec.rot || 0 } : b0;
+    if (!mv) { const pad = parkBayTemplate().clone(true); pad.position.set(b.x, terrainAt(b.x, b.z), b.z); pad.rotation.y = b.yaw; scene.add(pad); FAR_CULL.push(pad);
+      STREET_PROPS.push({ id, name: "parkbay", m: pad, blk: null, x: b.x, z: b.z, yaw: b.yaw, w: 2.6, d: 5.4, h: 0.06 }); }
     if (Math.random() < 0.3) continue;   // some bays stand empty
     const c = await makeCar(CAR_KINDS[1 + (i++ % (CAR_KINDS.length - 1))]); if (!c) continue;
     c.x = b.x; c.z = b.z; c.yaw = b.yaw; hoverPose(c, 0.016, b.x, b.z, b.yaw, 0); PARKED_CARS.push(c);
@@ -10310,6 +10421,7 @@ function ikArm(arm, fore, hand, target, pole) {
 // under his feet, and the steering wheel ahead of him. Meshy made some left-hand drive (wheel on +x): the driver
 // sits on whichever side the wheel is, found by what's straight ahead of each front seat.
 // SEAT_FIT for the left-hand-drive ones (LHD_MODELS) is measured on the mirrored car
+const SEAT_DROP = 0.07;   // he sits a touch down into the cushion, so his hands meet the wheel and his head clears the roof
 const SEAT_FIT = {
   "v-quantum": {x: -0.4, floor: 0.69, y: 1.15, z: 0.95, wheel: [-0.4, 1.5, 1.55]},
   "v-kombi": {x:  -0.44, floor:  0.17, y:  0.55, z:  1.55, wheel:  [-0.44, 0.89, 2.01]},
@@ -10320,9 +10432,9 @@ const SEAT_FIT = {
   "v-corolla": {x:  -0.28, floor:  0.11, y:  0.49, z:  0.1, wheel:  [-0.28, 0.83, 0.62]},
   "v-bakkie": {x:  -0.42, floor:  0.19, y:  0.57, z:  0.1, wheel:  [-0.42, 0.91, 0.56]},
   "v-ambulance": {x: -0.56, floor: 0.38, y: 0.76, z: 0.85, wheel: [-0.56, 1.1, 1.31]},
-  "v-truck": {x: -0.58, floor: 0.72, y: 1.1, z: 2.7, wheel: [-0.58, 1.44, 3.1]},
-  "v-fire": {x: -0.58, floor: 0.86, y: 1.24, z: 2.55, wheel: [-0.58, 1.58, 3.15]},
-  "v-police": {x: 0.31, floor: 0.12, y: 0.5, z: 0.1, wheel: [0.31, 0.84, 0.57]},   // left-hand drive, kept as made so POLICE reads the right way round
+  "v-truck": {x: -0.58, floor: 0.72, y: 1.1, z: 2.7, wheel: [-0.58, 1.46, 3.22]},
+  "v-fire": {x: -0.58, floor: 0.86, y: 1.24, z: 2.55, wheel: [-0.58, 1.6, 3.3]},
+  "v-police": {x: -0.31, floor: 0.17, y: 0.6, z: 0.1, wheel: [-0.31, 0.95, 0.55]},
   "v-bus": {x:  -0.7, floor:  0.66, y:  1.04, z:  3.85, wheel:  [-0.7, 1.38, 4.29]}
 };
 // the other remade cars, until each is measured: the Golf's seat and wheel, in proportion to the car's own cabin
@@ -10340,15 +10452,18 @@ function kodaAtWheel() {
   const B = m.userData.drv, c = driving, inCar = c && !c.kind.ride && c.cab && c.cab.D;
   if (B.head) { const s = inCar && cam.view === 4 ? 0.001 : 1; if (B.head.scale.x !== s) B.head.scale.setScalar(s); }   // from his own eyes, no head in the way
   if (!inCar) { m.rotation.z = m.rotation.z || 0; return; }
-  koda.root.visible = true;   // seen from outside or from his own seat: he's there
+  koda.root.visible = true;
+  if (cam.view === 4 || cam.view === 3) setView(0);   // driving is seen from outside: behind the car, close, or from above
   // he turns, leans and rides with the car itself (its heading eases after the stick), so he stays in his seat
   koda.root.rotation.y = c.yaw; koda.root.position.x = c.g.position.x; koda.root.position.z = c.g.position.z;
   m.rotation.x = c.pitch || 0; m.rotation.z = c.roll || 0;
   m.updateMatrixWorld(true); c.body.updateMatrixWorld(true);
   // once settled in, his arms and legs hold the pose: the same hold on the wheel every frame, never a flutter
-  const limbs = [].concat(B.L || [], B.R || [], B.LL || [], B.RL || []).filter(Boolean);
-  if (B.hold && B.hold.car === c && B.hold.n > 8) { for (let i = 0; i < limbs.length; i++) limbs[i].quaternion.copy(B.hold.q[i]); m.updateMatrixWorld(true);
-    const F2 = seatFit(c), D2 = c.cab.D, hp = B.hips && B.hips.getWorldPosition(new THREE.Vector3()), want = c.body.localToWorld(new THREE.Vector3(F2.x ?? D2.seatX, F2.y ?? D2.seatTop + 0.02, F2.z ?? D2.eyeZ - 0.12));
+  // once he's settled, his whole body holds the pose (every bone, his back and head too), so nothing drifts while he drives
+  if (!B.all) { B.all = []; m.traverse(o => { if (o.isBone) B.all.push(o); }); }
+  const limbs = B.all;
+  if (B.hold && B.hold.car === c && B.hold.n > 8) { for (let i = 0; i < limbs.length; i++) { limbs[i].quaternion.copy(B.hold.q[i]); limbs[i].position.copy(B.hold.p[i]); } m.updateMatrixWorld(true);
+    const F2 = seatFit(c), D2 = c.cab.D, hp = B.hips && B.hips.getWorldPosition(new THREE.Vector3()), want = c.body.localToWorld(new THREE.Vector3(F2.x ?? D2.seatX, (F2.y ?? D2.seatTop + 0.02) - SEAT_DROP, F2.z ?? D2.eyeZ - 0.12));
     if (hp) { const dx = want.x - hp.x, dz = want.z - hp.z, cy = Math.cos(-koda.root.rotation.y), sy = Math.sin(-koda.root.rotation.y); m.position.x += dx * cy + dz * sy; m.position.z += -dx * sy + dz * cy; m.position.y += want.y - hp.y; }
     if (cam.view === 4 && B.head) { const dir = camera.getWorldDirection(new THREE.Vector3()), eye = B.head.getWorldPosition(new THREE.Vector3()); eye.addScaledVector(new THREE.Vector3(Math.sin(c.yaw), 0, Math.cos(c.yaw)), 0.1).y += 0.06; camera.position.copy(eye); camera.lookAt(eye.clone().add(dir)); }
     return; }
@@ -10356,7 +10471,7 @@ function kodaAtWheel() {
   // sat on the seat cushion, measured for this car: his hips on it, thighs along it, feet down on the pedals
   const D = c.cab.D, fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(c.g.quaternion), side = new THREE.Vector3(1, 0, 0).applyQuaternion(c.g.quaternion);
   if (B.hips && D) {
-    const F = seatFit(c), want = c.body.localToWorld(new THREE.Vector3(F.x ?? D.seatX, F.y ?? D.seatTop + 0.02, F.z ?? D.eyeZ - 0.12)), hp = B.hips.getWorldPosition(new THREE.Vector3());
+    const F = seatFit(c), want = c.body.localToWorld(new THREE.Vector3(F.x ?? D.seatX, (F.y ?? D.seatTop + 0.02) - SEAT_DROP, F.z ?? D.eyeZ - 0.12)), hp = B.hips.getWorldPosition(new THREE.Vector3());
     { const dx = want.x - hp.x, dz = want.z - hp.z, cy = Math.cos(-koda.root.rotation.y), sy = Math.sin(-koda.root.rotation.y);
       m.position.x += dx * cy + dz * sy; m.position.z += -dx * sy + dz * cy; m.position.y += want.y - hp.y; m.updateMatrixWorld(true); }
     const hips = B.hips.getWorldPosition(new THREE.Vector3()), up = new THREE.Vector3(0, 1, 0);
@@ -10377,7 +10492,7 @@ function kodaAtWheel() {
     if (!arm || arm.some(x => !x)) continue;
     ikArm(arm[0], arm[1], arm[2], t, down.clone().multiplyScalar(1).addScaledVector(right, s * 0.6));
   }
-  B.hold.n++; B.hold.q = limbs.map(b => b.quaternion.clone());
+  B.hold.n++; B.hold.q = limbs.map(b => b.quaternion.clone()); B.hold.p = limbs.map(b => b.position.clone());
   // first person is from his own eyes: just in front of where his head is, looking where the camera looks
   if (cam.view === 4 && B.head) {
     const dir = camera.getWorldDirection(new THREE.Vector3()), eye = B.head.getWorldPosition(new THREE.Vector3());
@@ -10409,6 +10524,53 @@ function swimCrawl(dt) {
    After dark every remade car's own painted lamps glow (white ahead, red behind, brighter when it brakes). The car
    you drive also throws real light down the road ahead. */
 let HEADLAMP = null;
+// The lamps on each kind of car, found once on the model itself: a ray in from the nose and from the tail at lamp
+// height, a little in from each side, lands on the headlamp and tail-lamp; the indicators sit just outside them.
+// Each car then wears small lenses there, flush with its body, lit when its lights are on.
+const LAMP_FIT = {
+  "v-polo": { h: [0.63, 0.52, 0.1], t: [0.65, 0.73, 0.12] }, "v-golf": { h: [0.6, 0.55, 0.1], t: [0.67, 0.67, 0.12] },
+  "v-jetta": { h: [0.62, 0.5, 0.1], t: [0.72, 0.62, 0.1] }, "v-citi": { h: [0.72, 0.32, 0.07], t: [0.67, 0.53, 0.12] },
+  "v-corolla": { h: [0.62, 0.52, 0.1], t: [0.68, 0.65, 0.11] }, "v-bakkie": { h: [0.7, 0.54, 0.1], t: [0.85, 0.62, 0.1] },
+  "v-police": { h: [0.68, 0.62, 0.1], t: [0.75, 0.8, 0.11] },
+  "v-quantum": { f: true, h: [0.75, 0.32], t: [0.82, 0.4] }, "v-kombi": { f: true, h: [0.62, 0.3], t: [0.72, 0.35] }, "v-ambulance": { f: true, h: [0.78, 0.3], t: [0.85, 0.35] },
+  "v-truck": { f: true, h: [0.67, 0.24], t: [0.76, 0.16] }, "v-fire": { f: true, h: [0.75, 0.37], t: [0.85, 0.3] }, "v-bus": { f: true, h: [0.8, 0.22], t: [0.8, 0.3] } };
+const KIND_LAMPS = {}, LAMP_MAT = {
+  head: new THREE.MeshBasicMaterial({ color: 0xfff6dc, toneMapped: false }), tail: new THREE.MeshBasicMaterial({ color: 0x8a0a0a, toneMapped: false }),
+  brake: new THREE.MeshBasicMaterial({ color: 0xff2a1a, toneMapped: false }), amber: new THREE.MeshBasicMaterial({ color: 0xffa21a, toneMapped: false }) };
+const _lr = new THREE.Raycaster();
+function lampSpots(c) {
+  const k = c.kind.m; if (KIND_LAMPS[k] !== undefined) return KIND_LAMPS[k];
+  const shell = c.body.children[0]; c.g.updateMatrixWorld(true);   // the whole car, from where it stands now
+  const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert(), bx = new THREE.Box3().setFromObject(shell).applyMatrix4(inv);
+  const H = bx.max.y - bx.min.y, W = (bx.max.x - bx.min.x) / 2, y = bx.min.y + clamp(H * 0.36, 0.45, 1.15), meshes = []; shell.traverse(o => { if (o.isMesh) meshes.push(o); });
+  const cast = (x, end) => { const z0 = end > 0 ? bx.max.z + 1 : bx.min.z - 1, o = c.body.localToWorld(new THREE.Vector3(x, y, z0)), d = new THREE.Vector3(0, 0, -end).transformDirection(c.body.matrixWorld);
+    _lr.set(o, d); _lr.far = (bx.max.z - bx.min.z) / 2 + 1; const h = _lr.intersectObjects(meshes, false)[0]; return h ? c.body.worldToLocal(h.point.clone()) : null; };
+  const sides = []; for (const m of meshes) for (const mt of [].concat(m.material)) { sides.push([mt, mt.side]); mt.side = THREE.DoubleSide; }   // a mirrored car's outside faces count too
+  // Where each car's lamps are, read off its own front and back (photographed square on, with a metre grid over them):
+  // across from its middle and up from its underside, in metres, or (f) as a share of its half-width and height.
+  // A ray in from outside at that spot puts the lens right on the lamp's surface.
+  const shoot = (o, d, far) => { _lr.set(c.body.localToWorld(o), d.transformDirection(c.body.matrixWorld)); _lr.far = far; return _lr.intersectObjects(meshes, false)[0] || null; };
+  const F = LAMP_FIT[k] || { f: true, h: [0.66, 0.38], t: [0.72, 0.42] };
+  const at = v => F.f ? [v[0] * W, bx.min.y + v[1] * H, v[2] ? v[2] * W : clamp(W * 0.09, 0.06, 0.16)] : [v[0], bx.min.y + v[1], v[2] || 0.1];
+  const out = { head: [], tail: [], blinkL: [], blinkR: [], r: clamp(W * 0.13, 0.08, 0.17) };
+  for (const end of [1, -1]) for (const sd of [1, -1]) {
+    const [x, y, r] = at(end > 0 ? F.h : F.t);
+    const h = shoot(new THREE.Vector3(sd * x, y, end > 0 ? bx.max.z + 1 : bx.min.z - 1), new THREE.Vector3(0, 0, -end), (bx.max.z - bx.min.z) / 2 + 1);
+    const p = h ? c.body.worldToLocal(h.point.clone()) : new THREE.Vector3(sd * x, y, end > 0 ? bx.max.z : bx.min.z);
+    p.r = r; (end > 0 ? out.head : out.tail).push(p);
+    const q = p.clone(); q.x += sd * r * 1.4; (sd > 0 ? out.blinkL : out.blinkR).push(q);   // the indicator just outside the lamp, toward the corner
+  }
+  for (const [mt, sd] of sides) mt.side = sd;
+  return (KIND_LAMPS[k] = out.head.length ? out : null);
+}
+function carLamps(c) {
+  if (c.lampLens !== undefined) return c.lampLens;
+  const S = lampSpots(c); if (!S) return (c.lampLens = null);
+  const lens = (p, r, mat, end) => { const m = new THREE.Mesh(new THREE.CircleGeometry(r, 14), mat); m.position.copy(p).z += end * 0.02; if (end < 0) m.rotation.y = Math.PI; m.visible = false; c.body.add(m); return m; };
+  const fr = p => p.z > 0 ? 1 : -1;
+  return (c.lampLens = { head: S.head.map(p => lens(p, p.r || S.r, LAMP_MAT.head, 1)), tail: S.tail.map(p => lens(p, (p.r || S.r) * 0.9, LAMP_MAT.tail, -1)),
+    blinkL: S.blinkL.map(p => lens(p, S.r * 0.5, LAMP_MAT.amber, fr(p))), blinkR: S.blinkR.map(p => lens(p, S.r * 0.5, LAMP_MAT.amber, fr(p))) });
+}
 function lampsTick() {
   const night = typeof DAY !== "undefined" ? clamp((0.5 - DAY.light) * 4, 0, 1) : 0;
   for (const c of TRAFFIC.concat(PARKED_CARS, driving ? [driving] : [])) {
@@ -10418,7 +10580,12 @@ function lampsTick() {
       // its size in its own frame: how high the lamps sit and how far out to the sides
       const bx = new THREE.Box3().setFromObject(shell).applyMatrix4(new THREE.Matrix4().copy(c.body.matrixWorld).invert()); U.uH.value = bx.max.y; U.uY0.value = bx.min.y; U.uW.value = Math.max(0.4, (bx.max.x - bx.min.x) / 2); U.uHalf.value = Math.max(bx.max.z, 0.5); }
     const parked = PARKED_CARS.includes(c) && c !== driving;
-    U.uOn.value = parked ? 0 : c === driving && c.lightsOn ? 1 : night; U.uBlL.value = c.blinkL ? 1 : 0; U.uBlR.value = c.blinkR ? 1 : 0; U.uBrake.value = !parked && (c.acc || 0) < -2.5 ? 1 : 0;
+    U.uOn.value = 0; U.uBlL.value = 0; U.uBlR.value = 0; U.uBrake.value = 0;   // the painted-on glow is off: the car's own lamp lenses (below) light instead
+    const L = carLamps(c); if (!L) continue;
+    const on = !parked && (c === driving && c.lightsOn || night > 0.3), brake = !parked && (c === driving ? !!CAR.brk : (c.acc || 0) < -2.5);
+    for (const m of L.head) m.visible = on;
+    for (const m of L.tail) { m.visible = on || brake; m.material = brake ? LAMP_MAT.brake : LAMP_MAT.tail; }
+    for (const m of L.blinkL) m.visible = !!c.blinkL; for (const m of L.blinkR) m.visible = !!c.blinkR;
   }
   if (phone) return;
   if (!HEADLAMP) { HEADLAMP = new THREE.SpotLight(0xfff1d6, 0, 70, 0.55, 0.5, 1.2); HEADLAMP.castShadow = false; scene.add(HEADLAMP); scene.add(HEADLAMP.target); }
@@ -11408,6 +11575,7 @@ function placePumps() {
     pumpSeen.add(b);
     const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
     if (b.prop === "pump") { const x = cx - 3.2, z = cz; if (!PUMPS.some(p => Math.hypot(p.x - x, p.z - z) < 7)) makePumpRing(x, z); continue; }
+    if (PUMPS.some(p => Math.hypot(p.x - cx, p.z - cz) < Math.max(b.maxX - b.minX, b.maxZ - b.minZ) / 2 + 14)) continue;   // this station has its circle already (it was rebuilt close up)
     let best = null;
     for (const r of WD.roads) for (let k = 0; k + 1 < r.points.length; k++) {
       const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1;
@@ -11420,10 +11588,12 @@ function placePumps() {
     const hw = (b.maxX - b.minX) / 2, hd = (b.maxZ - b.minZ) / 2;
     const reach = (vx, vz) => Math.abs(vx) * hw + Math.abs(vz) * hd;
     const tries = [];
-    for (const o of [3.5, 3, 4.5]) tries.push([ux, uz, o]);
-    for (const o of [3.5, 5]) tries.push([uz, -ux, o], [-uz, ux, o]);
+    for (const o of [3.5, 3, 4.5, 2]) tries.push([ux, uz, o]);
+    for (const o of [3.5, 5, 7, 9]) tries.push([uz, -ux, o], [-uz, ux, o]);
+    for (const o of [3.5, 6]) tries.push([-ux, -uz, o]);
     let spot = null;
-    for (const [vx, vz, o] of tries) { const x = cx + vx * (reach(vx, vz) + o), z = cz + vz * (reach(vx, vz) + o); if (!onRoad(x, z, 3) && !blocked(x, z, 2.2)) { spot = [x, z]; break; } }
+    // first somewhere well clear of the road, then (the roads are wide now) anywhere just off it
+    for (const pad of [3, 0.8]) { for (const [vx, vz, o] of tries) { const x = cx + vx * (reach(vx, vz) + o), z = cz + vz * (reach(vx, vz) + o); if (!onRoad(x, z, pad) && !blocked(x, z, 2.2)) { spot = [x, z]; break; } } if (spot) break; }
     if (spot) makePumpRing(spot[0], spot[1]);
   }
 }
@@ -11539,10 +11709,14 @@ function engineTick(dt) {
   const [mine, pass] = ENGINE.voices, now = ac.currentTime;
   // A gearbox: five gears, each taking a band of speed. In each gear the revs climb from low to high, then the
   // next gear drops them back down, so the note rises, dips at the shift and rises again, as a real car does.
-  const GEARS = [0, 4, 8, 12.5, 17, 24];
+  const GEARS = [0, 5, 10, 16, 23, 31, 40];   // six gears, up to freeway speed
   const set = (v, spd, vol) => {
     const sp = Math.abs(spd); let g = 0; while (g < GEARS.length - 2 && sp > GEARS[g + 1]) g++;
-    const rev = clamp((sp - GEARS[g]) / (GEARS[g + 1] - GEARS[g]), 0, 1.15), rpm = 0.22 + rev * 0.78 - g * 0.04;   // idle to redline in each gear, a touch lower in the high gears
+    const thr = v === ENGINE.voices[0] ? clamp(CAR.thr || 0, 0, 1) : 0.5;   // your foot on the pedal: the revs answer it
+    const rev = clamp((sp - GEARS[g]) / (GEARS[g + 1] - GEARS[g]), 0, 1.15);
+    // idle to redline in each gear, a touch lower in the high gears; on the pedal it pulls higher, off it the revs fall back,
+    // and standing still with the pedal down it revs
+    const rpm = sp < 0.6 ? 0.22 + thr * 0.55 : 0.22 + rev * (0.62 + thr * 0.2) - g * 0.03 + thr * 0.06;
     const shift = v.gear !== undefined && v.gear !== g; v.gear = g;
     const tc = shift ? 0.05 : 0.12;   // the revs drop quickly at a shift, then build smoothly
     v.o1.frequency.setTargetAtTime(42 + rpm * 85, now, tc); v.o2.frequency.setTargetAtTime(84 + rpm * 170, now, tc);
@@ -11768,6 +11942,7 @@ function playerCmd(p, i) {
   if (p === "mute") { safetyMute(i); return RADIO.draw(); }
   if (p === "zap") { prankZap(i); return RADIO.draw(); }
   if (p === "voice") { voiceToggle().then(() => RADIO.draw()); return; }
+  if (p === "room") { if (typeof closePack === "function") closePack(); $("coop").classList.remove("hidden"); if (typeof coopRender === "function") coopRender(); return; }   // play together from inside the game: your session carries on
   if (p === "style") { RADIO.style = i === "walkman" || i === "phone" ? i : RADIO.style === "phone" ? "walkman" : "phone"; try { localStorage.setItem("gill.player", RADIO.style); } catch (e) { /* no storage */ } return RADIO.draw(); }
   if (p === "list") return playList(i);
   if (!(mission && mission.def.free)) return;
@@ -11783,10 +11958,10 @@ function phoneApp() {
   const inRoom = typeof coop !== "undefined" && !!coop.ch;
   if (RADIO.app === "drone") return prankApp();
   if (RADIO.app === "chat") {
-    if (!inRoom) return `<div class="app"><p class="note2" style="margin-top:60px">Chat is with friends in your room. Open Play together, make a room or join one, and chat here.</p></div>`;
+    if (!inRoom) return `<div class="app"><p class="note2" style="margin-top:50px">Chat is with friends in your room. Open a room right where you are: friends who join with its code come into your game, and you carry on playing.</p><button class="vbtn" data-p="room" style="margin-top:14px">Make or join a room</button></div>`;
     return `<div class="app"><div class="msgs" id="phoneMsgs">${PHONE_CHAT.map((m, i) => [m, i]).slice(-30).map(([m, i]) => `<div class="msg ${m.me ? "me" : ""}"><b>${esc2(m.name)}</b>${esc2(m.text)}${m.me ? "" : `<span style="display:flex;gap:6px;margin-top:4px"><button data-p="mute" data-i="${i}" style="font:600 10px Inter,Arial;padding:2px 7px;border-radius:6px;border:1px solid rgba(255,255,255,.2);background:transparent;color:#cbbfe6">Mute</button><button data-p="report" data-i="${i}" style="font:600 10px Inter,Arial;padding:2px 7px;border-radius:6px;border:1px solid rgba(227,166,75,.5);background:transparent;color:#e3a64b">Report</button></span>`}</div>`).join("") || `<p class="note2">No messages yet. Say hi.</p>`}<p class="note2" style="font-size:10px;opacity:.6">Chat is kept and checked to keep everyone safe.</p></div><div class="send"><input id="phoneChat" maxlength="120" placeholder="Message the room" autocomplete="off"><button data-p="chatsend">Send</button></div></div>`;
   }
-  if (!inRoom) return `<div class="app"><p class="note2" style="margin-top:60px">Voice is with friends in your room. Open Play together, make a room or join one, then talk here.</p></div>`;
+  if (!inRoom) return `<div class="app"><p class="note2" style="margin-top:50px">Voice is with friends in your room. Open a room right where you are, then talk here.</p><button class="vbtn" data-p="room" style="margin-top:14px">Make or join a room</button></div>`;
   if (!voice.ok) return `<div class="app"><p class="note2" style="margin-top:60px">Voice is for players 18 and over. Add your birth date to your Feelz Machine account to switch it on.</p></div>`;
   return `<div class="app"><button class="vbtn ${voice.on ? "on" : ""}" data-p="voice">${voice.on ? "Talking<br><small>tap to mute</small>" : "Tap to talk"}</button><p class="note2">${voice.on ? "Everyone in the room with voice on can hear you." : "Your microphone stays off until you tap."}</p></div>`;
 }
@@ -13149,7 +13324,8 @@ var GG_SEE = { plot: null };
 
 // A change saved in the map maker reaches everyone: players in the game are told, and the new map is there when they reload.
 if (GG && ONLINE) { let told = 0;
-  try { ONLINE.channel("gill-maps").on("postgres_changes", { event: "*", schema: "public", table: "gill_maps" }, () => {
+  try { ONLINE.channel("gill-maps").on("postgres_changes", { event: "*", schema: "public", table: "gill_maps" }, ev => {
+    if (ev && ev.new && ev.new.id === "fixtures_auto") return;   // the game's own list of street pieces, not a new map
     if (performance.now() - told < 60000) return; told = performance.now();
     pushMsg("note", "The map has just been updated. Reload the game to step into the new one.", 12); }).subscribe(); } catch (e) { /* no live updates */ } }
 
@@ -13283,7 +13459,7 @@ const PC = { x: innerWidth / 2, y: innerHeight / 2, el: null, prevA: false, eat:
   const rel = Element.prototype.releasePointerCapture;
   Element.prototype.releasePointerCapture = function (id) { try { return rel.call(this, id); } catch (e) { } };
 })();
-// only in the pause menu, the start screen and on the phone (Select opens and closes it)
+// only in the pause menu, the start screen and on the phone (d-pad up opens and closes it)
 const padCursorOn = () => state === "paused" || state === "title" || !!(typeof RADIO !== "undefined" && RADIO.open && (state === "play" || state === "build"));
 function padFire(type, x, y, target) {
   const o = { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0, buttons: type === "pointerup" || type === "mouseup" || type === "click" ? 0 : 1 };
@@ -13300,11 +13476,20 @@ const _pollPadC = pollPad;
 pollPad = function () {
   const g0 = getPad();
   if (g0 && (state === "play" || state === "build")) {
-    const sel = !!(g0.buttons[8] && g0.buttons[8].pressed), r3 = !!(g0.buttons[11] && g0.buttons[11].pressed);
-    if (sel && !PC.prevSel && typeof togglePlayer === "function") togglePlayer();   // Select: the phone
-    if (r3 && !PC.prevR3 && state === "play" && !(typeof RADIO !== "undefined" && RADIO.open)) cycleView();   // right stick click: the camera view
-    PC.prevSel = sel; PC.prevR3 = r3;
+    const sel = !!(g0.buttons[8] && g0.buttons[8].pressed), r3 = !!(g0.buttons[11] && g0.buttons[11].pressed), up = !!(g0.buttons[12] && g0.buttons[12].pressed);
+    if (up && !PC.prevUp && state === "play" && mission && mission.def.free && typeof togglePlayer === "function") togglePlayer();   // d-pad up: the phone
+    if ((sel && !PC.prevSel || r3 && !PC.prevR3) && state === "play" && !(typeof RADIO !== "undefined" && RADIO.open)) cycleView();   // Select (the view button) or the right stick click: the camera view
+    PC.prevSel = sel; PC.prevR3 = r3; PC.prevUp = up;
     if (pad.prev) { pad.prev[8] = true; pad.prev[11] = state === "build" ? pad.prev[11] : true; }   // the game doesn't also act on them
+  }
+  // on the big map (paused): the shoulder buttons zoom it out and in
+  if (g0 && state === "paused") {
+    const lb = !!(g0.buttons[4] && g0.buttons[4].pressed), rb = !!(g0.buttons[5] && g0.buttons[5].pressed);
+    if (lb && !PC.prevLB) $("mapOut").click(); if (rb && !PC.prevRB) $("mapIn").click();
+    PC.prevLB = lb; PC.prevRB = rb;
+    // the left stick slides the map about (the right stick is the pointer)
+    const mx = g0.axes[0] || 0, mz = g0.axes[1] || 0;
+    if (Math.hypot(mx, mz) > 0.2 && typeof MAPV !== "undefined") { const sp = 14 / (MAPV.k || 0.05); MAPV.cx += mx * Math.abs(mx) * sp; MAPV.cz += mz * Math.abs(mz) * sp; drawBigMap(); }
   }
   const g = g0, on = !!g && padCursorOn();
   if (on) {
@@ -13672,13 +13857,26 @@ function ggBillboards() {
       for (let s = 0; s < L; s += 20) { run += 20; if (run < every) continue; const side = (spots.length % 2) ? 1 : -1, x = ax + ux * s + uz * off * side, z = az + uz * s - ux * off * side;
         if (!clear(x, z)) continue; spots.push({ x, z, yaw: Math.atan2(-uz * side, ux * side) }); run = 0; } }
   }
-  for (const s of spots.slice(0, phone ? 30 : 80)) placeThing("billboard", s.x, s.z, s.yaw, 12, { h: 10 });
+  Promise.all(spots.slice(0, phone ? 30 : 80).map(s => placeThing("billboard", s.x, s.z, s.yaw, 12, { h: 10 }))).then(() => { if (typeof cityProps === "function") cityProps(); });
 }
 if (GG) { const _tt6 = townTick; townTick = function (dt) { _tt6(dt); try { ggBillboards(); } catch (e) { console.warn(e); } }; }
 
 /* ---------- stop signs ----------
    Where a small street meets another road, a STOP sign stands on the left kerb (we drive on the left), a few metres
    back from the junction. */
+// one stop sign, its plate drawn in code; every sign is a copy, standing on its own so the builder can move or remove it
+function stopSignTemplate() {
+  if (stopSignTemplate.T) return stopSignTemplate.T;
+  const c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d");
+  g.fillStyle = "#c8102e"; g.beginPath(); for (let i = 0; i < 8; i++) { const a = Math.PI / 8 + i * Math.PI / 4; g.lineTo(64 + 62 * Math.cos(a), 64 + 62 * Math.sin(a)); } g.closePath(); g.fill();
+  g.strokeStyle = "#fff"; g.lineWidth = 6; g.stroke(); g.fillStyle = "#fff"; g.font = "900 40px Arial Black, Arial, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("STOP", 64, 66);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const T = new THREE.Group();
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.75), new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.6 })); plate.position.y = 2.1; T.add(plate);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.2, 6), new THREE.MeshStandardMaterial({ color: 0x9aa0a6, metalness: 0.6, roughness: 0.4 })); pole.position.y = 1.1; T.add(pole);
+  T.traverse(o => { if (o.isMesh) o.castShadow = !phone; });
+  return (stopSignTemplate.T = T);
+}
 function ggStopSigns() {
   if (!GG || ggStopSigns.made) return; ggStopSigns.made = true;
   const small = WD.roads.filter(r => r.cls === "street" || r.cls === "lane"), spots = [];
@@ -13692,17 +13890,62 @@ function ggStopSigns() {
     spots.push({ x, z, yaw: Math.atan2(-ux, -uz) });   // its face toward the oncoming driver
   }
   if (!spots.length) return;
-  const c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d");
-  g.fillStyle = "#c8102e"; g.beginPath(); for (let i = 0; i < 8; i++) { const a = Math.PI / 8 + i * Math.PI / 4; g.lineTo(64 + 62 * Math.cos(a), 64 + 62 * Math.sin(a)); } g.closePath(); g.fill();
-  g.strokeStyle = "#fff"; g.lineWidth = 6; g.stroke(); g.fillStyle = "#fff"; g.font = "900 40px Arial Black, Arial, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("STOP", 64, 66);
-  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-  const plate = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.75, 0.75), new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.6 }), spots.length);
-  const pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.035, 2.2, 6), new THREE.MeshStandardMaterial({ color: 0x9aa0a6, metalness: 0.6, roughness: 0.4 }), spots.length);
-  const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
-  spots.forEach((s, i) => { const y = terrainAt(s.x, s.z); Q.setFromAxisAngle(up, s.yaw); P.set(s.x, y + 1.1, s.z); pole.setMatrixAt(i, M4.compose(P, Q, S)); P.set(s.x, y + 2.1, s.z); plate.setMatrixAt(i, M4.compose(P, Q, S)); });
-  for (const m of [plate, pole]) { m.castShadow = !phone; scene.add(m); }
+  const T = stopSignTemplate();
+  for (const sp of spots) { const g = T.clone(true); g.position.set(sp.x, terrainAt(sp.x, sp.z), sp.z); g.rotation.y = sp.yaw; scene.add(g); FAR_CULL.push(g);
+    STREET_PROPS.push({ id: "prop:stopsign:" + Math.round(sp.x) + "," + Math.round(sp.z), name: "stopsign", m: g, blk: null, x: sp.x, z: sp.z, yaw: sp.yaw, w: 0.75, d: 0.08, h: 2.48 }); }
+  if (typeof cityProps === "function") cityProps();
 }
-if (GG) { const _tt7 = townTick; townTick = function (dt) { _tt7(dt); try { ggStopSigns(); } catch (e) { console.warn(e); } }; }
+if (GG) { const _tt7 = townTick; let n = 0; townTick = function (dt) { _tt7(dt); try { ggStopSigns(); } catch (e) { console.warn(e); }
+  // street pieces put up since the last look (bus shelters, billboards, lamps): handed to the builder so they can be moved
+  if (++n % 180 === 0 && typeof cityProps === "function" && typeof STREET_PROPS !== "undefined" && (STREET_PROPS.some(p => !p.made) || (typeof LAMP_PROPS !== "undefined" && LAMP_PROPS.length))) try { cityProps(); } catch (e) { } }; }
+
+/* ---------- the map's legend ----------
+   Down the left of the big map, one icon for each kind of place (fuel, clinics, stations, ranks, stops...).
+   Point at one and the map flies to it, with its name; where there are several, the arrows either side step
+   through them on that one icon. Click it and the spot is marked: the route leads there. */
+const LEGEND = { el: null, idx: {}, saved: null, cats: null };
+function legendCats() {
+  if (LEGEND.cats) return LEGEND.cats;
+  const cats = new Map();
+  for (const o of mapPlaces()) { const key = o.kind === "fuel" ? "FUEL" : /STATION/.test(o.label) || o.glyph === "🚆" ? "STATION" : o.label;
+    if (!cats.has(key)) cats.set(key, { key, col: o.col, glyph: o.glyph || "●", title: { FUEL: "Fuel", STATION: "Train stations", BUS: "Bus stops", "TAXI RANK": "Taxi ranks", MALL: "Malls", CLINIC: "Clinics", HOSPITAL: "Hospitals" }[key] || key, spots: [] });
+    cats.get(key).spots.push(o); }
+  return (LEGEND.cats = [...cats.values()]);
+}
+function legendBuild() {
+  if (!GG || LEGEND.el) return;
+  const st = document.createElement("style");
+  st.textContent = `#mapLegend{position:absolute;left:14px;top:84px;display:flex;flex-direction:column;gap:10px;z-index:5}
+  #mapLegend .lg{position:relative;display:flex;align-items:center;gap:4px}
+  #mapLegend .ic{width:44px;height:44px;border-radius:50%;border:2px solid rgba(255,255,255,.75);display:grid;place-items:center;font:700 18px/1 system-ui,sans-serif;color:#120e1c;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.45)}
+  #mapLegend .ar{width:22px;height:30px;border-radius:8px;border:0;background:rgba(18,14,28,.85);color:#fff;font:700 15px system-ui;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .15s}
+  #mapLegend .lg:hover .ar{opacity:1;pointer-events:auto}
+  #mapLegend .tip{position:absolute;left:100px;white-space:nowrap;background:rgba(18,14,28,.92);color:#fff;padding:6px 10px;border-radius:8px;font:600 13px system-ui;opacity:0;pointer-events:none;transition:opacity .15s}
+  #mapLegend .lg:hover .tip{opacity:1}
+  @media (max-width:700px){#mapLegend{top:70px;left:8px;gap:8px}#mapLegend .ic{width:38px;height:38px;font-size:16px}}`;
+  document.head.appendChild(st);
+  const el = document.createElement("div"); el.id = "mapLegend"; $("pause").appendChild(el); LEGEND.el = el;
+  for (const c of legendCats()) {
+    LEGEND.idx[c.key] = 0;
+    const row = document.createElement("div"); row.className = "lg";
+    row.innerHTML = `<button class="ar" aria-label="Previous">&#8249;</button><div class="ic" role="button" tabindex="0" style="background:${c.col}">${c.glyph}</div><button class="ar" aria-label="Next">&#8250;</button><span class="tip"></span>`;
+    const [prev, ic, next, tip] = row.children;
+    const spot = () => c.spots[LEGEND.idx[c.key] % c.spots.length];
+    const label = () => { const s = spot(); tip.textContent = c.title + (c.spots.length > 1 ? ` · ${LEGEND.idx[c.key] % c.spots.length + 1} of ${c.spots.length}` : "") + (s.label && c.key === "STATION" ? ` · ${s.label}` : ""); };
+    // pointing at it: the map flies there for a look; moving away puts the map back as it was
+    const look = () => { const s = spot(); if (!LEGEND.saved) LEGEND.saved = { cx: MAPV.cx, cz: MAPV.cz, zoom: MAPV.zoom }; MAPV.cx = s.x; MAPV.cz = s.z; MAPV.zoom = Math.max(MAPV.zoom, 5); label(); drawBigMap(); };
+    const back = () => { if (LEGEND.saved) { Object.assign(MAPV, LEGEND.saved); LEGEND.saved = null; drawBigMap(); } };
+    const step = d => { LEGEND.idx[c.key] = (LEGEND.idx[c.key] + d + c.spots.length) % c.spots.length; look(); };
+    ic.addEventListener("pointerenter", look); row.addEventListener("pointerleave", back);
+    prev.addEventListener("click", e => { e.stopPropagation(); step(-1); }); next.addEventListener("click", e => { e.stopPropagation(); step(1); });
+    if (c.spots.length < 2) { prev.style.visibility = next.style.visibility = "hidden"; }
+    // clicking it marks the spot: the route leads there, and the map stays on it
+    const mark = () => { const s = spot(); WAYPOINT = { x: s.x, z: s.z, label: c.title.toUpperCase() }; LEGEND.saved = null; MAPV.cx = s.x; MAPV.cz = s.z; drawBigMap(); popText("ROUTE SET"); };
+    ic.addEventListener("click", mark); ic.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") mark(); });
+    el.appendChild(row);
+  }
+}
+if (GG) { const _dbm = drawBigMap; drawBigMap = function () { _dbm(); try { legendBuild(); if (LEGEND.el) LEGEND.el.style.display = mission && mission.def.free ? "flex" : "none"; } catch (e) { console.warn(e); } }; }
 
 /* ---------- driving together ----------
    In a room, friends see you in the car you're driving, moving with you, and can ride along: walk up to a friend's
@@ -13806,3 +14049,121 @@ if (GG) {
     }
   };
 }
+/* ---------- Corridor Key: the far city ----------
+   Close round you the houses are the real models (game_gg.js). Past them, out to the haze, every house is a
+   picture of itself: each kind of house, in each paint it wears, is photographed once from its four sides and
+   from above, and those pictures are put on a box its own size. A street of them reads as the real street from
+   a distance, and a whole kind of house is one draw, however many stand. As you walk up to one, the real house
+   is built and takes its place. */
+const CK = { far: phone ? 600 : 1000, keys: new Map(), at: null, dirty: true, loading: new Set(), S: phone ? 96 : 160 };
+const _ckM = new THREE.Matrix4(), _ckR = new THREE.Matrix4(), _ckS = new THREE.Matrix4(), _ckB = new THREE.Box3(), _ckV = new THREE.Vector3();
+// the look a house is drawn with: its model and, if it's painted, its paint
+function ckKey(h) {
+  const model = (GG_MODEL[h.type] || ["matchbox"])[0], paint = PAINTABLE.has(model) ? housePaintFor(model, h.x, h.z) : null;
+  return model + "|" + (paint || "");
+}
+// photograph one kind of house (in one paint) from its four sides and from above, and make the box that wears it
+async function ckMake(key, cap) {
+  const [model, paint] = key.split("|");
+  const src = await staticModel(model); if (!src) return null;
+  const g = src.clone(true);
+  // photographed for its true colours: no shine or metal (there's no sky in the photo studio to reflect), painted if it's painted
+  const flat = m => { const c = m.clone(); c.metalness = 0; c.metalnessMap = null; c.roughness = 1; c.envMap = null; return paint ? paintMaterial(c, paint) : c; };
+  g.traverse(o => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(flat) : flat(o.material); });
+  g.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(g), C = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+  // its textures have to be in before the pictures are taken
+  const maps = []; g.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) if (m.map) maps.push(m.map); });
+  for (let i = 0; i < 40 && maps.some(t => !t.image || !t.image.width); i++) await new Promise(r => setTimeout(r, 150));
+  const S = CK.S, rt = new THREE.WebGLRenderTarget(S * 5, S);
+  rt.texture.generateMipmaps = true; rt.texture.minFilter = THREE.LinearMipmapLinearFilter;
+  const sc = new THREE.Scene(); sc.add(g); sc.add(new THREE.AmbientLight(0xffffff, 1.0));
+  // the five views: looking at each side square on, then straight down (the top's picture has north up)
+  const views = [[new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0)], [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0)], [new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 1, 0)], [new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0)], [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1)]];
+  const ext = v => Math.abs(v.x) * size.x + Math.abs(v.y) * size.y + Math.abs(v.z) * size.z;
+  const prevT = renderer.getRenderTarget(), prevC = renderer.getClearColor(new THREE.Color()), prevA = renderer.getClearAlpha(), prevSh = renderer.shadowMap.autoUpdate;
+  renderer.shadowMap.autoUpdate = false; renderer.setRenderTarget(rt); renderer.setClearColor(0x808080, 0); renderer.clear();
+  const pos = [], uv = [], nrm = [], idx = [];
+  views.forEach(([n, up], cell) => {
+    const right = new THREE.Vector3().crossVectors(up, n);   // the picture's left-to-right, seen from outside
+    const w = ext(right), h = ext(up), depth = ext(n);
+    const cam = new THREE.OrthographicCamera(-w / 2, w / 2, h / 2, -h / 2, 0.01, depth + 20);
+    cam.up.copy(up); cam.position.copy(C).addScaledVector(n, depth / 2 + 10); cam.lookAt(C);
+    rt.viewport.set(cell * S, 0, S, S); rt.scissor.set(cell * S, 0, S, S); rt.scissorTest = true;
+    renderer.setRenderTarget(rt); renderer.render(sc, cam);
+    // the face of the box this picture goes on, wound to face out
+    const o = pos.length / 3;
+    for (const [sr, su] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const p = C.clone().addScaledVector(n, depth / 2).addScaledVector(right, sr * w / 2).addScaledVector(up, su * h / 2);
+      pos.push(p.x, p.y, p.z); nrm.push(n.x, n.y, n.z); uv.push((cell + (sr + 1) / 2) / 5, (su + 1) / 2);
+    }
+    idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+  });
+  rt.scissorTest = false; rt.viewport.set(0, 0, S * 5, S);
+  renderer.setRenderTarget(prevT); renderer.setClearColor(prevC, prevA); renderer.shadowMap.autoUpdate = prevSh;
+  sc.remove(g); g.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) m.dispose && m.dispose(); });
+  const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute("normal", new THREE.Float32BufferAttribute(nrm, 3)); geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx);
+  const mat = new THREE.MeshStandardMaterial({ map: rt.texture, alphaTest: 0.5, roughness: 0.9, metalness: 0 });
+  const im = new THREE.InstancedMesh(geo, mat, cap); im.count = 0; im.frustumCulled = false; im.receiveShadow = true; scene.add(im);
+  return { im, box, n: 0 };
+}
+// where a house stands, worked out just as placeBuilding stands the real one
+function ckPlace(h, k) {
+  const [model, ht, foot] = GG_MODEL[h.type] || ["matchbox", 5, 9];
+  let height = ht; const maxFoot = Math.max(foot, Math.max(h.w, h.d));
+  if (NATURAL_H[model]) height = Math.min(height, NATURAL_H[model] * (0.92 + ((h.x * 7 + h.z * 13) % 1 + 1) % 1 * 0.16));
+  h.yaw = h.yaw ?? ggFacing(h); const yaw = Math.round(h.yaw / (Math.PI / 2)) * (Math.PI / 2);
+  _ckR.makeRotationY(yaw); _ckB.copy(k.box).applyMatrix4(_ckR); const size = _ckB.getSize(_ckV);
+  const s = Math.min(height / Math.max(0.001, size.y), maxFoot / Math.max(0.001, size.x, size.z));
+  _ckS.makeScale(s, s, s); _ckM.multiplyMatrices(_ckR, _ckS); _ckB.copy(k.box).applyMatrix4(_ckM);
+  const cx = (_ckB.min.x + _ckB.max.x) / 2, cz = (_ckB.min.z + _ckB.max.z) / 2, base = terrainAt(h.x, h.z) - 0.02;
+  _ckM.premultiply(new THREE.Matrix4().makeTranslation(h.x - cx, base - _ckB.min.y, h.z - cz));
+  return _ckM;
+}
+function ckFill(p) {
+  for (const k of CK.keys.values()) if (k && k.im) k.n = 0;
+  const want = new Map();
+  for (const h of GG_HOUSES) {
+    if (h.made || h.gone || h.type === "trafficlight") continue;
+    const d = Math.hypot(h.x - p.x, h.z - p.z); if (d > CK.far) continue;
+    const key = h.ck || (h.ck = ckKey(h)), k = CK.keys.get(key);
+    if (!k) { want.set(key, (want.get(key) || 0) + 1); continue; }
+    if (!k.im || k.n >= k.im.instanceMatrix.count) continue;
+    k.im.setMatrixAt(k.n++, ckPlace(h, k));
+  }
+  for (const k of CK.keys.values()) if (k && k.im) { k.im.count = k.n; k.im.instanceMatrix.needsUpdate = true; }
+  // kinds of house seen far off for the first time: photograph them (a couple at a time), then fill again
+  for (const key of want.keys()) {
+    if (CK.loading.has(key) || CK.loading.size >= 2) continue;
+    CK.loading.add(key); CK.keys.set(key, null);
+    const cap = GG_HOUSES.filter(h => (h.ck || (h.ck = ckKey(h))) === key).length;
+    ckMake(key, cap).then(k => { CK.keys.set(key, k || { im: null }); CK.loading.delete(key); CK.dirty = true; }).catch(() => { CK.keys.set(key, { im: null }); CK.loading.delete(key); });
+  }
+  CK.at = { x: p.x, z: p.z }; CK.dirty = false;
+}
+function ckTick() {
+  if (!GG || !koda || typeof GG_HOUSES === "undefined") return;
+  const p = koda.pos;
+  if (CK.dirty || !CK.at || Math.hypot(p.x - CK.at.x, p.z - CK.at.z) > 25) ckFill(p);
+}
+if (GG) { const _ttc = townTick; let n = 0; townTick = function (dt) { _ttc(dt); if (++n % 10 === 0) try { ckTick(); } catch (e) { console.warn(e); } }; }
+
+/* ---------- the street pieces, for the map maker ----------
+   Lamps, stop signs, traffic lights, billboards, bus shelters and parking bays are put up by the game along the
+   roads. When an admin plays free roam, the game sends the map maker where every one of them stands (gill_maps,
+   "fixtures_auto"), so they can be seen, moved and removed there on their own layer. A move or removal made in
+   the map maker is saved like one made in the builder: a piece under that one's name. */
+const FIXUP = { sent: 0, t: 0 };
+function fixtureList() {
+  const out = [];
+  if (typeof STREET_PROPS !== "undefined") for (const sp of STREET_PROPS) if (sp.id) out.push([sp.id, sp.name, +sp.x.toFixed(1), +sp.z.toFixed(1), +(sp.yaw || 0).toFixed(3), +sp.w.toFixed(2), +sp.d.toFixed(2), +sp.h.toFixed(2)]);
+  for (const h of GG_HOUSES) if (h.type === "trafficlight") out.push([h.id, "trafficlight", +h.x.toFixed(1), +h.z.toFixed(1), +(h.yaw || 0).toFixed(3), 0.8, 0.8, 4.2]);
+  return out;
+}
+async function fixtureUpload() {
+  if (!GG || !ONLINE || !canBuild || myWorld || !(mission && mission.def.free)) return;
+  const list = fixtureList(); if (!list.length || list.length === FIXUP.sent) return;
+  FIXUP.sent = list.length;
+  try { await ONLINE.from("gill_maps").upsert({ id: "fixtures_auto", map: { list, at: new Date().toISOString() }, name: "Street pieces, as the game put them up", saved_at: new Date().toISOString() }); } catch (e) { FIXUP.sent = 0; }
+}
+if (GG) { const _ttf = townTick; townTick = function (dt) { _ttf(dt); if ((FIXUP.t += dt) > 25) { FIXUP.t = 0; fixtureUpload(); } }; }

@@ -276,7 +276,7 @@ const BRIDGE_STYLES = { flat: "Flat deck", arch: "Arch", suspension: "Suspension
 const SHAPES = { straight: "Straight", angle: "Any angle", curve: "Curve", ramp: "On / off ramp" }, LANES = { 1: "Single lane", 2: "Two lanes" };
 const LEVELS = { ground: { name: "On the ground" }, under: { name: "Underground" }, sky: { name: "Sky lane (flying)" } };
 const onGround = r => !r.level || r.level === "ground";
-const ROAD = { highway: { name: "Highway", w: 14, col: "#2b2733", edge: "#d9b85a" }, main: { name: "Main road", w: 10, col: "#2f2a38", edge: "#b8aed0" }, street: { name: "Street", w: 7, col: "#36303f", edge: "#6d6580" } };
+const ROAD = { highway: { name: "Highway", w: 14, col: "#2b2733", edge: "#d9b85a" }, main: { name: "Main road", w: 10, col: "#2f2a38", edge: "#b8aed0" }, street: { name: "Street", w: 7, col: "#36303f", edge: "#6d6580" }, driveway: { name: "Driveway / paving", w: 6, col: "#8f897f", edge: "#c9c2b6" }, gravel: { name: "Gravel road", w: 7, col: "#6e604c", edge: "#a8977a" } };
 
 /* ---------- the map itself ---------- */
 let CELL = 10;
@@ -322,6 +322,7 @@ const HOUSE_GLYPH = { rdp: "rdp", rdp2: "rdp", matchbox: "rdp", wendy: "shed", t
   library: "book", firestation: "fire", taxirank: "taxi", filling: "pump", trainstation: "station", studio: "note", gym: "gym", ghosthouse: "base" };
 function thingName(h) {
   if (!h) return "";
+  if (h.kind === "fix") return fixName(h.o.model) + (h.o.gone ? " (taken away)" : h.o.row ? " (moved)" : "");
   if (h.kind === "house") return (HOUSES[h.o[0]] || {}).name || h.o[0];
   if (h.kind === "block") { const t = BLOCKS[h.o.type] || {}; return `${h.o.name || t.name} · ${t.name} · ${h.o.w} x ${h.o.d} m`; }
   if (h.kind === "road") return (h.o.name ? h.o.name + " · " : "") + (ROAD[h.o.cls] || {}).name;
@@ -354,7 +355,7 @@ const TOOLS = [
   ["pan", "Pan", "hand", "Drag to move round the sheet."]
 ];
 let tool = "block", pick = { life: "peopleBusy", ground: "mountain", block: "township", house: "rdp", road: "main", mark: "airport" }, brush = 2;
-const layerOn = { ground: true, blocks: true, houses: true, roads: true, rails: true, marks: true, grid: true };
+const layerOn = { ground: true, blocks: true, houses: true, roads: true, rails: true, marks: true, fix: true, grid: true };
 function buildTools() {
   const t = document.getElementById("tools"); t.innerHTML = "";
   const world = map.kind === "world";
@@ -397,7 +398,7 @@ function buildPal() {
 }
 function buildLayers() {
   const el = document.getElementById("layers"); el.innerHTML = "";
-  for (const [k, n] of [["ground", "Ground"], ["blocks", "Blocks"], ["houses", "Houses"], ["roads", "Roads"], ["rails", "Railway"], ["marks", "Landmarks"], ["grid", "Grid lines"]]) {
+  for (const [k, n] of [["ground", "Ground"], ["blocks", "Blocks"], ["houses", "Houses"], ["roads", "Roads"], ["rails", "Railway"], ["marks", "Landmarks"], ["fix", "Street pieces"], ["grid", "Grid lines"]]) {
     const l = document.createElement("label"); l.innerHTML = `<input type="checkbox" id="ly-${k}" ${layerOn[k] ? "checked" : ""}> <span>${n}</span>`;
     l.querySelector("input").onchange = e => { layerOn[k] = e.target.checked; draw(); }; el.appendChild(l);
   }
@@ -467,6 +468,7 @@ function draw() {
   if (drag && drag.rail) { ctx.strokeStyle = drag.note ? "#ffb347" : "#ffffff"; ctx.globalAlpha = 0.7; ctx.lineWidth = 3; ctx.setLineDash([2, 3]); ctx.beginPath(); drag.rail.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
   if (drag && drag.road) { ctx.strokeStyle = drag.note ? "#ffb347" : "#fff"; ctx.lineWidth = (ROAD[pick.road] || ROAD.main).w * (String(pick.lanes) === "1" ? 0.6 : 1); ctx.globalAlpha = 0.45; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.beginPath(); drag.road.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.stroke(); ctx.globalAlpha = 1; }
   { const hintEl = document.getElementById("layNote"); if (hintEl) { hintEl.textContent = drag && (drag.road || drag.rail) && drag.note || ""; hintEl.style.display = hintEl.textContent ? "block" : "none"; } }
+  if (layerOn.fix && typeof drawFix === "function") drawFix();
   ctx.strokeStyle = "#8a5bdc"; ctx.lineWidth = 2 / view.s; ctx.strokeRect(0, 0, map.w, map.h);
   stats();
 }
@@ -483,6 +485,7 @@ function stats() {
 let sel = null;
 function hit(x, z) {
   const tol = 6 / view.s;
+  if (layerOn.fix && typeof hitFix === "function") { const f = hitFix(x, z); if (f) return f; }   // street pieces sit on top: zoomed in, they pick first
   if (layerOn.marks) for (let i = map.marks.length - 1; i >= 0; i--) { const m = map.marks[i], t = MARKS[m.type] || MARKS.tunnel, w = (m.rot || 0) % 2 ? t.d : t.w, d = (m.rot || 0) % 2 ? t.w : t.d; if (Math.abs(x - m.x) < w / 2 + tol && Math.abs(z - m.z) < d / 2 + tol) return { kind: "mark", o: m }; }
   // Buildings that are one of a kind (services, shops, HQ) can always be picked. Homes can be picked once
   // their block is selected (tap the block, then the house), when zoomed in, or outside a block.
@@ -585,7 +588,7 @@ cv.addEventListener("pointerdown", e => {
     remember();
     if (h.kind === "block") { const b = h.o, handle = handleAt(b, x, z); drag = { move: h, handle, ox: x, oz: z, start: { x: b.x, z: b.z, w: b.w, d: b.d }, kids: map.houses.filter(q => q[1] > b.x && q[1] < b.x + b.w && q[2] > b.z && q[2] < b.z + b.d).map(q => [q, q[1], q[2]]), lanes: map.roads.filter(r => r.inner === b.id).map(r => [r, r.pts.map(p => p.slice())]) }; }
     else if (h.kind === "house") drag = { move: h, ox: x, oz: z, start: { x: h.o[1], z: h.o[2] } };
-    else if (h.kind === "mark" || h.kind === "town") drag = { move: h, ox: x, oz: z, start: { x: h.o.x, z: h.o.z } };
+    else if (h.kind === "mark" || h.kind === "town" || h.kind === "fix") drag = { move: h, ox: x, oz: z, start: { x: h.o.x, z: h.o.z } };
     else if (h.kind === "road" || h.kind === "rail") drag = { move: h, ox: x, oz: z, start: h.o.pts.map(p => p.slice()) };
   }
 });
@@ -617,6 +620,7 @@ cv.addEventListener("pointermove", e => {
     else if (h.kind === "house") { h.o[1] = snap(drag.start.x + dx, 1); h.o[2] = snap(drag.start.z + dz, 1); }
     else if (h.kind === "mark") { h.o.x = snap(drag.start.x + dx, 5); h.o.z = snap(drag.start.z + dz, 5); }
     else if (h.kind === "town") { h.o.x = snap(drag.start.x + dx, 20); h.o.z = snap(drag.start.z + dz, 20); }
+    else if (h.kind === "fix") { h.o.x = drag.start.x + dx; h.o.z = drag.start.z + dz; drag.fixMoved = true; }
     else { const mx = snap(dx, 5), mz = snap(dz, 5); h.o.pts = drag.start.map(([px, pz]) => [px + mx, pz + mz]); }
     draw();
   }
@@ -645,6 +649,7 @@ const endDrag = e => {
     if (drag.note) toast(drag.note); }
   if (drag.move && drag.resized && drag.move.kind === "block") refitBlock(drag.move.o, drag.kids.map(k => k[0]));
   if (drag.move && drag.move.kind === "mark" && drag.move.o.type === "bridge") snapBridge(drag.move.o);
+  if (drag.move && drag.move.kind === "fix") { if (drag.fixMoved) fixSave(drag.move.o, drag.move.o.gone); drag = null; if (moveOnce) { tool = moveOnce; moveOnce = null; } draw(); return; }
   if (drag.move) { showSel(); dirty(); }
   drag = null; if (moveOnce) { tool = moveOnce; moveOnce = null; } draw();
 };
@@ -665,6 +670,7 @@ function paintAt(x, z) {
   draw();
 }
 function removeThing(h) {
+  if (h.kind === "fix") { fixSave(h.o, true); return; }
   if (h.kind === "town") { map.towns = map.towns.filter(t => t !== h.o); if (map.hub === h.o.id) map.hub = null; buildPal(); }
   if (h.kind === "block") map.blocks = map.blocks.filter(b => b !== h.o);
   if (h.kind === "house") map.houses = map.houses.filter(q => q !== h.o);
@@ -686,6 +692,7 @@ addEventListener("keyup", e => { if (e.code === "Space") spaceHeld = false; });
 function showSel() {
   const box = document.getElementById("selBox"), none = document.getElementById("noSel");
   box.hidden = !sel; none.hidden = !!sel; box.innerHTML = ""; if (!sel) return;
+  if (sel.kind === "fix") { fixSel(box); return; }
   const add = (label, el) => { const f = document.createElement("label"); f.className = "field"; f.innerHTML = `<span>${label}</span>`; f.appendChild(el); box.appendChild(f); return el; };
   const select = (opts, val, on) => { const s = document.createElement("select"); for (const [k, v] of Object.entries(opts)) { const o = document.createElement("option"); o.value = k; o.textContent = v.name; s.appendChild(o); } s.value = val; s.onchange = () => { remember(); on(s.value); draw(); }; return s; };
   const text = (val, on) => { const i = document.createElement("input"); i.value = val || ""; i.onchange = () => { remember(); on(i.value); draw(); }; return i; };
@@ -1533,3 +1540,79 @@ resize(); fit();
 </script>
 
 </html>
+<script>
+/* ---------- street pieces: the lamps, stop signs, traffic lights, billboards, bus shelters and parking bays the
+   game puts up along the roads. Zoom in to see them; pick one to move it (drag), turn it or take it away, or put
+   it back where the game had it. Each change is saved for everyone straight away, the same way a move in the
+   game's builder is: a piece under that one's name. The game sends this list whenever an admin plays free roam. */
+const FIX = { all: [], byId: new Map(), loaded: false, worldTowns: null };
+const FIX_LOOK = { streetlamp: ["#ffd76a", "Road lamp"], stopsign: ["#e0303a", "Stop sign"], trafficlight: ["#4fe08a", "Traffic light"], billboard: ["#b98cff", "Billboard"], busstop: ["#5fb8ff", "Bus shelter"], parkbay: ["#f2f2f2", "Parking bay"] };
+const fixName = m => (FIX_LOOK[m] || [, m.replace(/^x-/, "").replace(/-/g, " ")])[1];
+async function fixLoad() {
+  const sb = window.GH_SB; if (!sb) return;
+  try {
+    const { data: a } = await sb.from("gill_maps").select("map").eq("id", "fixtures_auto").maybeSingle();
+    const list = (a && a.map && a.map.list) || [];
+    const { data: rows } = await sb.from("gill_world_pieces").select("id,label,model,x,z,rot,y,w,d,h").or("label.like.prop:%,label.like.tl:%");
+    const byLabel = new Map((rows || []).map(r => [r.label, r]));
+    FIX.all = list.map(([id, model, x, z, yaw, w, d, h]) => { const r = byLabel.get(id); return { id, model, x0: x, z0: z, yaw0: yaw, w, d, h, row: r || null, x: r ? r.x : x, z: r ? r.z : z, yaw: r ? r.rot || 0 : yaw, gone: !!(r && r.y != null && r.y <= -90) }; });
+    FIX.byId = new Map(FIX.all.map(f => [f.id, f])); FIX.loaded = true;
+    const w = await sb.from("gill_maps").select("map").eq("id", "world").maybeSingle(); FIX.worldTowns = (w.data && w.data.map && w.data.map.towns) || [];
+    if (!list.length) toast("Street pieces show here once you've played free roam as admin (the game sends where it put them).");
+    draw();
+  } catch (e) { /* the layer stays empty */ }
+}
+// this map's corner in the game's world: a town sits where the world map put it; the world map is the world
+function fixOrigin() { if (map.kind === "world") return [0, 0]; const t = (FIX.worldTowns || []).find(q => q.id === townId); return t ? [t.x, t.z] : null; }
+function fixVisible() {
+  const o = fixOrigin(); if (!o || !FIX.loaded) return [];
+  const out = []; for (const f of FIX.all) { const x = f.x - o[0], z = f.z - o[1]; if (x >= -5 && z >= -5 && x <= map.w + 5 && z <= map.h + 5) out.push([f, x, z]); } return out;
+}
+function drawFix() {
+  if (view.s < 0.35) return;   // zoom in to see them
+  for (const [f, x, z] of fixVisible()) {
+    const [col] = FIX_LOOK[f.model] || ["#ccc"], picked = sel && sel.o === f, r = Math.max(1.1, 4 / view.s);
+    ctx.save(); ctx.translate(x, z); ctx.globalAlpha = f.gone ? 0.35 : 1;
+    if (f.model === "parkbay" || f.model === "billboard" || f.model === "busstop") { ctx.rotate(-f.yaw); const w = Math.max(f.w, 2 / view.s), d = Math.max(f.d, 2 / view.s); ctx.fillStyle = col; ctx.fillRect(-w / 2, -d / 2, w, d); }
+    else { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(0, 0, r * 0.55, 0, Math.PI * 2); ctx.fill(); }
+    ctx.restore();
+    if (picked || f.row) { ctx.strokeStyle = picked ? "#fff" : "#ffb347"; ctx.lineWidth = 1.6 / view.s; ctx.beginPath(); ctx.arc(x, z, r, 0, Math.PI * 2); ctx.stroke(); }
+    if (f.gone) { ctx.strokeStyle = "#ff6060"; ctx.lineWidth = 1.4 / view.s; ctx.beginPath(); ctx.moveTo(x - r, z - r); ctx.lineTo(x + r, z + r); ctx.moveTo(x + r, z - r); ctx.lineTo(x - r, z + r); ctx.stroke(); }
+  }
+}
+function hitFix(x, z) {
+  if (view.s < 0.35) return null;
+  let best = null, bd = Math.max(1.5, 8 / view.s);
+  for (const [f, fx, fz] of fixVisible()) { const d = Math.hypot(fx - x, fz - z); if (d < bd) { bd = d; best = f; } }
+  return best ? { kind: "fix", o: best } : null;
+}
+async function fixSave(f, gone) {
+  const sb = window.GH_SB; if (!sb) return;
+  const o = fixOrigin(); const row = { kind: "kit", model: f.model, label: f.id, x: +f.x.toFixed(2), z: +f.z.toFixed(2), rot: +f.yaw.toFixed(3), w: f.w, d: f.d, h: f.h, interior: false, y: gone ? -99 : null };
+  try {
+    if (f.row) { const { error } = await sb.from("gill_world_pieces").update({ x: row.x, z: row.z, rot: row.rot, y: row.y }).eq("id", f.row.id); if (error) throw error; Object.assign(f.row, row); }
+    else { const { data, error } = await sb.from("gill_world_pieces").insert(row).select("id,label,model,x,z,rot,y,w,d,h").single(); if (error) throw error; f.row = data; }
+    f.gone = !!gone; saveState.textContent = "Saved " + new Date().toLocaleTimeString();
+  } catch (e) { toast("Couldn't save that. Check you're signed in as admin."); }
+  showSel(); draw();
+}
+async function fixReset(f) {
+  const sb = window.GH_SB; if (!sb || !f.row) return;
+  try { const { error } = await sb.from("gill_world_pieces").delete().eq("id", f.row.id); if (error) throw error; f.row = null; f.x = f.x0; f.z = f.z0; f.yaw = f.yaw0; f.gone = false; saveState.textContent = "Saved " + new Date().toLocaleTimeString(); }
+  catch (e) { toast("Couldn't put it back. Try again."); }
+  showSel(); draw();
+}
+function fixSel(box) {
+  const f = sel.o, h = document.createElement("div"); h.className = "field";
+  h.innerHTML = `<b>${fixName(f.model)}</b><br><span style="opacity:.75">${f.gone ? "Taken away" : f.row ? "Moved from where the game put it" : "Where the game put it"}. Drag it to move it.</span>`;
+  box.appendChild(h);
+  const row = document.createElement("div"); row.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin-top:8px";
+  const b = (t, fn) => { const e = document.createElement("button"); e.textContent = t; e.onclick = fn; row.appendChild(e); };
+  b("Turn left", () => { f.yaw += Math.PI / 4; fixSave(f, f.gone); });
+  b("Turn right", () => { f.yaw -= Math.PI / 4; fixSave(f, f.gone); });
+  if (!f.gone) b("Take it away", () => fixSave(f, true)); else b("Bring it back", () => fixSave(f, false));
+  if (f.row) b("Put back as the game had it", () => fixReset(f));
+  box.appendChild(row);
+}
+setTimeout(fixLoad, 1500);
+</script>
