@@ -385,7 +385,7 @@ async function loadGLB1(url) {
 }
 const staticCache = {};
 // G.I.L.L.'s own pieces (from the F.I.L.L. kit) live with the game; the rest come from Feelz Run.
-const OWN_MODELS = new Set(["x-dash-modern", "x-dash-classic", "x-dash-van", "x-dash-bakkie", "x-seat-front", "x-seat-bench", "x-door", "v-plane", "v-heli", "x-cockpit-plane", "x-cockpit-heli", "v-polo", "w-berrybush", "firestation", "safetystation", "library", "apartments", "shopstrip", "hospital", "watertower", "studio", "radiostation", "gym", "x-tunnel", "x-cave", "x-cliff", "x-hill", "x-roadbridge", "x-railbridge", "x-station", "x-train", "ghosthouse", "x-stairs", "mk-board", "w-hen", "w-beehive", "w-mushrooms", "w-log", "w-boulders", "int-kitchen", "int-bathroom", "int-bookshelf", "int-lamp", "int-plant", "int-rug", "int-shopcounter", "int-grocershelf", "int-barcounter", "int-pooltable", "int-arcade", "int-djbooth", "int-studiodesk", "v-quantum", "v-kombi", "v-golf", "v-jetta", "v-citi", "v-corolla", "phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "dt-large", "dt-medium", "dt-small", "d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
+const OWN_MODELS = new Set(["v-truck", "v-ambulance", "v-fire", "v-police", "v-motorbike", "barrier", "roadsign", "x-dash-modern", "x-dash-classic", "x-dash-van", "x-dash-bakkie", "x-seat-front", "x-seat-bench", "x-door", "v-plane", "v-heli", "x-cockpit-plane", "x-cockpit-heli", "v-polo", "w-berrybush", "firestation", "safetystation", "library", "apartments", "shopstrip", "hospital", "watertower", "studio", "radiostation", "gym", "x-tunnel", "x-cave", "x-cliff", "x-hill", "x-roadbridge", "x-railbridge", "x-station", "x-train", "ghosthouse", "x-stairs", "mk-board", "w-hen", "w-beehive", "w-mushrooms", "w-log", "w-boulders", "int-kitchen", "int-bathroom", "int-bookshelf", "int-lamp", "int-plant", "int-rug", "int-shopcounter", "int-grocershelf", "int-barcounter", "int-pooltable", "int-arcade", "int-djbooth", "int-studiodesk", "v-quantum", "v-kombi", "v-golf", "v-jetta", "v-citi", "v-corolla", "phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "dt-large", "dt-medium", "dt-small", "d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
   "mc-b3", "uc-b5", "de-b2", "generator", "handcart", "washline", "chimney", "vent", "hauler", "shuttle", "skiff", "conveyor", "fountain", "firepit", "rocks",
   "commtower", "lockup", "shelter", "station", "elevator", "skydeck", "tenement2", "hostel2",
   "k-corner", "k-pillar", "k-wall", "k-win-open", "k-win-closed", "k-win-half", "k-roof-flat", "k-roof-gentle", "k-roof-steep", "k-switchback", "k-walkway", "k-lift", "k-washpost",
@@ -1561,9 +1561,18 @@ async function ggMake(h) {
   // traffic lights are thin poles at the kerb: nothing to bump into, so they never stop a car
   if (h.type === "trafficlight") { const i = blockers.indexOf(blk); if (i >= 0) blockers.splice(i, 1); }
   blk.ggId = h.id; blk.address = h.address; h.made = blk;
+  // an admin in the builder can pick a traffic light up and move it, or remove it, for everyone (saved under its name)
+  if (h.type === "trafficlight" && typeof placed !== "undefined") {
+    if (ggMoved(h.id)) { ggUnmake(h); h.gone = true; return; }
+    h.piece = { rec: { kind: "kit", model: "trafficlight", label: h.id, x: h.x, z: h.z, rot: h.yaw || 0, w: 0.8, d: 0.8, h: 4.2, interior: false, y: null }, meshes: [blk.mesh], blocks: [], roofs: [], lamps: [], city: { prop: { gg: h } }, gg: true };
+    placed.push(h.piece);
+  }
   if (!ggNear(h, GG_R + 140)) ggUnmake(h);   // walked off while it was loading
 }
+// a street fixture that's been moved or removed in the builder: a saved piece carries its name
+const ggMoved = id => placed.some(p => !p.gg && p.rec && p.rec.label === id);
 function ggUnmake(h) {
+  if (h.piece) { const i = placed.indexOf(h.piece); if (i >= 0) placed.splice(i, 1); h.piece = null; }
   const b = h.made; if (!b) return; h.made = null;
   if (b.mesh && b.mesh.parent) b.mesh.parent.remove(b.mesh);
   const i = blockers.indexOf(b); if (i >= 0) { blockers.splice(i, 1); if (typeof navMark === "function") navMark(b); }
@@ -1609,7 +1618,7 @@ function ggStreamTick(dt) {
   // take down what's far behind, then build what's ahead, nearest first, a few at a time
   for (const h of GG_HOUSES) if (h.made && Math.hypot(h.x - p.x, h.z - p.z) > GG_R + 140) ggUnmake(h);
   if (ggQueue > 0) return;
-  const want = GG_HOUSES.filter(h => !h.made && !h.busy && Math.hypot(h.x - p.x, h.z - p.z) < GG_R).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z)).slice(0, phone ? 8 : 24);
+  const want = GG_HOUSES.filter(h => !h.made && !h.busy && !h.gone && Math.hypot(h.x - p.x, h.z - p.z) < GG_R).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z)).slice(0, phone ? 8 : 24);
   ggQueue = want.length; for (const h of want) ggMake(h).finally(() => { ggQueue--; });
 }
 // Where am I: the nearest house's street and town ("Plaatje Close, Monte Sole"), or the open road.
@@ -1698,7 +1707,7 @@ if (GG) (function ggJunctions() {
       if (t < -0.01 || t > 1.01 || u < -0.01 || u > 1.01) continue;
       const x = ax + (bx - ax) * t, z = az + (bz - az) * t; if (seen.some(p => Math.hypot(p[0] - x, p[1] - z) < 20)) continue; seen.push([x, z]);
       const off = Math.max(A.width, B.width) / 2 + 1.6, L = Math.hypot(bx - ax, bz - az) || 1, ux = (bx - ax) / L, uz = (bz - az) / L;
-      for (const sg of [-1, 1]) GG_HOUSES.push({ id: "tl" + seen.length + sg, type: "trafficlight", x: x + (ux + uz) * off * sg, z: z + (uz - ux) * off * sg, rot: 0, w: 1, d: 1, town: A.town, made: null, busy: false, yaw: Math.atan2(-ux * sg, -uz * sg), address: "" });
+      for (const sg of [-1, 1]) { const px = x + (ux + uz) * off * sg, pz = z + (uz - ux) * off * sg; GG_HOUSES.push({ id: "tl:" + Math.round(px) + "," + Math.round(pz), type: "trafficlight", x: px, z: pz, rot: 0, w: 1, d: 1, town: A.town, made: null, busy: false, yaw: Math.atan2(-ux * sg, -uz * sg), address: "" }); }
     } }
 })();
 GG_MODEL.trafficlight = ["trafficlight", 5.2, 1.6];
@@ -4178,7 +4187,7 @@ function updateKoda(dt) {
   else koda.play(sneaking ? "crouch_idle" : koda.has("fight_idle") && fightFoe() ? "fight_idle" : "idle");
   // In the water his body floats up to the surface, head above it.
   // on the Gauteng map the water lies at -0.55: he sits in it to the shoulders, head and arms out, whatever its depth under him
-  const lift = swimming() ? (GG ? -0.55 - (speed > 0 ? 0.85 : 1.35) - koda.pos.y : speed > 0 ? WATER_Y - 0.8 : WATER_Y - 1.45) : 0;
+  const lift = swimming() ? (GG ? -0.55 - (speed > 0 ? 1.25 : 1.5) - koda.pos.y : speed > 0 ? WATER_Y - 0.8 : WATER_Y - 1.45) : 0;
   koda.model.position.y += (koda.baseY + lift - koda.model.position.y) * Math.min(1, dt * 6);
   koda.moving = speed > 0; koda.sprinting = sprint || boost.on; koda.sneaking = sneaking;
   koda.reach += ((koda.pushing ? 1 : 0) - (koda.reach || 0)) * Math.min(1, dt * 8);
@@ -4224,8 +4233,10 @@ function driveCar(dt) {
     right = Math.abs(pad.sx) > 0.18 ? -pad.sx : 0;   // positive "right" turns the car left (see the steering below), so the stick is flipped
   }
   // off the road it's hard going: slower, slower to pick up, and it bumps about
-  const offRoad = !onRoad(koda.pos.x, koda.pos.z, 1.5) && !(typeof onBridge === "function" && onBridge(koda.pos.x, koda.pos.z));
-  const top = (boost.on ? 22 : 16) * fuelPower() * (offRoad ? 0.55 : 1);
+  const RD = roadDist(koda.pos.x, koda.pos.z), offRoad = !(RD.d < RD.half + 1.5) && !(typeof onBridge === "function" && onBridge(koda.pos.x, koda.pos.z));
+  // the road sets the pace: 120 km/h on the freeway, 80 on main roads and streets, 58 in the lanes
+  const roadTop = !GG ? 16 : RD.half >= 10 ? 33.5 : RD.half >= 5.5 ? 22.5 : 16;
+  const top = roadTop * (boost.on ? 1.35 : 1) * fuelPower() * (offRoad ? 0.55 : 1);
   if (offRoad && Math.abs(CAR.v) > 3 && GILL_CARS.driving) { GILL_CARS.driving.pitch += (Math.random() - 0.5) * 0.02 * Math.min(1, Math.abs(CAR.v) / 10); GILL_CARS.driving.roll += (Math.random() - 0.5) * 0.02 * Math.min(1, Math.abs(CAR.v) / 10); }
   if (offRoad && CAR.v > top) CAR.v = Math.max(top, CAR.v - 12 * dt);
   if (ahead > 0.15) CAR.v = Math.min(top * Math.min(1, ahead + 0.15), CAR.v + 9 * ahead * dt);
@@ -4321,6 +4332,7 @@ function settle() {
 }
 function jump() {
   if (!koda || attackLock > 0 || koda.sinking) return;
+  if (typeof carDriving === "function" && carDriving()) return;   // no jumping in cars
   if (koda.riding) { dismount(); return; }
   koda.pushing = null;
   // Just walked off an edge: a moment's grace to still jump.
@@ -6014,6 +6026,8 @@ const PIECES = [
   { kind: "kit", model: "x-cliff", name: "Cliff block", cat: "Nature", w: 6, d: 6, h: 6, grid: 1, uniform: true, stack: true, walk: true, cost: { stone: 6 } },
   { kind: "kit", model: "x-hill", name: "Grassy hill", cat: "Nature", w: 10, d: 10, h: 3, grid: 1, uniform: true, walk: true, cost: { stone: 4 } },
   { kind: "kit", model: "x-stairs", name: "Stone stairs", cat: "Climb", w: 3, d: 5, h: 3, grid: 0.5, uniform: true, walk: true, cost: { stone: 4 } },
+  { kind: "kit", model: "barrier", name: "Traffic barrier", cat: "Roads", w: 4, d: 0.6, h: 1.1, grid: 0.5, uniform: true, cost: { metal: 2 } },
+  { kind: "kit", model: "roadsign", name: "Road sign", cat: "Roads", w: 1.6, d: 0.4, h: 3.2, grid: 0.5, uniform: true, cost: { metal: 1, wood: 1 } },
   { kind: "kit", model: "x-roadbridge", name: "Road bridge", cat: "Roads", w: 8, d: 20, h: 6, grid: 1, uniform: true, walk: true, cost: { stone: 12, metal: 4 } },
   { kind: "kit", model: "x-railbridge", name: "Rail bridge", cat: "Industrial", w: 5, d: 20, h: 6, grid: 1, uniform: true, walk: true, cost: { metal: 12 } },
   { kind: "kit", model: "x-station", name: "Station platform", cat: "Street", w: 14, d: 5, h: 4.5, grid: 0.5, uniform: true, cost: { stone: 6, metal: 4 } },
@@ -6091,6 +6105,7 @@ async function makePiece(rec) {
   const w = turn % 2 ? rec.d : rec.w, d = turn % 2 ? rec.w : rec.d, h = rec.h;
   const x = rec.x, z = rec.z, base = rec.y != null ? rec.y : terrainAt(x, z);
   const made = { rec, meshes: [], blocks: [], roofs: [], lamps: [] };
+  if (rec.y != null && rec.y <= -90) return made;   // a removed city fixture: the saved name keeps it gone, nothing to build
   const box = (mat, bw, bh, bd, ox = 0, oy = 0, oz = 0) => {
     const m = new THREE.Mesh(propGeo, mat); m.scale.set(bw, bh, bd); m.position.set(x + ox, base + oy + bh / 2, z + oz);
     m.castShadow = true; m.receiveShadow = true; scene.add(m); made.meshes.push(m); return m;
@@ -6308,7 +6323,7 @@ const cityPickMat = new THREE.MeshBasicMaterial({ visible: false });   // never 
 // The city's own buildings can be picked up in the builder like any piece. One that has been moved
 // is saved under its name, and its first spot stays empty from then on.
 function cityPieces() {
-  const moved = new Set(placed.map(p => p.rec.label).filter(l => l && l.startsWith("city:")));
+  const moved = new Set(placed.map(p => p.rec.label).filter(l => l && (l.startsWith("city:") || l.startsWith("prop:"))));
   for (const c of CITY) {
     if (moved.has(c.id)) { hideCity(c); continue; }
     const b = c.b, dt = c.dt;
@@ -6349,6 +6364,8 @@ async function loadPieces() {
     const { data, error } = await ONLINE.from("gill_world_pieces").select("id,kind,model,label,x,z,rot,w,d,h,interior,door,y").limit(5000);
     if (error || !data) return;
     for (const rec of data) placed.push(await makePiece(rec));
+    // traffic lights already standing that were moved or removed in the builder
+    if (typeof GG_HOUSES !== "undefined") for (const h of GG_HOUSES) if (h.type === "trafficlight" && ggMoved(h.id)) { h.gone = true; ggUnmake(h); }
   } catch (e) { /* the city still plays without them */ }
 }
 
@@ -6531,7 +6548,7 @@ function updateBuild(dt) {
   if (!near && !B.carry && !mg) {
     let nd = 1e9;
     for (const m of placed) {
-      const bb = m.blocks[0], r = m.rec;
+      const bb = m.blocks[0], r = m.rec; if (r.y != null && r.y <= -90) continue;   // a removed fixture's marker
       const dd = bb ? Math.hypot(Math.max(0, bb.minX - x, x - bb.maxX), Math.max(0, bb.minZ - z, z - bb.maxZ)) : Math.hypot(r.x - x, r.z - z);
       if (dd < 1.2 && dd < nd) { nd = dd; near = m; }
     }
@@ -6598,6 +6615,17 @@ function buildPickUp(made) {
 }
 async function buildRemove(made) {
   if (!made) return;
+  // a street fixture (a traffic light, bus shelter, bench, billboard...): an admin can take it away for everyone
+  if (made.city && made.city.prop && canBuild && !myWorld) {
+    const table = saveTable(); if (!table) return;
+    unmakePiece(made); placed.splice(placed.indexOf(made), 1); B.near = undefined; sfxHit(false);
+    const g = made.city.prop.gg; if (g) { g.gone = true; ggUnmake(g); }
+    const rec = Object.assign({}, made.rec, { y: -99 }); delete rec.id; const mark = { rec, meshes: [], blocks: [], roofs: [], lamps: [] }; placed.push(mark);
+    const { data, error } = await ONLINE.from(table).insert(rec).select("id").single();
+    if (!error && data) rec.id = data.id;
+    $("buildSave").textContent = error ? "Couldn't remove it. Try again." : "Removed for everyone";
+    return;
+  }
   if (made.city) { popText("PICK IT UP TO MOVE IT"); return; }
   unmakePiece(made); placed.splice(placed.indexOf(made), 1); B.near = undefined; sfxHit(false);
   if (coop.ch) { const key = coopPieceKey(made.rec); coop.ch.send({ type: "broadcast", event: "unpiece", payload: { key } }); const i = coop.pieces.findIndex(p => coopPieceKey(p.rec) === key); if (i >= 0) coop.pieces.splice(i, 1); }
@@ -6812,7 +6840,7 @@ function onSand(x, z) { const q = zoneAt(x, z); return q ? districtOf(q) === "de
 function updateDust(dt) {
   if (!dust.tex) dust.tex = dustTex();
   dust.t -= dt;
-  if (koda && koda.moving && !air && dust.t <= 0 && onSand(koda.pos.x, koda.pos.z)) {
+  if (koda && koda.moving && !air && dust.t <= 0 && !swimming() && !(typeof carDriving === "function" && carDriving()) && onSand(koda.pos.x, koda.pos.z)) {
     dust.t = koda.sneaking ? 0.3 : 0.08;
     let p = dust.pool.find(p => p.life <= 0);
     if (!p && dust.pool.length < 40) { p = { s: new THREE.Sprite(new THREE.SpriteMaterial({ map: dust.tex, color: 0xd9b98a, transparent: true, depthWrite: false })), life: 0 }; scene.add(p.s); dust.pool.push(p); }
@@ -8796,7 +8824,7 @@ const JOBS = {
 // What a bakkie or van can carry, and the stores that sell it.
 const HAUL_LOADS = [["a couch set", ["mall", "shopstrip", "warehouse"]], ["a fridge", ["mall", "shopstrip", "warehouse"]], ["a double bed", ["mall", "warehouse"]], ["a wardrobe", ["mall", "warehouse"]],
   ["a week of groceries", ["spaza", "tuckshop", "shopstrip", "mall"]], ["crates of cool drinks", ["spaza", "tuckshop", "shebeen"]], ["bags of mealie meal", ["spaza", "tuckshop", "shopstrip"]]];
-const HAULERS = new Set(["v-bakkie", "v-quantum", "v-kombi", "v-bus"]);
+const HAULERS = new Set(["v-bakkie", "v-quantum", "v-kombi", "v-bus", "v-truck"]);
 const hauling = () => { const c = typeof GILL_CARS !== "undefined" && GILL_CARS.driving; return !!(c && HAULERS.has(c.kind.m)); };
 function haulCargo(on) {
   const c = typeof GILL_CARS !== "undefined" && GILL_CARS.driving; if (!c) return;
@@ -9419,7 +9447,9 @@ const CAR_KINDS = [
   { m: "v-polo", len: 4.1, name: "hot hatch" }, { m: "v-golf", len: 4.3, name: "hatchback" },
   { m: "v-jetta", len: 4.4, name: "classic sedan" }, { m: "v-citi", len: 3.8, name: "classic hatch" },
   { m: "v-corolla", len: 4.3, name: "family sedan" }, { m: "v-bakkie", len: 5.3, name: "bakkie" },
-  { m: "v-bus", len: 10.5, name: "city bus", eye: 1.9, seat: 3.6 }, { m: "v-scooter", len: 2.1, name: "scooter", ride: true, eye: 1.45, seat: -0.1 }
+  { m: "v-bus", len: 10.5, name: "city bus", eye: 1.9, seat: 3.6 }, { m: "v-scooter", len: 2.1, name: "scooter", ride: true, eye: 1.45, seat: -0.1 },
+  { m: "v-truck", len: 7.5, name: "delivery truck" }, { m: "v-ambulance", len: 5.6, name: "ambulance" }, { m: "v-fire", len: 8.5, name: "fire engine" },
+  { m: "v-police", len: 4.7, name: "police car" }, { m: "v-motorbike", len: 2.2, name: "motorbike", ride: true, eye: 1.45, seat: -0.1 }
 ];
 const HOVER = 0.85;
 // Every car its own paint: light bodies take a colour, coloured ones turn round the wheel.
@@ -9439,19 +9469,21 @@ function paintCar(m, kind, paint) {
   // The remade cars: Meshy's own paint, shine and bumps. A colour you choose goes on the painted body only (the
   // seats, trim and glass-less frames stay as made), and the lamps Meshy painted on light up after dark: white at
   // the front, red at the back.
-  const U = { uRel: { value: new THREE.Matrix4() }, uHalf: { value: kind.len / 2 }, uOn: { value: 0 }, uBrake: { value: 0 }, uPaint: { value: new THREE.Color(paint || "#ffffff") }, uPaintOn: { value: paint ? 1 : 0 }, uH: { value: 1.4 }, uW: { value: 0.9 }, uY0: { value: 0 } };
+  const U = { uRel: { value: new THREE.Matrix4() }, uHalf: { value: kind.len / 2 }, uOn: { value: 0 }, uBrake: { value: 0 }, uPaint: { value: new THREE.Color(paint || "#ffffff") }, uPaintOn: { value: paint ? 1 : 0 }, uH: { value: 1.4 }, uW: { value: 0.9 }, uY0: { value: 0 }, uBlL: { value: 0 }, uBlR: { value: 0 } };
   m.userData.lampU = U;
   const natural = mt => { const t = mt.clone(); t.envMapIntensity = 1;
     t.onBeforeCompile = sh => { Object.assign(sh.uniforms, U);
       sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nuniform mat4 uRel;\nvarying vec3 vBody;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvBody = (uRel * vec4(position, 1.0)).xyz;");
-      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uHalf, uOn, uBrake, uPaintOn, uH, uW, uY0; uniform vec3 uPaint; varying vec3 vBody;")
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uHalf, uOn, uBrake, uPaintOn, uH, uW, uY0, uBlL, uBlR; uniform vec3 uPaint; varying vec3 vBody;")
         .replace("#include <map_fragment>", `#include <map_fragment>
           float cMx = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), cMn = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)), cSat = (cMx - cMn) / max(cMx, 0.001), cL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
           if (uPaintOn > 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, uPaint * (0.35 + 1.1 * cL), smoothstep(0.28, 0.45, cSat) * 0.9);
           float cFront = smoothstep(uHalf - 0.45, uHalf - 0.15, vBody.z), cRear = smoothstep(-uHalf + 0.45, -uHalf + 0.15, vBody.z);
           float cHy = (vBody.y - uY0) / max(0.1, uH - uY0), cBand = smoothstep(0.3, 0.38, cHy) * (1.0 - smoothstep(0.58, 0.66, cHy)) * smoothstep(0.35, 0.55, abs(vBody.x) / uW);
           vec3 lampGlow = vec3(1.0, 0.93, 0.78) * cFront * cBand * max(smoothstep(0.62, 0.85, cL), 1.0 - smoothstep(0.12, 0.3, cL)) * (1.0 - smoothstep(0.25, 0.5, cSat)) * uOn * 3.0
-            + vec3(1.0, 0.08, 0.05) * cRear * step(0.25, cSat) * step(diffuseColor.g * 1.8, diffuseColor.r) * (uOn * 1.2 + uBrake * 2.5);`)
+            + vec3(1.0, 0.08, 0.05) * cRear * step(0.25, cSat) * step(diffuseColor.g * 1.8, diffuseColor.r) * (uOn * 1.2 + uBrake * 2.5);
+          float cEnd = max(smoothstep(uHalf - 0.32, uHalf - 0.08, vBody.z), smoothstep(-uHalf + 0.32, -uHalf + 0.08, vBody.z)), cSide = smoothstep(0.72, 0.88, abs(vBody.x) / uW);
+          lampGlow += vec3(1.0, 0.55, 0.05) * cEnd * cSide * cBand * (vBody.x > 0.0 ? uBlL : uBlR) * 2.6;`)
         .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += lampGlow;");
     };
     t.customProgramCacheKey = () => "carlamps"; return t; };
@@ -9476,7 +9508,7 @@ const glowTex = (() => {
 })();
 const glowMat = new THREE.MeshBasicMaterial({ color: 0x5fe8ff, map: glowTex, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 });
 // Cars remade in Meshy with real open windows and their own interior: no painted-glass guessing, no added cabin.
-const OPEN_CARS = new Set(["v-golf", "v-polo", "v-jetta", "v-corolla", "v-citi", "v-bus", "v-bakkie", "v-quantum", "v-kombi", "v-scooter"]);
+const OPEN_CARS = new Set(["v-golf", "v-polo", "v-jetta", "v-corolla", "v-citi", "v-bus", "v-bakkie", "v-quantum", "v-kombi", "v-scooter", "v-truck", "v-ambulance", "v-fire", "v-police", "v-motorbike"]);
 /* ---------- the inside of every car ----------
    Meshy's cars are shells: nothing inside, and from the driver's seat you saw straight out through
    the far side. Each kind of car is measured once (rays from inside find the windscreen, the roof,
@@ -9726,6 +9758,8 @@ function cabinDriver() {
   for (const c of [driving].concat(PARKED_CARS, TRAFFIC)) { if (!c || !c.cab || !c.cab.hands) continue; const mine = c === driving; if (c.cab.lamp) c.cab.lamp.intensity = mine && typeof DAY !== "undefined" ? 2.2 * (1 - DAY.light) + 0.3 : 0; }
 }
 
+// Meshy made these left-hand drive; they are mirrored to right-hand drive
+const LHD_MODELS = new Set(["v-jetta", "v-citi", "v-corolla", "v-bus", "v-ambulance", "v-truck", "v-fire"]);
 async function makeCar(kind, paint) {
   const src = await staticModel(kind.m); if (!src) return null;
   const m = src.clone(true), box = new THREE.Box3().setFromObject(m), size = box.getSize(new THREE.Vector3());
@@ -9736,7 +9770,9 @@ async function makeCar(kind, paint) {
   m.position.set(-c.x, -b2.min.y, -c.z);
   paintCar(m, kind, paint);
   m.traverse(o => { if (o.isMesh) { o.castShadow = !phone; } });
-  const body = new THREE.Group(); body.add(m);
+  const body = new THREE.Group();
+  // Meshy made a few of them left-hand drive: mirrored so every car has its wheel on the right, as on our roads
+  if (LHD_MODELS.has(kind.m)) { const mir = new THREE.Group(); mir.scale.x = -1; mir.add(m); mir.userData.lampU = m.userData.lampU; body.add(mir); } else body.add(m);
   const g = new THREE.Group(); g.add(body);
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(kind.len * 0.42, kind.len * 0.95), glowMat); glow.rotation.x = -Math.PI / 2; glow.position.y = -HOVER + 0.05; g.add(glow);
   scene.add(g);
@@ -10126,7 +10162,7 @@ function carAction() {
 }
 const carView = { was: null };
 function leaveCar() {
-  const c = driving; if (!c) return; driving = null; if (typeof warpFx === "function") warpFx(koda.pos.x, koda.pos.y, koda.pos.z); if (typeof CAR !== "undefined") CAR.on = false;
+  const c = driving; if (!c) return; driving = null; c.blinkL = c.blinkR = c.lightsOn = false; if (typeof warpFx === "function") warpFx(koda.pos.x, koda.pos.y, koda.pos.z); if (typeof CAR !== "undefined") CAR.on = false;
   if (koda.seated && (koda.seated.kind === "scooter" || koda.seated.kind === "car")) { koda.seated = null; koda.model.position.y = koda.baseY; koda.model.position.z = 0; koda.model.position.x = 0; }
   if (c.stolenFrom) return stolenPark(c);
   if (carView.was != null) { const w = carView.was; carView.was = null; if (cam.view === 1 && w !== 1) setView(w, true); } if (typeof saveMyFuel === "function") { c.mine = true; saveMyFuel(c); }
@@ -10189,7 +10225,7 @@ function carsTick(dt) {
   if (!koda) return;
   carFade();
   if (state === "play" && mission && mission.def.free) makeParked();
-  updateTraffic(dt); updateDriving(dt); carsSolid(); try { kodaAtWheel(); } catch (e) { } try { lampsTick(); } catch (e) { }
+  updateTraffic(dt); updateDriving(dt); carsSolid(); try { kodaAtWheel(); } catch (e) { } try { swimCrawl(dt); } catch (e) { } try { lampsTick(); } catch (e) { }
   // parked ones idle on their thrusters
   for (const c of PARKED_CARS) if (Math.hypot(c.x - koda.pos.x, c.z - koda.pos.z) < 90) hoverPose(c, dt, c.x, c.z, c.yaw, 0);
 }
@@ -10269,16 +10305,25 @@ function ikArm(arm, fore, hand, target, pole) {
   ikAim(fore, hand, _ik.T.copy(_ik.S).addScaledVector(_ik.d, d));
 }
 // measured from each car's own model: where the driver's hips sit (y, z) and the middle of its steering wheel
-// measured from each car's own model (tools: rs7/seats.mjs casts rays through it): his hips just above the seat
-// cushion, in front of the backrest, and the middle of its steering wheel. Polo, Corolla and Kombi go by the Golf's
-// proportions until their cabins measure cleanly.
+// measured from each car's own model (tools/gill/seats.mjs casts rays through it): the driver's seat cushion found
+// along and across the car (x is the middle of the seat), his hips just above it in front of the backrest, the floor
+// under his feet, and the steering wheel ahead of him. Meshy made some left-hand drive (wheel on +x): the driver
+// sits on whichever side the wheel is, found by what's straight ahead of each front seat.
+// SEAT_FIT for the left-hand-drive ones (LHD_MODELS) is measured on the mirrored car
 const SEAT_FIT = {
-  "v-golf": { floor: 0.4, y: 0.77, z: -0.14, wheel: [-0.36, 1.09, 0.35] }, "v-jetta": { floor: 0.35, y: 0.76, z: 0.03, wheel: [-0.36, 1.08, 0.52] },
-  "v-citi": { floor: 0.42, y: 0.72, z: -0.15, wheel: [-0.36, 1.04, 0.6] }, "v-bakkie": { floor: 0.38, y: 0.74, z: 0, wheel: [-0.45, 1.06, 0.6] },
-  "v-quantum": { floor: 0.64, y: 1.33, z: 1.6, wheel: [-0.37, 1.65, 2.2] }, "v-bus": { floor: 0.96, y: 1.28, z: 3.76, wheel: [-0.65, 1.6, 4.45] },
-  // remade with their windows open and measured the same way
-  "v-polo": { floor: 0.41, y: 0.76, z: -0.12, wheel: [-0.36, 1.08, 0.4] }, "v-corolla": { floor: 0.4, y: 0.74, z: -0.02, wheel: [-0.35, 1.06, 0.5] },
-  "v-kombi": { floor: 0.47, y: 0.95, z: 1.02, wheel: [-0.45, 1.27, 1.62] },
+  "v-quantum": {x: -0.4, floor: 0.69, y: 1.15, z: 0.95, wheel: [-0.4, 1.5, 1.55]},
+  "v-kombi": {x:  -0.44, floor:  0.17, y:  0.55, z:  1.55, wheel:  [-0.44, 0.89, 2.01]},
+  "v-polo": {x:  -0.3, floor:  0.13, y:  0.51, z:  0, wheel:  [-0.3, 0.85, 0.4]},
+  "v-golf": {x:  -0.37, floor:  0.14, y:  0.52, z:  0.1, wheel:  [-0.37, 0.86, 0.5]},
+  "v-jetta": {x:  -0.33, floor:  0.07, y:  0.45, z:  0.1, wheel:  [-0.33, 0.79, 0.5]},
+  "v-citi": {x:  -0.35, floor:  0.16, y:  0.54, z:  -0.05, wheel:  [-0.35, 0.88, 0.42]},
+  "v-corolla": {x:  -0.28, floor:  0.11, y:  0.49, z:  0.1, wheel:  [-0.28, 0.83, 0.62]},
+  "v-bakkie": {x:  -0.42, floor:  0.19, y:  0.57, z:  0.1, wheel:  [-0.42, 0.91, 0.56]},
+  "v-ambulance": {x: -0.56, floor: 0.38, y: 0.76, z: 0.85, wheel: [-0.56, 1.1, 1.31]},
+  "v-truck": {x: -0.58, floor: 0.72, y: 1.1, z: 2.7, wheel: [-0.58, 1.44, 3.1]},
+  "v-fire": {x: -0.58, floor: 0.86, y: 1.24, z: 2.55, wheel: [-0.58, 1.58, 3.15]},
+  "v-police": {x: 0.31, floor: 0.12, y: 0.5, z: 0.1, wheel: [0.31, 0.84, 0.57]},   // left-hand drive, kept as made so POLICE reads the right way round
+  "v-bus": {x:  -0.7, floor:  0.66, y:  1.04, z:  3.85, wheel:  [-0.7, 1.38, 4.29]}
 };
 // the other remade cars, until each is measured: the Golf's seat and wheel, in proportion to the car's own cabin
 function seatFit(c) {
@@ -10303,7 +10348,7 @@ function kodaAtWheel() {
   // once settled in, his arms and legs hold the pose: the same hold on the wheel every frame, never a flutter
   const limbs = [].concat(B.L || [], B.R || [], B.LL || [], B.RL || []).filter(Boolean);
   if (B.hold && B.hold.car === c && B.hold.n > 8) { for (let i = 0; i < limbs.length; i++) limbs[i].quaternion.copy(B.hold.q[i]); m.updateMatrixWorld(true);
-    const F2 = seatFit(c), D2 = c.cab.D, hp = B.hips && B.hips.getWorldPosition(new THREE.Vector3()), want = c.body.localToWorld(new THREE.Vector3(D2.seatX, F2.y ?? D2.seatTop + 0.02, F2.z ?? D2.eyeZ - 0.12));
+    const F2 = seatFit(c), D2 = c.cab.D, hp = B.hips && B.hips.getWorldPosition(new THREE.Vector3()), want = c.body.localToWorld(new THREE.Vector3(F2.x ?? D2.seatX, F2.y ?? D2.seatTop + 0.02, F2.z ?? D2.eyeZ - 0.12));
     if (hp) { const dx = want.x - hp.x, dz = want.z - hp.z, cy = Math.cos(-koda.root.rotation.y), sy = Math.sin(-koda.root.rotation.y); m.position.x += dx * cy + dz * sy; m.position.z += -dx * sy + dz * cy; m.position.y += want.y - hp.y; }
     if (cam.view === 4 && B.head) { const dir = camera.getWorldDirection(new THREE.Vector3()), eye = B.head.getWorldPosition(new THREE.Vector3()); eye.addScaledVector(new THREE.Vector3(Math.sin(c.yaw), 0, Math.cos(c.yaw)), 0.1).y += 0.06; camera.position.copy(eye); camera.lookAt(eye.clone().add(dir)); }
     return; }
@@ -10311,7 +10356,7 @@ function kodaAtWheel() {
   // sat on the seat cushion, measured for this car: his hips on it, thighs along it, feet down on the pedals
   const D = c.cab.D, fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(c.g.quaternion), side = new THREE.Vector3(1, 0, 0).applyQuaternion(c.g.quaternion);
   if (B.hips && D) {
-    const F = seatFit(c), want = c.body.localToWorld(new THREE.Vector3(D.seatX, F.y ?? D.seatTop + 0.02, F.z ?? D.eyeZ - 0.12)), hp = B.hips.getWorldPosition(new THREE.Vector3());
+    const F = seatFit(c), want = c.body.localToWorld(new THREE.Vector3(F.x ?? D.seatX, F.y ?? D.seatTop + 0.02, F.z ?? D.eyeZ - 0.12)), hp = B.hips.getWorldPosition(new THREE.Vector3());
     { const dx = want.x - hp.x, dz = want.z - hp.z, cy = Math.cos(-koda.root.rotation.y), sy = Math.sin(-koda.root.rotation.y);
       m.position.x += dx * cy + dz * sy; m.position.z += -dx * sy + dz * cy; m.position.y += want.y - hp.y; m.updateMatrixWorld(true); }
     const hips = B.hips.getWorldPosition(new THREE.Vector3()), up = new THREE.Vector3(0, 1, 0);
@@ -10341,6 +10386,25 @@ function kodaAtWheel() {
   }
 }
 
+/* At the surface he swims front crawl: one arm reaches ahead and pulls down through the water while the other
+   comes back over the top, elbow high, then they swap. Laid over the swim clip, arms only. */
+const CRAWL = { t: 0 };
+function swimCrawl(dt) {
+  const m = koda && koda.model; if (!m || !koda.moving || !(typeof swimming === "function" && swimming())) { CRAWL.t = 0; return; }
+  if (!m.userData.drv) kodaAtWheel();
+  const B = m.userData.drv; if (!B || !B.L || !B.R) return;
+  CRAWL.t += dt * (koda.sprinting ? 1.25 : 0.9);
+  m.updateMatrixWorld(true);
+  const fwd = new THREE.Vector3(Math.sin(koda.yaw), 0, Math.cos(koda.yaw)), up = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3().crossVectors(up, fwd);
+  for (const [arm, sd, ph] of [[B.L, 1, 0], [B.R, -1, Math.PI]]) {
+    if (arm.some(x => !x)) continue;
+    const p = CRAWL.t * Math.PI * 2 + ph, S = arm[0].getWorldPosition(new THREE.Vector3());
+    // a loop beside his head: reach ahead, pull down and back under him, then sweep back over the water
+    const t = S.clone().addScaledVector(fwd, 0.5 * Math.cos(p) + 0.05).addScaledVector(up, 0.42 * Math.sin(p) - 0.05).addScaledVector(side, sd * (0.12 + 0.06 * Math.max(0, Math.sin(p))));
+    ikArm(arm[0], arm[1], arm[2], t, up.clone().multiplyScalar(Math.sin(p) > 0 ? 1 : -0.4).addScaledVector(side, sd * 0.8));
+  }
+}
+
 /* ---------- lamps ----------
    After dark every remade car's own painted lamps glow (white ahead, red behind, brighter when it brakes). The car
    you drive also throws real light down the road ahead. */
@@ -10354,7 +10418,7 @@ function lampsTick() {
       // its size in its own frame: how high the lamps sit and how far out to the sides
       const bx = new THREE.Box3().setFromObject(shell).applyMatrix4(new THREE.Matrix4().copy(c.body.matrixWorld).invert()); U.uH.value = bx.max.y; U.uY0.value = bx.min.y; U.uW.value = Math.max(0.4, (bx.max.x - bx.min.x) / 2); U.uHalf.value = Math.max(bx.max.z, 0.5); }
     const parked = PARKED_CARS.includes(c) && c !== driving;
-    U.uOn.value = parked ? 0 : night; U.uBrake.value = !parked && (c.acc || 0) < -2.5 ? 1 : 0;
+    U.uOn.value = parked ? 0 : c === driving && c.lightsOn ? 1 : night; U.uBlL.value = c.blinkL ? 1 : 0; U.uBlR.value = c.blinkR ? 1 : 0; U.uBrake.value = !parked && (c.acc || 0) < -2.5 ? 1 : 0;
   }
   if (phone) return;
   if (!HEADLAMP) { HEADLAMP = new THREE.SpotLight(0xfff1d6, 0, 70, 0.55, 0.5, 1.2); HEADLAMP.castShadow = false; scene.add(HEADLAMP); scene.add(HEADLAMP.target); }
@@ -11551,14 +11615,6 @@ function dashCmd(d) {
   if (d === "hazard") DASH.hazard = !DASH.hazard;
   sfxUnlock && sfxUnlock();
 }
-// the car's own lamps: blinkers flash amber at its corners, lights glow at the front
-const lampMat = { amber: new THREE.MeshBasicMaterial({ color: 0xffb21a }), head: new THREE.MeshBasicMaterial({ color: 0xfff4d6 }) };
-function carLamps(c) {
-  if (c.lamps) return c.lamps;
-  const L = c.kind.len, W = L * 0.22, g = new THREE.SphereGeometry(0.09, 8, 6), mk = (m, x, z) => { const s = new THREE.Mesh(g, m); s.position.set(x, 0.55, z); s.visible = false; c.g.add(s); return s; };
-  c.lamps = { fl: mk(lampMat.amber, W, L / 2), fr: mk(lampMat.amber, -W, L / 2), rl: mk(lampMat.amber, W, -L / 2), rr: mk(lampMat.amber, -W, -L / 2), h1: mk(lampMat.head, W * 0.7, L / 2 + 0.02), h2: mk(lampMat.head, -W * 0.7, L / 2 + 0.02) };
-  return c.lamps;
-}
 function dashTick(dt) {
   const c = carDriving() && GILL_CARS.driving, el = DASH.el;
   if (!c || state !== "play") { if (el.style.display !== "none") el.style.display = "none"; return; }
@@ -11573,9 +11629,8 @@ function dashTick(dt) {
   $("dashWheel").style.transform = `rotate(${DASH.wheel}deg)`;
   if (DASH.blink) { DASH.turned += steer * DASH.blink * -dt; if (Math.abs(DASH.turned) > 1.2 && Math.abs(steer) < 0.05) DASH.blink = 0; }
   DASH.t += dt; const on = Math.floor(DASH.t * 2.6) % 2 === 0;
-  const lamps = carLamps(c), left = DASH.hazard || DASH.blink === -1, right = DASH.hazard || DASH.blink === 1;
-  lamps.fl.visible = lamps.rl.visible = left && on; lamps.fr.visible = lamps.rr.visible = right && on;
-  lamps.h1.visible = lamps.h2.visible = DASH.lights;
+  const left = DASH.hazard || DASH.blink === -1, right = DASH.hazard || DASH.blink === 1;
+  c.blinkL = left && on; c.blinkR = right && on; c.lightsOn = DASH.lights;   // the car's own lamp lenses light up (the shader in game_cars)
   for (const b of el.querySelectorAll("button")) { const d = b.dataset.d; b.classList.toggle("on", (d === "l" && left && on) || (d === "r" && right && on) || (d === "lights" && DASH.lights) || (d === "hazard" && DASH.hazard)); }
 }
 
@@ -13173,7 +13228,8 @@ async function addDriver(c) {
   c.driverLoading = false; if (!a || !TRAFFIC.includes(c)) return;
   a.play("idle");
   if (c.kind.ride) { a.seated = { kind: "scooter", lift: 0.82 - (a.hipsH || 0.95) }; a.pos.set(0, 0, -0.15); }
-  else { const D = (c.cab && c.cab.D) || cabinDims(c); a.seated = { kind: "car", lift: D.seatTop + 0.06 - (a.hipsH || 0.95) }; a.pos.set(D.seatX, 0, D.eyeZ - 0.05); }
+  else { const D = (c.cab && c.cab.D) || cabinDims(c), F = typeof seatFit === "function" ? seatFit(c) : {};   // on the measured seat, behind the wheel
+    a.seated = { kind: "car", lift: (F.y ?? D.seatTop + 0.06) - (a.hipsH || 0.95) }; a.pos.set(F.x ?? D.seatX, 0, (F.z ?? D.eyeZ) - 0.05); }
   a.root.rotation.y = 0; a.yaw = 0;
   c.body.add(a.root); c.driver = a;
 }
@@ -13182,7 +13238,7 @@ function driversTick(dt) {
   // drivers only in the few cars close to you: each one is a whole person to draw and pose, so far-off cars go without
   driversTick.n = (driversTick.n || 0) + 1;
   const D2 = c => c.g.visible ? Math.hypot(c.g.position.x - koda.pos.x, c.g.position.z - koda.pos.z) : 1e9;
-  const close = TRAFFIC.filter(c => D2(c) < 40).sort((a, b) => D2(a) - D2(b)).slice(0, phone ? 1 : 2);
+  const close = TRAFFIC.filter(c => D2(c) < 60).sort((a, b) => D2(a) - D2(b)).slice(0, phone ? 2 : 4);
   for (const c of TRAFFIC) {
     const want = close.includes(c);
     if (!c.driver) { if (want && !c.driverBusy) { c.driverBusy = true; Promise.resolve(addDriver(c)).finally(() => { c.driverBusy = false; }); } continue; }
@@ -13273,7 +13329,7 @@ pollPad = function () {
 /* ---------- forests, as the map draws them ----------
    Every forest cell on the map maker's sheet is thick with trees, with bushes and ferns under them; hills
    carry scattered trees, and lone trees stand out on the grass. Close by they are the real tree models; out
-   to the haze they are simple shapes in the same greens, so a forest and a wooded mountain read from far
+   to the haze they are pictures of those same trees, so a forest and a wooded mountain read from far
    off. Each kind of tree is one instanced mesh, refilled as you move, so thousands of trees cost a handful
    of draws. You walk between the trunks, not round the crowns. */
 const FOREST = { ready: false, near: [], grass: [], rocks: [], far: null, at: null, trunks: new Map(), busy: false };
@@ -13331,20 +13387,46 @@ async function forestInit() {
     const im = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }), phone ? 60 : 220);
     im.count = 0; im.frustumCulled = false; im.castShadow = !phone; im.receiveShadow = true; im.userData.base = new THREE.Matrix4(); scene.add(im);
     FOREST.rocks = [{ parts: [im], n: 0 }]; }
-  // far off: a crown and a trunk, in the forest's greens
-  const crown = new THREE.IcosahedronGeometry(0.3, 1); crown.scale(1, 0.85, 1); crown.translate(0, 0.66, 0);   // a round crown, like the near trees
-  const trunk = new THREE.CylinderGeometry(0.04, 0.05, 0.3, 5); trunk.translate(0, 0.15, 0);
-  const fc = new THREE.InstancedMesh(crown, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }), phone ? 4000 : 14000);   // each crown takes its own green from its instance colour
-  const ft = new THREE.InstancedMesh(trunk, new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 1 }), phone ? 4000 : 14000);
-  for (const m of [fc, ft]) { m.count = 0; m.frustumCulled = false; m.receiveShadow = true; scene.add(m); }
-  // under the trees: bushes and ferns, close by
-  FOREST.far = { fc, ft };
+  // far off: the same kind of tree, as a picture of itself. Each tree model is photographed once from the side
+  // and stood up as two crossed cards, so the tree you see far off is the very tree you walk up to: same shape,
+  // same greens, only the detail fills in as you come close.
+  FOREST.far = FOREST.near.map(t => forestImpostor(t, phone ? 900 : 2600));
   FOREST.ready = true; FOREST.busy = false; FOREST.at = null;
+}
+function forestImpostor(t, cap) {
+  if (!t.parts.length) return null;
+  const g = new THREE.Group();
+  for (const im of t.parts) { const m = new THREE.Mesh(im.geometry, im.material); m.matrixAutoUpdate = false; m.matrix.copy(im.userData.base); g.add(m); }
+  g.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(g), w = Math.max(box.max.x - box.min.x, box.max.z - box.min.z), h = box.max.y - box.min.y, R = 256;
+  const sc = new THREE.Scene(); sc.add(g); sc.add(new THREE.AmbientLight(0xffffff, 1.6)); const sun = new THREE.DirectionalLight(0xffffff, 1.2); sun.position.set(0.3, 1, 0.6); sc.add(sun);
+  const cam = new THREE.OrthographicCamera(-w / 2, w / 2, box.max.y, box.min.y, -50, 50); cam.position.set(0, 0, 10); cam.lookAt(0, 0, 0);
+  const rt = new THREE.WebGLRenderTarget(R, Math.round(R * Math.min(2, h / w)), { samples: 0 });
+  // photographed once its textures are in (until then a tree would come out black)
+  const maps = []; g.traverse(o => { if (o.isMesh) for (const mt of [].concat(o.material)) for (const k of ["map", "normalMap"]) if (mt[k]) maps.push(mt[k]); });
+  const shoot = () => {
+    if (maps.some(t => !t.image || !(t.image.width || t.image.videoWidth))) return false;
+    const prevT = renderer.getRenderTarget(), prevC = renderer.getClearColor(new THREE.Color()), prevA = renderer.getClearAlpha(), prevSh = renderer.shadowMap.autoUpdate;
+    renderer.shadowMap.autoUpdate = false; renderer.setRenderTarget(rt); renderer.setClearColor(0x2c4a1e, 0); renderer.clear(); renderer.render(sc, cam);
+    renderer.setRenderTarget(prevT); renderer.setClearColor(prevC, prevA); renderer.shadowMap.autoUpdate = prevSh;
+    return true; };
+  rt.texture.generateMipmaps = true; rt.texture.minFilter = THREE.LinearMipmapLinearFilter;
+  // two crossed cards, the tree's own width and height, with every normal pointing up so the sun lights them like the canopy
+  const geo = new THREE.BufferGeometry(), pos = [], uv = [], idx = [];
+  for (const [ax, az] of [[1, 0], [0, 1]]) { const o = pos.length / 3;
+    for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) { pos.push(ax * (u - 0.5) * w, box.min.y + v * h, az * (u - 0.5) * w); uv.push(u, v); }
+    idx.push(o, o + 1, o + 2, o, o + 2, o + 3, o, o + 2, o + 1, o, o + 3, o + 2); }   // both faces wound, so both stay lit from above
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute("normal", new THREE.Float32BufferAttribute(new Array(pos.length).fill(0).map((_, i) => i % 3 === 1 ? 1 : 0), 3)); geo.setIndex(idx);
+  const mat = new THREE.MeshStandardMaterial({ map: rt.texture, alphaTest: 0.5, side: THREE.FrontSide, roughness: 1, metalness: 0 });
+  const imp = new THREE.InstancedMesh(geo, mat, cap); imp.count = 0; imp.frustumCulled = false; imp.receiveShadow = true; scene.add(imp);
+  imp.visible = false;
+  return { im: imp, n: 0, rt, shoot, shot: 0 };
 }
 const _fM = new THREE.Matrix4(), _fM2 = new THREE.Matrix4(), _fQ = new THREE.Quaternion(), _fS = new THREE.Vector3(), _fP = new THREE.Vector3(), _fUp = new THREE.Vector3(0, 1, 0), _fC = new THREE.Color();
 function forestFill(cx, cz) {
   for (const t of FOREST.near) t.n = 0;
-  const { fc, ft } = FOREST.far; let nf = 0;
+  for (const f of FOREST.far) if (f) f.n = 0;
   FOREST.trunks.clear();
   forestEach(cx, cz, FOREST_FAR, (x, z, y, r, d) => {
     const h = 7 + r * 7, yaw = r * 40;
@@ -13354,10 +13436,11 @@ function forestFill(cx, cz) {
       for (const im of t.parts) im.setMatrixAt(t.n, _fM2.multiplyMatrices(_fM, im.userData.base));
       t.n++;
       const key = Math.floor(x / 8) + "," + Math.floor(z / 8); let l = FOREST.trunks.get(key); if (!l) FOREST.trunks.set(key, l = []); l.push(x, z, Math.max(0.3, h * t.trunk));
-    } else if (nf < fc.instanceMatrix.count) {
-      _fQ.setFromAxisAngle(_fUp, yaw); _fS.set(h * 1.1, h * 0.95, h * 1.1); _fP.set(x, y - 0.2, z); _fM.compose(_fP, _fQ, _fS);
-      fc.setMatrixAt(nf, _fM); ft.setMatrixAt(nf, _fM);
-      fc.setColorAt(nf, r > 0.95 ? _fC.setHSL(0.99, 0.6, 0.07) : _fC.setHSL(0.25 + r * 0.05, 0.55, 0.035 + r * 0.035)); nf++;
+    } else {
+      const gi = Math.floor(r * 997) % FOREST.near.length, f = FOREST.far[gi]; if (!f || f.n >= f.im.instanceMatrix.count) return;
+      // the same tree, the same size and turn as it will have up close (the cards face every way, so its turn barely shows)
+      _fQ.setFromAxisAngle(_fUp, yaw); _fS.set(h * (0.9 + r * 0.3), h, h * (0.9 + r * 0.3)); _fP.set(x, y - 0.15, z); _fM.compose(_fP, _fQ, _fS);
+      f.im.setMatrixAt(f.n++, _fM);
     }
   });
   // grass, ferns and bushes underfoot close by; rocks and boulders on the mountains
@@ -13377,12 +13460,15 @@ function forestFill(cx, cz) {
   }
   for (const t of FOREST.grass.concat(FOREST.rocks)) for (const im of t.parts) { im.count = t.n; im.instanceMatrix.needsUpdate = true; }
   for (const t of FOREST.near) for (const im of t.parts) { im.count = t.n; im.instanceMatrix.needsUpdate = true; }
-  fc.count = ft.count = nf; fc.instanceMatrix.needsUpdate = ft.instanceMatrix.needsUpdate = true; if (fc.instanceColor) fc.instanceColor.needsUpdate = true;
+  for (const f of FOREST.far) if (f) { f.im.count = f.n; f.im.instanceMatrix.needsUpdate = true; }
   FOREST.at = { x: cx, z: cz };
 }
 function forestTick() {
   if (!GG || !koda) return;
   if (!FOREST.ready) { forestInit(); return; }
+  // the far trees' pictures: taken a moment after their textures arrive (twice, so a late texture still makes it)
+  for (const f of FOREST.far) if (f && !f.shot && f.shoot()) { f.shot = 1; f.im.visible = true; f.again = performance.now() + 4000; }
+  for (const f of FOREST.far) if (f && f.shot === 1 && performance.now() > f.again && f.shoot()) f.shot = 2;
   const p = koda.pos;
   if (!FOREST.at || Math.hypot(p.x - FOREST.at.x, p.z - FOREST.at.z) > 30) forestFill(p.x, p.z);
 }
@@ -13573,6 +13659,51 @@ if (GG) {
   const _tt5 = townTick; townTick = function (dt) { _tt5(dt); try { ggGuardRails(); } catch (e) { console.warn(e); } };
 }
 
+/* ---------- billboards ----------
+   Along the N roads every few hundred metres, set back off the verge and turned to the traffic, and a few on each
+   town's main roads. They carry the Feelz Machine ads like every other billboard. */
+function ggBillboards() {
+  if (!GG || ggBillboards.made) return; ggBillboards.made = true;
+  const spots = [], clear = (x, z) => !onRoad(x, z, 4) && !onRiver(x, z, 4) && !blocked(x, z, 6) && !spots.some(s => Math.hypot(s.x - x, s.z - z) < 120);
+  for (const r of WD.roads) {
+    const hw = r.cls === "highway" && !r.town, main = r.town && (r.width || 0) >= 12; if (!hw && !main) continue;
+    const every = hw ? 380 : 260, off = r.width / 2 + (hw ? 12 : 8); let run = every / 2;
+    for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az); if (L < 1) continue; const ux = (bx - ax) / L, uz = (bz - az) / L;
+      for (let s = 0; s < L; s += 20) { run += 20; if (run < every) continue; const side = (spots.length % 2) ? 1 : -1, x = ax + ux * s + uz * off * side, z = az + uz * s - ux * off * side;
+        if (!clear(x, z)) continue; spots.push({ x, z, yaw: Math.atan2(-uz * side, ux * side) }); run = 0; } }
+  }
+  for (const s of spots.slice(0, phone ? 30 : 80)) placeThing("billboard", s.x, s.z, s.yaw, 12, { h: 10 });
+}
+if (GG) { const _tt6 = townTick; townTick = function (dt) { _tt6(dt); try { ggBillboards(); } catch (e) { console.warn(e); } }; }
+
+/* ---------- stop signs ----------
+   Where a small street meets another road, a STOP sign stands on the left kerb (we drive on the left), a few metres
+   back from the junction. */
+function ggStopSigns() {
+  if (!GG || ggStopSigns.made) return; ggStopSigns.made = true;
+  const small = WD.roads.filter(r => r.cls === "street" || r.cls === "lane"), spots = [];
+  const meets = (p, self) => WD.roads.some(r => r !== self && r.points.some((q, k) => { if (k + 1 >= r.points.length) return false; const [ax, az] = q, [bx, bz] = r.points[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = clamp(((p[0] - ax) * vx + (p[1] - az) * vz) / L, 0, 1); return Math.hypot(ax + vx * t - p[0], az + vz * t - p[1]) < r.width / 2 + 2; }));
+  for (const r of small) for (const end of [0, 1]) {
+    const pts = r.points; if (pts.length < 2) continue;
+    const p = end ? pts[pts.length - 1] : pts[0], q = end ? pts[pts.length - 2] : pts[1], L = Math.hypot(p[0] - q[0], p[1] - q[1]); if (L < 12 || !meets(p, r)) continue;
+    const ux = (p[0] - q[0]) / L, uz = (p[1] - q[1]) / L, back = 7, off = r.width / 2 + 0.8;   // heading into the junction; the left kerb is to the left of that
+    const x = p[0] - ux * back - uz * off, z = p[1] - uz * back + ux * off;
+    if (spots.some(s => Math.hypot(s.x - x, s.z - z) < 6) || blocked(x, z, 0.4)) continue;
+    spots.push({ x, z, yaw: Math.atan2(-ux, -uz) });   // its face toward the oncoming driver
+  }
+  if (!spots.length) return;
+  const c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d");
+  g.fillStyle = "#c8102e"; g.beginPath(); for (let i = 0; i < 8; i++) { const a = Math.PI / 8 + i * Math.PI / 4; g.lineTo(64 + 62 * Math.cos(a), 64 + 62 * Math.sin(a)); } g.closePath(); g.fill();
+  g.strokeStyle = "#fff"; g.lineWidth = 6; g.stroke(); g.fillStyle = "#fff"; g.font = "900 40px Arial Black, Arial, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("STOP", 64, 66);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const plate = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.75, 0.75), new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.6 }), spots.length);
+  const pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.035, 2.2, 6), new THREE.MeshStandardMaterial({ color: 0x9aa0a6, metalness: 0.6, roughness: 0.4 }), spots.length);
+  const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
+  spots.forEach((s, i) => { const y = terrainAt(s.x, s.z); Q.setFromAxisAngle(up, s.yaw); P.set(s.x, y + 1.1, s.z); pole.setMatrixAt(i, M4.compose(P, Q, S)); P.set(s.x, y + 2.1, s.z); plate.setMatrixAt(i, M4.compose(P, Q, S)); });
+  for (const m of [plate, pole]) { m.castShadow = !phone; scene.add(m); }
+}
+if (GG) { const _tt7 = townTick; townTick = function (dt) { _tt7(dt); try { ggStopSigns(); } catch (e) { console.warn(e); } }; }
+
 /* ---------- driving together ----------
    In a room, friends see you in the car you're driving, moving with you, and can ride along: walk up to a friend's
    car and press ACTION to get in beside them (ACTION again to get out). The driver sees their passenger in the seat. */
@@ -13581,10 +13712,10 @@ const coopDriveSig = () => { const c = GILL_CARS.driving; return c && !c.kind.ri
 function seatIn(a, car, side) {
   // sat in a car's front seat: the driver's on the car's right (-x), a passenger on the left
   const F = typeof seatFit === "function" && car.cab ? seatFit(car) : {}, D = car.cab && car.cab.D;
-  const seatX = F.wheel ? F.wheel[0] : D ? D.seatX : -0.35, z = F.z ?? (D ? D.eyeZ - 0.4 : 0), y = F.y ?? (D ? D.seatTop + 0.05 : 0.7);
+  const seatX = F.x ?? (F.wheel ? F.wheel[0] : D ? D.seatX : -0.35), z = F.z ?? (D ? D.eyeZ - 0.4 : 0), y = F.y ?? (D ? D.seatTop + 0.05 : 0.7);
   a.seated = a.seated && a.seated.kind === "car" ? a.seated : { kind: "car", lift: 0 };
   a.seated.lift = car.g.position.y + y - a.root.position.y - (a.hipsH || 0.95);
-  a.model.position.x = side < 0 ? -Math.abs(seatX) : Math.abs(seatX); a.model.position.z = z;
+  a.model.position.x = side < 0 ? seatX : -seatX; a.model.position.z = z;   // the driver where the wheel is, the passenger opposite
 }
 function coopCarTick(id, o, dt) {
   // their car, following them
