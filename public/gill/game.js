@@ -15,6 +15,8 @@
 
 import * as THREE from "../run/vendor/three-0.160.0/three.module.min.js";
 import { GLTFLoader, MeshoptDecoder, RoomEnvironment } from "../run/vendor/three-0.160.0/gltf-lib.js";
+// the map as it was last saved in the map maker (world/live.js), when it can be fetched in time
+if (window.GILL_WORLD_READY) await window.GILL_WORLD_READY;
 
 const S = window.GILL_STORY;
 // Film mode (?film=all or ?film=opening, add &tall=1 for 9:16): plays the cutscenes and saves each as a video.
@@ -57,6 +59,8 @@ const WORLD_W = WD.size[0], WORLD_H = WD.size[1];
 // The map maker's world (public/gill/world/gauteng.js), when the game is built from it: towns, roads,
 // every house with its address, plots for sale, spawns, safe places and water, all from one file.
 const GG = window.GILL_GAUTENG || null;
+// Room to pass: roads between towns are twice as wide as drawn on the map, town streets half as wide again.
+if (GG) for (const r of WD.roads) if (!r.widened) { r.widened = true; r.width = Math.round(r.width * (r.town ? 1.5 : 2)); }
 // What lies on the ground anywhere on the map: a town's own sheet where there is one, the world's sheet
 // everywhere else. One letter per cell: m mountain, h hill, f forest, v grass, d desert, w water.
 const GGR = GG ? (() => {
@@ -1459,9 +1463,13 @@ const onBridge = (x, z) => WD.bridges.some(([x0, z0, x1, z1]) => x > x0 && x < x
 const tooSteep = (ax, az, bx, bz) => { const d = Math.hypot(bx - ax, bz - az); return d > 1e-4 && (terrainAt(bx, bz) - terrainAt(ax, az)) / d > 0.85; };
 function moveWithCollision(pos, dx, dz, r, isKoda = false) {
   // Already up on a hill somehow: every step that leads down off it is allowed.
+  // Already inside something (a pole, a wall's corner, a trunk: a bump at speed can end there): any step that takes
+  // you further out of it is allowed, so you never stick fast.
+  const cur = blocked(pos.x, pos.z, r, pos.y, isKoda), mid = b => [(b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2];
   const ok = (nx, nz) => {
     const b = blocked(nx, nz, r, pos.y, isKoda);
     if (b === RIDGE) return ridgeAt(nx, nz) < ridgeAt(pos.x, pos.z) - 1e-4;
+    if (b && cur && b === cur && b.minX !== undefined) { const [cx, cz] = mid(b); return Math.hypot(nx - cx, nz - cz) > Math.hypot(pos.x - cx, pos.z - cz) + 1e-4; }
     return !b && (onRoad(nx, nz) || !tooSteep(pos.x, pos.z, nx, nz));   // a road is never too steep to go up
   };
   const x0 = pos.x, z0 = pos.z, want = Math.hypot(dx, dz);
@@ -1637,11 +1645,14 @@ let ggBusyAt = { t: 0, people: 0.5, cars: 0.5 };
 function ggBusy() {
   const now = performance.now(); if (now - ggBusyAt.t < 2000) return ggBusyAt;
   const p = koda.pos; let people = 0.12, cars = 0.25;
-  for (const c of GG.crowd) { const d = Math.max(0, c.x - p.x, p.x - c.x - c.w) + Math.max(0, c.z - p.z, p.z - c.z - c.d); if (d < 120) { const k = 1 - d / 120; people = Math.max(people, c.people * k); cars = Math.max(cars, c.cars * k); } }
-  return (ggBusyAt = { t: now, people, cars });
+  // painted crowds where you stand set it outright: busy or quiet, as drawn in the map maker
+  let pp = null, pc = null; for (const c of GG.crowd) if (c.paint && p.x >= c.x && p.x < c.x + c.w && p.z >= c.z && p.z < c.z + c.d) { if (c.people != null) pp = c.people; if (c.cars != null) pc = c.cars; }
+  if (pp != null && pc != null) return (ggBusyAt = { t: now, people: pp, cars: pc });
+  for (const c of GG.crowd) { if (c.paint) continue; const d = Math.max(0, c.x - p.x, p.x - c.x - c.w) + Math.max(0, c.z - p.z, p.z - c.z - c.d); if (d < 120) { const k = 1 - d / 120; people = Math.max(people, c.people * k); cars = Math.max(cars, c.cars * k); } }
+  return (ggBusyAt = { t: now, people: pp ?? people, cars: pc ?? cars });
 }
 const ggPeople = () => 0.3 + 1.2 * ggBusy().people;
-const ggCars = () => Math.max(2, Math.round(TRAFFIC_N * (0.3 + 1.1 * ggBusy().cars)));
+const ggCars = () => Math.max(2, Math.round(TRAFFIC_N * (0.25 + 0.6 * ggBusy().cars)));   // a few cars, spread out: queues of them cost more than they add
 // Railways: the map maker's lines on the ground, ballast and two steel rails, with a station platform at each
 // station; a hover train runs each line end to end and back, and only on its track.
 const GG_TRAINS = [];
@@ -4253,9 +4264,16 @@ function driveCar(dt) {
     const ddx = ox - koda.pos.x, ddz = oz - koda.pos.z, al = ddx * Math.sin(CAR.yaw) + ddz * Math.cos(CAR.yaw), sd = ddx * Math.cos(CAR.yaw) - ddz * Math.sin(CAR.yaw);
     const oy = o.g ? o.g.rotation.y : (o.yaw || 0), turned = Math.abs(Math.sin(oy - CAR.yaw)), ow = clamp(o.kind.len * 0.42, 1.7, 2.5), ol = o.kind.len, mw = clamp(ml * 0.42, 1.7, 2.5);   // buses are long, not wide
     const oAlong = ol * (1 - turned) + ow * turned, oSide = ow * (1 - turned) + ol * turned;
-    if (Math.abs(al) < (ml + oAlong) / 2 * 0.92 && Math.abs(sd) < (mw + oSide) / 2 * 0.92) {
-      if (o.g && (CAR.stuckT || 0) > 1.2) continue;   // wedged against traffic: squeeze past rather than stay jammed
-      koda.pos.x = bx; koda.pos.z = bz; CAR.v = -CAR.v * 0.15; break;
+    const hl = (ml + oAlong) / 2 * 0.92, hs = (mw + oSide) / 2 * 0.92;
+    if (Math.abs(al) < hl && Math.abs(sd) < hs) {
+      // how deep the two bodies overlap, now and where the car started this step: a move that pulls them apart always
+      // goes ahead (reversing out, steering away), only one that pushes deeper in is stopped
+      const depth = (px, pz) => { const ex = ox - px, ez = oz - pz, a2 = ex * Math.sin(CAR.yaw) + ez * Math.cos(CAR.yaw), s2 = ex * Math.cos(CAR.yaw) - ez * Math.sin(CAR.yaw); return Math.min(hl - Math.abs(a2), hs - Math.abs(s2)); };
+      if (depth(koda.pos.x, koda.pos.z) < depth(bx, bz) - 1e-4) continue;
+      koda.pos.x = bx; koda.pos.z = bz; CAR.v = -CAR.v * 0.15;
+      // already locked together (a bump at an angle, or the other car rolled into you): ease apart along the shortest way out
+      if (depth(bx, bz) > 0.05) { const ex = koda.pos.x - ox, ez = koda.pos.z - oz, el = Math.hypot(ex, ez) || 1; moveWithCollision(koda.pos, ex / el * 0.08, ez / el * 0.08, 0.9, true); }
+      break;
     }
   }
   const moved = Math.hypot(koda.pos.x - bx, koda.pos.z - bz);
@@ -5163,6 +5181,7 @@ function drawRadar(dt) {
   for (const d of drones) dot(d.x, d.z, 3, d.spotted > 0 ? "#ff5a46" : "#fff1a8");
   for (const sh of shrines) dot(sh.x, sh.z, 3.5, save.shrines && save.shrines[sh.q.id] ? "#ffd27a" : "#8a8578");
   for (const o of ownedMarks()) dot(o.x, o.z, o.r || 4, o.col);   // your house, your horse, your pet
+  if (typeof mapPlaces === "function") for (const o of mapPlaces()) if (o.radar) dot(o.x, o.z, 3, o.col);   // fuel and clinics close by
   // The way to go, along the roads, like a GTA route.
   if (guidePath && guidePath.length) {
     const line = [{ x: koda.pos.x, z: koda.pos.z }, ...guidePath];
@@ -5291,12 +5310,15 @@ function drawBigMap() {
       if (!qd.done) { g.strokeText(kind, X(c.x), Z(c.y) + fs * 0.8 + fs2 * 1.2); g.fillText(kind, X(c.x), Z(c.y) + fs * 0.8 + fs2 * 1.2); }
     }
   }
-  const pin = (x, z, col, label) => {
-    g.fillStyle = col; g.strokeStyle = "#000"; g.lineWidth = 2 * dpr; g.beginPath(); g.arc(X(x), Z(z), 7 * dpr, 0, 7); g.fill(); g.stroke();
+  const pin = (x, z, col, label, glyph) => {
+    g.fillStyle = col; g.strokeStyle = "#000"; g.lineWidth = 2 * dpr; g.beginPath(); g.arc(X(x), Z(z), (glyph ? 9 : 7) * dpr, 0, 7); g.fill(); g.stroke();
+    if (glyph) { g.save(); g.font = `${11 * dpr}px sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#000"; g.fillText(glyph, X(x), Z(z) + 0.5 * dpr); g.restore(); }
     if (label) { g.font = `800 ${12 * dpr}px Inter, sans-serif`; g.lineWidth = 4 * dpr; g.strokeText(label, X(x), Z(z) - 15 * dpr); g.fillText(label, X(x), Z(z) - 15 * dpr); }
   };
   for (const sh of shrines) { const lit = save.shrines && save.shrines[sh.q.id]; g.fillStyle = lit ? "#ffd27a" : "#55524a"; g.strokeStyle = "#000"; g.lineWidth = 2 * dpr; g.beginPath(); g.arc(X(sh.x), Z(sh.z), 6 * dpr, 0, 7); g.fill(); g.stroke(); }
   if (zora && zora.waiting) pin(zora.pos.x, zora.pos.z, "#d58cff", "ZORA");
+  // the places you look for: filling stations, clinics, train stations, taxi ranks, bus stops (named when zoomed in)
+  if (typeof mapPlaces === "function") { const named = (MAPV.k || 0) > 0.4; for (const o of mapPlaces()) if (!o.small || named) pin(o.x, o.z, o.col, named ? o.label : null, o.glyph); }
   for (const o of ownedMarks()) pin(o.x, o.z, o.col, o.label);
   if (escape) pin(escape.exit.x, escape.exit.y, "#ffd27a", "EXIT");
   if (t) { g.save(); g.translate(X(t.x), Z(t.z)); g.rotate(Math.PI / 4); g.fillStyle = "#ffd27a"; g.strokeStyle = "#000"; g.lineWidth = 2 * dpr; g.fillRect(-8 * dpr, -8 * dpr, 16 * dpr, 16 * dpr); g.strokeRect(-8 * dpr, -8 * dpr, 16 * dpr, 16 * dpr); g.restore(); }
@@ -8059,6 +8081,8 @@ function toolSpeed(what) {
   pack.addEventListener("click", e => packClick(e));   // looked up each time, so the Gauteng market can add its own buttons
 })();
 function drawHotbar() {
+  if (drawHotbar.was === undefined && HOTBAR[life.sel] !== "hand" && !have(HOTBAR[life.sel])) life.sel = Math.max(0, HOTBAR.indexOf("hand"));   // start empty-handed, not holding a tool you don't have
+  { const k = HOTBAR[life.sel]; if (k && k !== "hand" && k !== drawHotbar.was && !have(k) && ITEMS[k]) toast(k === "seeds" ? "No seeds yet: hoe some open ground to turn some up." : `You haven't made a ${ITEMS[k][0].toLowerCase()} yet. Craft one on the phone, in the Bag's Craft tab.`, 3); drawHotbar.was = k; }
   const bar = $("hotbar"); if (!bar) return;
   const show = state === "play" && mission && mission.def.free;
   bar.classList.toggle("hidden", !show);
@@ -8137,8 +8161,9 @@ const lifePad = { prev: [], held: [0, 0] };
 function lifePadPoll(dt) {
   const g = getPad(); if (!g) return;
   const btn = i => !!(g.buttons[i] && g.buttons[i].pressed), press = i => btn(i) && !lifePad.prev[i];
-  const packOpen = !$("pack").classList.contains("hidden");
-  if (packOpen) { if (press(1) || press(9)) closePack(); }
+  // the phone (and the bag on it) or a shop panel open: the pad works them, not the tools in your hands
+  const packOpen = (typeof RADIO !== "undefined" && RADIO.open) || (typeof STREET !== "undefined" && STREET.open) || !$("pack").classList.contains("hidden");
+  if (packOpen) { if (press(1) && typeof RADIO !== "undefined" && RADIO.open && !(typeof STREET !== "undefined" && STREET.open)) closePack(); }
   else if (state === "play" && mission && mission.def.free) {
     if (press(15)) { life.sel = (life.sel + 1) % HOTBAR.length; drawHotbar(); }
     if (press(14)) { life.sel = (life.sel - 1 + HOTBAR.length) % HOTBAR.length; drawHotbar(); }
@@ -8179,7 +8204,7 @@ function lifeAction() {
   if (plot && cropStage(plot) >= 3) { giveItem(plot.crop, plot.crop === "pumpkin" ? 1 : 3); giveItem("seeds_" + plot.crop, 1 + (Math.random() < 0.5 ? 1 : 0)); popText("+ " + ITEMS[plot.crop][0].toUpperCase()); plot.crop = null; plot.at = 0; lifeSave(); drawPlot(plot); sfxUnlock(); return true; }
   const h = holding();
   if (!have(h) && h === "seeds") { toast("No seeds yet. Hoe some open ground: it turns seeds up, and picked crops give seeds back.", 3.5); return true; }
-  if (!have(h)) { if (h !== "hand") toast(`You haven't got a ${ITEMS[h][0].toLowerCase()} yet. Open the backpack (I) to craft one.`, 3); return false; }
+  if (!have(h)) return false;   // a tool you haven't made yet does nothing, and gets in the way of nothing else
   const s = spotAhead();
   if (h === "hoe") {
     const gx = Math.round(s.x / 2) * 2, gz = Math.round(s.z / 2) * 2;
@@ -9393,7 +9418,25 @@ function paintCar(m, kind, paint) {
   const base = mt => mt;   // the car's own material, maps and all (tintMaterial makes the copy)
   // The remade cars keep Meshy's own finish (its shine and roughness maps, as in its viewer): only the colour
   // is turned for variety, with no extra clear coat or chrome that makes the panels look like moulded plastic.
-  const natural = mt => { const t = tintMaterial(mt, { tint, hue, lo: 0.42, hi: 0.72, under: 1, floor: null, glass: null }); t.envMapIntensity = 1; return t; };
+  // The remade cars: Meshy's own paint, shine and bumps. A colour you choose goes on the painted body only (the
+  // seats, trim and glass-less frames stay as made), and the lamps Meshy painted on light up after dark: white at
+  // the front, red at the back.
+  const U = { uRel: { value: new THREE.Matrix4() }, uHalf: { value: kind.len / 2 }, uOn: { value: 0 }, uBrake: { value: 0 }, uPaint: { value: new THREE.Color(paint || "#ffffff") }, uPaintOn: { value: paint ? 1 : 0 }, uH: { value: 1.4 }, uW: { value: 0.9 }, uY0: { value: 0 } };
+  m.userData.lampU = U;
+  const natural = mt => { const t = mt.clone(); t.envMapIntensity = 1;
+    t.onBeforeCompile = sh => { Object.assign(sh.uniforms, U);
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nuniform mat4 uRel;\nvarying vec3 vBody;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvBody = (uRel * vec4(position, 1.0)).xyz;");
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uHalf, uOn, uBrake, uPaintOn, uH, uW, uY0; uniform vec3 uPaint; varying vec3 vBody;")
+        .replace("#include <map_fragment>", `#include <map_fragment>
+          float cMx = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), cMn = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)), cSat = (cMx - cMn) / max(cMx, 0.001), cL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          if (uPaintOn > 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, uPaint * (0.35 + 1.1 * cL), smoothstep(0.28, 0.45, cSat) * 0.9);
+          float cFront = smoothstep(uHalf - 0.45, uHalf - 0.15, vBody.z), cRear = smoothstep(-uHalf + 0.45, -uHalf + 0.15, vBody.z);
+          float cHy = (vBody.y - uY0) / max(0.1, uH - uY0), cBand = smoothstep(0.3, 0.38, cHy) * (1.0 - smoothstep(0.58, 0.66, cHy)) * smoothstep(0.35, 0.55, abs(vBody.x) / uW);
+          vec3 lampGlow = vec3(1.0, 0.93, 0.78) * cFront * cBand * max(smoothstep(0.62, 0.85, cL), 1.0 - smoothstep(0.12, 0.3, cL)) * (1.0 - smoothstep(0.25, 0.5, cSat)) * uOn * 3.0
+            + vec3(1.0, 0.08, 0.05) * cRear * step(0.25, cSat) * step(diffuseColor.g * 1.8, diffuseColor.r) * (uOn * 1.2 + uBrake * 2.5);`)
+        .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += lampGlow;");
+    };
+    t.customProgramCacheKey = () => "carlamps"; return t; };
   if (OPEN_CARS.has(kind.m)) { m.traverse(o => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(natural) : natural(o.material); }); return; }
   const gloss = (mt, floor, glass) => { const t = tintMaterial(base(mt), { tint, hue, lo: 0.42, hi: 0.72, under: 1, floor, glass }); t.envMapIntensity = 1; return t; };   // its own shine and roughness, no clear coat
   m.traverse(o => {
@@ -9415,7 +9458,7 @@ const glowTex = (() => {
 })();
 const glowMat = new THREE.MeshBasicMaterial({ color: 0x5fe8ff, map: glowTex, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 });
 // Cars remade in Meshy with real open windows and their own interior: no painted-glass guessing, no added cabin.
-const OPEN_CARS = new Set(["v-golf"]);
+const OPEN_CARS = new Set(["v-golf", "v-polo", "v-jetta", "v-corolla", "v-citi", "v-bus", "v-bakkie", "v-quantum", "v-kombi", "v-scooter"]);
 /* ---------- the inside of every car ----------
    Meshy's cars are shells: nothing inside, and from the driver's seat you saw straight out through
    the far side. Each kind of car is measured once (rays from inside find the windscreen, the roof,
@@ -9682,7 +9725,7 @@ async function makeCar(kind, paint) {
   const car = { g, body, glow, kind, t: Math.random() * 10, v: 0, yaw: 0, roll: 0, pitch: 0 };
   if (!phone) { try { fitCabin(car); } catch (e) { /* no cabin, still a car */ } }
   if (!car.kind.ride && !OPEN_CARS.has(car.kind.m)) { try { glassBoxes(car); } catch (e) { /* the old window guess stays */ } }
-  if (OPEN_CARS.has(car.kind.m) && car.cab) for (const k in car.cab.parts) for (const p of car.cab.parts[k]) if (k !== "b") p.visible = false;
+  if (OPEN_CARS.has(car.kind.m) && car.cab) for (const k in car.cab.parts) for (const p of car.cab.parts[k]) p.visible = false;   // the remade cars have their whole cabin already
   return car;
 }
 // Hover feel: bob, lean into turns, nose down when slowing.
@@ -10128,7 +10171,7 @@ function carsTick(dt) {
   if (!koda) return;
   carFade();
   if (state === "play" && mission && mission.def.free) makeParked();
-  updateTraffic(dt); updateDriving(dt); carsSolid(); try { kodaAtWheel(); } catch (e) { }
+  updateTraffic(dt); updateDriving(dt); carsSolid(); try { kodaAtWheel(); } catch (e) { } try { lampsTick(); } catch (e) { }
   // parked ones idle on their thrusters
   for (const c of PARKED_CARS) if (Math.hypot(c.x - koda.pos.x, c.z - koda.pos.z) < 90) hoverPose(c, dt, c.x, c.z, c.yaw, 0);
 }
@@ -10208,7 +10251,24 @@ function ikArm(arm, fore, hand, target, pole) {
   ikAim(fore, hand, _ik.T.copy(_ik.S).addScaledVector(_ik.d, d));
 }
 // measured from each car's own model: where the driver's hips sit (y, z) and the middle of its steering wheel
-const SEAT_FIT = { "v-golf": { y: 0.5, z: -0.22, wheel: [-0.32, 0.86, 0.36] } };
+// measured from each car's own model (tools: rs7/seats.mjs casts rays through it): his hips just above the seat
+// cushion, in front of the backrest, and the middle of its steering wheel. Polo, Corolla and Kombi go by the Golf's
+// proportions until their cabins measure cleanly.
+const SEAT_FIT = {
+  "v-golf": { floor: 0.4, y: 0.77, z: -0.14, wheel: [-0.36, 1.09, 0.35] }, "v-jetta": { floor: 0.35, y: 0.76, z: 0.03, wheel: [-0.36, 1.08, 0.52] },
+  "v-citi": { floor: 0.42, y: 0.72, z: -0.15, wheel: [-0.36, 1.04, 0.6] }, "v-bakkie": { floor: 0.38, y: 0.74, z: 0, wheel: [-0.45, 1.06, 0.6] },
+  "v-quantum": { floor: 0.64, y: 1.33, z: 1.6, wheel: [-0.37, 1.65, 2.2] }, "v-bus": { floor: 0.96, y: 1.28, z: 3.76, wheel: [-0.65, 1.6, 4.45] },
+  "v-polo": { floor: 0.42, y: 0.82, z: -0.06, wheel: [-0.39, 1.15, 0.43] }, "v-corolla": { floor: 0.4, y: 0.73, z: -0.14, wheel: [-0.34, 1.06, 0.35] },
+  "v-kombi": { floor: 0.55, y: 0.98, z: 1.05, wheel: [-0.38, 1.3, 1.6] },
+};
+// the other remade cars, until each is measured: the Golf's seat and wheel, in proportion to the car's own cabin
+function seatFit(c) {
+  if (SEAT_FIT[c.kind.m]) return SEAT_FIT[c.kind.m];
+  if (!OPEN_CARS.has(c.kind.m) || !c.cab || !c.cab.D) return {};
+  // measured back from the nose: vans and buses sit their driver right up front, over the front axle
+  const D = c.cab.D, half = c.kind.len / 2, back = { "v-quantum": 1.45, "v-kombi": 1.3, "v-bus": 1.6, "v-bakkie": 2.05 }[c.kind.m] || 2.37, z = half - back;
+  return (SEAT_FIT[c.kind.m] = { y: D.seatTop - 0.015, z, wheel: [D.seatX, D.floorY + 0.65, z + 0.58] });
+}
 function kodaAtWheel() {
   const m = koda && koda.model; if (!m) return;
   if (!m.userData.drv) { const f = re => { let r = null; m.traverse(o => { if (!r && o.isBone && re.test(o.name)) r = o; }); return r; };
@@ -10224,7 +10284,7 @@ function kodaAtWheel() {
   // sat on the seat cushion, measured for this car: his hips on it, thighs along it, feet down on the pedals
   const D = c.cab.D, fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(c.g.quaternion), side = new THREE.Vector3(1, 0, 0).applyQuaternion(c.g.quaternion);
   if (B.hips && D) {
-    const F = SEAT_FIT[c.kind.m] || {}, want = c.body.localToWorld(new THREE.Vector3(D.seatX, F.y ?? D.seatTop + 0.02, F.z ?? D.eyeZ - 0.12)), hp = B.hips.getWorldPosition(new THREE.Vector3());
+    const F = seatFit(c), want = c.body.localToWorld(new THREE.Vector3(D.seatX, F.y ?? D.seatTop + 0.02, F.z ?? D.eyeZ - 0.12)), hp = B.hips.getWorldPosition(new THREE.Vector3());
     { const dx = want.x - hp.x, dz = want.z - hp.z, cy = Math.cos(-koda.root.rotation.y), sy = Math.sin(-koda.root.rotation.y);
       m.position.x += dx * cy + dz * sy; m.position.z += -dx * sy + dz * cy; m.position.y += want.y - hp.y; m.updateMatrixWorld(true); }
     const hips = B.hips.getWorldPosition(new THREE.Vector3()), up = new THREE.Vector3(0, 1, 0);
@@ -10232,13 +10292,13 @@ function kodaAtWheel() {
       if (!leg || leg.some(x => !x)) continue;
       const hipJ = leg[0].getWorldPosition(new THREE.Vector3());
       const foot = hipJ.clone().addScaledVector(fwd, 0.78).addScaledVector(side, sd * 0.05);
-      foot.y = c.body.localToWorld(new THREE.Vector3(0, D.floorY + 0.1, 0)).y;
+      foot.y = c.body.localToWorld(new THREE.Vector3(0, (F.floor ?? D.floorY) + 0.08, 0)).y;   // on the footwell floor as measured
       ikArm(leg[0], leg[1], leg[2], foot, up.clone().add(fwd));
     }
   }
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(c.g.quaternion), down = new THREE.Vector3(0, -1, 0);
   // the wheel: the cabin's own grip points, or (in the cars Meshy made whole) in front of the driver's seat
-  if (!c.cab.grips) { const G = c.cab.G, F = SEAT_FIT[c.kind.m] || {}, w = F.wheel || (G && G.wheelAt ? G.wheelAt : [D.seatX, D.eyeY - 0.3, D.eyeZ + 0.42]);
+  if (!c.cab.grips) { const G = c.cab.G, F = seatFit(c), w = F.wheel || (G && G.wheelAt ? G.wheelAt : [D.seatX, D.eyeY - 0.3, D.eyeZ + 0.42]);
     c.cab.grips = [-1, 1].map(sd => { const o = new THREE.Object3D(); o.position.set(w[0] - Math.sign(w[0] || 1) * 0.06 + sd * 0.15, w[1] + 0.1, w[2] - 0.06); o.userData.side = sd; c.body.add(o); return o; }); }
   for (const H of c.cab.grips) {
     const t = H.getWorldPosition(new THREE.Vector3()), s = H.userData.side, arm = s < 0 ? B.R : B.L;   // facing ahead, the car's +x is his left
@@ -10251,6 +10311,29 @@ function kodaAtWheel() {
     eye.addScaledVector(fwd, 0.1).y += 0.06;
     camera.position.copy(eye); camera.lookAt(eye.clone().add(dir));
   }
+}
+
+/* ---------- lamps ----------
+   After dark every remade car's own painted lamps glow (white ahead, red behind, brighter when it brakes). The car
+   you drive also throws real light down the road ahead. */
+let HEADLAMP = null;
+function lampsTick() {
+  const night = typeof DAY !== "undefined" ? clamp((0.5 - DAY.light) * 4, 0, 1) : 0;
+  for (const c of TRAFFIC.concat(PARKED_CARS, driving ? [driving] : [])) {
+    const shell = c.body && c.body.children[0], U = shell && shell.userData.lampU; if (!U) continue;
+    if (!c.lampRel) { let mesh = null; shell.traverse(o => { if (!mesh && o.isMesh) mesh = o; }); if (!mesh) continue;
+      c.body.updateMatrixWorld(true); U.uRel.value.copy(c.body.matrixWorld).invert().multiply(mesh.matrixWorld); c.lampRel = true;
+      // its size in its own frame: how high the lamps sit and how far out to the sides
+      const bx = new THREE.Box3().setFromObject(shell).applyMatrix4(new THREE.Matrix4().copy(c.body.matrixWorld).invert()); U.uH.value = bx.max.y; U.uY0.value = bx.min.y; U.uW.value = Math.max(0.4, (bx.max.x - bx.min.x) / 2); U.uHalf.value = Math.max(bx.max.z, 0.5); }
+    const parked = PARKED_CARS.includes(c) && c !== driving;
+    U.uOn.value = parked ? 0 : night; U.uBrake.value = !parked && (c.acc || 0) < -2.5 ? 1 : 0;
+  }
+  if (phone) return;
+  if (!HEADLAMP) { HEADLAMP = new THREE.SpotLight(0xfff1d6, 0, 70, 0.55, 0.5, 1.2); HEADLAMP.castShadow = false; scene.add(HEADLAMP); scene.add(HEADLAMP.target); }
+  const d = driving && !driving.kind.ride ? driving : null;
+  HEADLAMP.intensity = d ? night * 60 : 0;
+  if (d) { const f = new THREE.Vector3(Math.sin(d.yaw), 0, Math.cos(d.yaw)), p = d.g.position, L = d.kind.len / 2;
+    HEADLAMP.position.set(p.x + f.x * L, p.y + 0.8, p.z + f.z * L); HEADLAMP.target.position.set(p.x + f.x * (L + 25), p.y - 1.5, p.z + f.z * (L + 25)); }
 }
 
 /* ---------- ads: billboards and bus shelters carry Feelz Machine ads, as in Feelz Run ----------
@@ -12981,6 +13064,12 @@ if (GG) {
 }
 var GG_SEE = { plot: null };
 
+// A change saved in the map maker reaches everyone: players in the game are told, and the new map is there when they reload.
+if (GG && ONLINE) { let told = 0;
+  try { ONLINE.channel("gill-maps").on("postgres_changes", { event: "*", schema: "public", table: "gill_maps" }, () => {
+    if (performance.now() - told < 60000) return; told = performance.now();
+    pushMsg("note", "The map has just been updated. Reload the game to step into the new one.", 12); }).subscribe(); } catch (e) { /* no live updates */ } }
+
 /* ---------- the BAG lives on the phone ----------
    No more menu across the whole screen: the BAG opens on Koda's phone, beside the game, as apps you flip
    between like tabs (Bag, Craft, Jobs, Home, Garage), next to Music, Chat, Voice and Drone. */
@@ -13062,10 +13151,16 @@ async function addDriver(c) {
 }
 function driversTick(dt) {
   if (!koda) return;
+  // drivers only in the few cars close to you: each one is a whole person to draw and pose, so far-off cars go without
+  driversTick.n = (driversTick.n || 0) + 1;
+  const D2 = c => c.g.visible ? Math.hypot(c.g.position.x - koda.pos.x, c.g.position.z - koda.pos.z) : 1e9;
+  const close = TRAFFIC.filter(c => D2(c) < 45).sort((a, b) => D2(a) - D2(b)).slice(0, phone ? 1 : 4);
   for (const c of TRAFFIC) {
-    if (!c.driver) { if (c.g.visible) addDriver(c); continue; }
-    const near = c.g.visible && Math.hypot(c.g.position.x - koda.pos.x, c.g.position.z - koda.pos.z) < 70;
-    c.driver.root.visible = near; if (near) { c.driver.update(dt); c.driver.last.copy(c.driver.pos); }
+    const want = close.includes(c);
+    if (!c.driver) { if (want && !c.driverBusy) { c.driverBusy = true; Promise.resolve(addDriver(c)).finally(() => { c.driverBusy = false; }); } continue; }
+    if (!want && D2(c) > 70) { c.body.remove(c.driver.root); c.driver = null; continue; }   // gone past: let them go
+    c.driver.root.visible = want;
+    if (want && driversTick.n % 3 === 0) { c.driver.update(dt * 3); c.driver.last.copy(c.driver.pos); }   // sat still: a third of the frames is plenty
   }
   // a car taken over by a player: its driver gets out of the way
   const d = GILL_CARS.driving; if (d && d.driver) { d.body.remove(d.driver.root); d.driver = null; }
@@ -13073,7 +13168,7 @@ function driversTick(dt) {
 // Buses and minibus taxis carry passengers: people sat in the rows, a few to each, when you're close enough to see in.
 async function addPassengers(c) {
   if (c.paxDone || !c.cab || !c.cab.rich || !c.cab.rows || !c.cab.rows.length) return; c.paxDone = true;
-  const D = c.cab.D, n = Math.min(c.cab.rows.length * 2, phone ? 3 : 8); c.pax = [];
+  const D = c.cab.D, n = Math.min(c.cab.rows.length * 2, phone ? 0 : 3); c.pax = [];
   for (let i = 0; i < n; i++) {
     const [x, z, w] = c.cab.rows[i % c.cab.rows.length], side = i < c.cab.rows.length ? -1 : 1;
     const a = await makeActor("townsfolk/" + TOWNSFOLK[Math.floor(Math.random() * TOWNSFOLK.length)] + ".glb", 1.62).catch(() => null); if (!a) continue;
@@ -13083,7 +13178,7 @@ async function addPassengers(c) {
 }
 function paxTick(dt) {
   for (const c of TRAFFIC.concat(PARKED_CARS)) { if (!["v-quantum", "v-kombi", "v-bus"].includes(c.kind && c.kind.m)) continue;
-    const near = c.g && c.g.visible && Math.hypot(c.g.position.x - koda.pos.x, c.g.position.z - koda.pos.z) < 60;
+    const near = c.g && c.g.visible && Math.hypot(c.g.position.x - koda.pos.x, c.g.position.z - koda.pos.z) < 30;
     if (near && !c.paxDone) addPassengers(c);
     if (c.pax) for (const a of c.pax) { a.root.visible = near; if (near) { a.update(dt); a.last.copy(a.pos); } } }
 }
@@ -13104,7 +13199,8 @@ const PC = { x: innerWidth / 2, y: innerHeight / 2, el: null, prevA: false, eat:
   const rel = Element.prototype.releasePointerCapture;
   Element.prototype.releasePointerCapture = function (id) { try { return rel.call(this, id); } catch (e) { } };
 })();
-const padCursorOn = () => state !== "play" && state !== "cine" && state !== "title" ? true : !!((typeof RADIO !== "undefined" && RADIO.open) || menuId());
+// only in the pause menu, the start screen and on the phone (Select opens and closes it)
+const padCursorOn = () => state === "paused" || state === "title" || !!(typeof RADIO !== "undefined" && RADIO.open && (state === "play" || state === "build"));
 function padFire(type, x, y, target) {
   const o = { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0, buttons: type === "pointerup" || type === "mouseup" || type === "click" ? 0 : 1 };
   target.dispatchEvent(/^pointer/.test(type) ? new PointerEvent(type, o) : new MouseEvent(type, o));
@@ -13118,7 +13214,15 @@ function padClick() {
 }
 const _pollPadC = pollPad;
 pollPad = function () {
-  const g = getPad(), on = !!g && padCursorOn();
+  const g0 = getPad();
+  if (g0 && (state === "play" || state === "build")) {
+    const sel = !!(g0.buttons[8] && g0.buttons[8].pressed), r3 = !!(g0.buttons[11] && g0.buttons[11].pressed);
+    if (sel && !PC.prevSel && typeof togglePlayer === "function") togglePlayer();   // Select: the phone
+    if (r3 && !PC.prevR3 && state === "play" && !(typeof RADIO !== "undefined" && RADIO.open)) cycleView();   // right stick click: the camera view
+    PC.prevSel = sel; PC.prevR3 = r3;
+    if (pad.prev) { pad.prev[8] = true; pad.prev[11] = state === "build" ? pad.prev[11] : true; }   // the game doesn't also act on them
+  }
+  const g = g0, on = !!g && padCursorOn();
   if (on) {
     const ax = g.axes[2] || 0, ay = g.axes[3] || 0, m = Math.hypot(ax, ay);
     if (m > 0.18) {
@@ -13144,7 +13248,7 @@ pollPad = function () {
    to the haze they are simple shapes in the same greens, so a forest and a wooded mountain read from far
    off. Each kind of tree is one instanced mesh, refilled as you move, so thousands of trees cost a handful
    of draws. You walk between the trunks, not round the crowns. */
-const FOREST = { ready: false, near: [], far: null, at: null, trunks: new Map(), busy: false };
+const FOREST = { ready: false, near: [], grass: [], rocks: [], far: null, at: null, trunks: new Map(), busy: false };
 const FOREST_NEAR = phone ? 50 : 95, FOREST_FAR = phone ? 330 : 760, FOREST_CELL = 16;
 const forestHash = (i, j, s) => { let h = (i * 73856093) ^ (j * 19349663) ^ (s * 83492791); h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 // how many trees a 16 m patch holds, by the ground under it
@@ -13166,30 +13270,43 @@ function forestEach(cx, cz, R, fn) {
     }
   }
 }
+// one instanced mesh per part of each model, sized to 1 m tall, ready to be placed many times
+async function instSet(urls, per, shadow) {
+  const got = await Promise.all(urls.map(u => loadGLB(u).catch(() => null))), out = [];
+  for (const g of got) {
+    if (!g) { out.push({ parts: [], n: 0 }); continue; }
+    const root = g.scene; root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root), size = box.getSize(new THREE.Vector3()), k = 1 / Math.max(0.01, size.y), parts = [];
+    root.traverse(o => { if (!o.isMesh) return;
+      // the model's own mesh, unchanged: where it sits in the model (and its packed scale) goes into each placement
+      const norm = new THREE.Matrix4().makeScale(k, k, k).multiply(new THREE.Matrix4().makeTranslation(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2)).multiply(o.matrixWorld);
+      // leaves and blades are cut-outs: draw the leaf, not the square around it, from either side
+      for (const mt of [].concat(o.material)) if (mt.map && mt.map.format !== THREE.RGBFormat) { mt.alphaTest = 0.45; mt.transparent = false; mt.side = THREE.DoubleSide; mt.needsUpdate = true; }
+      const im = new THREE.InstancedMesh(o.geometry, o.material, per); im.count = 0; im.frustumCulled = false; im.castShadow = shadow; im.receiveShadow = true; im.userData.base = norm;
+      scene.add(im); parts.push(im); });
+    out.push({ parts, n: 0, w: size.x * k, d: size.z * k });
+  }
+  return out;
+}
 async function forestInit() {
   if (!GG || FOREST.busy || FOREST.ready) return; FOREST.busy = true;
   const names = ["commontree_1", "commontree_2", "commontree_3", "commontree_4", "commontree_5", "twistedtree_2"];
   const per = phone ? 500 : 1400;
-  const got = await Promise.all(names.map(n => loadGLB("models/nature/" + n + ".glb").catch(() => null)));
-  for (const [gi, n] of names.entries()) {
-    const g = got[gi]; if (!g) continue;
-    const root = g.scene; root.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(root), size = box.getSize(new THREE.Vector3()), k = 1 / Math.max(0.01, size.y);
-    const parts = [];
-    root.traverse(o => { if (!o.isMesh) return;
-      // the model's own mesh, unchanged: where it sits in the model (and its packed scale) goes into each
-      // tree's placement instead, so nothing is rebuilt
-      const norm = new THREE.Matrix4().makeScale(k, k, k).multiply(new THREE.Matrix4().makeTranslation(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2)).multiply(o.matrixWorld);
-      // leaves are cut-outs: draw the leaf, not the square around it, from either side
-      for (const mt of [].concat(o.material)) if (mt.map) { mt.alphaTest = 0.45; mt.transparent = false; mt.side = THREE.DoubleSide; mt.needsUpdate = true; }
-      const im = new THREE.InstancedMesh(o.geometry, o.material, per); im.count = 0; im.frustumCulled = false; im.castShadow = !phone; im.receiveShadow = true; im.userData.base = norm;
-      scene.add(im); parts.push(im); });
-    FOREST.near.push({ parts, n: 0, trunk: n.startsWith("twisted") ? 0.05 : 0.04 });
-  }
+  FOREST.near = (await instSet(names.map(n => "models/nature/" + n + ".glb"), per, !phone)).map((t, gi) => Object.assign(t, { trunk: names[gi].startsWith("twisted") ? 0.05 : 0.04 }));
+  // the forest floor: grass of different heights and bushes and ferns; on the mountains, rocks and boulders
+  FOREST.grass = await instSet(["grass_common_short", "grass_common_tall", "grass_wispy_short", "fern_1", "bush_common", "bush_common_flowers"].map(n => "models/nature/" + n + ".glb"), phone ? 300 : 1400, false);
+  // boulders: a rough stone, knocked out of shape so no two read alike from the angles you see them
+  { const geo = new THREE.IcosahedronGeometry(0.5, 2), p = geo.attributes.position, col = [];
+    for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), n = 1 + 0.22 * Math.sin(x * 9.1 + y * 4.3) * Math.cos(z * 7.7 - y * 3.1) + 0.1 * Math.sin(x * 23 + z * 19);
+      p.setXYZ(i, x * n, Math.max(-0.2, y * n * 0.8), z * n); const g = 0.36 + 0.12 * Math.sin(x * 13 + z * 11) + (y > 0.25 ? 0.06 : 0); col.push(g, g * 0.97, g * 0.92); }
+    geo.translate(0, 0.2, 0); geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3)); geo.computeVertexNormals();
+    const im = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }), phone ? 60 : 220);
+    im.count = 0; im.frustumCulled = false; im.castShadow = !phone; im.receiveShadow = true; im.userData.base = new THREE.Matrix4(); scene.add(im);
+    FOREST.rocks = [{ parts: [im], n: 0 }]; }
   // far off: a crown and a trunk, in the forest's greens
   const crown = new THREE.IcosahedronGeometry(0.3, 1); crown.scale(1, 0.85, 1); crown.translate(0, 0.66, 0);   // a round crown, like the near trees
   const trunk = new THREE.CylinderGeometry(0.04, 0.05, 0.3, 5); trunk.translate(0, 0.15, 0);
-  const fc = new THREE.InstancedMesh(crown, new THREE.MeshStandardMaterial({ color: 0x3d5a2a, roughness: 0.95, flatShading: true }), phone ? 4000 : 14000);
+  const fc = new THREE.InstancedMesh(crown, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }), phone ? 4000 : 14000);   // each crown takes its own green from its instance colour
   const ft = new THREE.InstancedMesh(trunk, new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 1 }), phone ? 4000 : 14000);
   for (const m of [fc, ft]) { m.count = 0; m.frustumCulled = false; m.receiveShadow = true; scene.add(m); }
   // under the trees: bushes and ferns, close by
@@ -13212,9 +13329,25 @@ function forestFill(cx, cz) {
     } else if (nf < fc.instanceMatrix.count) {
       _fQ.setFromAxisAngle(_fUp, yaw); _fS.set(h * 1.1, h * 0.95, h * 1.1); _fP.set(x, y - 0.2, z); _fM.compose(_fP, _fQ, _fS);
       fc.setMatrixAt(nf, _fM); ft.setMatrixAt(nf, _fM);
-      fc.setColorAt(nf, r > 0.86 ? _fC.setHSL(0.99, 0.62, 0.32) : _fC.setHSL(0.22 + r * 0.07, 0.55, 0.26 + r * 0.1)); nf++;
+      fc.setColorAt(nf, r > 0.95 ? _fC.setHSL(0.99, 0.6, 0.07) : _fC.setHSL(0.25 + r * 0.05, 0.55, 0.035 + r * 0.035)); nf++;
     }
   });
+  // grass, ferns and bushes underfoot close by; rocks and boulders on the mountains
+  for (const t of FOREST.grass.concat(FOREST.rocks)) t.n = 0;
+  const put = (t, x, y, z, w, h, yaw) => { if (!t || !t.parts.length || t.n >= t.parts[0].instanceMatrix.count) return; _fQ.setFromAxisAngle(_fUp, yaw); _fS.set(w, h, w); _fP.set(x, y, z); _fM.compose(_fP, _fQ, _fS); for (const im of t.parts) im.setMatrixAt(t.n, _fM2.multiplyMatrices(_fM, im.userData.base)); t.n++; };
+  const GR = phone ? 35 : 70, RR = phone ? 120 : 260;
+  for (let j = Math.floor((cz - RR) / 8); j <= Math.floor((cz + RR) / 8); j++) for (let i = Math.floor((cx - RR) / 8); i <= Math.floor((cx + RR) / 8); i++) {
+    const x = (i + forestHash(i, j, 11)) * 8, z = (j + forestHash(i, j, 12)) * 8; if (x < 0 || z < 0 || x >= WORLD_W || z >= WORLD_H) continue;
+    const k = Math.floor(z / GGH.C) * GGH.w + Math.floor(x / GGH.C), g = GGH.kind[k]; if (!g || GGH.flat[k]) continue;
+    const d = Math.hypot(x - cx, z - cz), r = forestHash(i, j, 13), y = terrainAt(x, z);
+    if (d < GR && (g === "f" || g === "h" || g === "v")) {
+      const n = g === "f" ? 6 : 2;
+      for (let q = 0; q < n; q++) { const rq = forestHash(i, j, 20 + q), gx = x + (rq - 0.5) * 7, gz = z + (forestHash(i, j, 30 + q) - 0.5) * 7, pick = rq < 0.55 ? 0 : rq < 0.75 ? 1 : rq < 0.85 ? 2 : rq < 0.93 ? 3 : rq < 0.97 ? 4 : 5;
+        const h = pick < 3 ? 0.35 + forestHash(i, j, 40 + q) * 1.1 : 0.6 + forestHash(i, j, 40 + q) * 0.8; put(FOREST.grass[pick], gx, terrainAt(gx, gz) - 0.03, gz, h * 1.2, h, rq * 40); }
+    }
+    if (d < RR && (g === "m" || (g === "h" && r < 0.15)) && r < (g === "m" ? 0.22 : 1)) { const big = 1.4 + forestHash(i, j, 14) * (g === "m" ? 4.5 : 2); put(FOREST.rocks[0], x, y - big * 0.2, z, big * 1.3, big, r * 50); }
+  }
+  for (const t of FOREST.grass.concat(FOREST.rocks)) for (const im of t.parts) { im.count = t.n; im.instanceMatrix.needsUpdate = true; }
   for (const t of FOREST.near) for (const im of t.parts) { im.count = t.n; im.instanceMatrix.needsUpdate = true; }
   fc.count = ft.count = nf; fc.instanceMatrix.needsUpdate = ft.instanceMatrix.needsUpdate = true; if (fc.instanceColor) fc.instanceColor.needsUpdate = true;
   FOREST.at = { x: cx, z: cz };
@@ -13232,7 +13365,7 @@ function forestTrunk(x, z, r) {
   const i = Math.floor(x / 8), j = Math.floor(z / 8);
   for (let b = j - 1; b <= j + 1; b++) for (let a = i - 1; a <= i + 1; a++) {
     const l = FOREST.trunks.get(a + "," + b); if (!l) continue;
-    for (let k = 0; k < l.length; k += 3) if (Math.hypot(x - l[k], z - l[k + 1]) < r + l[k + 2]) return TREE_BLOCK;
+    for (let k = 0; k < l.length; k += 3) if (Math.hypot(x - l[k], z - l[k + 1]) < r + l[k + 2]) { TREE_BLOCK.minX = TREE_BLOCK.maxX = l[k]; TREE_BLOCK.minZ = TREE_BLOCK.maxZ = l[k + 1]; return TREE_BLOCK; }
   }
   return null;
 }
@@ -13281,7 +13414,7 @@ function rideTo(x, z, how, place) {
   if (typeof warpFx === "function") warpFx(koda.pos.x, koda.pos.y, koda.pos.z);
   koda.pushing = null; air = null; koda.pos.set(s.x, groundAt(s.x, s.z), s.z); lastSafe.copy(koda.pos); updateCamera(0, true);
   if (typeof warpFx === "function") warpFx(s.x, groundAt(s.x, s.z), s.z);
-  pushMsg("note", `${how === "bus" ? "The bus drops you" : "The taxi drops you"} at ${place}.`, 4);
+  pushMsg("note", `${how === "bus" ? "The bus drops you" : how === "train" ? "The train pulls in" : "The taxi drops you"} at ${place}.`, 4);
 }
 function openRide(stop) {
   const pay = n => streetBuy("fuel", n);
@@ -13305,9 +13438,73 @@ function taxiChoices(stop, pay, fare) {
   for (const o of near) { const c = TRANSIT.stops.find(p => p.town === o.t.id) || { x: o.t.x + o.t.w / 2, z: o.t.z + o.t.h / 2 }; out.push({ label: o.t.name, go: async () => { if (!(await pay(TAXI_FARE))) return true; rideTo(c.x, c.z, "taxi", o.t.name); return false; } }); }
   streetPanel("TAXI · " + fare(TAXI_FARE), door || (typeof WAYPOINT !== "undefined" && WAYPOINT) ? "Where to?" : "Where to? (Mark a spot on the map to be taken straight there.)", out);
 }
+// Train stations: step onto the platform and ACTION takes the train to another station on the line.
+const TRAIN_FARE = 3;
+const stationNear = (r = 14) => GG && koda ? GG.marks.find(k => k.type === "station" && Math.hypot(k.x - koda.pos.x, k.z - koda.pos.z) < r) : null;
+function openTrain(st) {
+  const others = GG.marks.filter(k => k.type === "station" && k !== st).map(k => ({ k, d: Math.hypot(k.x - st.x, k.z - st.z) })).sort((a, b) => a.d - b.d).slice(0, 4);
+  const label = k => k.name || (GG.towns.find(t => k.x >= t.x && k.x < t.x + t.w && k.z >= t.z && k.z < t.z + t.h) || {}).name || "the next station";
+  streetPanel("TRAIN · " + money(STREET_PRICE.fuel * TRAIN_FARE), "Where to?", others.map(o => ({ label: label(o.k), go: async () => { if (!(await streetBuy("fuel", TRAIN_FARE))) return true; rideTo(o.k.x, o.k.z + 10, "train", label(o.k)); return false; } })));
+}
 if (GG) {
   const _act = action;
-  action = function () { const s = !(typeof carDriving === "function" && carDriving()) && stopNear(); if (s && mission && mission.def.free) { openRide(s); return; } return _act(); };
+  action = function () { const walk = !(typeof carDriving === "function" && carDriving()) && mission && mission.def.free, s = walk && stopNear(), t = walk && !s && stationNear(); if (s) { openRide(s); return; } if (t) { openTrain(t); return; } return _act(); };
   const _tt2 = townTick;
-  townTick = function (dt) { _tt2(dt); try { transitTick(); const s = stopNear(); if (s && s !== transitTick.hint) { transitTick.hint = s; popText("ACTION: BUS OR TAXI"); } if (!s) transitTick.hint = null; } catch (e) { } };
+  townTick = function (dt) { _tt2(dt); try { transitTick(); const s = stopNear() || stationNear(); if (s && s !== transitTick.hint) { transitTick.hint = s; popText(s.type === "station" ? "ACTION: TAKE THE TRAIN" : "ACTION: BUS OR TAXI"); } if (!s) transitTick.hint = null; } catch (e) { } };
 }
+
+/* ---------- bridges, in the shape chosen in the map maker ----------
+   A flat deck with railings, or with an arch over it, a suspension span between two towers, or a steel truss. */
+function ggBridges() {
+  if (!GG || ggBridges.made) return; ggBridges.made = true;
+  const deckM = new THREE.MeshStandardMaterial({ color: 0x8c8780, roughness: 0.85 }), steel = new THREE.MeshStandardMaterial({ color: 0x5a6470, roughness: 0.45, metalness: 0.6 }), cableM = new THREE.MeshStandardMaterial({ color: 0x30343a, roughness: 0.5, metalness: 0.7 });
+  for (const m of GG.marks.filter(k => k.type === "bridge")) {
+    const L = m.len || 30, W = 14, g = new THREE.Group(), y = Math.max(0.2, terrainAt(m.x, m.z) + 0.15), add = (geo, mat, x, yy, z, rx = 0, rz = 0) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, yy, z); o.rotation.set(rx, 0, rz); o.castShadow = !phone; o.receiveShadow = true; g.add(o); return o; };
+    add(new THREE.BoxGeometry(W, 0.6, L), deckM, 0, -0.35, 0);
+    for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.25, 1.0, L), steel, s * (W / 2 - 0.1), 0.45, 0);
+    const style = m.style || "flat";
+    if (style === "arch") for (const s of [-1, 1]) { const a = add(new THREE.TorusGeometry(L / 2, 0.35, 8, 40, Math.PI), steel, s * (W / 2 - 0.1), 0, 0); a.rotation.y = Math.PI / 2; a.scale.set(1, 0.45, 1);
+      for (let i = 1; i < 8; i++) { const z = -L / 2 + i * L / 8, h = Math.sqrt(Math.max(0, 1 - (z / (L / 2)) ** 2)) * L / 2 * 0.45; if (h > 0.6) add(new THREE.CylinderGeometry(0.08, 0.08, h, 6), cableM, s * (W / 2 - 0.1), h / 2, z); } }
+    if (style === "suspension") { const tz = L * 0.3, th = Math.max(14, L * 0.22);
+      for (const z of [-tz, tz]) for (const s of [-1, 1]) add(new THREE.BoxGeometry(1.2, th, 1.2), steel, s * (W / 2 + 0.4), th / 2 - 0.5, z);
+      for (const z of [-tz, tz]) add(new THREE.BoxGeometry(W + 2, 1, 1), steel, 0, th - 1.5, z);
+      for (const s of [-1, 1]) { const pts = []; for (let i = 0; i <= 24; i++) { const z = -L / 2 + i * L / 24, u = Math.abs(z) <= tz ? (z / tz) ** 2 : 1 - (Math.abs(z) - tz) / (L / 2 - tz); pts.push(new THREE.Vector3(s * (W / 2 + 0.4), Math.max(1.2, 1.2 + (th - 2.7) * u), z)); }
+        add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, 0.18, 6), cableM, 0, 0, 0);
+        for (let i = 1; i < 24; i++) { const p = pts[i]; if (p.y > 1.6) add(new THREE.CylinderGeometry(0.05, 0.05, p.y - 0.6, 4), cableM, p.x, (p.y + 0.6) / 2, p.z); } } }
+    if (style === "truss") { const h = 6, n = Math.max(4, Math.round(L / 6));
+      for (const s of [-1, 1]) { add(new THREE.BoxGeometry(0.35, 0.35, L), steel, s * (W / 2 - 0.1), h, 0);
+        for (let i = 0; i <= n; i++) add(new THREE.BoxGeometry(0.3, h, 0.3), steel, s * (W / 2 - 0.1), h / 2, -L / 2 + i * L / n);
+        for (let i = 0; i < n; i++) { const d = add(new THREE.BoxGeometry(0.22, Math.hypot(h, L / n), 0.22), steel, s * (W / 2 - 0.1), h / 2, -L / 2 + (i + 0.5) * L / n); d.rotation.x = (i % 2 ? 1 : -1) * Math.atan2(L / n, h); } }
+      for (let i = 0; i <= n; i += 2) add(new THREE.BoxGeometry(W, 0.3, 0.3), steel, 0, h, -L / 2 + i * L / n); }
+    g.position.set(m.x, y, m.z); g.rotation.y = (m.rot || 0) % 2 ? Math.PI / 2 : 0; scene.add(g); if (typeof FAR_CULL !== "undefined") FAR_CULL.push(g);
+  }
+}
+if (GG) { const _tt3 = townTick; townTick = function (dt) { _tt3(dt); try { ggBridges(); } catch (e) { console.warn(e); } }; }
+
+/* ---------- places on the map ----------
+   Filling stations, clinics and hospitals, train stations, taxi ranks and bus stops, so you can find them; the big map
+   names them when you zoom in, and fuel and clinics show on the radar. Low on fuel, the nearest filling station is
+   marked for you. */
+let MAP_PLACES = null;
+function mapPlaces() {
+  if (!GG) return [];
+  if (!MAP_PLACES) { MAP_PLACES = [];
+    const H = t => GG_HOUSES.filter(h => h.type === t);
+    for (const h of H("filling")) MAP_PLACES.push({ x: h.x, z: h.z, col: "#f2b544", label: "FUEL", glyph: "\u26fd", radar: true, kind: "fuel" });
+    for (const h of H("clinic").concat(H("hospital"))) MAP_PLACES.push({ x: h.x, z: h.z, col: "#ff6b7d", label: h.type === "hospital" ? "HOSPITAL" : "CLINIC", glyph: "+", radar: true });
+    for (const k of GG.marks.filter(k => k.type === "station")) MAP_PLACES.push({ x: k.x, z: k.z, col: "#7fd3ff", label: (k.name || "STATION").toUpperCase(), glyph: "\ud83d\ude86" });
+    for (const h of H("taxirank")) MAP_PLACES.push({ x: h.x, z: h.z, col: "#c9a2ff", label: "TAXI RANK", glyph: "\ud83d\ude90", small: true });
+    for (const s of transitStops()) MAP_PLACES.push({ x: s.x, z: s.z, col: "#e8e2f5", label: "BUS", small: true });
+    for (const h of H("mall")) MAP_PLACES.push({ x: h.x, z: h.z, col: "#7fe39a", label: "MALL", glyph: "\ud83d\udecd", small: true });
+  }
+  return MAP_PLACES;
+}
+function nearestFuel() { let best = null, bd = Infinity; for (const o of mapPlaces()) if (o.kind === "fuel") { const d = Math.hypot(o.x - koda.pos.x, o.z - koda.pos.z); if (d < bd) { bd = d; best = o; } } return best; }
+function fuelGuide() {
+  const c = typeof carDriving === "function" && carDriving() && GILL_CARS.driving; if (!c || c.kind.ride) { fuelGuide.done = false; return; }
+  const f = c.fuel ?? 1; if (f > 0.3) { fuelGuide.done = false; return; }
+  if (fuelGuide.done || WAYPOINT) return; const st = nearestFuel(); if (!st) return; fuelGuide.done = true;
+  WAYPOINT = { x: st.x, z: st.z, label: "FUEL" };
+  pushMsg("note", `Fuel's getting low. The nearest filling station is ${Math.round(Math.hypot(st.x - koda.pos.x, st.z - koda.pos.z))} m away: it's marked on your map.`, 6);
+}
+if (GG) { const _tt4 = townTick; townTick = function (dt) { _tt4(dt); try { fuelGuide(); } catch (e) { } }; }

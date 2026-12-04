@@ -63,6 +63,9 @@ for (const t of W.towns) {
   // where people walk and drive: by block type, the town's size and its hotspots
   const busy = { cbd: 1, market: 1, flats: 0.8, township: 0.7, suburb: 0.4, industrial: 0.3, services: 0.6, school: 0.7, park: 0.4, base: 0.3, farm: 0.1, farmland: 0.05, land: 0.1 }, k0 = { city: 1, town: 0.65, village: 0.35 }[kind] || 0.6;
   for (const b of town.blocks) out.crowd.push({ x: b.x, z: b.z, w: b.w, d: b.d, people: +((busy[b.type] ?? 0.3) * k0).toFixed(2), cars: +((busy[b.type] ?? 0.3) * k0 * 0.8).toFixed(2) });
+  // painted in the map maker's Crowds tool: busy or quiet, people and traffic, cell by cell (these win over the blocks)
+  for (const [key, v] of Object.entries(m.life || {})) { const [r, i] = key.split(",").map(Number), pp = +(v.match(/p(\d)/) || [0, 0])[1], cc = +(v.match(/c(\d)/) || [0, 0])[1];
+    out.crowd.push({ x: ox + i * m.cell, z: oz + r * m.cell, w: m.cell, d: m.cell, people: pp ? (pp > 1 ? 1.2 : 0.12) : null, cars: cc ? (cc > 1 ? 1.1 : 0.12) : null, paint: true }); }
   // safe: markets, clinics, hospitals and schools (and every home a player owns, added in the game)
   for (const b of town.blocks.filter(b => ["market", "school"].includes(b.type))) out.safe.push({ kind: b.type, x: b.x, z: b.z, w: b.w, d: b.d, town: t.id });
   for (const h of town.houses.filter(h => ["clinic", "hospital", "school"].includes(h.type))) out.safe.push({ kind: h.type, x: h.x - h.w / 2 - 6, z: h.z - h.d / 2 - 6, w: h.w + 12, d: h.d + 12, town: t.id });

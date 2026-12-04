@@ -86,6 +86,32 @@ function GillScenes({ className = '' }) {
   ));
 }
 
+// The map builder for GHOST-HOUSE: only platform admins see the way in. The page itself also checks before saving.
+function useIsAdmin() {
+  const [admin, setAdmin] = useState(false);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const { data: s } = await supabase.auth.getSession(); if (!s || !s.session) return;
+        const { data } = await supabase.rpc('is_platform_admin'); if (live) setAdmin(data === true);
+      } catch (e) { /* not an admin */ }
+    })();
+    return () => { live = false; };
+  }, []);
+  return admin;
+}
+function MapBuilderButton({ className = '' }) {
+  const admin = useIsAdmin();
+  if (!admin) return null;
+  return (
+    <a href={`${GILL}mapmaker.html`} onClick={(e) => e.stopPropagation()}
+      className={`inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-black/60 backdrop-blur border border-amber-300/50 text-amber-200 text-sm font-black tracking-wide hover:bg-black/80 ${className}`}>
+      <MapIcon className="w-4 h-4" /> MAP BUILDER
+    </a>
+  );
+}
+
 // How many people are in GHOST-HOUSE right now: every open game joins one presence channel.
 // One channel for the whole page, however many places show the count: the realtime client hands
 // back the same channel for the same name, and a second listener can't be added once it has joined.
@@ -272,6 +298,7 @@ function DesktopGames() {
                 className="fg-play mt-6 self-start inline-flex items-center gap-2 px-8 py-4 rounded-full bg-gradient-to-b from-amber-300 to-amber-500 text-black text-base font-black tracking-wide">
                 <Play className="w-5 h-5 fill-black" /> PLAY {g.title}
               </button>
+              {g.id === 'gill' && <MapBuilderButton className="mt-3 self-start" />}
               {g.id === 'gill' && <PlayingNow className="mt-3" />}
               <p className="mt-3 text-[11px] text-white/45">Free for everyone. New things land every week.{g.id === 'gill' && ` ${PLAY_NOTE}`}</p>
             </div>
@@ -388,6 +415,7 @@ function PhoneGames({ open }) {
             </div>
           </button>
         ))}
+        {GAMES.slice(1).some(g => g.id === 'gill') && <MapBuilderButton className="mt-3 w-full" />}
 
         {/* What's coming */}
         <p className="mt-8 text-[10px] font-bold tracking-[0.3em] text-white/45 uppercase">Next on Feelz Games</p>

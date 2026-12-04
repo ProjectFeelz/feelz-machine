@@ -1,0 +1,1529 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Ghost House Map Maker</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: tools on the left, the survey sheet in the middle, the selected thing on the right. One dark look, on purpose. */
+:root {
+  --ground: #0d0a16; --sheet: #15101f; --panel: #1b1528; --line: #2c2340; --ink: #ece6f7; --dim: #9a8fb3;
+  --violet: #6a32c9; --violet-hi: #8a5bdc; --ok: #59c48a; --warn: #e3a64b;
+  --display: "Chakra Petch", "Arial Narrow", Arial, sans-serif; --body: Inter, system-ui, Arial, sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--ink); font: 13px/1.4 var(--body); overflow: hidden; }
+.app { height: 100%; display: grid; grid-template-columns: 236px 1fr 290px; grid-template-rows: auto 1fr; padding-left: max(0px, env(safe-area-inset-left, 0px)); padding-right: max(0px, env(safe-area-inset-right, 0px)); }
+header { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 10px max(16px, env(safe-area-inset-left, 0px)) 10px max(16px, env(safe-area-inset-right, 0px)); border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+header h1 { font: 700 18px var(--display); letter-spacing: .08em; margin: 0; text-transform: uppercase; }
+header h1 b { color: var(--violet-hi); }
+header .sp { flex: 1; }
+header .stat { font: 600 11px var(--display); color: var(--dim); letter-spacing: .06em; text-transform: uppercase; }
+header .stat b { color: var(--ink); font-variant-numeric: tabular-nums; }
+button { font: 600 12px var(--body); color: var(--ink); background: #241c36; border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; cursor: pointer; }
+button:hover { border-color: var(--violet-hi); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--violet-hi); outline-offset: 1px; }
+button.go { background: var(--violet); border-color: var(--violet); color: #fff; }
+button.on { background: var(--violet); border-color: var(--violet-hi); color: #fff; }
+aside { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 14px; scrollbar-width: none; }
+aside::-webkit-scrollbar { display: none; }
+aside.right { border-right: 0; border-left: 1px solid var(--line); }
+.sec h2 { font: 700 11px var(--display); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); margin: 0 0 8px; }
+.tools { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.tools button { display: flex; align-items: center; gap: 7px; justify-content: flex-start; padding: 7px 8px; }
+.pal { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.pal button { display: flex; align-items: center; gap: 7px; padding: 6px 7px; text-align: left; min-width: 0; }
+.pal button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ic { width: 22px; height: 22px; flex: none; }
+.layers label { display: flex; align-items: center; gap: 8px; padding: 3px 0; color: var(--dim); }
+.hint { color: var(--dim); font-size: 12px; }
+main { position: relative; overflow: hidden; background: var(--sheet); }
+canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; }
+.toast { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--violet); padding: 7px 14px; border-radius: 8px; font-weight: 600; opacity: 0; transition: opacity .2s; pointer-events: none; }
+.toast.show { opacity: 1; }
+.field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.field span { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; font-family: var(--display); }
+input, select { font: 500 13px var(--body); color: var(--ink); background: #120e1c; border: 1px solid var(--line); border-radius: 6px; padding: 7px 8px; width: 100%; box-sizing: border-box; }
+.row { display: flex; gap: 6px; flex-wrap: wrap; }
+.legend { display: grid; grid-template-columns: 1fr; gap: 5px; }
+.legend div { display: flex; align-items: center; gap: 8px; color: var(--dim); }
+.legend i { width: 16px; height: 10px; border-radius: 2px; flex: none; }
+.modal { position: fixed; inset: 0; background: rgba(5, 3, 10, .7); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 5; }
+.modal .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; width: min(640px, 100%); display: flex; flex-direction: column; gap: 10px; }
+.modal textarea { width: 100%; height: 260px; box-sizing: border-box; background: #120e1c; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; font: 12px ui-monospace, Consolas, monospace; }
+.chip { font: 700 11px var(--display); letter-spacing: .08em; text-transform: uppercase; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); }
+.chip.ok { color: var(--ok); border-color: var(--ok); } .chip.bad { color: var(--warn); border-color: var(--warn); }
+.check { display: grid; grid-template-columns: 18px 1fr auto auto; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.check i { font-style: normal; font-weight: 700; text-align: center; } .check.ok i { color: var(--ok); } .check.bad i { color: var(--warn); } .check.nice i { color: var(--dim); }
+.check b { display: block; font-size: 12px; } .check small { display: block; color: var(--dim); font-size: 11px; line-height: 1.3; }
+.check button { padding: 5px 8px; font-size: 11px; }
+.check.clash { grid-template-columns: 18px 1fr; }
+.check.clash .acts { grid-column: 2; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.pick { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; padding: 10px; }
+.pick small { color: var(--dim); font-weight: 500; }
+.modal .card { max-height: 90vh; overflow-y: auto; scrollbar-width: none; }
+@media (max-width: 900px) {
+  body { overflow: auto; }
+  .app { grid-template-columns: 1fr; grid-template-rows: auto auto 70vh auto; height: auto; }
+  aside { border-right: 0; border-bottom: 1px solid var(--line); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  .tools, .pal { grid-template-columns: repeat(3, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+</style>
+
+<div class="app">
+  <header>
+    <h1>Ghost House <b>Map Maker</b></h1>
+    <span class="stat">Sheet <b id="stSize">1200 x 900 m</b></span>
+    <span class="stat">Roads <b id="stRoads">0 km</b></span>
+    <span class="stat">Across by car <b id="stDrive">0 s</b></span>
+    <span class="stat">Homes <b id="stHomes">0</b></span>
+    <span class="sp"></span>
+    <select id="townSel" aria-label="Which town" style="width:auto;max-width:170px"></select>
+    <input id="townName" aria-label="Town name" placeholder="Town name" style="width:130px">
+    <button id="newTown">New place</button>
+    <span class="chip" id="readyChip">Checking...</span>
+    <span class="stat" id="saveState">Not saved yet</span>
+    <button id="undoBtn" title="Undo (Ctrl+Z)">Undo</button>
+    <button id="exportBtn">Show map data</button>
+    <button id="saveBtn" class="go">Save map</button>
+  </header>
+
+  <aside>
+    <div class="sec">
+      <h2>Tool</h2>
+      <div class="tools" id="tools"></div>
+      <p class="hint" id="toolHint"></p>
+      <p class="hint" id="layNote" style="display:none;color:#ffb347;font-weight:700"></p>
+    </div>
+    <div class="sec" id="palSec">
+      <h2 id="palTitle">Ground</h2>
+      <div class="pal" id="pal"></div>
+    </div>
+    <div class="sec">
+      <h2>Roads</h2>
+      <div class="row">
+        <button id="autoRoads" class="go">Build the road network</button>
+      </div>
+      <p class="hint">Streets round every block, links between them with spare routes, a ring road, roads out to the wild, tunnels through mountains and bridges over water. Your own roads stay.</p>
+    </div>
+    <div class="sec">
+      <h2>Sheet</h2>
+      <button id="growBtn">Make the sheet bigger</button>
+      <p class="hint">Adds room on every side. Everything on it stays where it is.</p>
+    </div>
+    <div class="sec">
+      <h2>Layers</h2>
+      <div class="layers" id="layers"></div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <canvas id="cv" aria-label="The map sheet"></canvas>
+    <div class="zoom"><button id="zOut" aria-label="Zoom out">-</button><button id="zFit">Fit</button><button id="zIn" aria-label="Zoom in">+</button></div>
+    <div class="toast" id="toast"></div>
+    <div id="tip" style="position:absolute;pointer-events:none;background:rgba(11,8,18,.95);border:1px solid #6a32c9;border-radius:6px;padding:5px 8px;font:600 12px Inter,sans-serif;color:#ece6f7;display:none;white-space:nowrap;z-index:3"></div>
+  </main>
+
+  <aside class="right">
+    <div class="sec" id="inspect">
+      <h2>Selected</h2>
+      <p class="hint" id="noSel">Pick the Move tool and tap a block, a house, a road or a landmark to change it.</p>
+      <div id="selBox" hidden></div>
+    </div>
+    <div class="sec">
+      <h2>Checklist</h2>
+      <div id="checks"></div>
+    </div>
+    <div class="sec">
+      <h2>Legend</h2>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div class="sec">
+      <h2>Keys</h2>
+      <p class="hint">Space + drag or right-drag to pan. Wheel to zoom. R turns a house or landmark. Delete removes what's selected. Ctrl+Z undoes.</p>
+    </div>
+  </aside>
+</div>
+
+<div id="ghGate" style="display:none;position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:99;background:#2a1f3d;color:#ece6f7;border:1px solid #6a32c9;border-radius:12px;padding:10px 16px;gap:12px;align-items:center;font:600 13px Inter,Arial,sans-serif"><p style="margin:0"></p><a href="/" style="color:#ffd76a">Sign in</a><button onclick="this.parentNode.style.display='none'" style="background:none;border:0;color:#aaa;cursor:pointer">x</button></div>
+<script src="../run/vendor/supabase-2.45.4/supabase.js"></script>
+<script>
+/* The map maker on feelzmachine.com: maps are saved to Supabase (table gill_maps), where the game reads them, so a
+   save reaches every player. Only a platform admin, signed in on this site, can save. The page talks to the same
+   store the map maker artifact did, through window.claude.use("db"), so the maker itself is unchanged. */
+(function () {
+  const sb = window.supabase.createClient("https://bycdnwenbjusxpowojdb.supabase.co", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ5Y2Rud2VuYmp1c3hwb3dvamRiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk1MjIzOTYsImV4cCI6MjA4NTA5ODM5Nn0.ixUISqTydgNOKJn9w_p7po15mG9kE25yL0HbHprRHj4", { auth: { persistSession: true, autoRefreshToken: true } });
+  window.GH_SB = sb;
+  const idOf = path => path.replace(/^maps\//, "");
+  const db = {
+    doc(path) { const id = idOf(path); return {
+      async get() { const { data, error } = await sb.from("gill_maps").select("id,map,name,saved_at").eq("id", id).maybeSingle(); if (error) throw error;
+        if (!data) return { exists: false, data: () => ({}) };
+        const m = data.map; return { exists: true, data: () => (id === "_index" ? m : { map: JSON.stringify(m), name: data.name, savedAt: data.saved_at }) }; },
+      async set(obj) { if (!db.canSave) throw new Error("only a signed-in platform admin can save"); const map = typeof obj.map === "string" ? JSON.parse(obj.map) : obj;
+        const { error } = await sb.from("gill_maps").upsert({ id, map, name: obj.name || null, saved_at: new Date().toISOString() }); if (error) throw error; }
+    }; }
+  };
+  let ready = null;
+  async function admin() {
+    const { data: s } = await sb.auth.getSession();
+    if (!s || !s.session) return "signin";
+    const { data } = await sb.rpc("is_platform_admin"); if (data !== true) return "notadmin";
+    // first time on the site: bring in the maps as they are in the game today
+    const { count } = await sb.from("gill_maps").select("id", { count: "exact", head: true });
+    if (!count) { const seed = await fetch("world/maps_seed.json").then(r => r.json()); const rows = Object.entries(seed).map(([id, map]) => ({ id, map, name: map.name || id, saved_at: new Date().toISOString() }));
+      const { error } = await sb.from("gill_maps").upsert(rows); if (error) return "seedfail:" + error.message; }
+    return "ok";
+  }
+  window.claude = { use: async kind => { if (kind !== "db") return null; ready = ready || admin(); const r = await ready;
+    if (r !== "ok") { const box = document.getElementById("ghGate"); box.style.display = "flex"; box.querySelector("p").textContent =
+      r === "signin" ? "You're looking at the live map. Sign in on feelzmachine.com with your admin account to save changes." : r === "notadmin" ? "This account can look, but only a platform admin can save the map." : "Couldn't set up the maps: " + r.slice(9); }
+    db.canSave = r === "ok"; return db; } };
+})();
+</script>
+<script>
+/* ---------- icons: the Ghost House set, a cut-corner badge with a glyph ---------- */
+const GLYPH = {
+  rdp: "M6 13l6-5 6 5v6H6z M10 19v-4h4v4",
+  township: "M4 13l4-3 4 3v6H4z M12 13l4-3 4 3v6h-8z",
+  suburb: "M5 12l7-6 7 6 M7 11v8h10v-8 M12 19v-4",
+  cbd: "M6 19V8h5v11 M13 19V4h5v15 M8 11h1 M8 14h1 M15 7h1 M15 10h1 M15 13h1",
+  industrial: "M4 19V11l5 3V11l5 3V6h4v13z",
+  market: "M4 9h16l-2-4H6z M5 9v10h14V9 M9 19v-5h6v5",
+  park: "M12 4c3 0 5 3 5 6s-2 5-5 5-5-2-5-5 2-6 5-6z M12 15v5",
+  farm: "M4 19l8-10 8 10z M12 9v-4 M8 19v-3h8v3",
+  school: "M4 10l8-4 8 4-8 4z M7 12v4c2 2 8 2 10 0v-4",
+  base: "M6 19V9l6-5 6 5v10 M9 19v-6h6v6 M12 4V1",
+  airport: "M12 3v18 M4 13l8-4 8 4 M9 20h6",
+  tunnel: "M4 19V12a8 8 0 0116 0v7 M8 19v-6a4 4 0 018 0v6",
+  station: "M7 4h10v11H7z M7 10h10 M9 19l-2 2 M15 19l2 2 M9 15v4 M15 15v4",
+  cave: "M3 19l4-9 4 4 3-7 7 12z M10 19a2 2 0 014 0",
+  mountain: "M3 19l6-11 4 6 3-4 5 9z",
+  hill: "M3 18c3-6 6-8 9-8s6 2 9 8z",
+  forest: "M8 4l4 7H4z M16 7l4 7h-8z M8 11v8 M16 14v5",
+  water: "M3 10c3-3 6 3 9 0s6 3 9 0 M3 15c3-3 6 3 9 0s6 3 9 0",
+  veld: "M4 19c1-4 2-6 3-8 M9 19c0-4 1-7 2-10 M14 19c0-3 1-6 3-8 M19 19c-1-3-1-5 0-7",
+  desert: "M3 17c4-4 8-4 18 0 M7 12a2 2 0 104 0 2 2 0 10-4 0",
+  erase: "M5 15l7-7 6 6-5 5H8z M12 19h7",
+  ruins: "M4 20V10h3v10 M10 20v-7h3v7 M16 20V8h3v12 M3 20h18", mine: "M4 20l8-14 8 14 M8 20v-4h8v4 M12 6V3",
+  lookout: "M9 21l1-12h4l1 12 M8 9h8l-1-4H9z M10 13h4 M10 17h4", wreck: "M3 14l9-3 9 3 M12 11V6 M9 18l3-7 3 7 M5 9l2 2",
+  camp: "M3 20l9-14 9 14z M12 6v14 M8 20l4-6 4 6", cache: "M4 9h16v10H4z M4 13h16 M10 13v2h4v-2 M7 9l2-4h6l2 4",
+  move: "M12 3v18 M3 12h18 M12 3l-3 3 M12 3l3 3 M12 21l-3-3 M12 21l3-3 M3 12l3-3 M3 12l3 3 M21 12l-3-3 M21 12l-3 3",
+  paint: "M4 20c4 0 5-2 5-4l9-9-3-3-9 9c-2 0-4 1-4 4z",
+  block: "M4 4h16v16H4z M4 10h16 M10 4v16",
+  house: "M5 12l7-6 7 6v8H5z",
+  road: "M8 3L6 21 M16 3l2 18 M12 5v3 M12 11v3 M12 17v3",
+  rail: "M8 3v18 M16 3v18 M6 6h12 M6 11h12 M6 16h12",
+  landmark: "M12 3l3 6 6 1-5 4 2 7-6-4-6 4 2-7-5-4 6-1z",
+  hand: "M8 12V5a1.5 1.5 0 013 0v6 M11 11V4a1.5 1.5 0 013 0v7 M14 11V6a1.5 1.5 0 013 0v8c0 4-3 7-6 7-4 0-6-3-8-6l-1-2c-.5-1 1-2 2-1l3 3"
+};
+function badgeSVG(key, col = "#8a5bdc") {
+  return `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 1h14l4 4v14l-4 4H5l-4-4V5z" fill="#120e1c" stroke="${col}" stroke-width="1.4"/><path d="${GLYPH[key] || GLYPH.landmark}" fill="none" stroke="#ece6f7" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" transform="translate(3 3) scale(.75)"/></svg>`;
+}
+const P2D = {};
+const glyphPath = k => P2D[k] || (P2D[k] = new Path2D(GLYPH[k] || GLYPH.landmark));
+const BADGE = new Path2D("M5 1h14l4 4v14l-4 4H5l-4-4V5z");
+
+/* ---------- what can go on the map ---------- */
+const GROUND = {
+  mountain: { name: "Mountains", col: "#5a4a6b", h: 3 }, hill: { name: "Hills", col: "#4b5a43", h: 1 },
+  forest: { name: "Forest", col: "#2f5a3a", h: 0 }, veld: { name: "Highveld grass", col: "#6b6a3a", h: 0 },
+  desert: { name: "Desert", col: "#8a6a3e", h: 0 }, water: { name: "River or lake", col: "#24476e", h: -1 }
+};
+const GCODE = { mountain: "m", hill: "h", forest: "f", veld: "v", desert: "d", water: "w" };
+const CODEG = Object.fromEntries(Object.entries(GCODE).map(([k, v]) => [v, k]));
+const BLOCKS = {
+  land: { name: "Free land for sale", col: "#3d6b5e", house: "" }, farmland: { name: "Farmland for sale", col: "#8f8a3c", house: "" },
+  township: { name: "Township", col: "#7d5a3c", house: "rdp" }, suburb: { name: "Suburb", col: "#4f7a55", house: "townhouse" },
+  cbd: { name: "City centre", col: "#5d6578", house: "office" }, flats: { name: "Flats", col: "#6e5a80", house: "apartments" },
+  industrial: { name: "Industrial", col: "#6b6457", house: "warehouse" }, market: { name: "Shops and market", col: "#8a4f63", house: "shopstrip" },
+  school: { name: "School grounds", col: "#5f7a8a", house: "school" }, park: { name: "Park", col: "#3e6e46", house: "" },
+  farm: { name: "Farm", col: "#7a7a3e", house: "" }, base: { name: "Ghost House base", col: "#4a2a8a", house: "ghosthouse" },
+  services: { name: "Services", col: "#4f7476", house: "" }
+};
+const HOUSES = {
+  rdp: { name: "RDP house", w: 7, d: 7 }, rdp2: { name: "Double RDP", w: 9, d: 7 }, matchbox: { name: "Matchbox house", w: 8, d: 8 },
+  wendy: { name: "Wendy house", w: 5, d: 4 }, townhouse: { name: "Townhouse", w: 12, d: 8 }, tuscan: { name: "Tuscan villa", w: 16, d: 14 },
+  apartments: { name: "Apartments", w: 14, d: 14 }, flats: { name: "Block of flats", w: 13, d: 13 }, hostelblock: { name: "Hostel block", w: 22, d: 10 },
+  office: { name: "Office tower", w: 16, d: 16 }, warehouse: { name: "Warehouse", w: 24, d: 16 }, shopstrip: { name: "Shopping strip", w: 20, d: 8 },
+  spaza: { name: "Spaza shop", w: 6, d: 6 }, tuckshop: { name: "Tuckshop", w: 6, d: 4 }, shebeen: { name: "Shebeen", w: 11, d: 8 },
+  church: { name: "Church", w: 12, d: 18 }, clinic: { name: "Clinic", w: 15, d: 10 }, school: { name: "School", w: 20, d: 12 },
+  library: { name: "Library", w: 16, d: 12 }, hospital: { name: "Hospital", w: 22, d: 18 }, firestation: { name: "Fire station", w: 16, d: 12 },
+  studio: { name: "Music studio", w: 12, d: 10 }, gym: { name: "Boxing gym", w: 14, d: 10 }, mall: { name: "Mall", w: 30, d: 24 },
+  ghosthouse: { name: "Ghost House HQ", w: 18, d: 14 }, taxirank: { name: "Taxi rank", w: 24, d: 16 }, filling: { name: "Filling station", w: 18, d: 14 },
+  trainstation: { name: "Train station", w: 34, d: 14 }
+};
+const MARKS = {
+  airport: { name: "Airport", w: 180, d: 70, col: "#5a5f6e" }, tunnel: { name: "Tunnel mouth", w: 14, d: 8, col: "#3a3346" },
+  station: { name: "Train station", w: 30, d: 10, col: "#4c5566" }, cave: { name: "Cave", w: 10, d: 8, col: "#3b2f2a" },
+  base: { name: "Ghost House HQ", w: 24, d: 20, col: "#4a2a8a" }, bridge: { name: "Bridge", w: 12, d: 30, col: "#5d5a66" },
+  ruins: { name: "Old ruins", w: 30, d: 24, col: "#5a4d3e" }, mine: { name: "Old mine shaft", w: 14, d: 14, col: "#4a3b30" },
+  lookout: { name: "Lookout tower", w: 8, d: 8, col: "#4d4a5a" }, wreck: { name: "Crashed plane", w: 24, d: 18, col: "#55505e" },
+  camp: { name: "Abandoned camp", w: 20, d: 16, col: "#4f5a3c" }, cache: { name: "Hidden stash", w: 6, d: 6, col: "#6a32c9" }
+};
+// Every road and railway runs on a level: on the ground, underground, or up in a sky lane where
+// hover traffic and trains fly over everything. Only ground-level ones can clash with blocks and water.
+// How a road or track is laid: straight along the grid, at any angle, or curving round a corner. Ends snap
+// onto the roads and tracks already there, like track pieces clicking together.
+// Crowds: painted over the ground, a cell at a time. People and traffic are painted separately.
+const LIFE = { peopleBusy: { name: "Busy with people", k: "p", v: 2, col: "rgba(255,120,200,.45)" }, peopleQuiet: { name: "Few people", k: "p", v: 1, col: "rgba(255,120,200,.18)" },
+  carsBusy: { name: "Heavy traffic", k: "c", v: 2, col: "rgba(255,190,60,.45)" }, carsQuiet: { name: "Light traffic", k: "c", v: 1, col: "rgba(255,190,60,.18)" }, clear: { name: "Clear", k: "", v: 0, col: "" } };
+const BRIDGE_STYLES = { flat: "Flat deck", arch: "Arch", suspension: "Suspension", truss: "Steel truss" };
+const SHAPES = { straight: "Straight", angle: "Any angle", curve: "Curve", ramp: "On / off ramp" }, LANES = { 1: "Single lane", 2: "Two lanes" };
+const LEVELS = { ground: { name: "On the ground" }, under: { name: "Underground" }, sky: { name: "Sky lane (flying)" } };
+const onGround = r => !r.level || r.level === "ground";
+const ROAD = { highway: { name: "Highway", w: 14, col: "#2b2733", edge: "#d9b85a" }, main: { name: "Main road", w: 10, col: "#2f2a38", edge: "#b8aed0" }, street: { name: "Street", w: 7, col: "#36303f", edge: "#6d6580" } };
+
+/* ---------- the map itself ---------- */
+let CELL = 10;
+let map = blankMap(1200, 900);
+function blankMap(w, h) { return { v: 1, w, h, cell: 10, ground: "", blocks: [], houses: [], roads: [], rails: [], marks: [] }; }
+let grid = new Uint8Array(0);   // ground codes, one per 10 m cell (0 = plain)
+const GLIST = ["", ...Object.keys(GROUND)];
+function cols() { return Math.ceil(map.w / CELL); } function rows() { return Math.ceil(map.h / CELL); }
+function unpackGround() {
+  grid = new Uint8Array(cols() * rows());
+  let i = 0; const s = map.ground || "";
+  for (const m of s.matchAll(/(\d+)([.a-z])/g)) { const n = +m[1], g = m[2] === "." ? 0 : GLIST.indexOf(CODEG[m[2]]); for (let k = 0; k < n && i < grid.length; k++) grid[i++] = Math.max(0, g); }
+}
+function packGround() {
+  let out = "", run = 0, cur = -1;
+  const code = g => g ? GCODE[GLIST[g]] : ".";
+  for (let i = 0; i < grid.length; i++) { if (grid[i] === cur) run++; else { if (run) out += run + code(cur); cur = grid[i]; run = 1; } }
+  if (run) out += run + code(cur);
+  map.ground = out;
+}
+const groundAt = (x, z) => { const c = Math.floor(x / CELL), r = Math.floor(z / CELL); if (c < 0 || r < 0 || c >= cols() || r >= rows()) return ""; return GLIST[grid[r * cols() + c]]; };
+let uid = 1; const nid = p => p + (uid++).toString(36) + Math.random().toString(36).slice(2, 5);
+
+/* ---------- what a building is, at a glance: its colour says the kind, its icon says which ---------- */
+const HOUSE_CATS = {
+  home: { name: "Homes", col: "#d9b38c", glyph: "rdp", ks: ["rdp", "rdp2", "matchbox", "wendy", "townhouse", "tuscan"] },
+  flats: { name: "Flats and hostels", col: "#b9a3e6", glyph: "cbd", ks: ["apartments", "flats", "hostelblock"] },
+  work: { name: "Offices and warehouses", col: "#9fb3c8", glyph: "industrial", ks: ["office", "warehouse"] },
+  shop: { name: "Shops", col: "#e58fa6", glyph: "market", ks: ["shopstrip", "spaza", "tuckshop", "shebeen", "mall"] },
+  service: { name: "Services", col: "#7fd1c7", glyph: "school", ks: ["church", "clinic", "school", "library", "hospital", "firestation", "taxirank", "filling", "trainstation", "studio", "gym"] },
+  hq: { name: "Ghost House HQ", col: "#a07cf0", glyph: "base", ks: ["ghosthouse"] }
+};
+const houseCat = k => Object.values(HOUSE_CATS).find(c => c.ks.includes(k)) || HOUSE_CATS.home;
+Object.assign(GLYPH, {
+  clinic: "M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z", fire: "M12 3c2 4 6 5 6 10a6 6 0 01-12 0c0-3 2-4 2-7 2 1 3 3 4 3 0-2-1-4 0-6z",
+  taxi: "M4 16l2-6h12l2 6v3H4z M8 10l1-3h6l1 3 M7 19v2 M17 19v2", pump: "M6 20V5h8v15 M6 10h8 M14 9h3l2 3v5a1 1 0 01-2 0v-3",
+  church: "M11 3h2v5h4v2h-4v11h-2V10H7V8h4z", book: "M4 5h6a2 2 0 012 2v12a2 2 0 00-2-2H4z M20 5h-6a2 2 0 00-2 2v12a2 2 0 012-2h6z",
+  note: "M9 18V6l10-2v12 M9 18a2 2 0 11-4 0 2 2 0 014 0z M19 16a2 2 0 11-4 0 2 2 0 014 0z", gym: "M3 12h18 M6 8v8 M18 8v8 M4 10v4 M20 10v4",
+  glass: "M7 4h10l-2 16H9z M8 9h8", shed: "M5 19V11l7-5 7 5v8z M9 19v-5h6v5", tower: "M7 20V4h10v16 M10 8h1 M13 8h1 M10 12h1 M13 12h1 M10 16h1 M13 16h1"
+});
+const HOUSE_GLYPH = { rdp: "rdp", rdp2: "rdp", matchbox: "rdp", wendy: "shed", townhouse: "suburb", tuscan: "suburb", apartments: "cbd", flats: "cbd", hostelblock: "cbd", office: "tower",
+  warehouse: "industrial", shopstrip: "market", spaza: "market", tuckshop: "market", shebeen: "glass", mall: "market", church: "church", clinic: "clinic", hospital: "clinic", school: "school",
+  library: "book", firestation: "fire", taxirank: "taxi", filling: "pump", trainstation: "station", studio: "note", gym: "gym", ghosthouse: "base" };
+function thingName(h) {
+  if (!h) return "";
+  if (h.kind === "house") return (HOUSES[h.o[0]] || {}).name || h.o[0];
+  if (h.kind === "block") { const t = BLOCKS[h.o.type] || {}; return `${h.o.name || t.name} · ${t.name} · ${h.o.w} x ${h.o.d} m`; }
+  if (h.kind === "road") return (h.o.name ? h.o.name + " · " : "") + (ROAD[h.o.cls] || {}).name;
+  if (h.kind === "mark") return h.o.name || (MARKS[h.o.type] || {}).name;
+  if (h.kind === "rail") return "Railway";
+  if (h.kind === "town") { const f = foot(h.o); return f ? f.name : "Town"; }
+  return "";
+}
+
+/* ---------- view ---------- */
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const view = { s: 0.8, x: 0, y: 0 };   // screen = (world * s) + offset
+let dpr = 1;
+function resize() { const r = cv.getBoundingClientRect(); dpr = Math.min(2, window.devicePixelRatio || 1); cv.width = Math.max(1, r.width * dpr); cv.height = Math.max(1, r.height * dpr); draw(); }
+function fit() { const r = cv.getBoundingClientRect(); view.s = Math.min(r.width / (map.w + 60), r.height / (map.h + 60)); view.x = (r.width - map.w * view.s) / 2; view.y = (r.height - map.h * view.s) / 2; draw(); }
+const toWorld = (sx, sy) => [(sx - view.x) / view.s, (sy - view.y) / view.s];
+
+/* ---------- tools ---------- */
+const TOOLS = [
+  ["move", "Move", "move", "Tap a block to select it and drag it (its houses come too). Drag any white square on its edge to shrink or stretch it: the houses refit. Shops, services and HQ can be dragged on their own any time. For a single home, tap its block first, then the home."],
+  ["life", "Crowds", "paint", "Paint where it's busy with people or traffic, or quiet. Drag to paint; the game fills those streets to match."],
+  ["ground", "Ground", "paint", "Paint mountains, hills, forest, veld, desert and water. Drag to paint."],
+  ["block", "Blocks", "block", "Drag on empty ground to draw a block. Grab a block you already drew to move it. Drag a white square on its edge to shrink or stretch it, houses and all."],
+  ["house", "Houses", "house", "Tap to place the chosen house. R turns it."],
+  ["road", "Roads", "road", "Drag to lay a road: straight, at any angle or round a curve. Its ends click onto the roads already there, and starting at a road's end carries it on. It turns orange where it meets a hill, mountain or water."],
+  ["rail", "Railway", "rail", "Drag to lay track, like a road. Start a drag at the end of a line to carry it on. Tap a line with Erase (or Undo) to take it away."],
+  ["place", "Towns", "base", "Pick a saved town, then tap the world map to put it there. Drag it to move it."],
+  ["mark", "Landmarks", "landmark", "Tap to place an airport, a tunnel, a station, a cave or the base."],
+  ["erase", "Erase", "erase", "Tap a thing to remove it, or drag over painted ground to clear it."],
+  ["pan", "Pan", "hand", "Drag to move round the sheet."]
+];
+let tool = "block", pick = { life: "peopleBusy", ground: "mountain", block: "township", house: "rdp", road: "main", mark: "airport" }, brush = 2;
+const layerOn = { ground: true, blocks: true, houses: true, roads: true, rails: true, marks: true, grid: true };
+function buildTools() {
+  const t = document.getElementById("tools"); t.innerHTML = "";
+  const world = map.kind === "world";
+  if (world && (tool === "block" || tool === "house")) tool = "move"; if (!world && tool === "place") tool = "block";
+  for (const [k, name, ic] of TOOLS.filter(t => world ? t[0] !== "block" && t[0] !== "house" : t[0] !== "place")) { const b = document.createElement("button"); b.innerHTML = badgeSVG(ic) + `<span>${name}</span>`; b.className = tool === k ? "on" : ""; b.onclick = () => { tool = k; buildTools(); buildPal(); }; t.appendChild(b); }
+  document.getElementById("toolHint").textContent = TOOLS.find(x => x[0] === tool)[3];
+}
+function buildPal() {
+  const sec = document.getElementById("palSec"), pal = document.getElementById("pal"), title = document.getElementById("palTitle"); pal.innerHTML = "";
+  const lists = { life: [LIFE, "Crowds"], ground: [GROUND, "Ground"], erase: [GROUND, "Ground"], block: [BLOCKS, "Block type"], house: [HOUSES, "House type"], road: [ROAD, "Road type"], rail: [{}, "Railway"], mark: [MARKS, "Landmark"] };
+  if (tool === "place") {
+    sec.hidden = false; title.textContent = "Your towns";
+    const left = towns.filter(t => t.id !== "world" && !map.towns.some(q => q.id === t.id));
+    if (!left.length) { pal.innerHTML = `<p class="hint" style="grid-column:1/-1">Every saved town is on the map. Make another with New place.</p>`; return; }
+    for (const t of left) { const b = document.createElement("button"); b.innerHTML = badgeSVG("base") + "<span></span>"; b.querySelector("span").textContent = t.name; b.className = pick.place === t.id ? "on" : ""; b.onclick = () => { pick.place = t.id; buildPal(); }; pal.appendChild(b); }
+    return;
+  }
+  const L = lists[tool]; sec.hidden = !L || tool === "erase"; if (!L || tool === "erase") return;
+  title.textContent = L[1];
+  for (const [k, v] of Object.entries(L[0])) {
+    const b = document.createElement("button"); const ic = tool === "house" ? (k.startsWith("rdp") || k === "matchbox" || k === "wendy" ? "rdp" : ["apartments", "flats", "office", "hostelblock"].includes(k) ? "cbd" : ["warehouse"].includes(k) ? "industrial" : ["shopstrip", "spaza", "tuckshop", "shebeen", "mall"].includes(k) ? "market" : ["school", "library"].includes(k) ? "school" : k === "ghosthouse" ? "base" : "suburb") : tool === "road" ? "road" : k;
+    b.innerHTML = badgeSVG(ic, v.col || "#8a5bdc") + `<span></span>`; b.querySelector("span").textContent = v.name;
+    b.className = pick[tool] === k ? "on" : ""; b.onclick = () => { pick[tool] = k; buildPal(); }; pal.appendChild(b);
+  }
+  if (tool === "road" || tool === "rail") {
+    const r = document.createElement("div"); r.className = "row"; r.style.gridColumn = "1 / -1";
+    const lab = document.createElement("p"); lab.className = "hint"; lab.style.margin = "6px 0 0"; lab.textContent = "Level"; r.appendChild(lab);
+    for (const [k, v] of Object.entries(LEVELS)) { const b = document.createElement("button"); b.textContent = v.name; b.className = (pick.level || "ground") === k ? "on" : ""; b.onclick = () => { pick.level = k; buildPal(); }; r.appendChild(b); }
+    pal.appendChild(r);
+    const row = (title, opts, key, def) => { const q = document.createElement("div"); q.className = "row"; q.style.gridColumn = "1 / -1"; const l = document.createElement("p"); l.className = "hint"; l.style.margin = "6px 0 0"; l.textContent = title; q.appendChild(l);
+      for (const [k, v] of Object.entries(opts)) { const b = document.createElement("button"); b.textContent = v; b.className = String(pick[key] ?? def) === String(k) ? "on" : ""; b.onclick = () => { pick[key] = k; buildPal(); }; q.appendChild(b); } pal.appendChild(q); };
+    row("Shape", SHAPES, "shape", "straight");
+    if (tool === "road") row("Lanes", LANES, "lanes", 2);
+  }
+  if (tool === "ground") {
+    const r = document.createElement("div"); r.className = "row"; r.style.gridColumn = "1 / -1";
+    for (const n of [1, 2, 4, 8]) { const b = document.createElement("button"); b.textContent = (n * CELL * 2 - CELL) + " m brush"; b.className = brush === n ? "on" : ""; b.onclick = () => { brush = n; buildPal(); }; r.appendChild(b); }
+    pal.appendChild(r);
+  }
+}
+function buildLayers() {
+  const el = document.getElementById("layers"); el.innerHTML = "";
+  for (const [k, n] of [["ground", "Ground"], ["blocks", "Blocks"], ["houses", "Houses"], ["roads", "Roads"], ["rails", "Railway"], ["marks", "Landmarks"], ["grid", "Grid lines"]]) {
+    const l = document.createElement("label"); l.innerHTML = `<input type="checkbox" id="ly-${k}" ${layerOn[k] ? "checked" : ""}> <span>${n}</span>`;
+    l.querySelector("input").onchange = e => { layerOn[k] = e.target.checked; draw(); }; el.appendChild(l);
+  }
+}
+function buildLegend() {
+  const el = document.getElementById("legend"); el.innerHTML = "";
+  for (const c of Object.values(HOUSE_CATS)) el.insertAdjacentHTML("beforeend", `<div><i style="background:${c.col}"></i><span>${c.name}</span></div>`);
+  for (const [k, v] of Object.entries(GROUND)) el.insertAdjacentHTML("beforeend", `<div>${badgeSVG(k, v.col)}<span>${v.name}</span></div>`);
+  for (const [k, v] of Object.entries(BLOCKS)) el.insertAdjacentHTML("beforeend", `<div><i style="background:${v.col}"></i><span>${v.name}</span></div>`);
+  for (const [k, v] of Object.entries(ROAD)) el.insertAdjacentHTML("beforeend", `<div><i style="background:${v.col};border:2px solid ${v.edge}"></i><span>${v.name}</span></div>`);
+  for (const [k, v] of Object.entries(MARKS)) el.insertAdjacentHTML("beforeend", `<div>${badgeSVG(k, "#8a5bdc")}<span>${v.name}</span></div>`);
+}
+
+/* ---------- drawing ---------- */
+function draw() {
+  const W = cv.width, H = cv.height; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = "#0b0812"; ctx.fillRect(0, 0, W, H);
+  ctx.setTransform(dpr * view.s, 0, 0, dpr * view.s, dpr * view.x, dpr * view.y);
+  ctx.fillStyle = "#15101f"; ctx.fillRect(0, 0, map.w, map.h);
+  if (layerOn.ground) { const c = cols(); for (let r = 0; r < rows(); r++) for (let i = 0; i < c; i++) { const g = grid[r * c + i]; if (!g) continue; ctx.fillStyle = GROUND[GLIST[g]].col; ctx.fillRect(i * CELL, r * CELL, CELL + 0.6, CELL + 0.6); }
+    // mountain and hill relief ticks
+    ctx.strokeStyle = "rgba(0,0,0,.25)"; ctx.lineWidth = 1.2; for (let r = 0; r < rows(); r += 2) for (let i = 0; i < c; i += 2) { const g = GLIST[grid[r * c + i]]; if (g === "mountain") { ctx.beginPath(); ctx.moveTo(i * CELL + 2, r * CELL + 8); ctx.lineTo(i * CELL + 5, r * CELL + 2); ctx.lineTo(i * CELL + 8, r * CELL + 8); ctx.stroke(); } if (g === "water") { ctx.strokeStyle = "rgba(160,200,255,.18)"; ctx.beginPath(); ctx.moveTo(i * CELL + 1, r * CELL + 5); ctx.quadraticCurveTo(i * CELL + 3, r * CELL + 3, i * CELL + 5, r * CELL + 5); ctx.quadraticCurveTo(i * CELL + 7, r * CELL + 7, i * CELL + 9, r * CELL + 5); ctx.stroke(); ctx.strokeStyle = "rgba(0,0,0,.25)"; } } }
+  if (layerOn.grid) {
+    ctx.lineWidth = 0.4 / view.s; ctx.strokeStyle = "rgba(160,140,210,.10)"; ctx.beginPath();
+    if (view.s > 0.6) { for (let x = 0; x <= map.w; x += CELL) { ctx.moveTo(x, 0); ctx.lineTo(x, map.h); } for (let z = 0; z <= map.h; z += CELL) { ctx.moveTo(0, z); ctx.lineTo(map.w, z); } }
+    ctx.stroke(); ctx.lineWidth = 1 / view.s; ctx.strokeStyle = "rgba(160,140,210,.22)"; ctx.beginPath();
+    const g2 = map.w > 2000 ? 250 : 50; for (let x = 0; x <= map.w; x += g2) { ctx.moveTo(x, 0); ctx.lineTo(x, map.h); } for (let z = 0; z <= map.h; z += g2) { ctx.moveTo(0, z); ctx.lineTo(map.w, z); } ctx.stroke();
+    ctx.fillStyle = "rgba(200,185,240,.5)"; ctx.font = `${11 / view.s}px Chakra Petch, sans-serif`; const step = map.w > 2000 ? 500 : 100; for (let x = 0; x <= map.w; x += step) ctx.fillText(x + "", x + 2 / view.s, -4 / view.s); for (let z = step; z <= map.h; z += step) ctx.fillText(z + "", -34 / view.s, z + 4 / view.s);
+  }
+  if (map.kind === "world") drawTownsOnWorld();
+  if (layerOn.blocks) for (const b of map.blocks) { const PLOT = plotOf(b); if (!PLOT) continue; ctx.strokeStyle = "rgba(170,240,210,.5)"; ctx.lineWidth = 1 / view.s; ctx.setLineDash([3 / view.s, 3 / view.s]); ctx.beginPath();
+    for (let x = b.x + PLOT; x < b.x + b.w; x += PLOT) { ctx.moveTo(x, b.z); ctx.lineTo(x, b.z + b.d); } for (let z = b.z + PLOT; z < b.z + b.d; z += PLOT) { ctx.moveTo(b.x, z); ctx.lineTo(b.x + b.w, z); } ctx.stroke(); ctx.setLineDash([]);
+    if (PLOT * view.s > 34) { ctx.fillStyle = "rgba(220,255,240,.75)"; ctx.font = `600 ${9 / view.s}px Inter, sans-serif`; let n = 1; for (let z = b.z; z + PLOT <= b.z + b.d + 0.1; z += PLOT) for (let x = b.x; x + PLOT <= b.x + b.w + 0.1; x += PLOT) ctx.fillText("#" + n++, x + 3 / view.s, z + 11 / view.s); } }
+  if (layerOn.blocks) for (const b of map.blocks) { const t = BLOCKS[b.type] || BLOCKS.township; ctx.fillStyle = t.col + "88"; ctx.fillRect(b.x, b.z, b.w, b.d); ctx.lineWidth = (sel && sel.o === b ? 2.5 : 1.2) / view.s; ctx.strokeStyle = sel && sel.o === b ? "#ffffff" : t.col; ctx.strokeRect(b.x, b.z, b.w, b.d);
+  }
+  if (layerOn.roads) {
+    for (const pass of [0, 1]) for (const r of map.roads) { const t0 = ROAD[r.cls] || ROAD.main, t = r.lanes === 1 ? { ...t0, w: t0.w * 0.6 } : t0; if (!onGround(r)) continue; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.lineWidth = pass ? t.w : t.w + 2.4; ctx.strokeStyle = pass ? (r.tun ? "rgba(40,36,50,.55)" : t.col) : (sel && sel.o === r ? "#ffffff" : t.edge); if (r.tun && !pass) ctx.setLineDash([6, 4]); ctx.beginPath(); r.pts.forEach(([x, z], i) => i ? ctx.lineTo(x, z) : ctx.moveTo(x, z)); ctx.stroke(); ctx.setLineDash([]); }
+    // underground: a dark dashed line; sky lanes: a glowing cyan line drawn over everything below
+    for (const r of map.roads) { if (onGround(r)) continue; const t = ROAD[r.cls] || ROAD.main, picked = sel && sel.o === r; ctx.lineCap = "round";
+      if (r.level === "under") { ctx.strokeStyle = picked ? "#fff" : "rgba(160,150,190,.75)"; ctx.lineWidth = t.w * 0.6; ctx.setLineDash([t.w, t.w * 0.7]); }
+      else { ctx.strokeStyle = picked ? "#fff" : "rgba(95,232,255,.85)"; ctx.lineWidth = Math.max(2 / view.s, t.w * 0.35); ctx.setLineDash([]); ctx.shadowColor = "#5fe8ff"; ctx.shadowBlur = 8; }
+      ctx.beginPath(); r.pts.forEach(([x, z], i) => i ? ctx.lineTo(x, z) : ctx.moveTo(x, z)); ctx.stroke(); ctx.setLineDash([]); ctx.shadowBlur = 0; }
+    ctx.strokeStyle = "rgba(255,240,180,.35)"; ctx.lineWidth = 0.6; ctx.setLineDash([4, 5]);
+    for (const r of map.roads) if (r.cls !== "street" && onGround(r)) { ctx.beginPath(); r.pts.forEach(([x, z], i) => i ? ctx.lineTo(x, z) : ctx.moveTo(x, z)); ctx.stroke(); }
+    ctx.setLineDash([]);
+  }
+  if (layerOn.rails) for (const r of map.rails) { if (r.level === "under") { ctx.strokeStyle = sel && sel.o === r ? "#fff" : "rgba(184,174,208,.6)"; ctx.lineWidth = 2; ctx.setLineDash([5, 4]); ctx.beginPath(); r.pts.forEach(([x, z], i) => i ? ctx.lineTo(x, z) : ctx.moveTo(x, z)); ctx.stroke(); ctx.setLineDash([]); continue; }
+    if (r.level === "sky") { ctx.shadowColor = "#5fe8ff"; ctx.shadowBlur = 8; }
+    ctx.strokeStyle = sel && sel.o === r ? "#fff" : r.level === "sky" ? "#7ff0ff" : "#b8aed0"; ctx.lineWidth = 2.2; ctx.beginPath(); r.pts.forEach(([x, z], i) => i ? ctx.lineTo(x, z) : ctx.moveTo(x, z)); ctx.stroke(); ctx.lineWidth = 5; ctx.setLineDash([0.8, 3]); ctx.stroke(); ctx.setLineDash([]); ctx.shadowBlur = 0; }
+  if (railDraft) { ctx.strokeStyle = "#8a5bdc"; ctx.lineWidth = 2; ctx.beginPath(); railDraft.forEach(([x, z], i) => i ? ctx.lineTo(x, z) : ctx.moveTo(x, z)); ctx.stroke(); }
+  if (layerOn.houses) for (const h of map.houses) { const [k, x, z, rot] = h; const t = HOUSES[k] || HOUSES.rdp, c = houseCat(k); ctx.save(); ctx.translate(x, z); ctx.rotate((rot || 0) * Math.PI / 2);
+    ctx.fillStyle = sel && sel.o === h ? "#ffffff" : c.col; ctx.fillRect(-t.w / 2, -t.d / 2, t.w, t.d); ctx.strokeStyle = "rgba(10,6,18,.8)"; ctx.lineWidth = 0.6; ctx.strokeRect(-t.w / 2, -t.d / 2, t.w, t.d);
+    const px = Math.min(t.w, t.d) * view.s; if (px > 14) { const g = Math.min(t.w, t.d) * 0.8; ctx.rotate(-(rot || 0) * Math.PI / 2); ctx.translate(-g / 2, -g / 2); ctx.scale(g / 24, g / 24); ctx.strokeStyle = "#140e20"; ctx.lineWidth = 2.2; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke(glyphPath(HOUSE_GLYPH[k] || c.glyph)); }
+    ctx.restore(); }
+  if (layerOn.blocks) for (const b of map.blocks) { const t = BLOCKS[b.type] || BLOCKS.township, fs = 12 / view.s, label = (b.name || t.name).toUpperCase();
+    ctx.font = `700 ${fs}px Chakra Petch, sans-serif`; const tw = ctx.measureText(label).width; ctx.fillStyle = "rgba(11,8,18,.88)"; ctx.fillRect(b.x + 3 / view.s, b.z + 3 / view.s, tw + 10 / view.s, fs + 8 / view.s);
+    ctx.fillStyle = t.col; ctx.fillRect(b.x + 3 / view.s, b.z + 3 / view.s, 3 / view.s, fs + 8 / view.s); ctx.fillStyle = "#ece6f7"; ctx.fillText(label, b.x + 9 / view.s, b.z + 3 / view.s + fs + 1 / view.s); }
+  if (map.life && (tool === "life" || layerOn.ground)) for (const [key, v] of Object.entries(map.life)) { const [r, i] = key.split(",").map(Number);
+    const p = +(v.match(/p(\d)/) || [0, 0])[1], c = +(v.match(/c(\d)/) || [0, 0])[1];
+    if (p) { ctx.fillStyle = p > 1 ? LIFE.peopleBusy.col : LIFE.peopleQuiet.col; ctx.fillRect(i * CELL, r * CELL, CELL, CELL / 2); }
+    if (c) { ctx.fillStyle = c > 1 ? LIFE.carsBusy.col : LIFE.carsQuiet.col; ctx.fillRect(i * CELL, r * CELL + CELL / 2, CELL, CELL / 2); } }
+  if (layerOn.marks) for (const m of map.marks) { const t0 = MARKS[m.type] || MARKS.tunnel, t = m.type === "bridge" && m.len ? { ...t0, d: m.len } : t0; ctx.save(); ctx.translate(m.x, m.z); ctx.rotate((m.rot || 0) * Math.PI / 2);
+    ctx.fillStyle = t.col; ctx.fillRect(-t.w / 2, -t.d / 2, t.w, t.d); if (m.type === "airport") { ctx.fillStyle = "#1a1722"; ctx.fillRect(-t.w / 2 + 6, -6, t.w - 12, 12); ctx.strokeStyle = "#eee"; ctx.lineWidth = 0.8; ctx.setLineDash([6, 5]); ctx.beginPath(); ctx.moveTo(-t.w / 2 + 10, 0); ctx.lineTo(t.w / 2 - 10, 0); ctx.stroke(); ctx.setLineDash([]); }
+    ctx.strokeStyle = sel && sel.o === m ? "#fff" : "#8a5bdc"; ctx.lineWidth = 1.2 / view.s; ctx.strokeRect(-t.w / 2, -t.d / 2, t.w, t.d); ctx.restore();
+    const sz = 22 / view.s; ctx.save(); ctx.translate(m.x - sz / 2, m.z - sz / 2); ctx.scale(sz / 24, sz / 24); ctx.fillStyle = "#120e1c"; ctx.fill(BADGE); ctx.strokeStyle = "#8a5bdc"; ctx.lineWidth = 1.4; ctx.stroke(BADGE); ctx.translate(3, 3); ctx.scale(.75, .75); ctx.strokeStyle = "#ece6f7"; ctx.lineWidth = 1.8; ctx.lineCap = "round"; ctx.stroke(glyphPath(m.type)); ctx.restore(); }
+  if (sel && sel.kind === "block" && map.blocks.includes(sel.o)) { const r = 5 / view.s; for (const [, hx, hz] of handles(sel.o)) { ctx.fillStyle = "#ffffff"; ctx.fillRect(hx - r, hz - r, r * 2, r * 2); ctx.strokeStyle = "#6a32c9"; ctx.lineWidth = 1.5 / view.s; ctx.strokeRect(hx - r, hz - r, r * 2, r * 2); } }
+  if (drag && drag.box) { const b = drag.box; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5 / view.s; ctx.setLineDash([5 / view.s, 4 / view.s]); ctx.strokeRect(b.x, b.z, b.w, b.d); ctx.setLineDash([]); }
+  if (drag && drag.rail) { ctx.strokeStyle = drag.note ? "#ffb347" : "#ffffff"; ctx.globalAlpha = 0.7; ctx.lineWidth = 3; ctx.setLineDash([2, 3]); ctx.beginPath(); drag.rail.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
+  if (drag && drag.road) { ctx.strokeStyle = drag.note ? "#ffb347" : "#fff"; ctx.lineWidth = (ROAD[pick.road] || ROAD.main).w * (String(pick.lanes) === "1" ? 0.6 : 1); ctx.globalAlpha = 0.45; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.beginPath(); drag.road.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.stroke(); ctx.globalAlpha = 1; }
+  { const hintEl = document.getElementById("layNote"); if (hintEl) { hintEl.textContent = drag && (drag.road || drag.rail) && drag.note || ""; hintEl.style.display = hintEl.textContent ? "block" : "none"; } }
+  ctx.strokeStyle = "#8a5bdc"; ctx.lineWidth = 2 / view.s; ctx.strokeRect(0, 0, map.w, map.h);
+  stats();
+}
+function stats() {
+  let L = 0; for (const r of map.roads) for (let i = 1; i < r.pts.length; i++) L += Math.hypot(r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1]);
+  document.getElementById("stRoads").textContent = (L / 1000).toFixed(1) + " km";
+  document.getElementById("stDrive").textContent = Math.round(Math.hypot(map.w, map.h) * 1.25 / 16) + " s";
+  document.getElementById("stHomes").textContent = map.houses.length;
+  document.getElementById("stSize").textContent = map.w + " x " + map.h + " m";
+  checksSoon();
+}
+
+/* ---------- picking ---------- */
+let sel = null;
+function hit(x, z) {
+  const tol = 6 / view.s;
+  if (layerOn.marks) for (let i = map.marks.length - 1; i >= 0; i--) { const m = map.marks[i], t = MARKS[m.type] || MARKS.tunnel, w = (m.rot || 0) % 2 ? t.d : t.w, d = (m.rot || 0) % 2 ? t.w : t.d; if (Math.abs(x - m.x) < w / 2 + tol && Math.abs(z - m.z) < d / 2 + tol) return { kind: "mark", o: m }; }
+  // Buildings that are one of a kind (services, shops, HQ) can always be picked. Homes can be picked once
+  // their block is selected (tap the block, then the house), when zoomed in, or outside a block.
+  const inSelBlock = sel && sel.kind === "block" && x >= sel.o.x && x <= sel.o.x + sel.o.w && z >= sel.o.z && z <= sel.o.z + sel.o.d;
+  const inAny = map.blocks.some(b => x >= b.x && x <= b.x + b.w && z >= b.z && z <= b.z + b.d);
+  if (layerOn.houses) for (let i = map.houses.length - 1; i >= 0; i--) { const h = map.houses[i]; if (houseCat(h[0]) === HOUSE_CATS.home && !(view.s >= 1.6 || inSelBlock || !inAny)) continue; const t = HOUSES[h[0]] || HOUSES.rdp, w = (h[3] || 0) % 2 ? t.d : t.w, d = (h[3] || 0) % 2 ? t.w : t.d; if (Math.abs(x - h[1]) < w / 2 && Math.abs(z - h[2]) < d / 2) return { kind: "house", o: h }; }
+  if (false) for (let i = map.houses.length - 1; i >= 0; i--) { const h = map.houses[i], t = HOUSES[h[0]] || HOUSES.rdp, w = (h[3] || 0) % 2 ? t.d : t.w, d = (h[3] || 0) % 2 ? t.w : t.d; if (Math.abs(x - h[1]) < w / 2 && Math.abs(z - h[2]) < d / 2) return { kind: "house", o: h }; }
+  if (layerOn.rails) for (const r of map.rails) if (nearLine(r.pts, x, z) < 6 + tol * 1.5) return { kind: "rail", o: r };
+  if (layerOn.roads) for (let i = map.roads.length - 1; i >= 0; i--) { const r = map.roads[i], t = ROAD[r.cls] || ROAD.main; if (nearLine(r.pts, x, z) < t.w / 2 + tol) return { kind: "road", o: r }; }
+  if (map.kind === "world") for (let i = map.towns.length - 1; i >= 0; i--) { const f = foot(map.towns[i]); if (f && x >= f.x && x <= f.x + f.w && z >= f.z && z <= f.z + f.d) return { kind: "town", o: map.towns[i] }; }
+  if (layerOn.blocks) for (let i = map.blocks.length - 1; i >= 0; i--) { const b = map.blocks[i]; if (x >= b.x - tol && x <= b.x + b.w + tol && z >= b.z - tol && z <= b.z + b.d + tol) return { kind: "block", o: b }; }
+  return null;
+}
+function nearLine(pts, x, z) { let best = 1e9; for (let i = 1; i < pts.length; i++) { const [ax, az] = pts[i - 1], [bx, bz] = pts[i], dx = bx - ax, dz = bz - az, L = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L)); best = Math.min(best, Math.hypot(ax + dx * t - x, az + dz * t - z)); } return best; }
+const snap = (v, s = CELL) => Math.round(v / s) * s;
+// the nearest place to join on: the end or bend of a road or track first, then anywhere along one, else the grid
+function joinPt(x, z, kind) {
+  const list = kind === "rail" ? map.rails : map.roads; let best = null, bd = 14 / Math.max(0.35, view.s);
+  for (const r of list) for (const p of r.pts) { const d = Math.hypot(p[0] - x, p[1] - z); if (d < bd) { bd = d; best = [p[0], p[1]]; } }
+  // landmarks connect too: a road or track drawn to a station, tunnel, bridge or airport clicks onto it
+  for (const m of map.marks) { const d = Math.hypot(m.x - x, m.z - z); if (d < bd + 6) { bd = d; best = [m.x, m.z]; } }
+  if (best) return { p: best, joined: true };
+  bd = 9 / Math.max(0.35, view.s);
+  for (const r of list) for (let i = 1; i < r.pts.length; i++) { const [ax, az] = r.pts[i - 1], [bx, bz] = r.pts[i], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)), px = ax + vx * t, pz = az + vz * t, d = Math.hypot(px - x, pz - z); if (d < bd) { bd = d; best = [Math.round(px), Math.round(pz)]; } }
+  return best ? { p: best, joined: true } : { p: [snap(x, 5), snap(z, 5)], joined: false };
+}
+// the line from a to the pointer, in the chosen shape
+function layPath(a, x, z, kind) {
+  const j = joinPt(x, z, kind), shape = pick.shape || "straight";
+  let b = j.p;
+  if (!j.joined && shape === "straight") b = Math.abs(b[0] - a[0]) >= Math.abs(b[1] - a[1]) ? [b[0], a[1]] : [a[0], b[1]];
+  if (!j.joined && shape === "angle") { const L = Math.hypot(b[0] - a[0], b[1] - a[1]), ang = Math.round(Math.atan2(b[1] - a[1], b[0] - a[0]) / (Math.PI / 12)) * (Math.PI / 12); b = [Math.round(a[0] + Math.cos(ang) * L), Math.round(a[1] + Math.sin(ang) * L)]; }
+  if (shape === "ramp") {
+    // leaves (or joins) the road it starts on at a shallow angle: out along that road, then easing away to the end
+    let dir = null; for (const r of (kind === "rail" ? map.rails : map.roads)) for (let i = 1; i < r.pts.length; i++) { const [ax, az] = r.pts[i - 1], [bx, bz] = r.pts[i], vx = bx - ax, vz = bz - az, L = Math.hypot(vx, vz) || 1, t = ((a[0] - ax) * vx + (a[1] - az) * vz) / (L * L); if (t < -0.01 || t > 1.01) continue; if (Math.hypot(ax + vx * t - a[0], az + vz * t - a[1]) < 2) { dir = [vx / L, vz / L]; break; } }
+    if (!dir) return [a, b];
+    if ((b[0] - a[0]) * dir[0] + (b[1] - a[1]) * dir[1] < 0) dir = [-dir[0], -dir[1]];
+    const D = Math.hypot(b[0] - a[0], b[1] - a[1]), c = [a[0] + dir[0] * D * 0.6, a[1] + dir[1] * D * 0.6], pts = [];
+    for (let i = 0; i <= 10; i++) { const t = i / 10, u = 1 - t; pts.push([Math.round(u * u * a[0] + 2 * u * t * c[0] + t * t * b[0]), Math.round(u * u * a[1] + 2 * u * t * c[1] + t * t * b[1])]); }
+    return pts;
+  }
+  if (shape !== "curve") return [a, b];
+  // a quarter turn: out along the longer side, round the corner, in along the other
+  const dx = b[0] - a[0], dz = b[1] - a[1], c = Math.abs(dx) >= Math.abs(dz) ? [b[0], a[1]] : [a[0], b[1]], pts = [];
+  for (let i = 0; i <= 10; i++) { const t = i / 10, u = 1 - t; pts.push([Math.round(u * u * a[0] + 2 * u * t * c[0] + t * t * b[0]), Math.round(u * u * a[1] + 2 * u * t * c[1] + t * t * b[1])]); }
+  return pts;
+}
+// what the line runs over: hills, mountains, water
+function crossing(pts) {
+  const seen = new Set(), c = cols();
+  for (let i = 1; i < pts.length; i++) { const [ax, az] = pts[i - 1], [bx, bz] = pts[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 5));
+    for (let k = 0; k <= n; k++) { const x = ax + (bx - ax) * k / n, z = az + (bz - az) * k / n, r = Math.floor(z / CELL), q = Math.floor(x / CELL); if (r < 0 || q < 0 || r >= rows() || q >= c) continue; const g = GLIST[grid[r * c + q]]; if (g) seen.add(g); } }
+  return seen;
+}
+function crossingNote(pts, under) {
+  const s = crossing(pts), hi = [...s].filter(g => /mountain|hill/.test(g)), wet = [...s].some(g => /water/.test(g));
+  if (under) return wet ? "Underground under the water: in the game it's a see-through tunnel, so you watch the water life go by." : "";
+  if (hi.length && wet) return "This runs over " + hi.join(" and ") + " and water: the steep parts get a ramp or a tunnel, the water a bridge. Set Level to Underground to dig the whole way.";
+  if (hi.length) return "This climbs " + hi.join(" and ") + ": a ramp takes it over, or set Level to Underground to dig a tunnel through.";
+  if (wet) return "This crosses water: it gets a bridge. Set Level to Underground for a see-through tunnel under it.";
+  return "";
+}
+
+/* ---------- undo ---------- */
+const undoStack = [];
+function remember() { packGround(); undoStack.push(JSON.stringify(map)); if (undoStack.length > 40) undoStack.shift(); dirty(); }
+function undo() { if (railDraft) { railDraft = null; draw(); return; } const s = undoStack.pop(); if (!s) return; map = JSON.parse(s); unpackGround(); sel = null; showSel(); draw(); dirty(); }
+document.getElementById("undoBtn").onclick = undo;
+
+/* ---------- pointer ---------- */
+let moveOnce = null, drag = null, railDraft = null, spaceHeld = false; const pts = new Map();
+cv.addEventListener("contextmenu", e => e.preventDefault());
+cv.addEventListener("pointerdown", e => {
+  cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.offsetX, e.offsetY]);
+  if (pts.size === 2) { const [a, b] = [...pts.values()]; drag = { pinch: true, d0: Math.hypot(a[0] - b[0], a[1] - b[1]), s0: view.s, mx: (a[0] + b[0]) / 2, my: (a[1] + b[1]) / 2, vx: view.x, vy: view.y }; return; }
+  const [x, z] = toWorld(e.offsetX, e.offsetY);
+  if (tool === "pan" || e.button === 2 || e.button === 1 || spaceHeld) { drag = { pan: true, sx: e.offsetX, sy: e.offsetY, vx: view.x, vy: view.y }; return; }
+  if (tool === "life") { remember(); drag = { life: true }; lifeAt(x, z); return; }
+  if (tool === "ground" || (tool === "erase" && !hit(x, z))) { remember(); drag = { paint: true }; paintAt(x, z); return; }
+  // With Blocks picked, grabbing a block you already drew moves it (drag its corner to resize).
+  let force = null;
+  if (tool === "block" || tool === "house") { const b = [...map.blocks].reverse().find(b => x >= b.x && x <= b.x + b.w && z >= b.z && z <= b.z + b.d); const hh = tool === "house" ? hit(x, z) : null;
+    if (tool === "block" && sel && sel.kind === "block" && handleAt(sel.o, x, z)) force = sel; else if (tool === "block" && b) force = { kind: "block", o: b }; else if (hh && hh.kind === "house") force = hh; }
+  if (force) { moveOnce = tool; tool = "move"; }
+  if (tool === "block") { drag = { box: { x: snap(x), z: snap(z), w: 0, d: 0 }, x0: snap(x), z0: snap(z) }; return; }
+  if (tool === "road") { const p = joinPt(x, z, "road").p; drag = { road: [p, p.slice()], a: p }; return; }
+  if (tool === "house") { remember(); map.houses.push([pick.house, snap(x, 1), snap(z, 1), 0]); sel = { kind: "house", o: map.houses[map.houses.length - 1] }; showSel(); draw(); return; }
+  if (tool === "place") { if (pick.place) { placeTownAt(pick.place, x, z); pick.place = null; buildPal(); } else toast("Pick a town on the left first"); return; }
+  if (tool === "mark") { remember(); const m = { id: nid("m"), type: pick.mark, x: snap(x, 5), z: snap(z, 5), rot: 0, name: MARKS[pick.mark].name }; map.marks.push(m); if (m.type === "bridge") snapBridge(m); sel = { kind: "mark", o: m }; showSel(); draw(); return; }
+  if (tool === "rail") { const p = joinPt(x, z, "rail").p; drag = { rail: [p, p.slice()], a: p }; return; }
+  if (tool === "erase") { const h = hit(x, z); if (h) { remember(); removeThing(h); sel = null; showSel(); draw(); } return; }
+  if (tool === "move") {
+    const h = force || (sel && sel.kind === "block" && handleAt(sel.o, x, z) ? sel : null) || hit(x, z); sel = h; showSel(); draw(); if (!h) return;
+    remember();
+    if (h.kind === "block") { const b = h.o, handle = handleAt(b, x, z); drag = { move: h, handle, ox: x, oz: z, start: { x: b.x, z: b.z, w: b.w, d: b.d }, kids: map.houses.filter(q => q[1] > b.x && q[1] < b.x + b.w && q[2] > b.z && q[2] < b.z + b.d).map(q => [q, q[1], q[2]]), lanes: map.roads.filter(r => r.inner === b.id).map(r => [r, r.pts.map(p => p.slice())]) }; }
+    else if (h.kind === "house") drag = { move: h, ox: x, oz: z, start: { x: h.o[1], z: h.o[2] } };
+    else if (h.kind === "mark" || h.kind === "town") drag = { move: h, ox: x, oz: z, start: { x: h.o.x, z: h.o.z } };
+    else if (h.kind === "road" || h.kind === "rail") drag = { move: h, ox: x, oz: z, start: h.o.pts.map(p => p.slice()) };
+  }
+});
+cv.addEventListener("pointermove", e => {
+  if (pts.has(e.pointerId)) pts.set(e.pointerId, [e.offsetX, e.offsetY]);
+  { const tip = document.getElementById("tip"); if (!drag && e.pointerType === "mouse") { const [hx, hz] = toWorld(e.offsetX, e.offsetY), n = thingName(hit(hx, hz)); tip.style.display = n ? "block" : "none"; if (n) { tip.textContent = n; tip.style.left = (e.offsetX + 14) + "px"; tip.style.top = (e.offsetY + 14) + "px"; } } else tip.style.display = "none"; }
+  if (!drag) return;
+  if (drag.pinch && pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), s = Math.max(0.03, Math.min(8, drag.s0 * d / drag.d0)); view.x = drag.mx - (drag.mx - drag.vx) * s / drag.s0; view.y = drag.my - (drag.my - drag.vy) * s / drag.s0; view.s = s; draw(); return; }
+  const [x, z] = toWorld(e.offsetX, e.offsetY);
+  if (drag.pan) { view.x = drag.vx + e.offsetX - drag.sx; view.y = drag.vy + e.offsetY - drag.sy; draw(); return; }
+  if (drag.paint) { paintAt(x, z); return; }
+  if (drag.life) { lifeAt(x, z); return; }
+  if (drag.box) { const x1 = snap(x), z1 = snap(z); drag.box = { x: Math.min(drag.x0, x1), z: Math.min(drag.z0, z1), w: Math.abs(x1 - drag.x0), d: Math.abs(z1 - drag.z0) }; draw(); return; }
+  if (drag.rail) { drag.rail = layPath(drag.a, x, z, "rail"); drag.note = crossingNote(drag.rail, pick.level === "under"); draw(); return; }
+  if (drag.road) { drag.road = layPath(drag.a, x, z, "road"); drag.note = crossingNote(drag.road, pick.level === "under"); draw(); return; }
+  if (drag.move) {
+    const dx = x - drag.ox, dz = z - drag.oz, h = drag.move;
+    if (h.kind === "block") { const b = h.o, s = drag.start;
+      if (drag.handle) {
+        // resizing from any side or corner: everything in it stretches or squeezes along with it
+        const H = drag.handle; let x0 = s.x, z0 = s.z, x1 = s.x + s.w, z1 = s.z + s.d;
+        if (H.includes("w")) x0 = Math.min(x1 - 20, snap(s.x + dx)); if (H.includes("e")) x1 = Math.max(x0 + 20, snap(s.x + s.w + dx));
+        if (H.includes("n")) z0 = Math.min(z1 - 20, snap(s.z + dz)); if (H.includes("s")) z1 = Math.max(z0 + 20, snap(s.z + s.d + dz));
+        b.x = x0; b.z = z0; b.w = x1 - x0; b.d = z1 - z0; drag.resized = true;
+        const kx = b.w / s.w, kz = b.d / s.d;
+        for (const [q, qx, qz] of drag.kids) { q[1] = Math.round(b.x + (qx - s.x) * kx); q[2] = Math.round(b.z + (qz - s.z) * kz); }
+        for (const [r, p0] of drag.lanes || []) r.pts = p0.map(([px, pz]) => [b.x + (px - s.x) * kx, b.z + (pz - s.z) * kz]);
+      } else { b.x = snap(s.x + dx); b.z = snap(s.z + dz); const mx = b.x - s.x, mz = b.z - s.z; for (const [q, qx, qz] of drag.kids) { q[1] = qx + mx; q[2] = qz + mz; } for (const [r, p0] of drag.lanes || []) r.pts = p0.map(([px, pz]) => [px + mx, pz + mz]); } }
+    else if (h.kind === "house") { h.o[1] = snap(drag.start.x + dx, 1); h.o[2] = snap(drag.start.z + dz, 1); }
+    else if (h.kind === "mark") { h.o.x = snap(drag.start.x + dx, 5); h.o.z = snap(drag.start.z + dz, 5); }
+    else if (h.kind === "town") { h.o.x = snap(drag.start.x + dx, 20); h.o.z = snap(drag.start.z + dz, 20); }
+    else { const mx = snap(dx, 5), mz = snap(dz, 5); h.o.pts = drag.start.map(([px, pz]) => [px + mx, pz + mz]); }
+    draw();
+  }
+});
+const endDrag = e => {
+  pts.delete(e.pointerId);
+  if (!drag) return;
+  { const P = plotOf({ type: pick.block }); if (drag.box && P) { drag.box.w = Math.max(P, Math.round(drag.box.w / P) * P); drag.box.d = Math.max(P, Math.round(drag.box.d / P) * P); } }   // free land comes in whole plots
+  if (drag.box && drag.box.w >= 20 && drag.box.d >= 20) { remember(); const t = BLOCKS[pick.block]; const b = { id: nid("b"), type: pick.block, name: t.name, house: t.house, ...drag.box }; map.blocks.push(b); sel = { kind: "block", o: b }; showSel(); }
+  if (drag.rail && Math.hypot(drag.rail[drag.rail.length - 1][0] - drag.rail[0][0], drag.rail[drag.rail.length - 1][1] - drag.rail[0][1]) >= 5) {
+    remember(); const a = drag.rail[0], b = drag.rail[drag.rail.length - 1], mid = drag.rail.slice(1, -1), near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 12;
+    // started at the end of a line: the line carries on instead of a new one starting
+    const r = map.rails.find(r => near(r.pts[r.pts.length - 1], a)) || map.rails.find(r => near(r.pts[0], a));
+    const all = drag.rail.slice();
+    if (r) { if (near(r.pts[0], a) && !near(r.pts[r.pts.length - 1], a)) r.pts.unshift(...all.slice(1).reverse()); else r.pts.push(...all.slice(1)); } else map.rails.push(pick.level && pick.level !== "ground" ? { id: nid("r"), pts: all, level: pick.level } : { id: nid("r"), pts: all });
+    if (drag.note) toast(drag.note);
+  }
+  if (drag.road && Math.hypot(drag.road[drag.road.length - 1][0] - drag.road[0][0], drag.road[drag.road.length - 1][1] - drag.road[0][1]) >= 5) { remember();
+    // started on the end of a road of the same kind: that road carries on, like another piece of track clicked on
+    const a = drag.road[0], near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 3, lv = pick.level && pick.level !== "ground" ? pick.level : undefined, lanes = +(pick.lanes || 2);
+    const r = map.roads.find(r => r.cls === pick.road && (r.lanes || 2) === lanes && (r.level || undefined) === lv && (near(r.pts[r.pts.length - 1], a) || near(r.pts[0], a)));
+    let nr;
+    if (r) { if (near(r.pts[0], a) && !near(r.pts[r.pts.length - 1], a)) r.pts.unshift(...drag.road.slice(1).reverse()); else r.pts.push(...drag.road.slice(1)); nr = r; }
+    else { nr = { id: nid("r"), cls: pick.road, pts: drag.road, own: true }; if (lv) nr.level = lv; if (lanes === 1) nr.lanes = 1; map.roads.push(nr); }
+    if (onGround(nr)) splitTerrain(nr);
+    if (drag.note) toast(drag.note); }
+  if (drag.move && drag.resized && drag.move.kind === "block") refitBlock(drag.move.o, drag.kids.map(k => k[0]));
+  if (drag.move && drag.move.kind === "mark" && drag.move.o.type === "bridge") snapBridge(drag.move.o);
+  if (drag.move) { showSel(); dirty(); }
+  drag = null; if (moveOnce) { tool = moveOnce; moveOnce = null; } draw();
+};
+cv.addEventListener("pointerup", endDrag); cv.addEventListener("pointercancel", endDrag);
+cv.addEventListener("wheel", e => { e.preventDefault(); const k = Math.exp(-e.deltaY * 0.0015), s = Math.max(0.03, Math.min(8, view.s * k)); view.x = e.offsetX - (e.offsetX - view.x) * s / view.s; view.y = e.offsetY - (e.offsetY - view.y) * s / view.s; view.s = s; draw(); }, { passive: false });
+function lifeAt(x, z) {
+  const L = LIFE[pick.life || "peopleBusy"], r0 = Math.floor(z / CELL), c0 = Math.floor(x / CELL), rad = brush - 1; map.life = map.life || {};
+  for (let r = r0 - rad; r <= r0 + rad; r++) for (let i = c0 - rad; i <= c0 + rad; i++) { if (r < 0 || i < 0 || r >= rows() || i >= cols()) continue; if ((r - r0) ** 2 + (i - c0) ** 2 > rad * rad + 0.5) continue;
+    const key = r + "," + i, cur = map.life[key] || "";
+    if (!L.k) { delete map.life[key]; continue; }
+    const p = L.k === "p" ? L.v : +(cur.match(/p(\d)/) || [0, 0])[1], c = L.k === "c" ? L.v : +(cur.match(/c(\d)/) || [0, 0])[1];
+    map.life[key] = (p ? "p" + p : "") + (c ? "c" + c : ""); }
+  dirty(); draw();
+}
+function paintAt(x, z) {
+  const c = cols(), r0 = Math.floor(z / CELL), c0 = Math.floor(x / CELL), g = tool === "erase" ? 0 : GLIST.indexOf(pick.ground), rad = brush - 1;
+  for (let r = r0 - rad; r <= r0 + rad; r++) for (let i = c0 - rad; i <= c0 + rad; i++) { if (r < 0 || i < 0 || r >= rows() || i >= c) continue; if ((r - r0) ** 2 + (i - c0) ** 2 > rad * rad + 0.5) continue; grid[r * c + i] = g; }
+  draw();
+}
+function removeThing(h) {
+  if (h.kind === "town") { map.towns = map.towns.filter(t => t !== h.o); if (map.hub === h.o.id) map.hub = null; buildPal(); }
+  if (h.kind === "block") map.blocks = map.blocks.filter(b => b !== h.o);
+  if (h.kind === "house") map.houses = map.houses.filter(q => q !== h.o);
+  if (h.kind === "road") map.roads = map.roads.filter(r => r !== h.o);
+  if (h.kind === "rail") map.rails = map.rails.filter(r => r !== h.o);
+  if (h.kind === "mark") map.marks = map.marks.filter(m => m !== h.o);
+}
+addEventListener("keydown", e => {
+  if (e.target.matches("input, select, textarea")) return;
+  if (e.code === "Space") { spaceHeld = true; e.preventDefault(); }
+  if ((e.ctrlKey || e.metaKey) && e.code === "KeyZ") { e.preventDefault(); undo(); }
+  if (!sel) return;
+  if (e.code === "KeyR" && (sel.kind === "house" || sel.kind === "mark")) { remember(); if (sel.kind === "house") sel.o[3] = ((sel.o[3] || 0) + 1) % 4; else sel.o.rot = ((sel.o.rot || 0) + 1) % 4; draw(); }
+  if (e.code === "Delete" || e.code === "Backspace") { remember(); removeThing(sel); sel = null; showSel(); draw(); }
+});
+addEventListener("keyup", e => { if (e.code === "Space") spaceHeld = false; });
+
+/* ---------- the selected thing ---------- */
+function showSel() {
+  const box = document.getElementById("selBox"), none = document.getElementById("noSel");
+  box.hidden = !sel; none.hidden = !!sel; box.innerHTML = ""; if (!sel) return;
+  const add = (label, el) => { const f = document.createElement("label"); f.className = "field"; f.innerHTML = `<span>${label}</span>`; f.appendChild(el); box.appendChild(f); return el; };
+  const select = (opts, val, on) => { const s = document.createElement("select"); for (const [k, v] of Object.entries(opts)) { const o = document.createElement("option"); o.value = k; o.textContent = v.name; s.appendChild(o); } s.value = val; s.onchange = () => { remember(); on(s.value); draw(); }; return s; };
+  const text = (val, on) => { const i = document.createElement("input"); i.value = val || ""; i.onchange = () => { remember(); on(i.value); draw(); }; return i; };
+  const o = sel.o;
+  if (sel.kind === "block") {
+    add("Name", text(o.name, v => o.name = v));
+    add("Kind", select(BLOCKS, o.type, v => { o.type = v; o.house = BLOCKS[v].house || o.house; showSel(); }));
+    add("Fill with", select({ "": { name: "Nothing (open ground)" }, ...HOUSES }, o.house || "", v => o.house = v));
+    const pat = add("Layout", select({ rows: { name: "Rows facing the street" }, grid: { name: "Even grid" }, cluster: { name: "Clusters round yards" } }, o.layout || "rows", v => o.layout = v));
+    const n = map.houses.filter(q => q[1] > o.x && q[1] < o.x + o.w && q[2] > o.z && q[2] < o.z + o.d).length;
+    const info = document.createElement("p"); info.className = "hint"; info.textContent = plotOf(o) ? `${o.w} x ${o.d} m: ${Math.floor(o.w / plotOf(o)) * Math.floor(o.d / plotOf(o))} plots of ${plotOf(o)} x ${plotOf(o)} m for players to buy${o.type === "farmland" ? " and farm" : ""}.` : `${o.w} x ${o.d} m, ${n} buildings in it.`; box.appendChild(info);
+    const r = document.createElement("div"); r.className = "row";
+    const fill = document.createElement("button"); fill.className = "go"; fill.textContent = "Fill with houses"; fill.onclick = () => { remember(); fillBlock(o); showSel(); draw(); }; r.appendChild(fill);
+    const clr = document.createElement("button"); clr.textContent = "Empty it"; clr.onclick = () => { remember(); map.houses = map.houses.filter(q => !(q[1] > o.x && q[1] < o.x + o.w && q[2] > o.z && q[2] < o.z + o.d)); showSel(); draw(); }; r.appendChild(clr);
+    box.appendChild(r);
+  }
+  if (sel.kind === "house") { add("Building", select(HOUSES, o[0], v => o[0] = v)); const b = document.createElement("button"); b.textContent = "Turn (R)"; b.onclick = () => { remember(); o[3] = ((o[3] || 0) + 1) % 4; draw(); }; box.appendChild(b); }
+  if (sel.kind === "road" || sel.kind === "rail") add("Level", select(LEVELS, o.level || "ground", v => { o.level = v === "ground" ? undefined : v; renderChecks(); }));
+  if (sel.kind === "road") { add("Road type", select(ROAD, o.cls, v => o.cls = v)); add("Name", text(o.name, v => o.name = v)); const p = document.createElement("p"); p.className = "hint"; p.textContent = o.own ? "Laid by you: building the network keeps it." : "Built by the network: rebuilding replaces it. Move it to keep it as yours."; box.appendChild(p); }
+  if (sel.kind === "mark") { add("Landmark", select(MARKS, o.type, v => o.type = v)); add("Name", text(o.name, v => o.name = v));
+    if (o.type === "bridge") { add("Shape", select(BRIDGE_STYLES, o.style || "flat", v => { o.style = v; dirty(); draw(); })); add("Length (m)", text(String(o.len || 30), v => { const n = Math.max(20, Math.min(400, +v || 30)); o.len = n; dirty(); draw(); })); } }
+  if (sel.kind === "town") {
+    const f = foot(o), info = document.createElement("p"); info.className = "hint";
+    info.textContent = f ? `${f.name}: ${f.w} x ${f.d} m. ${map.hub === o.id ? "The centre: every highway starts here." : ""} ${townReady(o.id) ? "Ready for the game." : "Not ready yet: open it and work through its checklist."}` : "Loading...";
+    box.appendChild(info);
+    const r = document.createElement("div"); r.className = "row";
+    const op = document.createElement("button"); op.className = "go"; op.textContent = "Open this town"; op.onclick = () => openTown(o.id); r.appendChild(op);
+    if (map.hub !== o.id) { const hb = document.createElement("button"); hb.textContent = "Make it the centre"; hb.onclick = () => { remember(); map.hub = o.id; showSel(); draw(); }; r.appendChild(hb); }
+    box.appendChild(r);
+  }
+  if (sel.kind === "rail" && o.pts.length > 2) { const b = document.createElement("button"); b.textContent = "Take away the last stretch"; b.onclick = () => { remember(); o.pts.pop(); showSel(); draw(); }; box.appendChild(b); }
+  if (sel.kind === "rail") { const p = document.createElement("p"); p.className = "hint"; p.textContent = `Railway, ${o.pts.length} stops.`; box.appendChild(p); }
+  const del = document.createElement("button"); del.textContent = "Remove"; del.style.marginTop = "8px"; del.onclick = () => { remember(); removeThing(sel); sel = null; showSel(); draw(); }; box.appendChild(del);
+  if (sel.kind === "road" || sel.kind === "house") { /* moving a network road makes it the user's */ }
+}
+
+/* ---------- filling a block ---------- */
+function innerLanes(b) {
+  // A big block gets streets through it, about every 100 m, so it's walkable city, not one slab.
+  const nx = Math.max(1, Math.round(b.w / 100)), nz = Math.max(1, Math.round(b.d / 100)), xs = [], zs = [];
+  for (let i = 1; i < nx; i++) xs.push(snap(b.x + b.w * i / nx, 5));
+  for (let i = 1; i < nz; i++) zs.push(snap(b.z + b.d * i / nz, 5));
+  return { xs, zs };
+}
+// The grab points on a selected block: four corners and the middle of each side.
+function handles(b) { return [["nw", b.x, b.z], ["n", b.x + b.w / 2, b.z], ["ne", b.x + b.w, b.z], ["e", b.x + b.w, b.z + b.d / 2], ["se", b.x + b.w, b.z + b.d], ["s", b.x + b.w / 2, b.z + b.d], ["sw", b.x, b.z + b.d], ["w", b.x, b.z + b.d / 2]]; }
+function handleAt(b, x, z) { const r = 10 / view.s; const h = handles(b).find(([, hx, hz]) => Math.abs(hx - x) < r && Math.abs(hz - z) < r); return h ? h[0] : null; }
+// After a resize: the rows of homes are laid out again to fit the new size, and the one-of-a-kind
+// buildings (shops, services, HQ) keep their stretched places, clear of roads and of each other.
+function refitBlock(b, kids) {
+  const fillType = b.house, homes = kids.filter(q => q[0] === fillType), keep = kids.filter(q => q[0] !== fillType);
+  if (!homes.length) { for (const q of keep) if (houseOnRoad(q)) { const p = clearSpotFor(q); if (p) { q[1] = p[0]; q[2] = p[1]; } } return; }
+  fillBlock(b);
+  for (const q of keep) {
+    map.houses.push(q);
+    if (houseOnRoad(q)) { const p = clearSpotFor(q); if (p) { q[1] = p[0]; q[2] = p[1]; } }
+    const t = HOUSES[q[0]] || HOUSES.rdp;
+    map.houses = map.houses.filter(o => o === q || keep.includes(o) || !(Math.abs(o[1] - q[1]) < ((HOUSES[o[0]] || HOUSES.rdp).w + t.w) / 2 + 2 && Math.abs(o[2] - q[2]) < ((HOUSES[o[0]] || HOUSES.rdp).d + t.d) / 2 + 2));
+  }
+}
+function fillBlock(b) {
+  map.houses = map.houses.filter(q => !(q[1] > b.x && q[1] < b.x + b.w && q[2] > b.z && q[2] < b.z + b.d));
+  map.roads = map.roads.filter(r => r.inner !== b.id);
+  const L = innerLanes(b);
+  if (!["park", "farm", "farmland", "land"].includes(b.type)) {
+    // the streets through a block run right out to the street round it, so they join up
+    for (const x of L.xs) map.roads.push({ id: nid("r"), cls: "street", pts: [[x, b.z - 5], [x, b.z + b.d + 5]], own: true, inner: b.id });
+    for (const z of L.zs) map.roads.push({ id: nid("r"), cls: "street", pts: [[b.x - 5, z], [b.x + b.w + 5, z]], own: true, inner: b.id });
+  }
+  if (!b.house) return;
+  if (b.type === "base") { const hq = [b.house, Math.round(b.x + b.w / 2), Math.round(b.z + b.d / 2), 0]; map.houses.push(hq); if (houseOnRoad(hq)) { const p = clearSpotFor(hq); if (p) { hq[1] = p[0]; hq[2] = p[1]; } } return; }   // one HQ, in the middle of its grounds
+  const onLane = (x, z, t) => L.xs.some(lx => Math.abs(x - lx) < t.w / 2 + 6) || L.zs.some(lz => Math.abs(z - lz) < t.d / 2 + 6);
+  const t = HOUSES[b.house], gap = t.w < 10 ? 3 : 5, lane = 8, pad = 6, lay = b.layout || "rows";
+  const across = Math.max(1, Math.floor((b.w - pad * 2 + gap) / (t.w + gap)));
+  let z = b.z + pad + t.d / 2, rowN = 0;
+  while (z + t.d / 2 <= b.z + b.d - pad) {
+    for (let i = 0; i < across; i++) {
+      if (lay === "cluster" && (i % 4 === 3)) continue;
+      const x = b.x + pad + t.w / 2 + i * (t.w + gap);
+      if (!["park", "farm", "farmland", "land"].includes(b.type) && onLane(x, z, t)) continue;
+      map.houses.push([b.house, Math.round(x), Math.round(z), lay === "rows" ? (rowN % 2 ? 2 : 0) : 0]);
+    }
+    rowN++; z += t.d + (lay === "grid" ? gap : rowN % 2 ? gap : lane + gap);
+  }
+}
+
+/* ---------- the road network ---------- */
+function buildNetwork(quiet) {
+  if (map.kind === "world") return joinTowns();
+  if (!quiet) remember();
+  map.roads = map.roads.filter(r => r.own);
+  map.marks = map.marks.filter(m => !m.auto);
+  const B = map.blocks.slice();
+  if (!B.length) { if (!quiet) toast("Draw some blocks first"); draw(); return; }
+  const add = (cls, pts, name) => { const clean = []; for (const p of pts) { const q = [snap(p[0], 5), snap(p[1], 5)]; const l = clean[clean.length - 1]; if (!l || l[0] !== q[0] || l[1] !== q[1]) clean.push(q); } if (clean.length > 1) map.roads.push({ id: nid("r"), cls, pts: clean, name }); };
+  // streets round every block, set back so the houses face onto them
+  for (const b of B) { const o = 5; add("street", [[b.x - o, b.z - o], [b.x + b.w + o, b.z - o], [b.x + b.w + o, b.z + b.d + o], [b.x - o, b.z + b.d + o], [b.x - o, b.z - o]]); }
+  // join every block to its neighbours: a tree first, then extra links so there are other ways round
+  const C = B.map(b => [b.x + b.w / 2, b.z + b.d / 2]), n = B.length, inT = new Set([0]), links = [];
+  const dist = (i, j) => Math.hypot(C[i][0] - C[j][0], C[i][1] - C[j][1]);
+  while (inT.size < n) { let best = null; for (const i of inT) for (let j = 0; j < n; j++) if (!inT.has(j) && (!best || dist(i, j) < best[2])) best = [i, j, dist(i, j)]; links.push(best); inT.add(best[1]); }
+  const has = (i, j) => links.some(([a, b]) => (a === i && b === j) || (a === j && b === i));
+  for (let i = 0; i < n; i++) { const near = [...Array(n).keys()].filter(j => j !== i).sort((a, b) => dist(i, a) - dist(i, b)).slice(0, 2); for (const j of near) if (!has(i, j) && dist(i, j) < 420) links.push([i, j, dist(i, j)]); }
+  for (const [i, j] of links) {
+    const a = edgeToward(B[i], C[j]), b = edgeToward(B[j], C[i]);
+    const l1 = [a, [b[0], a[1]], b], l2 = [a, [a[0], b[1]], b];
+    const pick2 = cost(l1) <= cost(l2) ? l1 : l2;
+    add("main", pick2);
+  }
+  // a ring road round the built-up land, and roads out from it to the four edges of the map
+  const pad = 45, xs = B.flatMap(b => [b.x, b.x + b.w]), zs = B.flatMap(b => [b.z, b.z + b.d]);
+  const x0 = Math.max(15, Math.min(...xs) - pad), x1 = Math.min(map.w - 15, Math.max(...xs) + pad), z0 = Math.max(15, Math.min(...zs) - pad), z1 = Math.min(map.h - 15, Math.max(...zs) + pad);
+  add("highway", [[x0, z0], [x1, z0], [x1, z1], [x0, z1], [x0, z0]], "Ring road");
+  const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
+  add("highway", [[mx, z0], [mx, 0]], "North road"); add("highway", [[mx, z1], [mx, map.h]], "South road");
+  add("highway", [[x0, mz], [0, mz]], "West road"); add("highway", [[x1, mz], [map.w, mz]], "East road");
+  // the base at the heart of it all: straight roads out to the ring
+  const base = map.blocks.find(b => b.type === "base") || map.marks.find(m => m.type === "base");
+  if (base) {
+    const cx = base.w !== undefined ? base.x + base.w / 2 : base.x, cz = base.d !== undefined ? base.z + base.d / 2 : base.z;
+    const from = t => base.w !== undefined ? edgeToward(base, t) : [snap(cx, 5), snap(cz, 5)];
+    for (const [t, name] of [[[cx, z0], "Base north"], [[cx, z1], "Base south"], [[x0, cz], "Base west"], [[x1, cz], "Base east"]]) {
+      const a2 = from(t);
+      if (Math.hypot(t[0] - a2[0], t[1] - a2[1]) < 20) continue;
+      // three ways out: straight, or an L either way round; the one that crosses fewest blocks wins
+      const opts = [[a2, t], [a2, [t[0], a2[1]], t], [a2, [a2[0], t[1]], t]];
+      const best = opts.sort((p, q) => cost(p) - cost(q))[0];
+      if (crossesBlock(best, base)) continue;   // no way out that doesn't cut through a block: the links already join it up
+      add("main", best, name);
+    }
+  }
+  // tunnels through mountains, bridges over water
+  for (const r of [...map.roads]) splitTerrain(r);
+  settleTunnels();
+  if (!quiet) toast(`Road network built: ${map.roads.filter(r => !r.own).length} roads`);
+  draw(); dirty();
+}
+function crossesBlock(path, skip) {
+  for (let i = 1; i < path.length; i++) { const [ax, az] = path[i - 1], [bx, bz] = path[i], L = Math.hypot(bx - ax, bz - az);
+    for (let s = 0; s <= L; s += 5) { const x = ax + (bx - ax) * s / (L || 1), z = az + (bz - az) * s / (L || 1);
+      if (map.blocks.some(b => b !== skip && x > b.x + 2 && x < b.x + b.w - 2 && z > b.z + 2 && z < b.z + b.d - 2)) return true; } }
+  return false;
+}
+// A bridge goes onto the road it's dropped near, lined up with it, over the middle of the water there.
+function snapBridge(m) {
+  let best = null;
+  for (const r of map.roads) for (let i = 1; i < r.pts.length; i++) { const [ax, az] = r.pts[i - 1], [bx, bz] = r.pts[i], dx = bx - ax, dz = bz - az, L = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((m.x - ax) * dx + (m.z - az) * dz) / L)), px = ax + dx * t, pz = az + dz * t, d = Math.hypot(px - m.x, pz - m.z);
+    if (d < 40 && (!best || d < best.d)) best = { d, px, pz, a: [ax, az], b: [bx, bz] }; }
+  if (!best) { toast("Put a bridge on a road where it crosses water"); return; }
+  const horiz = Math.abs(best.b[0] - best.a[0]) >= Math.abs(best.b[1] - best.a[1]);
+  // slide along the road to the middle of the wet stretch nearest the drop point
+  const L = Math.hypot(best.b[0] - best.a[0], best.b[1] - best.a[1]); let run = null, runs = [];
+  for (let s2 = 0; s2 <= L; s2 += 5) { const x = best.a[0] + (best.b[0] - best.a[0]) * s2 / (L || 1), z = best.a[1] + (best.b[1] - best.a[1]) * s2 / (L || 1), w = groundAt(x, z) === "water"; if (w && !run) run = [x, z]; if ((!w || s2 + 5 > L) && run) { runs.push([(run[0] + x) / 2, (run[1] + z) / 2]); run = null; } }
+  const mid = runs.sort((p, q) => Math.hypot(p[0] - best.px, p[1] - best.pz) - Math.hypot(q[0] - best.px, q[1] - best.pz))[0] || [best.px, best.pz];
+  m.x = snap(mid[0], 5); m.z = snap(mid[1], 5); m.rot = horiz ? 1 : 0;
+}
+function edgeToward(b, [tx, tz]) {
+  const cx = b.x + b.w / 2, cz = b.z + b.d / 2, dx = tx - cx, dz = tz - cz, o = 5;
+  if (Math.abs(dx) / b.w > Math.abs(dz) / b.d) return [dx > 0 ? b.x + b.w + o : b.x - o, snap(cz, 5)];
+  return [snap(cx, 5), dz > 0 ? b.z + b.d + o : b.z - o];
+}
+function cost(path) { let c = 0; for (let i = 1; i < path.length; i++) { const [ax, az] = path[i - 1], [bx, bz] = path[i], L = Math.hypot(bx - ax, bz - az); for (let s = 0; s <= L; s += CELL) { const x = ax + (bx - ax) * s / (L || 1), z = az + (bz - az) * s / (L || 1); const g = groundAt(x, z); c += 1 + (g === "mountain" ? 6 : g === "water" ? 4 : 0) + (map.blocks.some(b => x > b.x + 2 && x < b.x + b.w - 2 && z > b.z + 2 && z < b.z + b.d - 2) ? 8 : 0); } } return c; }
+// Walk the whole road, end to end. Where it meets mountains it goes into ONE tunnel and comes out once:
+// stretches of mountain less than 150 m apart (with a gully, a stream or a lake between) are one tunnel,
+// and water inside a tunnel is passed under, not bridged. Water in the open gets one bridge per crossing.
+function roadSamples(r, step) {
+  const out = []; let dist = 0;
+  for (let i = 1; i < r.pts.length; i++) { const [ax, az] = r.pts[i - 1], [bx, bz] = r.pts[i], L = Math.hypot(bx - ax, bz - az), yaw = Math.abs(bx - ax) > Math.abs(bz - az) ? 1 : 0;
+    for (let s2 = i === 1 ? 0 : step; s2 <= L; s2 += step) { const x = ax + (bx - ax) * s2 / (L || 1), z = az + (bz - az) * s2 / (L || 1); out.push({ x, z, d: dist + s2, yaw, g: groundAt(x, z) }); }
+    dist += L; }
+  return out;
+}
+function tunnelRuns(r) {
+  const S = roadSamples(r, CELL / 2), runs = []; let cur = null;
+  for (const p of S) { if (p.g === "mountain") { if (cur && p.d - cur.end.d <= 150) cur.end = p; else { if (cur) runs.push(cur); cur = { start: p, end: p }; } } }
+  if (cur) runs.push(cur);
+  return { S, runs: runs.filter(t => t.end.d - t.start.d >= 10) };
+}
+// Cut a level road through the rock instead: the mountain beside the road becomes a cutting (hill) for 8 m either side.
+function cutCorridor(r, run) {
+  const c = cols();
+  for (const p of roadSamples(r, CELL / 2)) { if (p.d < run.start.d - 10 || p.d > run.end.d + 10) continue;
+    for (let dz = -8; dz <= 8; dz += CELL / 2) for (let dx = -8; dx <= 8; dx += CELL / 2) { const i2 = Math.floor((p.z + dz) / CELL) * c + Math.floor((p.x + dx) / CELL); if (i2 >= 0 && i2 < grid.length && GLIST[grid[i2]] === "mountain") grid[i2] = GLIST.indexOf("hill"); } }
+}
+function splitTerrain(r) {
+  if (r.level === "under" || r.level === "sky") return;
+  let { S, runs } = tunnelRuns(r);
+  const len = S.length ? S[S.length - 1].d : 0, world = map.kind === "world";
+  // a tunnel is only worth it when the road truly goes THROUGH a mountain: at least 60 m of rock, and not a road
+  // running along a range for most of its length; town streets and main roads are cut through instead
+  const keep = [];
+  for (const t of runs) { const tl = t.end.d - t.start.d;
+    // a tunnel can't begin at the road's own end (that's a town sitting on rock, so clear it instead)
+    const atEnd = t.start.d < 15 || t.end.d > len - 15;
+    // and both ends must come out onto dry, open ground: a tunnel that opens into a lake or another rock face is cut instead
+    const past = d => S.reduce((q, p) => Math.abs(p.d - d) < Math.abs(q.d - d) ? p : q, S[0]).g;
+    const badExit = ["water", "mountain"].includes(past(t.start.d - 20)) || ["water", "mountain"].includes(past(t.end.d + 20));
+    if (tl < 60 || tl > (world ? 600 : 300) || atEnd || badExit || (len > 300 && tl > len * 0.4) || (!world && r.cls !== "highway")) cutCorridor(r, t); else keep.push(t); }
+  r.tunnels = keep.map(t => [t.start.d, t.end.d]); r.tun = keep.length > 0;
+  for (const t of keep) for (const p of [t.start, t.end]) if (!map.marks.some(k => k.type === "tunnel" && Math.hypot(k.x - p.x, k.z - p.z) < 25)) map.marks.push({ id: nid("m"), type: "tunnel", x: snap(p.x, 5), z: snap(p.z, 5), rot: p.yaw, name: "Tunnel", auto: true, road: r.id });
+  S = roadSamples(r, CELL / 2);
+  const inTunnel = d => r.tunnels.some(([a, b]) => d >= a - 5 && d <= b + 5);
+  // wet stretches along the road, merged when they're under 40 m apart (one bridge, not a string of them)
+  const wet = []; let run = null;
+  for (const p of S) { if (p.g === "water" && !inTunnel(p.d)) { if (run && p.d - run.end.d <= 40) run.end = p; else wet.push(run = { start: p, end: p }); } }
+  for (const w of wet) {
+    // the road only grazes the shore, dry land right beside it: it's built up on an embankment instead (a river it crosses keeps its bridge)
+    const along = S.filter(p => p.d >= w.start.d && p.d <= w.end.d), side = along.filter(p => [-18, 18].some(o => groundAt(p.x + (p.yaw ? 0 : o), p.z + (p.yaw ? o : 0)) !== "water")).length;
+    // and the town's own ring road (a closed loop) is its edge: built up as a causeway where it meets water
+    const ring = r.pts.length > 3 && Math.hypot(r.pts[0][0] - r.pts[r.pts.length - 1][0], r.pts[0][1] - r.pts[r.pts.length - 1][1]) < 1;
+    if (ring || side > along.length * 0.5) { for (const p of S) if (p.d >= w.start.d - 5 && p.d <= w.end.d + 5)
+      for (let dz = -6; dz <= 6; dz += CELL / 2) for (let dx = -6; dx <= 6; dx += CELL / 2) { const i2 = Math.floor((p.z + dz) / CELL) * cols() + Math.floor((p.x + dx) / CELL); if (i2 >= 0 && i2 < grid.length && GLIST[grid[i2]] === "water") grid[i2] = GLIST.indexOf("veld"); } continue; }
+    const mid = (w.start.d + w.end.d) / 2, m = S.reduce((a, p) => Math.abs(p.d - mid) < Math.abs(a.d - mid) ? p : a, S[0]);
+    if (!map.marks.some(k => k.type === "bridge" && Math.hypot(k.x - m.x, k.z - m.z) < Math.max(60, (w.end.d - w.start.d) / 2))) map.marks.push({ id: nid("m"), type: "bridge", x: snap(m.x, 5), z: snap(m.z, 5), rot: m.yaw, name: "Bridge", auto: true, span: Math.round(w.end.d - w.start.d) });
+  }
+}
+// After every road has its tunnels: two roads' mouths within 60 m of each other is one tunnel too many,
+// so the shorter of the two is cut through instead, and the check runs again until none are left.
+function railTunnels() {
+  map.marks = map.marks.filter(k => !(k.type === "tunnel" && k.auto && k.name === "Rail tunnel"));
+  for (const r of map.rails || []) { if (r.level === "under" || r.level === "sky") continue;
+    const { S, runs } = tunnelRuns(r), len = S.length ? S[S.length - 1].d : 0;
+    for (const t of runs) { const tl = t.end.d - t.start.d;
+      if (tl < 60 || t.start.d < 15 || t.end.d > len - 15) { cutCorridor(r, t); continue; }
+      for (const p of [t.start, t.end]) if (!map.marks.some(k => k.type === "tunnel" && Math.hypot(k.x - p.x, k.z - p.z) < 25)) map.marks.push({ id: nid("m"), type: "tunnel", x: snap(p.x, 5), z: snap(p.z, 5), rot: p.yaw, name: "Rail tunnel", auto: true, road: r.id }); } }
+}
+// Explorer landmarks: spaced out, a few of each, never on a road, in water, in a town or on the very edge;
+// caves and mine shafts sit in rock. Returns how many were taken away.
+// Blank ground is a hole in the game. Every blank square takes the nearest soft ground around it (grass, hills,
+// forest or desert, never water or mountain); under blocks and roads it's plain grass. Returns how many were filled.
+function fillBlanks() {
+  const c = cols(), rw = rows(), V = GLIST.indexOf("veld"), soft = new Set(["veld", "hill", "forest", "desert"].map(g => GLIST.indexOf(g)));
+  const built = (x, z) => map.blocks.some(b => x > b.x - 10 && x < b.x + b.w + 10 && z > b.z - 10 && z < b.z + b.d + 10) || map.roads.some(r => nearLine(r.pts, x, z) < 15);
+  let n = 0; const q = [];
+  for (let i = 0; i < grid.length; i++) if (!grid[i]) { const x = (i % c + 0.5) * CELL, z = (Math.floor(i / c) + 0.5) * CELL; if (built(x, z)) { grid[i] = V; n++; } }
+  for (let i = 0; i < grid.length; i++) if (soft.has(grid[i])) q.push(i);
+  for (let h = 0; h < q.length; h++) { const i = q[h], x = i % c, z = Math.floor(i / c);
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + dx, Z = z + dz; if (X < 0 || Z < 0 || X >= c || Z >= rw) continue; const j = Z * c + X; if (!grid[j]) { grid[j] = grid[i]; n++; q.push(j); } } }
+  for (let i = 0; i < grid.length; i++) if (!grid[i]) { grid[i] = V; n++; }
+  return n;
+}
+// No two of the same building side by side (blocks of flats and towers excepted): each house gets a look,
+// 0 to 5, that the game turns into its own colours, roof and trim, different from its neighbours'.
+const REPEAT_OK = ["flats", "apartments", "hostelblock", "office"], LOOKS = 6;
+const nextTo = h => { const t = HOUSES[h[0]] || HOUSES.rdp; return Math.max(t.w, t.d) + 6; };   // side by side: within a house-width or so
+function sameNext(h, o) { return o !== h && o[0] === h[0] && (o[4] || 0) === (h[4] || 0) && Math.hypot(o[1] - h[1], o[2] - h[2]) < nextTo(h); }
+function samePairs() { let n = 0; for (const h of map.houses) if (!REPEAT_OK.includes(h[0]) && map.houses.some(o => sameNext(h, o))) n++; return n; }
+function diversify() {
+  for (const h of map.houses) { if (REPEAT_OK.includes(h[0])) continue;
+    const used = new Set(map.houses.filter(o => o !== h && o[0] === h[0] && Math.hypot(o[1] - h[1], o[2] - h[2]) < nextTo(h)).map(o => o[4] || 0));
+    if (!used.has(h[4] || 0)) continue;
+    // start from a different look per spot, so a street doesn't run 0, 1, 2, 0, 1, 2
+    const s0 = Math.abs(Math.round(h[1] * 7 + h[2] * 13)) % LOOKS;
+    for (let k = 0; k < LOOKS; k++) { const v = (s0 + k) % LOOKS; if (!used.has(v)) { h[4] = v; break; } } }
+  return samePairs();
+}
+// How full a block should be: the share of its ground under buildings, the rest streets, yards and space
+// between. A block under it is topped up with buildings of its own kind, on the grid, clear of its lanes.
+const FILL_TARGET = { township: 0.3, suburb: 0.25, flats: 0.3, cbd: 0.35, market: 0.3, industrial: 0.35, services: 0.26, base: 0.2, school: 0.2 };
+const FILL_SET = { base: ["studio", "gym", "library", "townhouse", "shopstrip", "apartments", "firestation"], services: ["clinic", "library", "church", "taxirank", "filling", "firestation", "school"],
+  township: ["rdp", "rdp2", "matchbox", "wendy", "spaza", "tuckshop", "shebeen"], suburb: ["townhouse", "tuscan"], flats: ["flats", "apartments", "hostelblock"], cbd: ["office", "apartments", "shopstrip"],
+  market: ["shopstrip", "spaza", "tuckshop", "mall"], industrial: ["warehouse"], school: ["school", "library"] };
+const hsize = h => { const t = HOUSES[h[0]] || HOUSES.rdp; return (h[3] || 0) % 2 ? [t.d, t.w] : [t.w, t.d]; };
+function blockCover(b) { let a = 0; for (const h of map.houses) if (h[1] > b.x && h[1] < b.x + b.w && h[2] > b.z && h[2] < b.z + b.d) { const [w, d] = hsize(h); a += w * d; } return a / (b.w * b.d); }
+function underFilled() { return map.blocks.filter(b => FILL_TARGET[b.type] && blockCover(b) < FILL_TARGET[b.type] - 0.08); }
+function topUp(b) {
+  const target = FILL_TARGET[b.type], set = FILL_SET[b.type]; if (!target || !set) return 0;
+  const lanes = map.roads.filter(r => r.inner === b.id || nearLine(r.pts, b.x + b.w / 2, b.z + b.d / 2) < Math.max(b.w, b.d));
+  let added = 0, k = 0, cover = blockCover(b);
+  // spots on a 6 m grid, taken in a spread-out order, so the block fills evenly rather than from the top down
+  const spots = []; for (let z = b.z + 5; z < b.z + b.d - 5; z += 6) for (let x = b.x + 5; x < b.x + b.w - 5; x += 6) spots.push([x, z, Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1]);
+  spots.sort((p, q) => p[2] - q[2]);
+  for (const [x, z] of spots) { if (cover >= target) break;
+    const type = set[(k + Math.floor(x / 7) + Math.floor(z / 11)) % set.length], t = HOUSES[type]; if (!t) continue;
+    const cx = x + t.w / 2, cz = z + t.d / 2;
+    if (cx + t.w / 2 > b.x + b.w - 4 || cz + t.d / 2 > b.z + b.d - 4) continue;
+    if (lanes.some(r => nearLine(r.pts, cx, cz) < (ROAD[r.cls] ? ROAD[r.cls].w : 8) / 2 + Math.max(t.w, t.d) / 2 + 1.5)) continue;
+    if (map.houses.some(h => { const [w, d] = hsize(h); return Math.abs(h[1] - cx) < (w + t.w) / 2 + 3 && Math.abs(h[2] - cz) < (d + t.d) / 2 + 3; })) continue;
+    map.houses.push([type, Math.round(cx), Math.round(cz), 0]); k++; added++; cover += t.w * t.d / (b.w * b.d);
+  }
+  return added;
+}
+const EXPLORE = ["cave", "ruins", "mine", "lookout", "wreck", "camp", "cache"];
+function tidyMarks() {
+  const world = map.kind === "world", gap = world ? 400 : 150, edge = world ? 150 : 40, cap = world ? 3 : 2, total = world ? 14 : 3, before = map.marks.length;
+  const rocky = (x, z) => { for (let dz = -30; dz <= 30; dz += 10) for (let dx = -30; dx <= 30; dx += 10) if (["mountain", "hill"].includes(groundAt(x + dx, z + dz))) return true; return false; };
+  const bad = k => k.x < edge || k.z < edge || k.x > map.w - edge || k.z > map.h - edge || groundAt(k.x, k.z) === "water"
+    || map.roads.some(r => nearLine(r.pts, k.x, k.z) < 25) || (map.rails || []).some(r => nearLine(r.pts, k.x, k.z) < 25)
+    || map.blocks.some(b => k.x > b.x - 10 && k.x < b.x + b.w + 10 && k.z > b.z - 10 && k.z < b.z + b.d + 10)
+    || (world && map.towns.some(t => { const f = foot(t); return f && k.x > f.x - 100 && k.x < f.x + f.w + 100 && k.z > f.z - 100 && k.z < f.z + f.d + 100; }))
+    || ((k.type === "cave" || k.type === "mine") && !rocky(k.x, k.z));
+  const kept = [], count = {};
+  for (const k of map.marks) { if (!EXPLORE.includes(k.type)) { kept.push(k); continue; }
+    if (bad(k) || (count[k.type] || 0) >= cap || kept.filter(o => EXPLORE.includes(o.type)).length >= total || kept.some(o => EXPLORE.includes(o.type) && Math.hypot(o.x - k.x, o.z - k.z) < gap)) continue;
+    count[k.type] = (count[k.type] || 0) + 1; kept.push(k); }
+  map.marks = kept; return before - kept.length;
+}
+function settleTunnels() {
+  railTunnels();
+  // a loose tunnel marker (no road of its own) beside a real road mouth is a leftover: drop it
+  map.marks = map.marks.filter(k => !(k.type === "tunnel" && k.auto && !k.road));
+  map.marks = map.marks.filter(k => !(k.type === "tunnel" && !k.road && map.marks.some(o => o !== k && o.type === "tunnel" && o.road && Math.hypot(o.x - k.x, o.z - k.z) < 60)));
+  for (let pass = 0; pass < 20; pass++) {
+    const T = map.marks.filter(k => k.type === "tunnel" && k.road);
+    const pair = (() => { for (const a of T) for (const b of T) if (a !== b && a.road !== b.road && Math.hypot(a.x - b.x, a.z - b.z) < 60) return [a, b]; return null; })();
+    if (!pair) return;
+    const ra = map.roads.find(r => r.id === pair[0].road), rb = map.roads.find(r => r.id === pair[1].road);
+    const tl = r => r && r.tunnels ? Math.max(0, ...r.tunnels.map(([a, b]) => b - a)) : 0;
+    const loser = tl(ra) <= tl(rb) ? ra : rb; if (!loser) return;
+    for (const t of tunnelRuns(loser).runs) cutCorridor(loser, t);
+    map.marks = map.marks.filter(k => k.road !== loser.id || k.type !== "tunnel"); loser.tunnels = []; loser.tun = false;
+  }
+}
+document.getElementById("autoRoads").onclick = () => buildNetwork();
+
+/* ---------- saving: every town is its own sheet, kept with this page, where Claude reads it ---------- */
+let db = null, dirtyFlag = false, townId = "main", towns = [{ id: "main", name: "Monte Sole" }];
+const saveState = document.getElementById("saveState"), townSel = document.getElementById("townSel"), townName = document.getElementById("townName");
+const draftKey = () => "gh-map-draft-" + townId;
+function dirty() { dirtyFlag = true; saveState.textContent = "Changes not saved"; try { packGround(); localStorage.setItem(draftKey(), JSON.stringify(map)); } catch (e) { /* no local copy */ } }
+function drawTowns() {
+  townSel.innerHTML = "";
+  { const o = document.createElement("option"); o.value = "world"; o.textContent = "★ World map"; townSel.appendChild(o); }
+  for (const t of towns) { const o = document.createElement("option"); o.value = t.id; o.textContent = t.name || "Untitled town"; townSel.appendChild(o); }
+  townSel.value = townId;
+  document.getElementById("autoRoads").textContent = map.kind === "world" ? "Join the towns" : "Build the road network"; townName.value = map.name || (towns.find(t => t.id === townId) || {}).name || "";
+}
+async function saveIndex() { if (db) await db.doc("maps/_index").set({ towns: JSON.stringify(towns), savedAt: new Date().toISOString() }); }
+async function save() {
+  packGround();
+  map.name = townName.value.trim() || map.name || "Untitled town";
+  if (townId !== "world") { const t = towns.find(t => t.id === townId); if (t) t.name = map.name; else towns.push({ id: townId, name: map.name }); TOWN_CACHE[townId] = JSON.parse(JSON.stringify(map)); }
+  drawTowns();
+  if (!db) { toast("Saving needs you signed in to Claude. Your work is kept in this browser."); return; }
+  const body = JSON.stringify(map);
+  if (body.length > 250000) { toast("This town is too big to save in one go: try fewer filled blocks"); return; }
+  try { saveState.textContent = "Saving..."; await db.doc("maps/" + townId).set({ map: body, name: map.name, savedAt: new Date().toISOString() }); await saveIndex(); dirtyFlag = false; saveState.textContent = "Saved " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); toast(map.name + " saved"); }
+  catch (e) { saveState.textContent = "Not saved"; toast("Couldn't save: " + (e && e.message ? e.message : "try again")); }
+}
+async function openTown(id) {
+  if (id === "world") return openWorld();
+  if (dirtyFlag) await save();
+  townId = id; try { localStorage.setItem("gh-map-town", id); } catch (e) { /* fine */ }
+  let m = null;
+  try { const d = db && await db.doc("maps/" + id).get(); if (d && d.exists) m = JSON.parse(d.data().map); } catch (e) { /* none */ }
+  if (!m) try { const d = localStorage.getItem(draftKey()); if (d) m = JSON.parse(d); } catch (e) { /* none */ }
+  map = m || blankMap(1200, 900); if (!map.name) map.name = (towns.find(t => t.id === id) || {}).name || "";
+  CELL = map.cell || 10; if (!map.kind) map.kind = kindOf(map);
+  undoStack.length = 0; sel = null; unpackGround(); buildTools(); buildPal(); showSel(); drawTowns(); fit(); dirtyFlag = false; saveState.textContent = m ? "Saved town loaded" : "New sheet";
+}
+townSel.onchange = () => openTown(townSel.value);
+townName.onchange = () => { map.name = townName.value.trim(); dirty(); };
+document.getElementById("newTown").onclick = newPlaceDialog;
+document.getElementById("growBtn").onclick = () => growSheet();
+document.getElementById("saveBtn").onclick = save;
+document.getElementById("exportBtn").onclick = () => {
+  packGround(); const m = document.createElement("div"); m.className = "modal";
+  m.innerHTML = `<div class="card"><h2 style="margin:0;font:700 14px var(--display);letter-spacing:.1em">MAP DATA</h2><p class="hint" style="margin:0">Saving the map is all Claude needs. This is the same data, if you want a copy.</p><textarea readonly></textarea><div class="row"><button class="go" data-a="copy">Copy</button><button data-a="close">Close</button></div></div>`;
+  m.querySelector("textarea").value = JSON.stringify(map);
+  m.onclick = async e => { const a = e.target.dataset.a; if (a === "close" || e.target === m) m.remove(); if (a === "copy") { const t = m.querySelector("textarea"); try { await navigator.clipboard.writeText(t.value); toast("Copied"); } catch (er) { t.select(); } } };
+  document.body.appendChild(m);
+};
+let tT = 0; function toast(s) { const t = document.getElementById("toast"); t.textContent = s; t.classList.add("show"); clearTimeout(tT); tT = setTimeout(() => t.classList.remove("show"), 2600); }
+
+/* ---------- what every place needs: the checklist ----------
+   Each town sheet is a city, a town or a village. The checklist says what that kind of place
+   needs before the game can use it, and every missing thing has an "Add it" button that puts it
+   somewhere sensible. Clashes (a road through a block, water with no bridge, a tunnel with no
+   mountain) are listed under it with a button to fix each one. */
+const KINDS = { city: { name: "City", w: 1200, h: 900 }, town: { name: "Town", w: 900, h: 700 }, village: { name: "Village", w: 600, h: 450 } };
+const kindOf = m => m.kind || (m.w >= 1100 ? "city" : m.w >= 800 ? "town" : "village");
+const isHome = b => b.type === "township" || b.type === "suburb" || b.type === "flats";
+const hasHouse = (...ks) => map.houses.some(h => ks.includes(h[0]));
+const hasBlock = t => map.blocks.some(b => b.type === t);
+const PLOT = 20;   // free land is sold in 20 m squares
+const FARM_PLOT = 50;   // farmland is sold in 50 m squares (a quarter hectare)
+const plotOf = b => b.type === "farmland" ? FARM_PLOT : b.type === "land" ? PLOT : 0;
+const BLOCK_SIZE = { land: [160, 120], farmland: [300, 200], township: [170, 130], suburb: [170, 130], flats: [130, 110], market: [150, 80], industrial: [170, 110], park: [110, 90], cbd: [180, 150], school: [120, 90], farm: [160, 120], services: [150, 90] };
+// need: 1 = the game needs it, 0 = good to have. A kind left out doesn't show the line at all.
+const RULES = [
+  { id: "township", label: "A township", why: "Where most people live: Koda's neighbours, spaza shops, taxis.", need: { city: 1, town: 1 }, test: () => hasBlock("township"), fix: () => addBlockFor("township") },
+  { id: "homes", label: "Enough homes", why: "Two or more blocks of homes (township, suburb or flats). A village needs one.", need: { city: 1, town: 1, village: 1 }, test: () => map.blocks.filter(isHome).length >= (kindOf(map) === "village" ? 1 : 2), fix: () => addBlockFor(hasBlock("township") || kindOf(map) === "village" ? "suburb" : "township") },
+  { id: "shops", label: "Shops", why: "A shops and market block, or for a village a spaza or tuckshop.", need: { city: 1, town: 1, village: 1 }, test: () => hasBlock("market") || (kindOf(map) === "village" && hasHouse("spaza", "tuckshop", "shopstrip", "mall")), fix: () => kindOf(map) === "village" ? addService("spaza") : addBlockFor("market") },
+  { id: "school", label: "A school", why: "Jobs, missions and where the kids are in the day.", need: { city: 1, town: 1, village: 0 }, test: () => hasHouse("school") || hasBlock("school"), fix: () => addService("school") },
+  { id: "clinic", label: "A clinic or hospital", why: "Where players wake up after a knockout: every place has one.", need: { city: 1, town: 1, village: 1 }, test: () => hasHouse("clinic", "hospital"), fix: () => addService(kindOf(map) === "city" ? "hospital" : "clinic") },
+  { id: "fire", label: "A fire station", why: "Emergency jobs and the fire truck.", need: { city: 1, town: 0 }, test: () => hasHouse("firestation"), fix: () => addService("firestation") },
+  { id: "taxi", label: "A taxi rank", why: "Hover taxis start and end here.", need: { city: 1, town: 1, village: 0 }, test: () => hasHouse("taxirank"), fix: () => addService("taxirank") },
+  { id: "fuel", label: "A filling station", why: "Hover cars run on fuel.", need: { city: 1, town: 1, village: 1 }, test: () => hasHouse("filling"), fix: () => addService("filling") },
+  { id: "industrial", label: "An industrial block", why: "Warehouses, garages and work.", need: { city: 1, town: 0 }, test: () => hasBlock("industrial"), fix: () => addBlockFor("industrial") },
+  { id: "land", label: "Free land for players", why: "Plots players can buy and build on, in 20 m squares.", need: { city: 1, town: 1, village: 1 }, test: () => hasBlock("land"), fix: () => addBlockFor("land") },
+  { id: "solid", label: "No blank ground", why: "Blank squares are holes players fall through. Filling them uses the ground around them.", need: { city: 1, town: 1, village: 1 }, test: () => !grid.some(g => !g), fix: () => fillBlanks() },
+  { id: "varied", label: "No two the same side by side", why: "Every house looks different from its neighbours (flats and towers can repeat).", need: { city: 1, town: 1, village: 1 }, test: () => samePairs() === 0, fix: () => diversify() },
+  { id: "full", label: "Blocks built up", why: "Each block holds as many homes, flats and buildings as fits its kind (about a quarter to a third of its ground).", need: { city: 1, town: 1, village: 1 }, test: () => underFilled().length === 0, fix: () => { for (const b of underFilled()) topUp(b); diversify(); } },
+  { id: "farmland", label: "Farmland for sale", why: "Open, empty land in 50 m squares for players who want to farm.", need: { city: 0, town: 1, village: 1 }, test: () => hasBlock("farmland"), fix: () => addBlockFor("farmland") },
+  { id: "park", label: "A park", why: "Open space, pets and events.", need: { city: 0, town: 0, village: 0 }, test: () => hasBlock("park"), fix: () => addBlockFor("park") },
+  { id: "water", label: "Water", why: "A river or lake: fishing, bridges, and the world's rivers run through it.", need: { city: 1, town: 0, village: 0 }, test: () => grid.some(g => GLIST[g] === "water"), fix: () => addLake() },
+  { id: "rail", label: "A train station and line", why: "Trains join this place to the other towns.", need: { city: 1, town: 0 }, test: () => map.rails.length > 0 && (map.marks.some(m => m.type === "station") || hasHouse("trainstation")), fix: () => addRail() },
+  { id: "bigblocks", label: "Blocks you can walk through", why: "A block over 160 m needs streets through it. Filling it adds them.", need: { city: 1, town: 1, village: 1 }, test: () => map.blocks.every(b => (b.w <= 160 && b.d <= 160) || ["park", "farm", "farmland", "land"].includes(b.type) || map.roads.some(r => r.inner === b.id)), fix: () => { for (const b of map.blocks) if ((b.w > 160 || b.d > 160) && !["park", "farm", "farmland", "land"].includes(b.type)) fillBlock(b); } },
+  { id: "roads", label: "Every block on a road", why: "Build the road network joins them all up.", need: { city: 1, town: 1, village: 1 }, test: () => map.blocks.length > 0 && map.blocks.every(b => map.roads.some(r => r.pts.some(p => p[0] >= b.x - 14 && p[0] <= b.x + b.w + 14 && p[1] >= b.z - 14 && p[1] <= b.z + b.d + 14))), fix: () => buildNetwork(true) },
+  { id: "exits", label: "Roads out of town", why: "Highways join this place to the others at the edges of the sheet.", need: { city: 1, town: 1, village: 1 }, test: () => map.roads.some(r => r.pts.some(p => p[0] <= 1 || p[1] <= 1 || p[0] >= map.w - 1 || p[1] >= map.h - 1)), fix: () => buildNetwork(true) }
+];
+const WORLD_RULES = [
+  { id: "solid", label: "No blank ground", why: "Blank squares are holes players fall through.", need: 1, test: () => !grid.some(g => !g), fix: () => fillBlanks() },
+  { id: "hub", label: "A centre town", why: "Every highway starts from the centre (Monte Sole).", need: 1, test: () => !!map.hub && map.towns.some(t => t.id === map.hub), fix: () => { const t = map.towns[0]; if (t) map.hub = t.id; else toast("Place a town first: pick Towns on the left"); } },
+  { id: "two", label: "At least two towns", why: "Places to travel between.", need: 1, test: () => map.towns.length >= 2, fix: () => toast("Pick Towns on the left and place another one") },
+  { id: "joined", label: "Every town joined by highway", why: "Join the towns builds the N roads out from the centre.", need: 1, test: () => map.towns.length > 0 && map.towns.every(t => { const f = foot(t); return f && map.roads.some(r => r.pts.some(p => p[0] >= f.x - 25 && p[0] <= f.x + f.w + 25 && p[1] >= f.z - 25 && p[1] <= f.z + f.d + 25)); }), fix: () => joinTowns() },
+  { id: "airport", label: "An airport", why: "Flights between the towns. Put it out in open ground between them.", need: 1, test: () => map.marks.some(m => m.type === "airport"), fix: () => addAirport() },
+  { id: "ready", label: "Every town ready", why: "Each town's own checklist is complete.", need: 0, test: () => map.towns.every(t => townReady(t.id)), fix: () => toast("Open each town marked red and add what it's missing") },
+  { id: "wrail", label: "A railway between towns", why: "Trains for the long trips.", need: 0, test: () => map.rails.length > 0, fix: () => toast("Pick Railway and tap from one town to the next") },
+  { id: "wwater", label: "A river", why: "Rivers need bridges, and make the world feel real.", need: 0, test: () => grid.some(g => GLIST[g] === "water"), fix: () => toast("Pick Ground, choose River or lake and drag a river across") }
+];
+
+/* ---------- finding room ---------- */
+function blocksCentre() {
+  if (!map.blocks.length) return [map.w / 2, map.h / 2];
+  let x = 0, z = 0; for (const b of map.blocks) { x += b.x + b.w / 2; z += b.z + b.d / 2; } return [x / map.blocks.length, z / map.blocks.length];
+}
+function areaClear(x, z, w, d, gap = 30) {
+  if (x < 20 || z < 20 || x + w > map.w - 20 || z + d > map.h - 20) return false;
+  for (const b of map.blocks) if (x < b.x + b.w + gap && x + w + gap > b.x && z < b.z + b.d + gap && z + d + gap > b.z) return false;
+  for (const m of map.marks) { const t = MARKS[m.type] || MARKS.tunnel; if (Math.abs(x + w / 2 - m.x) < (w + t.w) / 2 + 10 && Math.abs(z + d / 2 - m.z) < (d + t.d) / 2 + 10) return false; }
+  for (let zz = z; zz <= z + d; zz += CELL) for (let xx = x; xx <= x + w; xx += CELL) { const g = groundAt(xx, zz); if (g === "water" || g === "mountain") return false; }
+  // roads you laid yourself stay where they are: nothing new goes on top of them
+  for (const r of map.roads) { if (!r.own || r.inner) continue; for (let i = 1; i < r.pts.length; i++) { const [ax, az] = r.pts[i - 1], [bx, bz] = r.pts[i];
+    if (Math.max(ax, bx) > x - 8 && Math.min(ax, bx) < x + w + 8 && Math.max(az, bz) > z - 8 && Math.min(az, bz) < z + d + 8) { const L = Math.hypot(bx - ax, bz - az); for (let t = 0; t <= L; t += 5) { const px = ax + (bx - ax) * t / (L || 1), pz = az + (bz - az) * t / (L || 1); if (px > x - 8 && px < x + w + 8 && pz > z - 8 && pz < z + d + 8) return false; } } } }
+  return true;
+}
+function findSpace(w, d, score) {
+  const [cx, cz] = blocksCentre(); let best = null;
+  score = score || ((x, z) => Math.hypot(x + w / 2 - cx, z + d / 2 - cz));
+  for (let z = 20; z + d <= map.h - 20; z += 10) for (let x = 20; x + w <= map.w - 20; x += 10) {
+    const s = score(x, z); if (best && s >= best.s) continue;
+    if (areaClear(x, z, w, d)) best = { x, z, s };
+  }
+  return best;
+}
+function rejoin() { if (map.roads.some(r => !r.own)) buildNetwork(true); }
+function addBlockFor(type) {
+  const [w, d] = BLOCK_SIZE[type] || [140, 100];
+  let bw = w, bd = d, at = findSpace(w, d); if (!at) { bw = Math.round(w * 0.6); bd = Math.round(d * 0.6); at = findSpace(bw, bd); }
+  // still no room: the sheet grows to make some, rather than giving up
+  for (let k = 0; !at && k < 2; k++) { growSheet(true); bw = w; bd = d; at = findSpace(w, d); }
+  if (!at) { toast("No room left on this sheet."); return false; }
+  const t = BLOCKS[type], P = plotOf({ type }); if (P) { bw = Math.max(P, Math.floor(bw / P) * P); bd = Math.max(P, Math.floor(bd / P) * P); }
+  const b = { id: nid("b"), type, name: t.name, house: t.house, x: at.x, z: at.z, w: bw, d: bd };
+  map.blocks.push(b); fillBlock(b); rejoin();
+  return b;
+}
+// A building in the services block: one per job, laid out in a row facing the street.
+function addService(kind) {
+  const t = HOUSES[kind];
+  let blk = map.blocks.find(b => b.type === "services" && serviceSpot(b, t));
+  if (!blk) { blk = addBlockFor("services"); if (!blk) return false; }
+  const s = serviceSpot(blk, t); if (!s) { toast("The services block is full. Make it bigger."); return false; }
+  map.houses.push([kind, s[0], s[1], 0]);
+  return true;
+}
+function serviceSpot(b, t) {
+  for (let z = b.z + 24 + t.d / 2; z + t.d / 2 <= b.z + b.d - 6; z += 4) for (let x = b.x + 6 + t.w / 2; x + t.w / 2 <= b.x + b.w - 6; x += 4) {
+    const clash = map.houses.some(h => { const o = HOUSES[h[0]] || HOUSES.rdp; return Math.abs(h[1] - x) < (o.w + t.w) / 2 + 4 && Math.abs(h[2] - z) < (o.d + t.d) / 2 + 4; }) || houseOnRoad([Object.keys(HOUSES).find(k => HOUSES[k] === t), x, z, 0]);
+    if (!clash) return [Math.round(x), Math.round(z)];
+  }
+  return null;
+}
+function paintCircle(cx, cz, r, g) {
+  const c = cols(); for (let row = 0; row < rows(); row++) for (let i = 0; i < c; i++) { const x = i * CELL + CELL / 2, z = row * CELL + CELL / 2; if (Math.hypot(x - cx, z - cz) <= r) grid[row * c + i] = GLIST.indexOf(g); }
+}
+function addLake() {
+  let at = findSpace(80, 70); if (!at) { growSheet(true); at = findSpace(80, 70); } if (!at) { toast("No open ground for a lake."); return false; }
+  paintCircle(at.x + 40, at.z + 35, 32, "water"); return true;
+}
+function addRail() {
+  // the station near an edge, the line straight out to that edge without crossing a block
+  const edgeDist = (x, z, w, d) => Math.min(x, z, map.w - x - w, map.h - z - d);
+  const line = (x, z, w, d) => { const cx = x + w / 2, cz = z + d / 2, e = edgeDist(x, z, w, d); return e === x ? [[x, cz], [0, cz]] : e === z ? [[cx, z], [cx, 0]] : e === map.w - x - w ? [[x + w, cz], [map.w, cz]] : [[cx, z + d], [cx, map.h]]; };
+  let best = null;
+  for (let z = 20; z + 30 <= map.h - 20; z += 10) for (let x = 20; x + 44 <= map.w - 20; x += 10) {
+    const s = edgeDist(x, z, 44, 30); if (best && s >= best.s) continue;
+    if (!areaClear(x, z, 44, 30, 15)) continue;
+    if (crossesBlock(line(x, z, 44, 30), null)) continue;
+    best = { x, z, s };
+  }
+  if (!best) { toast("No clear way out for a railway. Make the sheet bigger first."); return false; }
+  const L = line(best.x, best.z, 44, 30), horiz = L[0][1] === L[1][1];
+  map.marks.push({ id: nid("m"), type: "station", x: best.x + 22, z: best.z + 15, rot: horiz ? 0 : 1, name: "Train station" });
+  map.rails.push({ id: nid("r"), pts: L.map(p => [snap(p[0], 5), snap(p[1], 5)]) });
+  return true;
+}
+
+/* ---------- clashes ---------- */
+function findClashes() {
+  const out = [];
+  const inside = (x, z, b, m = 3) => x > b.x + m && x < b.x + b.w - m && z > b.z + m && z < b.z + b.d - m;
+  const walk = (pts, f) => { for (let i = 1; i < pts.length; i++) { const [ax, az] = pts[i - 1], [bx, bz] = pts[i], L = Math.hypot(bx - ax, bz - az); for (let s = 0; s <= L; s += 5) f(ax + (bx - ax) * s / (L || 1), az + (bz - az) * s / (L || 1)); } };
+  if (map.kind !== "world") {
+    for (const r of map.roads) { if (r.inner || !onGround(r)) continue; let hitB = null; walk(r.pts, (x, z) => { if (!hitB) hitB = map.blocks.find(b => inside(x, z, b)); });
+      if (hitB) out.push({ text: `${r.name || ROAD[r.cls].name} runs through ${hitB.name}`, at: r.pts[0], sel: { kind: "road", o: r }, fixLabel: "Take it underground", fix: () => { r.level = "under"; }, fix2Label: "Remove road", fix2: () => { map.roads = map.roads.filter(q => q !== r); } }); }
+    for (const r of map.rails) { if (r.level) continue; let hitB = null; walk(r.pts, (x, z) => { if (!hitB) hitB = map.blocks.find(b => inside(x, z, b)); });
+      if (hitB) out.push({ text: `The railway runs through ${hitB.name}`, at: r.pts[0], sel: { kind: "rail", o: r }, fixLabel: "Take it underground", fix: () => { r.level = "under"; }, fix2Label: "Make it a sky line", fix2: () => { r.level = "sky"; } }); }
+    for (let i = 0; i < map.blocks.length; i++) for (let j = i + 1; j < map.blocks.length; j++) { const a = map.blocks[i], b = map.blocks[j];
+      if (a.x < b.x + b.w - 5 && a.x + a.w - 5 > b.x && a.z < b.z + b.d - 5 && a.z + a.d - 5 > b.z) out.push({ text: `${a.name} and ${b.name} sit on top of each other`, at: [a.x, a.z], sel: { kind: "block", o: b }, fixLabel: "Move it", fix: () => { const s = findSpace(b.w, b.d); if (s) { const dx = s.x - b.x, dz = s.z - b.z; for (const q of map.houses) if (q[1] > b.x && q[1] < b.x + b.w && q[2] > b.z && q[2] < b.z + b.d) { q[1] += dx; q[2] += dz; } for (const r of map.roads) if (r.inner === b.id) r.pts = r.pts.map(p => [p[0] + dx, p[1] + dz]); b.x = s.x; b.z = s.z; } else toast("No room to move it"); } }); }
+    { const byRoad = new Map(); for (const h of map.houses) { const r = houseOnRoad(h); if (r) { if (!byRoad.has(r)) byRoad.set(r, []); byRoad.get(r).push(h); } }
+      for (const [r, hs] of byRoad) { const t = HOUSES[hs[0][0]] || HOUSES.rdp, nm = r.name || ROAD[r.cls].name;
+        out.push({ text: hs.length > 1 ? `${hs.length} buildings sit on ${nm}` : `${t.name} sits on ${nm}`, at: [hs[0][1], hs[0][2]], sel: hs.length === 1 ? { kind: "house", o: hs[0] } : { kind: "road", o: r },
+          fixLabel: hs.length > 1 ? "Move them off" : "Move it off", fix: () => { for (const h of hs) { const p = clearSpotFor(h); if (p) { h[1] = p[0]; h[2] = p[1]; } else map.houses = map.houses.filter(q => q !== h); } },
+          fix2Label: "Take the road underground", fix2: () => { r.level = "under"; } }); } }
+    const wet = map.houses.filter(h => groundAt(h[1], h[2]) === "water");
+    if (wet.length) out.push({ text: `${wet.length} building${wet.length > 1 ? "s" : ""} standing in water`, at: [wet[0][1], wet[0][2]], fixLabel: "Remove them", fix: () => { map.houses = map.houses.filter(h => !wet.includes(h)); } });
+    const blocksInWater = map.blocks.filter(b => { let n = 0; for (let z = b.z; z < b.z + b.d; z += CELL) for (let x = b.x; x < b.x + b.w; x += CELL) if (groundAt(x, z) === "water") n++; return n > 3; });
+    for (const b of blocksInWater) out.push({ text: `${b.name} is partly under water`, at: [b.x, b.z], sel: { kind: "block", o: b }, fixLabel: "Dry it out", fix: () => { const c = cols(); for (let z = b.z; z < b.z + b.d; z += CELL) for (let x = b.x; x < b.x + b.w; x += CELL) { const i = Math.floor(z / CELL) * c + Math.floor(x / CELL); if (GLIST[grid[i]] === "water") grid[i] = 0; } } });
+  } else {
+    for (let i = 0; i < map.towns.length; i++) for (let j = i + 1; j < map.towns.length; j++) { const a = foot(map.towns[i]), b = foot(map.towns[j]); if (!a || !b) continue;
+      if (a.x < b.x + b.w && a.x + a.w > b.x && a.z < b.z + b.d && a.z + a.d > b.z) out.push({ text: `${a.name} and ${b.name} overlap`, at: [a.x, a.z], sel: { kind: "town", o: map.towns[j] }, fixLabel: "Move it", fix: () => { const t = map.towns[j], f = b; for (let k = 0; k < 40; k++) { t.x += 100; if (t.x + f.w > map.w) { t.x = 20; t.z += 100; } const g = foot(t); if (!map.towns.some(o => o !== t && (() => { const h = foot(o); return h && g.x < h.x + h.w + 60 && g.x + g.w + 60 > h.x && g.z < h.z + h.d + 60 && g.z + g.d + 60 > h.z; })())) break; } } }); }
+  }
+  { const keep = map.marks, n = (() => { const r = tidyMarks(); map.marks = keep; return r; })();
+    if (n) out.push({ text: `${n} landmark${n > 1 ? "s" : ""} crowded or out of place`, at: [map.w / 2, map.h / 2], fixLabel: "Tidy them", fix: () => tidyMarks() }); }
+  // roads over water need a bridge, roads into mountains a tunnel
+  // a road over water needs a bridge: measured at the middle of the wet stretch, along the road itself
+  for (const r of map.roads) { if (!onGround(r)) continue; const tr = tunnelRuns(r).runs.map(t => [t.start.d, t.end.d]), runs = []; let run = null; for (const p of roadSamples(r, 5)) { if (p.g === "water" && !tr.some(([a, b2]) => p.d >= a - 5 && p.d <= b2 + 5)) (run = run || []).push([p.x, p.z]); else if (run) { runs.push(run); run = null; } } if (run) runs.push(run);
+    for (const rn of runs) { const [mx, mz] = rn[rn.length >> 1];
+      if (!map.marks.some(m => m.type === "bridge" && rn.some(([x, z]) => Math.hypot(m.x - x, m.z - z) < Math.max(30, (m.span || 0) / 2 + 10)))) out.push({ text: `${r.name || ROAD[r.cls].name} crosses water with no bridge`, at: [mx, mz], fixLabel: "Add a bridge", fix: () => { const k = { id: nid("m"), type: "bridge", x: snap(mx, 5), z: snap(mz, 5), rot: 0, name: "Bridge", auto: true }; map.marks.push(k); snapBridge(k); } }); } }
+  { const T = map.marks.filter(m => m.type === "tunnel"); const crowd = T.filter(m => T.some(o => o !== m && Math.hypot(o.x - m.x, o.z - m.z) < 60));
+    if (crowd.length) out.push({ text: `${crowd.length} tunnel mouths crowded together`, at: [crowd[0].x, crowd[0].z], fixLabel: "Redo the tunnels", fix: () => { map.marks = map.marks.filter(m => !(m.type === "tunnel" && m.auto) && !(m.type === "bridge" && m.auto)); for (const r of map.roads) splitTerrain(r); settleTunnels(); } }); }
+  for (const m of map.marks) if (m.type === "tunnel") { let near = map.roads.concat(map.rails).some(r => r.level === "under" && nearLine(r.pts, m.x, m.z) < 25); for (let dz = -25; dz <= 25 && !near; dz += CELL) for (let dx = -25; dx <= 25 && !near; dx += CELL) if (groundAt(m.x + dx, m.z + dz) === "mountain") near = true;
+    if (!near) out.push({ text: "A tunnel with no mountain to go through", at: [m.x, m.z], sel: { kind: "mark", o: m }, fixLabel: "Remove it", fix: () => { map.marks = map.marks.filter(q => q !== m); } }); }
+  return out;
+}
+
+function houseOnRoad(h, at) {
+  const t = HOUSES[h[0]] || HOUSES.rdp, [x, z] = at || [h[1], h[2]], w = ((h[3] || 0) % 2 ? t.d : t.w) / 2, d = ((h[3] || 0) % 2 ? t.w : t.d) / 2;
+  for (const r of map.roads) { if (!onGround(r)) continue; const rw = (ROAD[r.cls] || ROAD.main).w / 2; for (let i = 1; i < r.pts.length; i++) { const [ax, az] = r.pts[i - 1], [bx, bz] = r.pts[i], L = Math.hypot(bx - ax, bz - az);
+    for (let s2 = 0; s2 <= L; s2 += 2) { const px = ax + (bx - ax) * s2 / (L || 1), pz = az + (bz - az) * s2 / (L || 1); if (Math.abs(px - x) < w + rw && Math.abs(pz - z) < d + rw) return r; } } }
+  return null;
+}
+function clearSpotFor(h) {
+  const t = HOUSES[h[0]] || HOUSES.rdp, b = map.blocks.find(b => h[1] >= b.x && h[1] <= b.x + b.w && h[2] >= b.z && h[2] <= b.z + b.d);
+  let best = null;
+  for (let dz = -60; dz <= 60; dz += 2) for (let dx = -60; dx <= 60; dx += 2) {
+    const x = h[1] + dx, z = h[2] + dz, dist = Math.hypot(dx, dz); if (best && dist >= best.d) continue;
+    if (b && (x - t.w / 2 < b.x + 2 || x + t.w / 2 > b.x + b.w - 2 || z - t.d / 2 < b.z + 2 || z + t.d / 2 > b.z + b.d - 2)) continue;
+    if (houseOnRoad(h, [x, z])) continue;
+    if (map.houses.some(o => o !== h && Math.abs(o[1] - x) < ((HOUSES[o[0]] || HOUSES.rdp).w + t.w) / 2 + 2 && Math.abs(o[2] - z) < ((HOUSES[o[0]] || HOUSES.rdp).d + t.d) / 2 + 2)) continue;
+    best = { x, z, d: dist };
+  }
+  return best ? [Math.round(best.x), Math.round(best.z)] : null;
+}
+
+/* ---------- the checklist panel ---------- */
+let checkT = 0;
+function checksSoon() { clearTimeout(checkT); checkT = setTimeout(renderChecks, 250); }
+function checkState() {
+  const world = map.kind === "world", k = kindOf(map);
+  const list = (world ? WORLD_RULES.map(r => ({ ...r, needed: r.need === 1 })) : RULES.filter(r => r.need[k] !== undefined).map(r => ({ ...r, needed: r.need[k] === 1 }))).map(r => ({ ...r, ok: !!r.test() }));
+  const clashes = findClashes();
+  return { list, clashes, missing: list.filter(r => r.needed && !r.ok), ready: list.every(r => !r.needed || r.ok) && !clashes.length };
+}
+function renderChecks() {
+  const box = document.getElementById("checks"); if (!box) return;
+  const st = checkState(), chip = document.getElementById("readyChip");
+  const n = st.missing.length + st.clashes.length;
+  chip.textContent = st.ready ? "Ready for the game" : `${n} to fix`; chip.className = "chip " + (st.ready ? "ok" : "bad");
+  box.innerHTML = "";
+  const head = document.createElement("p"); head.className = "hint";
+  head.textContent = map.kind === "world" ? "The world map: place your towns, then join them up." : `This is a ${KINDS[kindOf(map)].name.toLowerCase()}. ${st.ready ? "It has everything the game needs." : "Tap Add it and it's done for you."}`;
+  box.appendChild(head);
+  if (map.kind !== "world") {
+    const r = document.createElement("div"); r.className = "row";
+    const ks = document.createElement("select"); ks.style.width = "auto"; for (const [k, v] of Object.entries(KINDS)) { const o = document.createElement("option"); o.value = k; o.textContent = v.name; ks.appendChild(o); }
+    ks.value = kindOf(map); ks.onchange = () => { remember(); map.kind = ks.value; renderChecks(); }; ks.setAttribute("aria-label", "Kind of place");
+    const all = document.createElement("button"); all.className = "go"; all.textContent = "Add everything missing";
+    all.onclick = () => { remember(); for (const m of checkState().missing) m.fix(); for (const m of checkState().missing) m.fix(); draw(); dirty(); toast("Added what was missing"); };
+    r.appendChild(ks); if (st.missing.length) r.appendChild(all); box.appendChild(r);
+  }
+  for (const r of st.list) {
+    const row = document.createElement("div"); row.className = "check " + (r.ok ? "ok" : r.needed ? "bad" : "nice");
+    row.innerHTML = `<i>${r.ok ? "✓" : r.needed ? "✕" : "○"}</i><div><b></b><small></small></div>`;
+    row.querySelector("b").textContent = r.label + (r.ok || r.needed ? "" : " (good to have)"); row.querySelector("small").textContent = r.why;
+    if (!r.ok) { const b = document.createElement("button"); b.textContent = "Add it"; b.onclick = () => { remember(); r.fix(); draw(); dirty(); }; row.appendChild(b); }
+    box.appendChild(row);
+  }
+  if (st.clashes.length) { const h = document.createElement("h2"); h.textContent = "Clashes"; h.style.marginTop = "12px"; box.appendChild(h); }
+  for (const c of st.clashes) {
+    const row = document.createElement("div"); row.className = "check bad clash";
+    row.innerHTML = `<i>!</i><div><b></b></div><div class="acts"></div>`; row.querySelector("b").textContent = c.text; const acts = row.querySelector(".acts");
+    const show = document.createElement("button"); show.textContent = "Show"; show.onclick = () => { const r = cv.getBoundingClientRect(); view.s = Math.max(view.s, 1.2); view.x = r.width / 2 - c.at[0] * view.s; view.y = r.height / 2 - c.at[1] * view.s; if (c.sel) { sel = c.sel; showSel(); } draw(); };
+    const fx = document.createElement("button"); fx.textContent = c.fixLabel; fx.onclick = () => { remember(); c.fix(); sel = null; showSel(); draw(); dirty(); };
+    acts.appendChild(show); acts.appendChild(fx);
+    if (c.fix2) { const f2 = document.createElement("button"); f2.textContent = c.fix2Label; f2.onclick = () => { remember(); c.fix2(); sel = null; showSel(); draw(); dirty(); }; acts.appendChild(f2); }
+    box.appendChild(row);
+  }
+}
+
+/* ---------- starting a place from a template ---------- */
+// Region places from the game's story, each already named; the checklist fills in the rest.
+const REGIONS = {
+  soweto: { name: "Soweto", kind: "town", note: "Low ground west of the river, the township heart.", blocks: [["Vilakazi Street", "township", "matchbox", 170, 130], ["Cosmos City", "township", "rdp", 160, 140, "lake"], ["The Twin Stacks", "industrial", "warehouse", 120, 110], ["Orlando", "township", "rdp2", 150, 120], ["Soweto market", "market", "shopstrip", 140, 80]] },
+  cbd: { name: "Jozi", kind: "city", note: "Johannesburg: the middle of the city, across the river from Soweto.", blocks: [["Fifty Tower", "cbd", "office", 160, 150], ["Maboneng", "market", "warehouse", 150, 90], ["Park Station", "cbd", "office", 140, 90, "station"], ["Randburg", "market", "shopstrip", 260, 70], ["Hillbrow", "flats", "flats", 130, 110]] },
+  pretoria: { name: "Pitori", kind: "town", note: "Pretoria: up the hill, the highest ground.", blocks: [["Union Buildings", "park", "", 200, 120, "hill"], ["Hatfield", "market", "shopstrip", 150, 90], ["Old Ridge Tower", "park", "", 80, 80, "ridge"], ["Arcadia", "flats", "apartments", 130, 110]] },
+  fourways: { name: "Fourways", kind: "village", note: "The leafy suburb north of Soweto.", blocks: [["Fourways Gardens", "suburb", "tuscan", 170, 120], ["Village Square", "market", "shopstrip", 110, 70]] },
+  midrand: { name: "Midrand", kind: "town", note: "The edge of the city, where the veld starts.", blocks: [["Mall of the Sun", "market", "mall", 200, 150, "veld"], ["Halfway House", "township", "rdp", 160, 120], ["Midrand Estates", "suburb", "townhouse", 160, 120]] }
+};
+const PLAIN = {
+  city: [["City centre", "cbd", "office"], ["Township", "township", "rdp"], ["Township", "township", "matchbox"], ["Suburb", "suburb", "townhouse"], ["Flats", "flats", "apartments"]],
+  town: [["Town centre", "market", "shopstrip"], ["Township", "township", "rdp"], ["Suburb", "suburb", "townhouse"]],
+  village: [["Village", "suburb", "townhouse"]]
+};
+function makeTemplate(kind, region) {
+  const R = region ? REGIONS[region] : null; kind = R ? R.kind : kind;
+  const K = KINDS[kind] || KINDS.town;
+  map = blankMap(K.w, K.h); map.kind = kind; map.region = region || null; map.name = R ? R.name : "New " + K.name.toLowerCase();
+  CELL = map.cell; unpackGround();
+  const specs = R ? R.blocks : PLAIN[kind].map(([n, t, h]) => [n, t, h, ...(BLOCK_SIZE[t] || [140, 100])]);
+  for (const [name, type, house, w, d, extra] of specs) {
+    const at = findSpace(w, d) || findSpace(Math.round(w * 0.7), Math.round(d * 0.7)); if (!at) continue;
+    const ok = areaClear(at.x, at.z, w, d);
+    const b = { id: nid("b"), type, name, house, x: at.x, z: at.z, w: ok ? w : Math.round(w * 0.7), d: ok ? d : Math.round(d * 0.7) };
+    map.blocks.push(b); fillBlock(b);
+    if (extra === "lake") { const s = findSpace(70, 60, (x, z) => Math.hypot(x - b.x - b.w, z - b.z)); if (s) paintCircle(s.x + 35, s.z + 30, 28, "water"); }
+    if (extra === "hill" || extra === "ridge") paintRing(b, extra === "ridge" ? "mountain" : "hill", extra === "ridge" ? 30 : 40);
+    if (extra === "veld") { const c = cols(); for (let row = 0; row < rows(); row++) for (let i = Math.floor(cols() * 0.8); i < c; i++) if (!grid[row * c + i]) grid[row * c + i] = GLIST.indexOf("veld"); }
+    if (extra === "station") b.station = true;
+  }
+  // the station and its line go in once every block is down, so the line runs clear of them all
+  if (specs.some(s => s[5] === "station") && addRail()) { const st = map.marks.filter(m => m.type === "station").pop(); if (st) st.name = (specs.find(s => s[5] === "station") || [])[0] || "Train station"; }
+  // then whatever the checklist still wants, twice round (adding one thing can make room for another)
+  for (let pass = 0; pass < 2; pass++) for (const m of checkState().missing) if (m.id !== "roads" && m.id !== "exits") m.fix();
+  buildNetwork(true);
+  packGround();
+  return map;
+}
+function paintRing(b, g, r) {
+  const c = cols(); for (let row = 0; row < rows(); row++) for (let i = 0; i < c; i++) { const x = i * CELL + CELL / 2, z = row * CELL + CELL / 2;
+    const dx = Math.max(b.x - x, 0, x - b.x - b.w), dz = Math.max(b.z - z, 0, z - b.z - b.d), d = Math.hypot(dx, dz); if (d > 8 && d < r && !grid[row * c + i]) grid[row * c + i] = GLIST.indexOf(g); }
+}
+
+/* ---------- the world map: towns placed at their real size, joined from the centre ---------- */
+const TOWN_CACHE = {};
+const N_ROADS = ["N1", "N14", "N2", "N3", "N4", "N12", "N17", "N11", "N7", "N9", "N10", "N6"];
+const R_ROADS = ["R21", "R24", "R55", "R59", "R82", "R101", "R511", "R512"];
+async function loadTown(id) {
+  if (TOWN_CACHE[id]) return TOWN_CACHE[id];
+  try { const d = db && await db.doc("maps/" + id).get(); if (d && d.exists) TOWN_CACHE[id] = JSON.parse(d.data().map); } catch (e) { /* none */ }
+  if (!TOWN_CACHE[id]) try { const d = localStorage.getItem("gh-map-draft-" + id); if (d) TOWN_CACHE[id] = JSON.parse(d); } catch (e) { /* none */ }
+  return TOWN_CACHE[id];
+}
+function foot(t) { const m = TOWN_CACHE[t.id]; if (!m) return null; return { x: t.x, z: t.z, w: m.w, d: m.h, name: m.name || (towns.find(q => q.id === t.id) || {}).name || "Town", m }; }
+function withMap(m, f) { const k = map, g = grid, c = CELL; map = m; CELL = m.cell || 10; unpackGround(); try { return f(); } finally { map = k; grid = g; CELL = c; } }
+const READY = {};
+function townReady(id) { const m = TOWN_CACHE[id]; if (!m) return false; if (READY[id] && READY[id].m === m) return READY[id].ok; const ok = withMap(m, () => checkState().ready); READY[id] = { m, ok }; return ok; }
+// A town drawn once into its own picture (2 m to a pixel) and reused, so the world map stays quick.
+const TOWN_PIC = new Map();
+function townPicture(m) {
+  const key = m; if (TOWN_PIC.has(key)) return TOWN_PIC.get(key);
+  const k = 0.5, c = document.createElement("canvas"); c.width = Math.ceil(m.w * k); c.height = Math.ceil(m.h * k); const g = c.getContext("2d"); g.scale(k, k);
+  g.fillStyle = "#15101f"; g.fillRect(0, 0, m.w, m.h);
+  const cell = m.cell || 10, cn = Math.ceil(m.w / cell); let i = 0;
+  for (const mm of (m.ground || "").matchAll(/(\d+)([.a-z])/g)) { const n = +mm[1], code = mm[2]; if (code !== ".") { g.fillStyle = GROUND[CODEG[code]].col; for (let q = 0; q < n; q++) { const j = i + q; g.fillRect((j % cn) * cell, Math.floor(j / cn) * cell, cell + 0.5, cell + 0.5); } } i += n; }
+  for (const b of m.blocks) { const bt = BLOCKS[b.type] || BLOCKS.township; g.fillStyle = bt.col + "99"; g.fillRect(b.x, b.z, b.w, b.d); }
+  g.lineCap = "round";
+  for (const r of m.roads) { const rt = ROAD[r.cls] || ROAD.main; if (r.level === "under") { g.setLineDash([8, 6]); g.strokeStyle = "rgba(160,150,190,.6)"; } else g.strokeStyle = r.level === "sky" ? "#5fe8ff" : r.cls === "highway" ? rt.edge : "#8d84a3"; g.lineWidth = rt.w; g.beginPath(); r.pts.forEach(([x, z], j) => j ? g.lineTo(x, z) : g.moveTo(x, z)); g.stroke(); g.setLineDash([]); }
+  for (const r of m.rails) { g.strokeStyle = r.level === "under" ? "rgba(255,150,150,.5)" : "#ff9a9a"; g.lineWidth = 4; g.beginPath(); r.pts.forEach(([x, z], j) => j ? g.lineTo(x, z) : g.moveTo(x, z)); g.stroke(); }
+  for (const h of m.houses) { const t = HOUSES[h[0]] || HOUSES.rdp, w = (h[3] || 0) % 2 ? t.d : t.w, d = (h[3] || 0) % 2 ? t.w : t.d; g.fillStyle = houseCat(h[0]).col; g.fillRect(h[1] - w / 2, h[2] - d / 2, w, d); }
+  for (const mk of m.marks) { const t = MARKS[mk.type] || MARKS.tunnel; g.fillStyle = "#a07cf0"; g.fillRect(mk.x - Math.max(6, t.w / 2), mk.z - Math.max(6, t.d / 2), Math.max(12, t.w), Math.max(12, t.d)); }
+  TOWN_PIC.set(key, c); return c;
+}
+function drawTownsOnWorld() {
+  for (const t of map.towns) {
+    const f = foot(t); if (!f) continue;
+    ctx.save(); ctx.translate(f.x, f.z);
+    ctx.drawImage(townPicture(f.m), 0, 0, f.w, f.d);
+    const hub = map.hub === t.id, ready = townReady(t.id), picked = sel && sel.o === t;
+    ctx.lineWidth = (picked ? 4 : 2.5) / view.s; ctx.strokeStyle = picked ? "#fff" : hub ? "#d9b85a" : ready ? "#8a5bdc" : "#e05a5a"; ctx.strokeRect(0, 0, f.w, f.d);
+    ctx.fillStyle = "#ece6f7"; ctx.font = `700 ${Math.max(14, 18 / view.s)}px Chakra Petch, sans-serif`; ctx.fillText((hub ? "★ " : "") + f.name.toUpperCase(), 10, -8 / view.s);
+    if (!ready) { ctx.fillStyle = "#e05a5a"; ctx.font = `600 ${Math.max(10, 12 / view.s)}px Inter, sans-serif`; ctx.fillText("not ready", 10, f.d + 16 / view.s); }
+    ctx.restore();
+  }
+}
+function autoPlaceTowns() {
+  const todo = towns.filter(t => t.id !== "world" && TOWN_CACHE[t.id] && !map.towns.some(q => q.id === t.id));
+  if (!todo.length) return 0;
+  let hubNew = 0;
+  if (!map.hub || !map.towns.some(t => t.id === map.hub)) {
+    const hub = map.towns.find(t => t.id === map.hub) || todo.find(t => /monte sole/i.test(t.name)) || todo[0];
+    if (!map.towns.includes(hub)) { const m = TOWN_CACHE[hub.id]; map.towns.push({ id: hub.id, x: snap(map.w / 2 - m.w / 2, 20), z: snap(map.h / 2 - m.h / 2, 20) }); hubNew = 1; todo.splice(todo.indexOf(hub), 1); }
+    map.hub = hub.id;
+  }
+  let n = 0;
+  for (const t of todo) {
+    const m = TOWN_CACHE[t.id];
+    // round the centre, half a kilometre of open land between, trying angles until it's clear of the rest;
+    // no room left: the world grows and it tries again
+    for (let grow = 0, placed = false; grow < 4 && !placed; grow++) {
+    if (grow) growSheet(true);
+    const H = foot(map.towns.find(q => q.id === map.hub)), hc = [H.x + H.w / 2, H.z + H.d / 2];
+    for (let k = 0; k < 48; k++) {
+      const a = (map.towns.length * 2.4 + k * 0.5), d = Math.max(H.w, H.d) / 2 + Math.max(m.w, m.h) / 2 + 500 + Math.floor(k / 12) * 250;
+      const x = snap(hc[0] + Math.cos(a) * d - m.w / 2, 20), z = snap(hc[1] + Math.sin(a) * d - m.h / 2, 20);
+      if (x < 40 || z < 40 || x + m.w > map.w - 40 || z + m.h > map.h - 40) continue;
+      if (map.towns.some(o => { const f = foot(o); return f && x < f.x + f.w + 300 && x + m.w + 300 > f.x && z < f.z + f.d + 300 && z + m.h + 300 > f.z; })) continue;
+      map.towns.push({ id: t.id, x, z }); n++; placed = true; break;
+    }
+    }
+  }
+  if (map.towns.length > 1) joinTowns(true);
+  return n + hubNew;
+}
+function placeTownAt(id, x, z) {
+  const m = TOWN_CACHE[id]; if (!m) { toast("That town hasn't been saved yet"); return; }
+  remember(); const t = { id, x: snap(x - m.w / 2, 20), z: snap(z - m.h / 2, 20) };
+  map.towns.push(t); if (!map.hub) map.hub = (towns.find(q => /monte sole/i.test(q.name)) || {}).id === id ? id : map.hub || null;
+  sel = { kind: "town", o: t }; showSel(); buildPal(); draw();
+}
+function edgePoint(f, tx, tz) {
+  const cx = f.x + f.w / 2, cz = f.z + f.d / 2, dx = tx - cx, dz = tz - cz;
+  if (Math.abs(dx) / f.w > Math.abs(dz) / f.d) return [dx > 0 ? f.x + f.w : f.x, cz];
+  return [cx, dz > 0 ? f.z + f.d : f.z];
+}
+// Where a town's roads leave its sheet, in world terms: the ends of roads that touch the edge.
+function townExits(t) {
+  const f = foot(t); if (!f) return [];
+  const out = [];
+  for (const r of f.m.roads) for (const p of [r.pts[0], r.pts[r.pts.length - 1]]) {
+    const side = p[0] <= 1 ? "w" : p[0] >= f.w - 1 ? "e" : p[1] <= 1 ? "n" : p[1] >= f.d - 1 ? "s" : null;
+    if (side) out.push({ x: f.x + Math.max(0, Math.min(f.w, p[0])), z: f.z + Math.max(0, Math.min(f.d, p[1])), side });
+  }
+  if (!out.length) { for (const [side, x, z] of [["n", f.x + f.w / 2, f.z], ["s", f.x + f.w / 2, f.z + f.d], ["w", f.x, f.z + f.d / 2], ["e", f.x + f.w, f.z + f.d / 2]]) out.push({ x, z, side }); }
+  return out;
+}
+const OUT = { n: [0, -1], s: [0, 1], w: [-1, 0], e: [1, 0] };
+// A road on the grid from one town's exit to another's: out from the edge, one or two turns, in to the other edge.
+function gridRoute(A, B) {
+  const a = [A.x + OUT[A.side][0] * 60, A.z + OUT[A.side][1] * 60], b = [B.x + OUT[B.side][0] * 60, B.z + OUT[B.side][1] * 60];
+  const opts = [[a, [b[0], a[1]], b], [a, [a[0], b[1]], b], [a, [(a[0] + b[0]) / 2, a[1]], [(a[0] + b[0]) / 2, b[1]], b], [a, [a[0], (a[1] + b[1]) / 2], [b[0], (a[1] + b[1]) / 2], b]];
+  const crosses = path => { let n = 0; for (let i = 1; i < path.length; i++) { const [x0, z0] = path[i - 1], [x1, z1] = path[i], L = Math.hypot(x1 - x0, z1 - z0); for (let s2 = 0; s2 <= L; s2 += 20) { const x = x0 + (x1 - x0) * s2 / (L || 1), z = z0 + (z1 - z0) * s2 / (L || 1); if (map.towns.some(t => { const f = foot(t); return f && x > f.x + 2 && x < f.x + f.w - 2 && z > f.z + 2 && z < f.z + f.d - 2; })) n++; } } return n; };
+  const len = path => path.slice(1).reduce((s2, p, i) => s2 + Math.hypot(p[0] - path[i][0], p[1] - path[i][1]), 0);
+  const best = opts.map(p => ({ p, c: crosses(p) * 1e4 + len(p) })).sort((x, y) => x.c - y.c)[0].p;
+  return [[A.x, A.z], ...best, [B.x, B.z]].map(p => [snap(p[0], 5), snap(p[1], 5)]).filter((p, i, arr) => !i || p[0] !== arr[i - 1][0] || p[1] !== arr[i - 1][1]);
+}
+function bestExits(tA, tB) {
+  const fa = foot(tA), fb = foot(tB), ca = [fa.x + fa.w / 2, fa.z + fa.d / 2], cb = [fb.x + fb.w / 2, fb.z + fb.d / 2];
+  // the exit on the side that faces the other town, then the one nearest to it
+  const pick = (ex, from, to) => ex.map(e => ({ e, s: Math.hypot(e.x - to[0], e.z - to[1]) - ((e.x - from[0]) * (to[0] - from[0]) + (e.z - from[1]) * (to[1] - from[1])) / (Math.hypot(to[0] - from[0], to[1] - from[1]) || 1) * 0.3 })).sort((x, y) => x.s - y.s)[0].e;
+  return [pick(townExits(tA), ca, cb), pick(townExits(tB), cb, ca)];
+}
+function joinTowns(quiet) {
+  const hubT = map.towns.find(t => t.id === map.hub); if (!hubT) { toast("Pick the centre town first: select it and tap Make it the centre"); return; }
+  if (!quiet) remember(); map.roads = map.roads.filter(r => r.own); map.marks = map.marks.filter(m => !m.auto);
+  const H = foot(hubT), hc = [H.x + H.w / 2, H.z + H.d / 2];
+  const rest = map.towns.filter(t => t !== hubT).map(t => ({ t, f: foot(t) })).filter(o => o.f).sort((a, b) => Math.atan2(a.f.z - hc[1], a.f.x - hc[0]) - Math.atan2(b.f.z - hc[1], b.f.x - hc[0]));
+  let n = 0;
+  for (const { t } of rest) { const [A, B] = bestExits(hubT, t); map.roads.push({ id: nid("r"), cls: "highway", pts: gridRoute(A, B), name: N_ROADS[n++ % N_ROADS.length] }); }
+  // outer towns joined to their nearest neighbour too, so there's another way round
+  let k = 0; const done = new Set();
+  for (const A of rest) { const B = rest.filter(o => o !== A).sort((p, q) => Math.hypot(p.f.x - A.f.x, p.f.z - A.f.z) - Math.hypot(q.f.x - A.f.x, q.f.z - A.f.z))[0]; if (!B) continue;
+    const key = [A.t.id, B.t.id].sort().join("|"); if (done.has(key)) continue; done.add(key);
+    const [ea, eb] = bestExits(A.t, B.t);
+    map.roads.push({ id: nid("r"), cls: "main", pts: gridRoute(ea, eb), name: R_ROADS[k++ % R_ROADS.length] }); }
+  for (const r of [...map.roads]) splitTerrain(r);
+  if (!quiet) { toast(`Joined: ${n} highways out of ${H.name}`); draw(); dirty(); }
+}
+function addAirport() {
+  // open ground away from every town, as near the centre as that allows
+  const hubT = map.towns.find(t => t.id === map.hub), H = hubT && foot(hubT), c = H ? [H.x + H.w / 2, H.z + H.d / 2] : [map.w / 2, map.h / 2];
+  const t = MARKS.airport; let best = null;
+  for (let z = 40; z + t.d < map.h - 40; z += 40) for (let x = 40; x + t.w < map.w - 40; x += 40) {
+    const clear = map.towns.every(o => { const f = foot(o); return !f || x + t.w + 120 < f.x || x - 120 > f.x + f.w || z + t.d + 120 < f.z || z - 120 > f.z + f.d; });
+    if (!clear) continue; const s = Math.hypot(x + t.w / 2 - c[0], z + t.d / 2 - c[1]) + (s0 => s0 < 500 ? 1e4 : 0)(Math.hypot(x + t.w / 2 - c[0], z + t.d / 2 - c[1]));
+    if (!best || s < best.s) best = { x, z, s };
+  }
+  if (!best) { toast("No open ground for an airport. Make the world bigger."); return; }
+  map.marks.push({ id: nid("m"), type: "airport", x: best.x + t.w / 2, z: best.z + t.d / 2, rot: 0, name: "Airport" });
+}
+// More room: the sheet grows on every side and everything on it shifts to stay in the middle.
+function growSheet(quiet) {
+  if (!quiet) remember(); packGround();
+  const dw = map.kind === "world" ? 1000 : 200, dh = map.kind === "world" ? 750 : 150, ox = dw / 2, oz = dh / 2;
+  const oc = cols(), old = grid; map.w += dw; map.h += dh; const nc = cols(); grid = new Uint8Array(nc * rows());
+  const sx = Math.round(ox / CELL), sz = Math.round(oz / CELL);
+  for (let i = 0; i < old.length; i++) { const r = Math.floor(i / oc), c = i % oc; grid[(r + sz) * nc + c + sx] = old[i]; }
+  const mv = p => [p[0] + sx * CELL, p[1] + sz * CELL];
+  for (const b of map.blocks) { b.x += sx * CELL; b.z += sz * CELL; }
+  for (const h of map.houses) { h[1] += sx * CELL; h[2] += sz * CELL; }
+  for (const r of map.roads) r.pts = r.pts.map(mv); for (const r of map.rails) r.pts = r.pts.map(mv);
+  for (const m of map.marks) { m.x += sx * CELL; m.z += sz * CELL; }
+  for (const t of map.towns || []) { t.x += sx * CELL; t.z += sz * CELL; }
+  packGround(); fit(); dirty(); toast(`The sheet ${quiet ? "grew to make room" : "is now"}: ${map.w} x ${map.h} m`);
+}
+
+/* ---------- the new place window ---------- */
+function newPlaceDialog() {
+  const m = document.createElement("div"); m.className = "modal";
+  const card = (k, title, sub, extra = "") => `<button class="pick" data-k="${k}" ${extra}><b>${title}</b><small>${sub}</small></button>`;
+  m.innerHTML = `<div class="card"><h2 style="margin:0;font:700 14px var(--display);letter-spacing:.1em">NEW PLACE</h2>
+    <label class="field"><span>Name</span><input id="npName" placeholder="Give it a name"></label>
+    <p class="hint" style="margin:0">Start from a place in the story:</p>
+    <div class="picks">${Object.entries(REGIONS).map(([k, r]) => card("r:" + k, r.name, `${KINDS[r.kind].name}. ${r.note}`)).join("")}</div>
+    <p class="hint" style="margin:0">Or a plain one to make your own:</p>
+    <div class="picks">${card("k:city", "City", "1.2 x 0.9 km. A centre, townships, suburbs, flats, the lot.")}${card("k:town", "Town", "900 x 700 m. A township, a suburb and a main street.")}${card("k:village", "Village", "600 x 450 m. A few streets and a shop.")}${card("k:blank", "Empty sheet", "Nothing on it. Build from scratch.")}</div>
+    <div class="row"><button data-a="close">Cancel</button></div></div>`;
+  m.onclick = async e => {
+    if (e.target === m || e.target.dataset.a === "close") return m.remove();
+    const b = e.target.closest(".pick"); if (!b) return;
+    const [t, k] = b.dataset.k.split(":"), nm = m.querySelector("#npName").value.trim();
+    m.remove();
+    if (dirtyFlag) await save();
+    const id = "t" + Date.now().toString(36);
+    townId = id; try { localStorage.setItem("gh-map-town", id); } catch (er) { /* fine */ }
+    if (t === "r") makeTemplate(null, k); else if (k === "blank") { map = blankMap(1200, 900); map.kind = "city"; CELL = map.cell; unpackGround(); } else makeTemplate(k);
+    if (nm) map.name = nm;
+    towns.push({ id, name: map.name }); undoStack.length = 0; sel = null; showSel(); drawTowns(); fit(); renderChecks();
+    await save(); toast(`${map.name} is ready to design`);
+  };
+  document.body.appendChild(m); m.querySelector("#npName").focus();
+}
+async function openWorld() {
+  if (dirtyFlag) await save();
+  townId = "world"; try { localStorage.setItem("gh-map-town", "world"); } catch (e) { /* fine */ }
+  let m = null; try { const d = db && await db.doc("maps/world").get(); if (d && d.exists) m = JSON.parse(d.data().map); } catch (e) { /* none */ }
+  if (!m) try { const d = localStorage.getItem("gh-map-draft-world"); if (d) m = JSON.parse(d); } catch (e) { /* none */ }
+  if (!m) { m = { v: 1, kind: "world", name: "The world", w: 4000, h: 3000, cell: 20, ground: "", blocks: [], houses: [], roads: [], rails: [], marks: [], towns: [], hub: null }; }
+  map = m; CELL = map.cell || 20; if (!map.towns) map.towns = [];
+  await Promise.all(towns.map(t => loadTown(t.id)));
+  undoStack.length = 0; sel = null; unpackGround(); tool = "move";
+  const added = autoPlaceTowns();
+  buildTools(); buildPal(); showSel(); drawTowns(); fit(); dirtyFlag = false; saveState.textContent = "World loaded";
+  if (added) { dirty(); toast(`${added} town${added > 1 ? "s" : ""} put on the world and joined up. Drag them where you want, then Join the towns again.`); }
+}
+
+/* ---------- start ---------- */
+document.getElementById("zIn").onclick = () => { const r = cv.getBoundingClientRect(); cv.dispatchEvent(new WheelEvent("wheel", { deltaY: -300, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); };
+document.getElementById("zOut").onclick = () => { const r = cv.getBoundingClientRect(); cv.dispatchEvent(new WheelEvent("wheel", { deltaY: 300, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); };
+document.getElementById("zFit").onclick = fit;
+unpackGround(); buildTools(); buildPal(); buildLayers(); buildLegend(); showSel();
+addEventListener("resize", resize);
+try { const d = localStorage.getItem("gh-map-draft"); if (d && !localStorage.getItem("gh-map-draft-main")) localStorage.setItem("gh-map-draft-main", d); } catch (e) { /* none */ }
+resize(); fit();
+(async () => {
+  try { db = await window.claude?.use?.("db"); } catch (e) { db = null; }
+  try { if (db) { const ix = await db.doc("maps/_index").get(); if (ix.exists) { const t = JSON.parse(ix.data().towns || "[]"); if (t.length) towns = t; } } } catch (e) { /* first time */ }
+  let last = "main"; try { last = localStorage.getItem("gh-map-town") || "main"; } catch (e) { /* fine */ }
+  if (!towns.some(t => t.id === last)) last = towns[0].id;
+  await openTown(last);
+  if (!db) saveState.textContent = "Kept in this browser";
+})();
+</script>
+
+</html>
