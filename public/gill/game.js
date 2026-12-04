@@ -2403,6 +2403,8 @@ let toastT = 0, tipT = 0;
    top of the screen stays clear for the city. */
 function pushMsg(kind, text, secs) {
   const box = $("msgs"); if (!box || !text) return;
+  // long enough to read: about two and a half words a second, and a task stays up for at least ten
+  secs = Math.max(secs || 4, String(text).split(/\s+/).length / 2.5 + 2, kind === "task" ? 10 : 0);
   const last = box.lastElementChild;
   if (last && last.dataset.text === text) { clearTimeout(last._t); last._t = setTimeout(() => dropMsg(last), secs * 1000); return; }
   const el = document.createElement("div");
@@ -2856,9 +2858,12 @@ async function startMission(i, { showIntro = true } = {}) {
   if (phone) $("touch").classList.remove("hidden");
   $("btnBoost").classList.toggle("hidden", !(save.superspeed && !def.noBoost));
   lunge = null; air = null; attackLock = 0; invuln = 0; comboStep = 0; race = null; currentQuad = null; boost.meter = 1; koda.sinking = null;
+  // a mission starts on foot: out of any car or off any horse first
+  if (typeof carDriving === "function" && carDriving()) leaveCar();
+  if (koda.riding) dismount();
   const q0 = mission.quads[0].q, c = zoneCenter(q0);
   const spot = freeSpot(c.x, c.y + q0.d / 2 - 6);
-  koda.pos.set(spot.x, groundAt(spot.x, spot.z), spot.z); koda.face(Math.PI, 1); koda.play("idle");
+  koda.pos.set(spot.x, Math.max(groundAt(spot.x, spot.z), terrainAt(spot.x, spot.z)), spot.z); koda.face(Math.PI, 1); koda.play("idle");
   lastSafe.copy(koda.pos);
   updateCamera(0, true);
   applyTheme(def.theme, 0, true);
@@ -4172,7 +4177,8 @@ function updateKoda(dt) {
   // In cover he crouches with his back to the box (facing away from it, set below).
   else koda.play(sneaking ? "crouch_idle" : koda.has("fight_idle") && fightFoe() ? "fight_idle" : "idle");
   // In the water his body floats up to the surface, head above it.
-  const lift = swimming() ? (speed > 0 ? WATER_Y - 0.8 : WATER_Y - 1.45) : 0;
+  // on the Gauteng map the water lies at -0.55: he sits in it to the shoulders, head and arms out, whatever its depth under him
+  const lift = swimming() ? (GG ? -0.55 - (speed > 0 ? 0.85 : 1.35) - koda.pos.y : speed > 0 ? WATER_Y - 0.8 : WATER_Y - 1.45) : 0;
   koda.model.position.y += (koda.baseY + lift - koda.model.position.y) * Math.min(1, dt * 6);
   koda.moving = speed > 0; koda.sprinting = sprint || boost.on; koda.sneaking = sneaking;
   koda.reach += ((koda.pushing ? 1 : 0) - (koda.reach || 0)) * Math.min(1, dt * 8);
@@ -4228,7 +4234,9 @@ function driveCar(dt) {
   if (Math.abs(CAR.v) < 0.05 && Math.abs(ahead) < 0.15) CAR.v = 0;
   // steering: needs the car moving, tighter slow, gentler fast, the other way in reverse
   const steer = Math.abs(right) > 0.12 ? right : 0, sp = Math.abs(CAR.v);
-  CAR.yaw += steer * (2.4 / (1 + sp / 14)) * Math.min(1, sp / 3.5) * Math.sign(CAR.v || 1) * dt;
+  // a car turns as fast as its speed lets it: barely at a crawl, about 55 degrees a second at town speed, gentler fast,
+  // so a push on the stick from standing never spins it round
+  CAR.yaw += steer * (1.3 / (1 + sp / 16)) * Math.min(1, sp / 6) * Math.sign(CAR.v || 1) * dt;
   // Assisted turning: steer at a junction or bend and the car finds the road you're turning onto and swings
   // round onto it in a smooth curve, easing off the speed for the corner, then straightens up along it.
   if (steer && CAR.v > 2) {
@@ -4440,7 +4448,9 @@ function action() {
   if (!koda || attackLock > 0 || air) return;
   if (koda.riding) { dismount(); return; }
   // In a car, or right by one: getting in and out (and the pumps) come before anything else nearby.
-  if (mission && mission.def.free && typeof carDriving === "function" && (carDriving() || carNear()) && lifeAction()) return;
+  // In a car, ACTION always gets you out, in a mission too (you can't go and talk to anyone from the driver's seat)
+  if (typeof carDriving === "function" && carDriving()) { if (mission && mission.def.free && lifeAction()) return; leaveCar(); return; }
+  if (mission && mission.def.free && typeof carDriving === "function" && carNear() && lifeAction()) return;
   if (mission) for (const qd of mission.quads) if (qd.focus === "rubble" && FOCUS.rubble.tap(qd)) return;
   if (prayNear()) return;
   { const st = storeNear(); if (st) { openShop(st); return; } }
@@ -5181,6 +5191,7 @@ function drawRadar(dt) {
   for (const d of drones) dot(d.x, d.z, 3, d.spotted > 0 ? "#ff5a46" : "#fff1a8");
   for (const sh of shrines) dot(sh.x, sh.z, 3.5, save.shrines && save.shrines[sh.q.id] ? "#ffd27a" : "#8a8578");
   for (const o of ownedMarks()) dot(o.x, o.z, o.r || 4, o.col);   // your house, your horse, your pet
+  for (const [, o] of coop.others) if (o.root) dot(o.root.position.x, o.root.position.z, 5, '#ffffff');   // friends in the room
   if (typeof mapPlaces === "function") for (const o of mapPlaces()) if (o.radar) dot(o.x, o.z, 3, o.col);   // fuel and clinics close by
   // The way to go, along the roads, like a GTA route.
   if (guidePath && guidePath.length) {
@@ -5320,6 +5331,8 @@ function drawBigMap() {
   // the places you look for: filling stations, clinics, train stations, taxi ranks, bus stops (named when zoomed in)
   if (typeof mapPlaces === "function") { const named = (MAPV.k || 0) > 0.4; for (const o of mapPlaces()) if (!o.small || named) pin(o.x, o.z, o.col, named ? o.label : null, o.glyph); }
   for (const o of ownedMarks()) pin(o.x, o.z, o.col, o.label);
+  // friends in the room with you, by name, in their own colour
+  for (const [id, o] of coop.others) if (o.root) pin(o.root.position.x, o.root.position.z, '#' + new THREE.Color(o.c || coop.colourOf?.(id) || 0x8a5bdc).getHexString(), (coopWho(id) || {}).name || 'FRIEND');
   if (escape) pin(escape.exit.x, escape.exit.y, "#ffd27a", "EXIT");
   if (t) { g.save(); g.translate(X(t.x), Z(t.z)); g.rotate(Math.PI / 4); g.fillStyle = "#ffd27a"; g.strokeStyle = "#000"; g.lineWidth = 2 * dpr; g.fillRect(-8 * dpr, -8 * dpr, 16 * dpr, 16 * dpr); g.strokeRect(-8 * dpr, -8 * dpr, 16 * dpr, 16 * dpr); g.restore(); }
   // Koda, pointing the way he faces.
@@ -5374,6 +5387,9 @@ function drawBigMap() {
   const pauseBar = $("pause").querySelector(".pause-bar");
   const setBar = closed => { pauseBar.classList.toggle("closed", closed); $("pauseToggle").innerHTML = closed ? "Menu &#9660;" : "Hide menu &#9650;"; };
   $("pauseToggle").addEventListener("click", () => setBar(!pauseBar.classList.contains("closed")));
+  // the big map on its own, menu folded away: tap the radar (or the d-pad down on a controller) to open it
+  window.openMapView = () => { if (state === "play") pause(); else if (state !== "paused") return; setBar(true); mapCentreOnKoda(); drawBigMap(); };
+  const rd = $("radar"); if (rd) { rd.style.pointerEvents = "auto"; rd.style.cursor = "pointer"; rd.addEventListener("pointerdown", e => { e.stopPropagation(); e.preventDefault(); openMapView(); }); }
   $("bigmap").addEventListener("pointerdown", () => { if (phone && !pauseBar.classList.contains("closed")) setBar(true); });
   addEventListener("resize", redraw);
 })();
@@ -7603,6 +7619,7 @@ async function coopPos(m) {
     const tag = nameTag(["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][m.c % 6], COOP_COLOURS[m.c % COOP_COLOURS.length]); tag.position.y = 2.15; o.root.add(tag);
     o.root.position.set(m.x, m.y, m.z); o.loading = false; coopRender();
   }
+  o.c = m.c; o.dv = m.dv || null; o.ps = m.ps || null;
   o.tx = m.x; o.ty = m.y; o.tz = m.z; o.yaw = m.yaw; o.anim = m.an; o.rh = m.rh || null; o.pk = m.pk || null; o.seen = performance.now(); coopGear(o, m);
 }
 function updateCoop(dt) {
@@ -7611,7 +7628,7 @@ function updateCoop(dt) {
   if (coop.sendT <= 0 && koda) {
     coop.sendT = 0.12;
     const an = koda.current ? koda.current.getClip().name : "idle";
-    coop.ch.send({ type: "broadcast", event: "pos", payload: { id: coop.id, c: coop.colour, x: +koda.pos.x.toFixed(2), y: +koda.pos.y.toFixed(2), z: +koda.pos.z.toFixed(2), yaw: +koda.yaw.toFixed(2), an, rh: koda.riding ? koda.riding.key : null, pk: LIFE.pet ? LIFE.pet.kind : null, gr: gearSig(), jf: jet.on ? 1 : 0 } });
+    coop.ch.send({ type: "broadcast", event: "pos", payload: { id: coop.id, c: coop.colour, x: +koda.pos.x.toFixed(2), y: +koda.pos.y.toFixed(2), z: +koda.pos.z.toFixed(2), yaw: +koda.yaw.toFixed(2), an, rh: koda.riding ? koda.riding.key : null, pk: LIFE.pet ? LIFE.pet.kind : null, gr: gearSig(), jf: jet.on ? 1 : 0, dv: typeof coopDriveSig === "function" ? coopDriveSig() : null, ps: typeof PASSENGER !== "undefined" ? PASSENGER.of : null } });
   }
   for (const [id, o] of coop.others) {
     if (!o.a) continue;
@@ -7620,7 +7637,7 @@ function updateCoop(dt) {
     o.a.face(o.yaw, Math.min(1, dt * 10));
     if (o.anim && o.a.has(o.anim)) o.a.play(o.anim, { once: /^(punch|combo|elbowup|knee|hurricane|roundhouse|spinflip|crescent|frontflip|backflip|roll|dodge|jump|vault|takedown|kick|flykick)$/.test(o.anim) && o.a.current && o.a.current.getClip().name !== o.anim });
     o.a.update(dt);
-    coopRide(id, o); coopPet(id, o);
+    coopRide(id, o); coopPet(id, o); if (typeof coopCarTick === "function") try { coopCarTick(id, o, dt); } catch (e) { }
   }
 }
 function coopPieceKey(rec) { return rec.id || `${rec.kind}:${rec.x.toFixed(1)}:${rec.z.toFixed(1)}`; }
@@ -8021,7 +8038,7 @@ const ITEMS = {
   seeds_maize: ["Maize seeds", "🌱"], seeds_pumpkin: ["Pumpkin seeds", "🌱"], seeds_carrot: ["Carrot seeds", "🌱"],
   maize: ["Maize", "🌽"], pumpkin: ["Pumpkin", "🎃"], carrot: ["Carrot", "🥕"], fish: ["Fish", "🐟"]
 };
-const HOTBAR = ["hand", "axe", "pickaxe", "shovel", "hoe", "seeds", "rod", "brush", "treat"];
+const HOTBAR = ["hand", "axe", "pickaxe", "shovel", "hoe", "seeds", "rod", "treat"];   // painting is done at home and in the garage, not from the tool bar
 const RECIPES = [
   { make: "axe", need: { wood: 2, stone: 1 }, note: "Gathers wood twice as fast" },
   { make: "pickaxe", need: { wood: 2, stone: 2 }, note: "Gathers stone and metal twice as fast" },
@@ -8167,7 +8184,7 @@ function lifePadPoll(dt) {
   else if (state === "play" && mission && mission.def.free) {
     if (press(15)) { life.sel = (life.sel + 1) % HOTBAR.length; drawHotbar(); }
     if (press(14)) { life.sel = (life.sel - 1 + HOTBAR.length) % HOTBAR.length; drawHotbar(); }
-    if (press(13)) openPack();
+    if (press(13) && typeof openMapView === "function") openMapView();   // d-pad down: the big map (the bag is on the phone: Select)
     for (const [k, i] of [[0, 4], [1, 5]]) {
       if (btn(i)) lifePad.held[k] += dt;
       else { if (lifePad.prev[i] && lifePad.held[k] < 0.22) { life.sel = (life.sel + (k ? 1 : -1) + HOTBAR.length) % HOTBAR.length; drawHotbar(); } lifePad.held[k] = 0; }
@@ -10093,9 +10110,7 @@ function carNear(r = 3.2) {
 function carAction() {
   if (driving) { leaveCar(); return true; }
   // only a car right beside him that he's turned toward: a stray press near traffic doesn't put him in one
-  const c = carNear(2.6); if (!c || koda.riding) return false;
-  { const cx = c.g ? c.g.position.x : c.x, cz = c.g ? c.g.position.z : c.z, f = koda.root ? koda.root.rotation.y : 0, dx = cx - koda.pos.x, dz = cz - koda.pos.z, dl = Math.hypot(dx, dz) || 1;
-    if (koda.root && (Math.sin(f) * dx + Math.cos(f) * dz) / dl < 0.2 && dl > 1.4) return false; }
+  const c = carNear(3.2); if (!c || koda.riding) return false;
   if (c.ownerId && !carTheftOk(c)) return true;
   const ti = TRAFFIC.indexOf(c);
   if (ti >= 0) { TRAFFIC.splice(ti, 1); c.x = c.g.position.x; c.z = c.g.position.z; c.yaw = c.yaw || 0; c.e = null; pushMsg("note", "A government car, free for anyone since the Veil broke. It drives itself safely. Park it at your house once and it's registered to you.", 5); }
@@ -10281,6 +10296,14 @@ function kodaAtWheel() {
   koda.root.rotation.y = c.yaw; koda.root.position.x = c.g.position.x; koda.root.position.z = c.g.position.z;
   m.rotation.x = c.pitch || 0; m.rotation.z = c.roll || 0;
   m.updateMatrixWorld(true); c.body.updateMatrixWorld(true);
+  // once settled in, his arms and legs hold the pose: the same hold on the wheel every frame, never a flutter
+  const limbs = [].concat(B.L || [], B.R || [], B.LL || [], B.RL || []).filter(Boolean);
+  if (B.hold && B.hold.car === c && B.hold.n > 8) { for (let i = 0; i < limbs.length; i++) limbs[i].quaternion.copy(B.hold.q[i]); m.updateMatrixWorld(true);
+    const F2 = seatFit(c), D2 = c.cab.D, hp = B.hips && B.hips.getWorldPosition(new THREE.Vector3()), want = c.body.localToWorld(new THREE.Vector3(D2.seatX, F2.y ?? D2.seatTop + 0.02, F2.z ?? D2.eyeZ - 0.12));
+    if (hp) { const dx = want.x - hp.x, dz = want.z - hp.z, cy = Math.cos(-koda.root.rotation.y), sy = Math.sin(-koda.root.rotation.y); m.position.x += dx * cy + dz * sy; m.position.z += -dx * sy + dz * cy; m.position.y += want.y - hp.y; }
+    if (cam.view === 4 && B.head) { const dir = camera.getWorldDirection(new THREE.Vector3()), eye = B.head.getWorldPosition(new THREE.Vector3()); eye.addScaledVector(new THREE.Vector3(Math.sin(c.yaw), 0, Math.cos(c.yaw)), 0.1).y += 0.06; camera.position.copy(eye); camera.lookAt(eye.clone().add(dir)); }
+    return; }
+  if (!B.hold || B.hold.car !== c) B.hold = { car: c, n: 0, q: [] };
   // sat on the seat cushion, measured for this car: his hips on it, thighs along it, feet down on the pedals
   const D = c.cab.D, fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(c.g.quaternion), side = new THREE.Vector3(1, 0, 0).applyQuaternion(c.g.quaternion);
   if (B.hips && D) {
@@ -10305,6 +10328,7 @@ function kodaAtWheel() {
     if (!arm || arm.some(x => !x)) continue;
     ikArm(arm[0], arm[1], arm[2], t, down.clone().multiplyScalar(1).addScaledVector(right, s * 0.6));
   }
+  B.hold.n++; B.hold.q = limbs.map(b => b.quaternion.clone());
   // first person is from his own eyes: just in front of where his head is, looking where the camera looks
   if (cam.view === 4 && B.head) {
     const dir = camera.getWorldDirection(new THREE.Vector3()), eye = B.head.getWorldPosition(new THREE.Vector3());
@@ -13508,3 +13532,87 @@ function fuelGuide() {
   pushMsg("note", `Fuel's getting low. The nearest filling station is ${Math.round(Math.hypot(st.x - koda.pos.x, st.z - koda.pos.z))} m away: it's marked on your map.`, 6);
 }
 if (GG) { const _tt4 = townTick; townTick = function (dt) { _tt4(dt); try { fuelGuide(); } catch (e) { } }; }
+
+/* ---------- guard rails along the highways ----------
+   The N roads have a steel rail down each side, with gaps where other roads join, so cars can't jump the verge and
+   people stay off the fast lanes. The rails are solid. */
+const RAILS = { grid: new Map(), made: false };
+function ggGuardRails() {
+  if (!GG || RAILS.made) return; RAILS.made = true;
+  const segs = [], others = WD.roads.filter(r => r.cls !== "highway" || r.town);
+  const nearJoin = (x, z) => others.some(r => r.points.some(([px, pz]) => Math.abs(px - x) < 40 && Math.abs(pz - z) < 40 && Math.hypot(px - x, pz - z) < 40)) ||
+    WD.roads.some(r => r.cls !== "highway" && r.points.length > 1 && (() => { for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = clamp(((x - ax) * vx + (z - az) * vz) / L, 0, 1); if (Math.hypot(ax + vx * t - x, az + vz * t - z) < r.width / 2 + 12) return true; } return false; })());
+  for (const r of WD.roads) { if (r.cls !== "highway" || r.town) continue; const off = r.width / 2 + 0.8;
+    for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az); if (L < 4) continue; const ux = (bx - ax) / L, uz = (bz - az) / L;
+      for (let s = 6; s + 6 <= L - 6; s += 6) { const x = ax + ux * s, z = az + uz * s; if (onRiver(x, z, 2) || nearJoin(x, z)) continue;
+        for (const sd of [-1, 1]) segs.push([x + uz * off * sd, z - ux * off * sd, ux, uz]); } } }
+  if (!segs.length) return;
+  const beam = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.32, 6.05), new THREE.MeshStandardMaterial({ color: 0xb9bec4, roughness: 0.4, metalness: 0.7 }), segs.length);
+  const post = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.75, 0.12), new THREE.MeshStandardMaterial({ color: 0x6b7077, roughness: 0.6, metalness: 0.5 }), segs.length);
+  const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
+  segs.forEach(([x, z, ux, uz], i) => { const y = terrainAt(x, z); Q.setFromAxisAngle(up, Math.atan2(ux, uz));
+    P.set(x, y + 0.6, z); beam.setMatrixAt(i, M4.compose(P, Q, S)); P.set(x, y + 0.37, z); post.setMatrixAt(i, M4.compose(P, Q, S));
+    const key = Math.floor(x / 20) + "," + Math.floor(z / 20); let l = RAILS.grid.get(key); if (!l) RAILS.grid.set(key, l = []); l.push(x, z, ux, uz); });
+  for (const m of [beam, post]) { m.receiveShadow = true; m.castShadow = !phone; scene.add(m); }
+}
+const RAIL_BLOCK = { minX: 0, maxX: 0, minZ: 0, maxZ: 0, top: 999, base: 0, walk: false, mats: [] };
+function guardRailAt(x, z, r) {
+  if (!RAILS.grid.size) return null;
+  const i = Math.floor(x / 20), j = Math.floor(z / 20);
+  for (let b = j - 1; b <= j + 1; b++) for (let a = i - 1; a <= i + 1; a++) { const l = RAILS.grid.get(a + "," + b); if (!l) continue;
+    for (let k = 0; k < l.length; k += 4) { const dx = x - l[k], dz = z - l[k + 1], along = dx * l[k + 2] + dz * l[k + 3], across = Math.abs(dx * l[k + 3] - dz * l[k + 2]);
+      if (Math.abs(along) <= 3.05 && across < r + 0.12) { RAIL_BLOCK.minX = RAIL_BLOCK.maxX = x - (dx * l[k + 3] - dz * l[k + 2]) * l[k + 3]; RAIL_BLOCK.minZ = RAIL_BLOCK.maxZ = z + (dx * l[k + 3] - dz * l[k + 2]) * l[k + 2]; return RAIL_BLOCK; } } }
+  return null;
+}
+if (GG) {
+  const _blk2 = blocked; blocked = function (x, z, r, y, isKoda) { return guardRailAt(x, z, r || 0.3) || _blk2(x, z, r, y, isKoda); };
+  const _tt5 = townTick; townTick = function (dt) { _tt5(dt); try { ggGuardRails(); } catch (e) { console.warn(e); } };
+}
+
+/* ---------- driving together ----------
+   In a room, friends see you in the car you're driving, moving with you, and can ride along: walk up to a friend's
+   car and press ACTION to get in beside them (ACTION again to get out). The driver sees their passenger in the seat. */
+const PASSENGER = { of: null };
+const coopDriveSig = () => { const c = GILL_CARS.driving; return c && !c.kind.ride ? { m: c.kind.m, paint: c.paint || null, yaw: +(c.yaw || 0).toFixed(2) } : null; };
+function seatIn(a, car, side) {
+  // sat in a car's front seat: the driver's on the car's right (-x), a passenger on the left
+  const F = typeof seatFit === "function" && car.cab ? seatFit(car) : {}, D = car.cab && car.cab.D;
+  const seatX = F.wheel ? F.wheel[0] : D ? D.seatX : -0.35, z = F.z ?? (D ? D.eyeZ - 0.4 : 0), y = F.y ?? (D ? D.seatTop + 0.05 : 0.7);
+  a.seated = a.seated && a.seated.kind === "car" ? a.seated : { kind: "car", lift: 0 };
+  a.seated.lift = car.g.position.y + y - a.root.position.y - (a.hipsH || 0.95);
+  a.model.position.x = side < 0 ? -Math.abs(seatX) : Math.abs(seatX); a.model.position.z = z;
+}
+function coopCarTick(id, o, dt) {
+  // their car, following them
+  if (o.dv) {
+    if ((!o.car || o.car.kind.m !== o.dv.m) && !o.carLoading) { const k = CAR_KINDS.find(q => q.m === o.dv.m); if (k) { o.carLoading = true;
+      makeCar(k, o.dv.paint).then(c => { o.carLoading = false; if (!c) return; if (o.car) scene.remove(o.car.g); try { fitCabin(c); } catch (e) { } o.car = c; }); } }
+    if (o.car) { hoverPose(o.car, dt, o.root.position.x, o.root.position.z, o.dv.yaw, Math.hypot(o.tx - o.root.position.x, o.tz - o.root.position.z) / Math.max(dt, 1e-3)); seatIn(o.a, o.car, -1); }
+  } else if (o.car) { scene.remove(o.car.g); o.car = null; o.a.seated = null; o.a.model.position.set(0, o.a.baseY, 0); }
+  // they're riding in my car
+  if (o.ps && o.ps === coop.id && GILL_CARS.driving && !o.dv) { const c = GILL_CARS.driving; o.root.position.set(c.g.position.x, terrainAt(c.g.position.x, c.g.position.z), c.g.position.z); o.a.face(c.yaw, 1); seatIn(o.a, c, 1); o.rideSeat = true; }
+  else if (o.ps && !o.dv) { const d = coop.others.get(o.ps); if (d && d.car) { o.a.face(d.car.yaw, 1); seatIn(o.a, d.car, 1); o.rideSeat = true; } }
+  else if (o.rideSeat && !o.dv) { o.rideSeat = false; o.a.seated = null; o.a.model.position.set(0, o.a.baseY, 0); }
+}
+// riding along in a friend's car
+function passengerTick() {
+  if (!PASSENGER.of || !koda) return;
+  const o = coop.others.get(PASSENGER.of);
+  if (!o || !o.car || !o.dv) { passengerOut(); return; }
+  const c = o.car; koda.pos.set(c.g.position.x, terrainAt(c.g.position.x, c.g.position.z), c.g.position.z); koda.face(c.yaw, 1); seatIn(koda, c, 1); koda.root.visible = true;
+}
+function passengerOut() {
+  const o = coop.others.get(PASSENGER.of); PASSENGER.of = null; koda.seated = null; koda.model.position.set(0, koda.baseY, 0);
+  const yaw = o && o.car ? o.car.yaw : koda.yaw, s = freeSpot(koda.pos.x - Math.cos(yaw) * 2.2, koda.pos.z + Math.sin(yaw) * 2.2, 0.5);
+  koda.pos.set(s.x, groundAt(s.x, s.z), s.z);
+}
+{ const _act2 = action;
+  action = function () {
+    if (PASSENGER.of) { passengerOut(); return; }
+    if (coop.ch && !(GILL_CARS.driving)) for (const [id, o] of coop.others) if (o.car && Math.hypot(o.car.g.position.x - koda.pos.x, o.car.g.position.z - koda.pos.z) < 3.4) {
+      PASSENGER.of = id; pushMsg("note", `Riding with ${(coopWho(id) || {}).name || "your friend"}. ACTION to get out.`, 4); return; }
+    return _act2();
+  };
+  const _uc = updateCoop;
+  updateCoop = function (dt) { _uc(dt); try { passengerTick(); } catch (e) { } };
+}
