@@ -8696,7 +8696,7 @@ async function lifeStart() {
 /* ---------- people on the pavements: the streets between places are never empty ----------
    A handful of townsfolk walk the pavements near Koda wherever he is; anyone left far behind
    steps out and comes back on a pavement ahead of him. */
-const WALKERS = [], WALKER_N = phone ? 4 : BUSY ? 16 : 9;
+const WALKERS = [], WALKER_N = phone ? 3 : BUSY ? 8 : 5;   // kept low until faraway people become flat pictures (Corridor Key)
 let walkersBusy = false;
 function pavementNear(x, z, rMin, rMax) {
   for (let t = 0; t < 30; t++) {
@@ -8705,7 +8705,7 @@ function pavementNear(x, z, rMin, rMax) {
     const s = Math.random(), side = Math.random() < 0.5 ? -1 : 1, nx = -(bz - az) / L, nz = (bx - ax) / L, off = road.width / 2 + 1.6;
     const px = ax + (bx - ax) * s + nx * off * side, pz = az + (bz - az) * s + nz * off * side, d = Math.hypot(px - x, pz - z);
     const sg = Math.random() < 0.5 ? 1 : -1;
-    if (d > rMin && d < rMax && !blocked(px, pz, 0.5)) return { x: px, z: pz, dir: [(bx - ax) / L * sg, (bz - az) / L * sg], nx: nx * side, nz: nz * side, road, k };
+    if (d > rMin && d < rMax && !blocked(px, pz, 0.5) && !onRoad(px, pz, 0.4) && (!road.cls || road.cls !== "highway" || road.town)) return { x: px, z: pz, dir: [(bx - ax) / L * sg, (bz - az) / L * sg], nx: nx * side, nz: nz * side, road, k };
   }
   return null;
 }
@@ -8736,7 +8736,8 @@ async function updateWalkers(dt) {
     seg = walkerSeg(w);
     const off = w.road.width / 2 + 1.6, px = seg.ax + seg.ux * w.s + seg.nx * off * w.side, pz = seg.az + seg.uz * w.s + seg.nz * off * w.side;
     // Something in the way (a stall, a crate, a wall) or another street crossing here: turn round.
-    if (blocked(px, pz, 0.35)) { w.dir = -w.dir; w.wait = 0.8 + Math.random() * 2; a.update(dt); continue; }
+    // ...or the pavement runs out onto another road's tar: people keep off the street and turn back at the kerb
+    if (blocked(px, pz, 0.35) || onRoad(px, pz, 0.2)) { w.dir = -w.dir; w.wait = 0.8 + Math.random() * 2; a.update(dt); continue; }
     a.pos.set(px, floorAt(px, pz), pz);
     a.face(Math.atan2(seg.ux * w.dir, seg.uz * w.dir), Math.min(1, dt * 4)); a.play("walk");
     if (Math.random() < dt * 0.04) w.wait = 2 + Math.random() * 4;   // stop for a moment, look about
@@ -8865,7 +8866,7 @@ function endJob(quiet) {
 async function pay(kind, extra = 0) {
   let n = JOBS[kind].pay;   // the same pay the server gives
   if (online()) {
-    const { data, error } = await ONLINE.rpc("gill_job_pay", { p_job: kind === "haul" ? "taxi" : kind });   // the server pays deliveries at the driving rate
+    const { data, error } = await ONLINE.rpc("gill_job_pay", { p_job: kind });
     if (error || !data) { pushMsg("note", error && /enough work/.test(error.message) ? "That's enough work for today. Come back tomorrow." : "The job's done, but the pay didn't go through. Try the next one.", 5); return; }
     n = data.pay; credits = data.credits; drawInventory();
   } else { n += extra; life.coins += n; lifeSave(); }   // on this device the distance bonus counts too
@@ -9898,7 +9899,7 @@ function updateLights() {
 }
 
 // Traffic: cars driving the network near you, on the left as in South Africa.
-const TRAFFIC = [], TRAFFIC_N = phone ? 4 : BUSY ? 16 : 8;
+const TRAFFIC = [], TRAFFIC_N = phone ? 3 : BUSY ? 8 : 5;   // kept low until faraway cars become flat pictures (Corridor Key)
 let trafficBusy = false;
 function spotOnNet(x, z, rMin, rMax) {
   // only the stretches that come within reach: across a whole city, a random pick would almost never land near him
@@ -10146,6 +10147,8 @@ function updateDriving(dt) {
   // On a scooter he sits on it, in view; in a car he's inside.
   if (driving.kind.ride) {
     if (!koda.seated) koda.seated = { kind: "scooter", lift: 1.5 - (koda.hipsH || 0.95) };
+    // measured on the scooter: the saddle top is 0.92 m up and runs back from the middle; feet on the footboard ahead
+    if (driving.kind.m === "v-scooter") { koda.seated.lift = driving.g.position.y + 1.0 - koda.pos.y - (koda.hipsH || 0.95); koda.model.position.z = -0.25; koda.model.position.x = 0; }
     koda.root.visible = cam.view !== 4;
   } else {
     // In a car he sits in the driver's seat (on the right, as here), seen through the glass.
@@ -10273,8 +10276,10 @@ const SEAT_FIT = {
   "v-golf": { floor: 0.4, y: 0.77, z: -0.14, wheel: [-0.36, 1.09, 0.35] }, "v-jetta": { floor: 0.35, y: 0.76, z: 0.03, wheel: [-0.36, 1.08, 0.52] },
   "v-citi": { floor: 0.42, y: 0.72, z: -0.15, wheel: [-0.36, 1.04, 0.6] }, "v-bakkie": { floor: 0.38, y: 0.74, z: 0, wheel: [-0.45, 1.06, 0.6] },
   "v-quantum": { floor: 0.64, y: 1.33, z: 1.6, wheel: [-0.37, 1.65, 2.2] }, "v-bus": { floor: 0.96, y: 1.28, z: 3.76, wheel: [-0.65, 1.6, 4.45] },
-  "v-polo": { floor: 0.42, y: 0.82, z: -0.06, wheel: [-0.39, 1.15, 0.43] }, "v-corolla": { floor: 0.4, y: 0.73, z: -0.14, wheel: [-0.34, 1.06, 0.35] },
-  "v-kombi": { floor: 0.55, y: 0.98, z: 1.05, wheel: [-0.38, 1.3, 1.6] },
+  // these three didn't measure cleanly: each takes the measured car most like it (Polo from the Golf, Corolla from the
+  // Jetta, Kombi from the Quantum), scaled to its own length and height
+  "v-polo": { floor: 0.43, y: 0.83, z: -0.13, wheel: [-0.39, 1.17, 0.36] }, "v-corolla": { floor: 0.35, y: 0.77, z: -0.02, wheel: [-0.34, 1.09, 0.47] },
+  "v-kombi": { floor: 0.59, y: 1.22, z: 1.39, wheel: [-0.38, 1.52, 1.92] },
 };
 // the other remade cars, until each is measured: the Golf's seat and wheel, in proportion to the car's own cabin
 function seatFit(c) {
@@ -11238,7 +11243,7 @@ if (FILM) (async function film() {
    Small things bought on the street (food at a stall, fuel at the pumps) come out of the same
    money as everything else: Feelz credits when signed in, the cash on this device otherwise.
    The server sets every price (supabase/gill_street.sql); these only show them. */
-const STREET_PRICE = { fuel: 12, vetkoek: 15, mango: 10, cooldrink: 12, treat: 25, seeds: 20 };
+const STREET_PRICE = { fuel: 12, vetkoek: 15, mango: 10, cooldrink: 12, treat: 25, seeds: 20, bus: 25, taxi: 60, train: 35 };   // fares as the server charges them (supabase gill_fares_jobs.sql)
 async function streetBuy(item, qty = 1) {
   const cost = (STREET_PRICE[item] || 0) * qty;
   if (wallet() < cost) { toast("Not enough credits. Take a job from the BAG.", 2.5); return false; }
@@ -13178,7 +13183,7 @@ function driversTick(dt) {
   // drivers only in the few cars close to you: each one is a whole person to draw and pose, so far-off cars go without
   driversTick.n = (driversTick.n || 0) + 1;
   const D2 = c => c.g.visible ? Math.hypot(c.g.position.x - koda.pos.x, c.g.position.z - koda.pos.z) : 1e9;
-  const close = TRAFFIC.filter(c => D2(c) < 45).sort((a, b) => D2(a) - D2(b)).slice(0, phone ? 1 : 4);
+  const close = TRAFFIC.filter(c => D2(c) < 40).sort((a, b) => D2(a) - D2(b)).slice(0, phone ? 1 : 2);
   for (const c of TRAFFIC) {
     const want = close.includes(c);
     if (!c.driver) { if (want && !c.driverBusy) { c.driverBusy = true; Promise.resolve(addDriver(c)).finally(() => { c.driverBusy = false; }); } continue; }
@@ -13405,7 +13410,7 @@ if (GG) {
    another town's stop for a few credits; a taxi takes you to your home, the spot you marked on the map, or
    the middle of the nearest town, for more. You ride there and step out at the other end. */
 const TRANSIT = { stops: [], made: false };
-const BUS_FARE = 2, TAXI_FARE = 5;   // in tenths of a tank's price, so the street prices on the server cover them
+const BUS_FARE = 2, TAXI_FARE = 5;   // which fare: the prices themselves are STREET_PRICE.bus, .taxi and .train
 function transitStops() {
   if (!GG || TRANSIT.stops.length) return TRANSIT.stops;
   for (const t of GG.towns) {
@@ -13441,8 +13446,8 @@ function rideTo(x, z, how, place) {
   pushMsg("note", `${how === "bus" ? "The bus drops you" : how === "train" ? "The train pulls in" : "The taxi drops you"} at ${place}.`, 4);
 }
 function openRide(stop) {
-  const pay = n => streetBuy("fuel", n);
-  const fare = n => money(STREET_PRICE.fuel * n);
+  const pay = n => streetBuy(n === BUS_FARE ? "bus" : "taxi", 1);
+  const fare = n => money(n === BUS_FARE ? STREET_PRICE.bus : STREET_PRICE.taxi);
   streetPanel("BUS STOP · " + stop.name.toUpperCase(), `Take the bus to another town (${fare(BUS_FARE)}), or a taxi straight to where you're going (${fare(TAXI_FARE)}).`, [
     { label: "Bus", go: async () => { busChoices(stop, pay, fare); return true; } },
     { label: "Taxi", go: async () => { taxiChoices(stop, pay, fare); return true; } },
@@ -13468,7 +13473,7 @@ const stationNear = (r = 14) => GG && koda ? GG.marks.find(k => k.type === "stat
 function openTrain(st) {
   const others = GG.marks.filter(k => k.type === "station" && k !== st).map(k => ({ k, d: Math.hypot(k.x - st.x, k.z - st.z) })).sort((a, b) => a.d - b.d).slice(0, 4);
   const label = k => k.name || (GG.towns.find(t => k.x >= t.x && k.x < t.x + t.w && k.z >= t.z && k.z < t.z + t.h) || {}).name || "the next station";
-  streetPanel("TRAIN · " + money(STREET_PRICE.fuel * TRAIN_FARE), "Where to?", others.map(o => ({ label: label(o.k), go: async () => { if (!(await streetBuy("fuel", TRAIN_FARE))) return true; rideTo(o.k.x, o.k.z + 10, "train", label(o.k)); return false; } })));
+  streetPanel("TRAIN · " + money(STREET_PRICE.train), "Where to?", others.map(o => ({ label: label(o.k), go: async () => { if (!(await streetBuy("train", 1))) return true; rideTo(o.k.x, o.k.z + 10, "train", label(o.k)); return false; } })));
 }
 if (GG) {
   const _act = action;
@@ -13615,4 +13620,59 @@ function passengerOut() {
   };
   const _uc = updateCoop;
   updateCoop = function (dt) { _uc(dt); try { passengerTick(); } catch (e) { } };
+}
+
+/* ---------- driving jobs on the Gauteng map ----------
+   Taxi driver: pick up a passenger waiting at a bus stop or taxi rank and get them to where they're going, in any car,
+   before the clock runs out (faster pays a tip). Bus driver: a bus is brought round for you; drive it round four
+   stops in town, stopping at each. */
+if (GG) {
+  JOBS.bus = { name: "Bus driver", icon: "🚌", pay: 50, about: "Drive the town bus round 4 stops, stopping at each one." };
+  JOBS.taxi.about = "Pick up a passenger at a stop and drive them across town in any car, before time runs out.";
+  const stopsNear = (r, min = 0) => transitStops().concat(mapPlaces().filter(o => o.label === "TAXI RANK")).filter(s => { const d = Math.hypot(s.x - koda.pos.x, s.z - koda.pos.z); return d < r && d >= min; });
+  const _start = startJob;
+  startJob = function (kind) {
+    if (kind !== "taxi" && kind !== "bus") return _start(kind);
+    endJob(true);
+    if (kind === "taxi") {
+      const from = stopsNear(700).sort((a, b) => Math.hypot(a.x - koda.pos.x, a.z - koda.pos.z) - Math.hypot(b.x - koda.pos.x, b.z - koda.pos.z))[0];
+      if (!from) { toast("No passengers waiting near here. Try a town.", 3); return; }
+      const far = transitStops().filter(s => { const d = Math.hypot(s.x - from.x, s.z - from.z); return d > 350 && d < 1800; });
+      const to = far[Math.floor(Math.random() * far.length)]; if (!to) { toast("Nobody needs a lift from here right now.", 3); return; }
+      const dist = Math.hypot(to.x - from.x, to.z - from.z);
+      job = { kind, gg: true, step: "go", at: from, to, left: 0, time: Math.round(40 + dist / 9), say: `A passenger's waiting at the stop in ${from.name || "town"}. Get there in any car and pick them up.` };
+    } else {
+      const town = GG.towns.find(t => koda.pos.x >= t.x && koda.pos.x < t.x + t.w && koda.pos.z >= t.z && koda.pos.z < t.z + t.h) || GG.towns.slice().sort((a, b) => Math.hypot(a.x + a.w / 2 - koda.pos.x, a.z + a.h / 2 - koda.pos.z) - Math.hypot(b.x + b.w / 2 - koda.pos.x, b.z + b.h / 2 - koda.pos.z))[0];
+      const route = transitStops().filter(s => s.town === town.id).sort((a, b) => Math.hypot(a.x - koda.pos.x, a.z - koda.pos.z) - Math.hypot(b.x - koda.pos.x, b.z - koda.pos.z)).slice(0, 4);
+      if (route.length < 2) { toast("This town hasn't enough bus stops for a route.", 3); return; }
+      job = { kind, gg: true, step: "board", route, i: 0, at: null, say: `The ${town.name} bus is round the corner. Get in and drive the route: ${route.length} stops.` };
+      const k = CAR_KINDS.find(q => q.m === "v-bus");
+      if (k) makeCar(k).then(c => { if (!c || !job || job.kind !== "bus") { if (c) scene.remove(c.g); return; }
+        const s = freeSpot(koda.pos.x + 8, koda.pos.z + 4, 3); c.x = s.x; c.z = s.z; c.yaw = koda.yaw; hoverPose(c, 0.016, c.x, c.z, c.yaw, 0); PARKED_CARS.push(c); job.bus = c; job.at = { x: c.x, z: c.z }; });
+    }
+    if (job) { pushMsg("task", JOBS[kind].icon + " " + job.say, 10); closePack(); }
+  };
+  const _update = updateJob;
+  updateJob = function (dt) {
+    if (!job || !job.gg) return _update(dt);
+    const drv = typeof GILL_CARS !== "undefined" && GILL_CARS.driving, v = Math.abs(CAR.v || 0);
+    if (job.kind === "taxi") {
+      const d = Math.hypot(job.at.x - koda.pos.x, job.at.z - koda.pos.z);
+      if (job.step === "go" && d < 8) {
+        if (!drv) { if (!job.told) { job.told = true; toast("Bring a car: the passenger needs a ride.", 3); } return; }
+        if (v > 3) return; job.step = "drop"; job.at = job.to; job.left = job.time; pushMsg("task", `Passenger in. Get them to the stop in ${job.to.name} in ${job.time} seconds.`, 8);
+      } else if (job.step === "drop") {
+        job.left -= dt; if (typeof setTimerText === "function") setTimerText(Math.ceil(job.left));
+        if (d < 8 && v < 3) { pay("taxi", Math.max(0, Math.round(job.left / 3))); endJob(true); }
+        else if (job.left <= 0) { toast("Too slow: the passenger got out and walked. No fare.", 3); endJob(true); }
+      }
+    } else if (job.kind === "bus") {
+      if (job.step === "board") { if (drv && drv === job.bus) { job.step = "route"; job.at = job.route[0]; pushMsg("task", `First stop: ${job.route.length} to go. Stop at each one.`, 6); } return; }
+      if (drv !== job.bus) return;
+      const d = Math.hypot(job.at.x - koda.pos.x, job.at.z - koda.pos.z);
+      if (d < 10 && v < 2) { job.i++; sfxUnlock();
+        if (job.i >= job.route.length) { pay("bus"); pushMsg("note", "Route done. Leave the bus here: the depot will collect it.", 5); endJob(true); }
+        else { job.at = job.route[job.i]; popText(`STOP ${job.i} OF ${job.route.length}`); } }
+    }
+  };
 }

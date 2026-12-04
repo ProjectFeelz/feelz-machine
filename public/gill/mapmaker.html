@@ -504,6 +504,12 @@ function joinPt(x, z, kind) {
   for (const r of list) for (const p of r.pts) { const d = Math.hypot(p[0] - x, p[1] - z); if (d < bd) { bd = d; best = [p[0], p[1]]; } }
   // landmarks connect too: a road or track drawn to a station, tunnel, bridge or airport clicks onto it
   for (const m of map.marks) { const d = Math.hypot(m.x - x, m.z - z); if (d < bd + 6) { bd = d; best = [m.x, m.z]; } }
+  // and so do houses (a drive to the door) and blocks (a road up to their edge)
+  for (const h of map.houses || []) { const d = Math.hypot(h[1] - x, h[2] - z); if (d < bd) { bd = d; best = [h[1], h[2]]; } }
+  if (!best) for (const b of map.blocks || []) { const px = Math.max(b.x, Math.min(b.x + b.w, x)), pz = Math.max(b.z, Math.min(b.z + b.d, z));
+    const inside = x > b.x && x < b.x + b.w && z > b.z && z < b.z + b.d, ex = inside ? (Math.min(x - b.x, b.x + b.w - x) < Math.min(z - b.z, b.z + b.d - z) ? (x - b.x < b.x + b.w - x ? b.x : b.x + b.w) : x) : px,
+      ez = inside ? (ex === x ? (z - b.z < b.z + b.d - z ? b.z : b.z + b.d) : z) : pz, d = Math.hypot(ex - x, ez - z);
+    if (d < bd) { bd = d; best = [Math.round(ex), Math.round(ez)]; } }
   if (best) return { p: best, joined: true };
   bd = 9 / Math.max(0.35, view.s);
   for (const r of list) for (let i = 1; i < r.pts.length; i++) { const [ax, az] = r.pts[i - 1], [bx, bz] = r.pts[i], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)), px = ax + vx * t, pz = az + vz * t, d = Math.hypot(px - x, pz - z); if (d < bd) { bd = d; best = [Math.round(px), Math.round(pz)]; } }
