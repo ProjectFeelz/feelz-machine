@@ -939,6 +939,7 @@ function buildingCells(root, base, box, solid = false) {
 const inCells = (cells, x, z, r) => cells.some(c => x > c.minX - r && x < c.maxX + r && z > c.minZ - r && z < c.maxZ + r);
 // A Meshy tree, standing on the ground, with a trunk you bump into.
 async function placeTree(e) {
+  if (GG && onRoad(e.x, e.z, 1.5)) return;   // never in the street (roads were widened after the trees were planned)
   const src = await staticModel(e.model); if (!src) return;
   const m = src.clone(true), box = new THREE.Box3().setFromObject(m), sz = box.getSize(new THREE.Vector3());
   m.scale.setScalar(e.h / Math.max(0.01, sz.y)); m.rotation.y = e.yaw;
@@ -946,7 +947,10 @@ async function placeTree(e) {
   m.position.set(e.x - c.x, base - b2.min.y, e.z - c.z);
   m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   scene.add(m); FAR_CULL.push(m);
-  blockers.push({ minX: e.x - 0.35, maxX: e.x + 0.35, minZ: e.z - 0.35, maxZ: e.z + 0.35, top: base + e.h, base, mats: [] });
+  const blk = { minX: e.x - 0.35, maxX: e.x + 0.35, minZ: e.z - 0.35, maxZ: e.z + 0.35, top: base + e.h, base, mats: [] };
+  blockers.push(blk);
+  // the builder can move or remove it, like any street piece
+  if (typeof STREET_PROPS !== "undefined") STREET_PROPS.push({ id: "prop:" + e.model + ":" + Math.round(e.x) + "," + Math.round(e.z), name: e.model, m, blk, x: e.x, z: e.z, yaw: e.yaw, w: Math.max(1, b2.max.x - b2.min.x), d: Math.max(1, b2.max.z - b2.min.z), h: e.h });
 }
 async function buildCity(onProgress) {
   if (GG) return ggBuildCity(onProgress);
@@ -14446,7 +14450,8 @@ function dropCarry() {
 function carryTick() {
   const e = INSIDE.carry; if (!e || !e.mesh) return;
   // it rides a step in front of him, at floor level, turned as you turn it
-  const f = forward(koda), bx = new THREE.Box3().setFromObject(e.mesh), c = bx.getCenter(new THREE.Vector3()), want = { x: koda.pos.x + f.x * 1.6, z: koda.pos.z + f.y * 1.6 };
+  const R0 = INSIDE.in.room, f = forward(koda), bx = new THREE.Box3().setFromObject(e.mesh), c = bx.getCenter(new THREE.Vector3()),
+    want = { x: R0.cx + Math.round((koda.pos.x + f.x * 1.6 - R0.cx) * 2) / 2, z: R0.cz + Math.round((koda.pos.z + f.y * 1.6 - R0.cz) * 2) / 2 };   // on a half-metre grid across the room
   e.mesh.position.x += want.x - c.x; e.mesh.position.z += want.z - c.z;
   const R = INSIDE.in.room, hw = R.W / 2 - 0.6, hd = R.D / 2 - 0.6;   // kept inside the room
   const b2 = new THREE.Box3().setFromObject(e.mesh), c2 = b2.getCenter(new THREE.Vector3());
