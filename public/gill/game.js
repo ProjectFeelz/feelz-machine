@@ -10276,10 +10276,9 @@ const SEAT_FIT = {
   "v-golf": { floor: 0.4, y: 0.77, z: -0.14, wheel: [-0.36, 1.09, 0.35] }, "v-jetta": { floor: 0.35, y: 0.76, z: 0.03, wheel: [-0.36, 1.08, 0.52] },
   "v-citi": { floor: 0.42, y: 0.72, z: -0.15, wheel: [-0.36, 1.04, 0.6] }, "v-bakkie": { floor: 0.38, y: 0.74, z: 0, wheel: [-0.45, 1.06, 0.6] },
   "v-quantum": { floor: 0.64, y: 1.33, z: 1.6, wheel: [-0.37, 1.65, 2.2] }, "v-bus": { floor: 0.96, y: 1.28, z: 3.76, wheel: [-0.65, 1.6, 4.45] },
-  // these three didn't measure cleanly: each takes the measured car most like it (Polo from the Golf, Corolla from the
-  // Jetta, Kombi from the Quantum), scaled to its own length and height
-  "v-polo": { floor: 0.43, y: 0.83, z: -0.13, wheel: [-0.39, 1.17, 0.36] }, "v-corolla": { floor: 0.35, y: 0.77, z: -0.02, wheel: [-0.34, 1.09, 0.47] },
-  "v-kombi": { floor: 0.59, y: 1.22, z: 1.39, wheel: [-0.38, 1.52, 1.92] },
+  // remade with their windows open and measured the same way
+  "v-polo": { floor: 0.41, y: 0.76, z: -0.12, wheel: [-0.36, 1.08, 0.4] }, "v-corolla": { floor: 0.4, y: 0.74, z: -0.02, wheel: [-0.35, 1.06, 0.5] },
+  "v-kombi": { floor: 0.47, y: 0.95, z: 1.02, wheel: [-0.45, 1.27, 1.62] },
 };
 // the other remade cars, until each is measured: the Golf's seat and wheel, in proportion to the car's own cabin
 function seatFit(c) {
