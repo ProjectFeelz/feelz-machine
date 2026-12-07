@@ -89,6 +89,9 @@
       for (const t of map.towns || []) { const f = foot(t); if (!f) continue; town(f.m, f.x, f.z, false); addBox(f.w, 0.4, f.d, f.x + f.w / 2, 0.2, f.z + f.d / 2, 0, "#8a5bdc", 0.05, { kind: "town", o: t }); }
     } else town(map, 0, 0, true);
     try { for (const [f, x, z] of fixVisible()) { if (f.gone) continue; (posts[f.model] = posts[f.model] || []).push({ f, x, z }); } } catch (e) { }
+    // the lights and stop signs the junctions will get (worked out from the roads)
+    if (map.kind !== "world" && layerOn.junctions) try { for (const j of junctions()) { if (j.kind === "lights") (posts.trafficlight = posts.trafficlight || []).push({ f: null, x: j.x, z: j.z });
+      else for (const l of j.stops) (posts.stopsign = posts.stopsign || []).push({ f: null, x: j.x + Math.sin(l.a) * 9, z: j.z + Math.cos(l.a) * 9 }); } } catch (e) { }
 
     // boxes: one instanced mesh, coloured per box (ground in its own, never picked)
     const M = new T.Matrix4(), Q = new T.Quaternion(), S = new T.Vector3(), P = new T.Vector3(), Y = new T.Vector3(0, 1, 0);
@@ -124,7 +127,7 @@
       const g = new T.BufferGeometry(); g.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
       const mat = new T.PointsMaterial({ size, sizeAttenuation: true, transparent: true, alphaTest: 0.2, depthWrite: true, color: 0xffffff });
       const tex = texFor(model); if (tex) mat.map = tex; else mat.color = col((FIX_LOOK[model] || ["#ccc"])[0]);
-      const pts = new T.Points(g, mat); pts.userData.picks = list.map(o => ({ kind: "fix", o: o.f })); scene.add(pts); pickables.push(pts);
+      const pts = new T.Points(g, mat); pts.userData.picks = list.map(o => o.f ? { kind: "fix", o: o.f } : null); scene.add(pts); pickables.push(pts);
       // a coloured foot under each, so they read from straight above too
       const fp = []; for (const { x, z } of list) fp.push(x, 0.8, z);
       const fg = new T.BufferGeometry(); fg.setAttribute("position", new T.Float32BufferAttribute(fp, 3));

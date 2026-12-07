@@ -112,6 +112,7 @@ input, select { font: 500 13px var(--body); color: var(--ink); background: #120e
         <button id="clearRoads">Clear all roads</button>
         <button id="clearRails">Clear all railways</button>
       </div>
+      <div class="row" style="margin-top:6px"><button id="roundRoads">Round every corner</button></div>
       <p class="hint">Streets round every block, links between them with spare routes, a ring road, roads out to the wild, tunnels through mountains and bridges over water. Your own roads stay.</p>
     </div>
     <div class="sec">
@@ -359,7 +360,7 @@ const TOOLS = [
   ["pan", "Pan", "hand", "Drag to move round the sheet."]
 ];
 let tool = "block", pick = { life: "peopleBusy", ground: "mountain", block: "township", house: "rdp", road: "main", mark: "airport" }, brush = 2;
-const layerOn = { ground: true, blocks: true, houses: true, roads: true, rails: true, marks: true, fix: true, grid: true };
+const layerOn = { ground: true, blocks: true, houses: true, roads: true, rails: true, marks: true, fix: true, junctions: true, grid: true };
 function buildTools() {
   const t = document.getElementById("tools"); t.innerHTML = "";
   const world = map.kind === "world";
@@ -402,7 +403,7 @@ function buildPal() {
 }
 function buildLayers() {
   const el = document.getElementById("layers"); el.innerHTML = "";
-  for (const [k, n] of [["ground", "Ground"], ["blocks", "Blocks"], ["houses", "Houses"], ["roads", "Roads"], ["rails", "Railway"], ["marks", "Landmarks"], ["fix", "Street pieces"], ["grid", "Grid lines"]]) {
+  for (const [k, n] of [["ground", "Ground"], ["blocks", "Blocks"], ["houses", "Houses"], ["roads", "Roads"], ["rails", "Railway"], ["marks", "Landmarks"], ["fix", "Street pieces"], ["junctions", "Lights and stop signs"], ["grid", "Grid lines"]]) {
     const l = document.createElement("label"); l.innerHTML = `<input type="checkbox" id="ly-${k}" ${layerOn[k] ? "checked" : ""}> <span>${n}</span>`;
     l.querySelector("input").onchange = e => { layerOn[k] = e.target.checked; draw(); }; el.appendChild(l);
   }
@@ -463,6 +464,7 @@ function draw() {
     const p = +(v.match(/p(\d)/) || [0, 0])[1], c = +(v.match(/c(\d)/) || [0, 0])[1];
     if (p) { ctx.fillStyle = p > 1 ? LIFE.peopleBusy.col : LIFE.peopleQuiet.col; ctx.fillRect(i * CELL, r * CELL, CELL, CELL / 2); }
     if (c) { ctx.fillStyle = c > 1 ? LIFE.carsBusy.col : LIFE.carsQuiet.col; ctx.fillRect(i * CELL, r * CELL + CELL / 2, CELL, CELL / 2); } }
+  if (layerOn.junctions && layerOn.roads) drawJunctions();
   if (layerOn.marks) for (const m of map.marks) { const t0 = MARKS[m.type] || MARKS.tunnel, t = m.type === "bridge" && m.len ? { ...t0, d: m.len } : t0; ctx.save(); ctx.translate(m.x, m.z); ctx.rotate((m.rot || 0) * Math.PI / 2);
     ctx.fillStyle = t.col; ctx.fillRect(-t.w / 2, -t.d / 2, t.w, t.d); if (m.type === "airport") { ctx.fillStyle = "#1a1722"; ctx.fillRect(-t.w / 2 + 6, -6, t.w - 12, 12); ctx.strokeStyle = "#eee"; ctx.lineWidth = 0.8; ctx.setLineDash([6, 5]); ctx.beginPath(); ctx.moveTo(-t.w / 2 + 10, 0); ctx.lineTo(t.w / 2 - 10, 0); ctx.stroke(); ctx.setLineDash([]); }
     ctx.strokeStyle = sel && sel.o === m ? "#fff" : "#8a5bdc"; ctx.lineWidth = 1.2 / view.s; ctx.strokeRect(-t.w / 2, -t.d / 2, t.w, t.d); ctx.restore();
@@ -509,6 +511,8 @@ const snap = (v, s = CELL) => Math.round(v / s) * s;
 function joinPt(x, z, kind) {
   const list = kind === "rail" ? map.rails : map.roads; let best = null, bd = 14 / Math.max(0.35, view.s);
   for (const r of list) for (const p of r.pts) { const d = Math.hypot(p[0] - x, p[1] - z); if (d < bd) { bd = d; best = [p[0], p[1]]; } }
+  // anywhere along a road or track clicks on too (a street drawn to the ring road joins it where it meets it)
+  if (!best) for (const r of list) for (let i = 1; i < r.pts.length; i++) { const [ax, az] = r.pts[i - 1], [bx, bz] = r.pts[i], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)), px = ax + vx * t, pz = az + vz * t, d = Math.hypot(px - x, pz - z); if (d < bd) { bd = d; best = [snap(px, 1), snap(pz, 1)]; } }
   // landmarks connect too: a road or track drawn to a station, tunnel, bridge or airport clicks onto it
   for (const m of map.marks) { const d = Math.hypot(m.x - x, m.z - z); if (d < bd + 6) { bd = d; best = [m.x, m.z]; } }
   // and so do houses (a drive to the door) and blocks (a road up to their edge)
@@ -561,6 +565,76 @@ function crossingNote(pts, under) {
 
 /* ---------- undo ---------- */
 const undoStack = [];
+// Round a road's corners: each bend becomes a smooth curve (tighter on streets, wide on highways), so nothing
+// turns at a sharp angle. A closed loop (a ring road) is rounded all the way round.
+const CURVE_R = { street: 9, main: 16, highway: 34, driveway: 4, gravel: 10, rail: 40 };
+function roundPts(pts, R) {
+  if (!pts || pts.length < 3) return pts;
+  const closed = Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1;
+  const P = closed ? pts.slice(0, -1) : pts.slice(), n = P.length, out = [];
+  for (let i = 0; i < n; i++) {
+    const cur = P[i];
+    if (!closed && (i === 0 || i === n - 1)) { out.push(cur.slice()); continue; }
+    const prev = P[(i - 1 + n) % n], next = P[(i + 1) % n];
+    const ax = prev[0] - cur[0], az = prev[1] - cur[1], bx = next[0] - cur[0], bz = next[1] - cur[1], la = Math.hypot(ax, az), lb = Math.hypot(bx, bz);
+    if (la < 1 || lb < 1) { out.push(cur.slice()); continue; }
+    const ang = Math.acos(Math.max(-1, Math.min(1, (ax * bx + az * bz) / (la * lb))));   // angle between the two arms
+    if (ang > Math.PI * 0.89) { out.push(cur.slice()); continue; }   // nearly straight: leave it
+    const t = Math.min(R / Math.tan(ang / 2), la * 0.45, lb * 0.45);   // how far back from the corner the curve starts
+    const p0 = [cur[0] + ax / la * t, cur[1] + az / la * t], p2 = [cur[0] + bx / lb * t, cur[1] + bz / lb * t], steps = Math.max(3, Math.round((Math.PI - ang) / 0.2));
+    for (let k = 0; k <= steps; k++) { const u = k / steps, w0 = (1 - u) * (1 - u), w1 = 2 * u * (1 - u), w2 = u * u; out.push([+(w0 * p0[0] + w1 * cur[0] + w2 * p2[0]).toFixed(1), +(w0 * p0[1] + w1 * cur[1] + w2 * p2[1]).toFixed(1)]); }
+  }
+  if (closed) out.push(out[0].slice());
+  return out;
+}
+function roundRoad(r, kind) { if (r.round) return; r.pts = roundPts(r.pts, CURVE_R[kind === "rail" ? "rail" : r.cls] || 12); r.round = true; }
+// Junctions, worked out from the roads (the game uses the same rule, game_cars.js junctionControl):
+//   a side road ending on a road that carries on gets a STOP sign; the through road flows;
+//   a main road or highway meeting another main road or highway gets traffic lights;
+//   small streets crossing, or every road ending at one spot, get a stop sign on every way in;
+//   driveways and gravel lanes just join.
+const JN = { sig: "", list: [] };
+function junctions() {
+  const roads = map.roads.filter(r => onGround(r) && r.pts.length > 1), sig = roads.map(r => r.pts.length + ":" + r.pts[0] + r.pts[r.pts.length - 1]).join("|");
+  if (sig === JN.sig) return JN.list; JN.sig = sig;
+  const nodes = [], nodeAt = (x, z) => { for (const n of nodes) if (Math.hypot(n.x - x, n.z - z) < 6) return n; const n = { x, z, legs: [] }; nodes.push(n); return n; };
+  const addLeg = (n, r, dir) => { if (!n.legs.some(l => l.r === r && Math.abs(Math.atan2(Math.sin(l.a - dir), Math.cos(l.a - dir))) < 0.3)) n.legs.push({ r, a: dir }); };
+  const segs = []; roads.forEach(r => { for (let i = 1; i < r.pts.length; i++) segs.push({ r, a: r.pts[i - 1], b: r.pts[i] }); });
+  // a road's end resting on another road
+  for (const r of roads) for (const end of [0, 1]) {
+    const p = end ? r.pts[r.pts.length - 1] : r.pts[0], q = end ? r.pts[r.pts.length - 2] : r.pts[1];
+    for (const sg of segs) { if (sg.r === r) continue; const [ax, az] = sg.a, [bx, bz] = sg.b, vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((p[0] - ax) * vx + (p[1] - az) * vz) / L)), px = ax + vx * t, pz = az + vz * t;
+      if (Math.hypot(px - p[0], pz - p[1]) > (ROAD[sg.r.cls] || ROAD.main).w / 2 + 3) continue;
+      const n = nodeAt(px, pz); addLeg(n, r, Math.atan2(q[0] - p[0], q[1] - p[1]));
+      const endOfOther = (t < 0.02 && sg.a === sg.r.pts[0]) || (t > 0.98 && sg.b === sg.r.pts[sg.r.pts.length - 1]);
+      if (t > 0.02) addLeg(n, sg.r, Math.atan2(ax - px, az - pz)); if (t < 0.98) addLeg(n, sg.r, Math.atan2(bx - px, bz - pz)); if (endOfOther) { /* both end here */ } }
+  }
+  // two roads crossing
+  for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) { const A = segs[i], B = segs[j]; if (A.r === B.r) continue;
+    const [ax, az] = A.a, [bx, bz] = A.b, [cx, cz] = B.a, [dx, dz] = B.b, den = (bx - ax) * (dz - cz) - (bz - az) * (dx - cx); if (Math.abs(den) < 1e-6) continue;
+    const t = ((cx - ax) * (dz - cz) - (cz - az) * (dx - cx)) / den, u = ((cx - ax) * (bz - az) - (cz - az) * (bx - ax)) / den; if (t < 0.03 || t > 0.97 || u < 0.03 || u > 0.97) continue;
+    const x = ax + (bx - ax) * t, z = az + (bz - az) * t, n = nodeAt(x, z);
+    addLeg(n, A.r, Math.atan2(ax - x, az - z)); addLeg(n, A.r, Math.atan2(bx - x, bz - z)); addLeg(n, B.r, Math.atan2(cx - x, cz - z)); addLeg(n, B.r, Math.atan2(dx - x, dz - z)); }
+  const BIG = c => c === "main" || c === "highway";
+  JN.list = nodes.map(n => {
+    const legs = n.legs.filter(l => l.r.cls !== "driveway" && l.r.cls !== "gravel"); if (legs.length < 3) return null;
+    const count = new Map(); for (const l of legs) count.set(l.r, (count.get(l.r) || 0) + 1);
+    const through = legs.filter(l => count.get(l.r) >= 2), side = legs.filter(l => count.get(l.r) < 2), big = legs.filter(l => BIG(l.r.cls)).length;
+    if (big >= 2 && (legs.length >= 4 || side.some(l => BIG(l.r.cls)))) return { x: n.x, z: n.z, kind: "lights", legs };
+    if (through.length >= 2 && side.length) return { x: n.x, z: n.z, kind: "stop", stops: side, legs };
+    return { x: n.x, z: n.z, kind: "stop", stops: legs.filter(l => !BIG(l.r.cls) || big < 2), legs };
+  }).filter(Boolean);
+  return JN.list;
+}
+function drawJunctions() {
+  if (view.s < 0.25) return;
+  const r = Math.max(2.2, 5 / view.s);
+  for (const j of junctions()) {
+    if (j.kind === "lights") { ctx.fillStyle = "#1b1b1b"; ctx.fillRect(j.x - r * 0.55, j.z - r * 1.3, r * 1.1, r * 2.6); for (const [k, c] of [[-0.8, "#ff4a4a"], [0, "#ffc63a"], [0.8, "#4fe08a"]]) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(j.x, j.z + k * r, r * 0.36, 0, Math.PI * 2); ctx.fill(); } continue; }
+    for (const l of j.stops) { const x = j.x + Math.sin(l.a) * 9, z = j.z + Math.cos(l.a) * 9; ctx.fillStyle = "#e0303a"; ctx.strokeStyle = "#fff"; ctx.lineWidth = r * 0.2; ctx.beginPath();
+      for (let k = 0; k < 8; k++) { const a = Math.PI / 8 + k * Math.PI / 4; ctx.lineTo(x + Math.cos(a) * r * 0.8, z + Math.sin(a) * r * 0.8); } ctx.closePath(); ctx.fill(); ctx.stroke(); }
+  }
+}
 function remember() { packGround(); undoStack.push(JSON.stringify(map)); if (undoStack.length > 40) undoStack.shift(); dirty(); }
 function undo() { if (railDraft) { railDraft = null; draw(); return; } const s = undoStack.pop(); if (!s) return; map = JSON.parse(s); unpackGround(); sel = null; showSel(); draw(); dirty(); }
 document.getElementById("undoBtn").onclick = undo;
@@ -646,6 +720,7 @@ const endDrag = e => {
   }
   if (drag.road && Math.hypot(drag.road[drag.road.length - 1][0] - drag.road[0][0], drag.road[drag.road.length - 1][1] - drag.road[0][1]) >= 5) { remember();
     // started on the end of a road of the same kind: that road carries on, like another piece of track clicked on
+    drag.road = roundPts(drag.road, CURVE_R[pick.road] || 12);
     const a = drag.road[0], near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 3, lv = pick.level && pick.level !== "ground" ? pick.level : undefined, lanes = +(pick.lanes || 2);
     const r = map.roads.find(r => r.cls === pick.road && (r.lanes || 2) === lanes && (r.level || undefined) === lv && (near(r.pts[r.pts.length - 1], a) || near(r.pts[0], a)));
     let nr;
@@ -860,6 +935,7 @@ function buildNetwork(quiet) {
       add("main", best, name);
     }
   }
+  for (const r of map.roads) if (!r.own) roundRoad(r);
   // tunnels through mountains, bridges over water
   for (const r of [...map.roads]) splitTerrain(r);
   settleTunnels();
@@ -1045,6 +1121,7 @@ function settleTunnels() {
 document.getElementById("autoRoads").onclick = () => buildNetwork();
 // a clean slate: every road (yours too) or every railway goes, with the tunnels and bridges that came with them. Undo brings them back.
 document.getElementById("clearRoads").onclick = () => { if (!map.roads.length) return toast("There are no roads here"); if (!confirm(`Take away all ${map.roads.length} roads on ${map.name || "this map"}? Undo brings them back.`)) return; remember(); map.roads = []; map.marks = map.marks.filter(m => !m.auto && m.type !== "bridge" && m.type !== "tunnel"); sel = null; showSel(); draw(); dirty(); toast("All roads cleared. Lay them again, or tap Build the road network"); };
+document.getElementById("roundRoads").onclick = () => { remember(); let n = 0; for (const r of map.roads) { const before = r.pts.length; r.round = false; roundRoad(r); if (r.pts.length !== before) n++; } for (const r of map.rails) { const before = r.pts.length; r.round = false; roundRoad(r, "rail"); if (r.pts.length !== before) n++; } draw(); dirty(); toast(n ? `${n} roads and tracks now curve round their corners` : "No sharp corners to round"); };
 document.getElementById("clearRails").onclick = () => { if (!map.rails.length) return toast("There are no railways here"); if (!confirm(`Take away all ${map.rails.length} railway lines on ${map.name || "this map"}? Undo brings them back.`)) return; remember(); map.rails = []; sel = null; showSel(); draw(); dirty(); toast("All railways cleared"); };
 
 /* ---------- saving: every town is its own sheet, kept with this page, where Claude reads it ---------- */
@@ -1492,6 +1569,7 @@ function joinTowns(quiet) {
   let n = 0, k = 0;
   for (const [i, j] of links) { const hub = i === 0 || j === 0, [A, B] = bestExits(all[i].t, all[j].t);
     map.roads.push({ id: nid("r"), cls: hub ? "highway" : "main", pts: gridRoute(A, B), name: hub ? N_ROADS[n++ % N_ROADS.length] : R_ROADS[k++ % R_ROADS.length] }); }
+  for (const r of map.roads) if (!r.own) roundRoad(r);
   for (const r of [...map.roads]) splitTerrain(r);
   if (!quiet) { toast(`Joined: ${n} highways out of ${H.name}`); draw(); dirty(); }
 }

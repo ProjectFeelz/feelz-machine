@@ -10091,13 +10091,13 @@ function buildTrafficNet() {
         if (t < 0.001 && k === 0) { start = nodeAt(x, z); cur = [[x, z]]; continue; }
         cur.push([x, z]);
         const end = nodeAt(x, z);
-        if (cur.length > 1 && (end !== start || cur.length > 2)) edges.push({ pts: cur, n0: start, n1: end, width: r.width, limit: r.limit, tunR: r.tunnel ? r : null });
+        if (cur.length > 1 && (end !== start || cur.length > 2)) edges.push({ pts: cur, n0: start, n1: end, width: r.width, limit: r.limit, tunR: r.tunnel ? r : null, road: r });
         start = end; cur = [[x, z]];
       }
       cur.push([bx, bz]);
     }
     const end = nodeAt(P[P.length - 1][0], P[P.length - 1][1]);
-    if (cur.length > 1) edges.push({ pts: cur, n0: start, n1: end, width: r.width, limit: r.limit, tunR: r.tunnel ? r : null });
+    if (cur.length > 1) edges.push({ pts: cur, n0: start, n1: end, width: r.width, limit: r.limit, tunR: r.tunnel ? r : null, road: r });
   });
   for (const e of edges) {
     e.cum = [0]; for (let i = 1; i < e.pts.length; i++) e.cum.push(e.cum[i - 1] + Math.hypot(e.pts[i][0] - e.pts[i - 1][0], e.pts[i][1] - e.pts[i - 1][1]));
@@ -10106,14 +10106,34 @@ function buildTrafficNet() {
     e.n0.ends.push({ e, at: 0 }); e.n1.ends.push({ e, at: 1 });
   }
   NET.nodes = nodes; NET.edges = edges.filter(e => e.len >= 2);
-  // Junctions where three or more ways meet get traffic lights. Each light has two groups of
-  // directions: the road one way, and the road across it.
+  // What each junction gets, worked out from the roads that meet there (the map maker shows the same):
+  //   a T where a side road ends on a through road: a STOP sign on the side road; the through road flows, and
+  //     cars from the side road can only turn left or right;
+  //   a T or a crossing where a main road or highway meets a main road or highway: traffic lights;
+  //   a crossing of small streets: a stop sign on every way in (a four-way stop);
+  //   driveways and gravel lanes just join, with nothing.
   for (const n of nodes) {
-    n.lit = n.ends.length >= 3;
+    n.lit = false; n.stops = new Set(); n.ctrl = junctionControl(n);
+    if (n.ctrl.kind === "stop") for (const en of n.ctrl.stopLegs) n.stops.add(en.e);
+    n.lit = n.ctrl.kind === "lights";
     if (!n.lit) continue;
     const ang = n.ends.map(en => { const [px, pz] = en.at === 0 ? en.e.pts[1] : en.e.pts[en.e.pts.length - 2]; return Math.atan2(px - n.x, pz - n.z); });
     n.axis = ang[0]; n.phase = (n.id * 7.3) % 40;
   }
+}
+const BIG_ROAD = c => c === "main" || c === "highway";
+function junctionControl(n) {
+  const legs = n.ends.filter(en => en.e.road && en.e.road.cls !== "driveway" && en.e.road.cls !== "gravel" && !en.e.tunR);
+  if (legs.length < 3) return { kind: "none", stopLegs: [] };
+  const byRoad = new Map(); for (const en of legs) { const k = en.e.road; byRoad.set(k, (byRoad.get(k) || 0) + 1); }
+  const through = legs.filter(en => byRoad.get(en.e.road) >= 2), side = legs.filter(en => byRoad.get(en.e.road) < 2);
+  const big = legs.filter(en => BIG_ROAD(en.e.road.cls)).length;
+  // a big road crossing or meeting another big road: lights
+  if (big >= 2 && (legs.length >= 4 || side.some(en => BIG_ROAD(en.e.road.cls)))) return { kind: "lights", stopLegs: [] };
+  // a side road ending on a road that carries on: stop on the side road only
+  if (through.length >= 2 && side.length >= 1) return { kind: "stop", stopLegs: side };
+  // every way in ends here, or two small roads cross: stop on every way in
+  return { kind: "stop", stopLegs: legs.filter(en => !BIG_ROAD(en.e.road.cls) || big < 2) };
 }
 // Where on a stretch: position and heading at distance s, driving in direction dir.
 function edgeAt(e, s) {
@@ -10226,7 +10246,7 @@ function spotOnNet(x, z, rMin, rMax) {
 }
 function placeOnNet(c, sp) { c.e = sp.e; c.s = sp.s; c.dir = sp.dir; c.speed = 8 + Math.random() * 5; c.v = 0; c.wait = 0; }
 // At the end of a stretch: choose the next one, mostly straight on, sometimes a turn.
-function nextEdge(c) {
+function nextEdge(c) { c.stopDone = null; c.stopT = 0;
   const node = c.dir > 0 ? c.e.n1 : c.e.n0, inA = Math.atan2(...(() => { const p = edgeAt(c.e, c.dir > 0 ? c.e.len : 0); return [p.ux * c.dir, p.uz * c.dir]; })());
   const opts = node.ends.filter(en => en.e !== c.e).map(en => {
     const dir = en.at === 0 ? 1 : -1, p = edgeAt(en.e, en.at === 0 ? 0.5 : en.e.len - 0.5), a = Math.atan2(p.ux * dir, p.uz * dir);
@@ -10302,6 +10322,12 @@ async function updateTraffic(dt) {
     c.kerb += ((pulling ? 1 : 0) - c.kerb) * Math.min(1, dt * 1.5);
     // The lights at the junction ahead.
     const node = c.dir > 0 ? c.e.n1 : c.e.n0, left = c.dir > 0 ? c.e.len - c.s : c.s;
+    // A stop sign ahead: come to a stop at the line, wait a moment, then go (left or right at a T).
+    if (node.stops && node.stops.has(c.e) && c.stopDone !== c.e && left < 30) {
+      const stopAt = left - 7;
+      if (stopAt > -1) { want = Math.min(want, stopAt <= 0.4 ? 0 : Math.sqrt(2 * 3.5 * stopAt)); if ((c.v || 0) < 0.4 && stopAt < 1.5) { c.stopT = (c.stopT || 0) + dt; if (c.stopT > 1.3) { c.stopDone = c.e; c.stopT = 0; } } }
+      else c.stopDone = c.e;
+    }
     if (node.lit && left < 40) {
       const col = lightFor(node, Math.atan2(fx, fz)), stopAt = left - 7;
       if ((col === "r" || (col === "a" && stopAt > 3)) && stopAt > -1) want = Math.min(want, stopAt <= 0.4 ? 0 : Math.sqrt(2 * 3.5 * stopAt));
@@ -14107,16 +14133,19 @@ function stopSignTemplate() {
   return (stopSignTemplate.T = T);
 }
 function ggStopSigns() {
-  if (!GG || ggStopSigns.made) return; ggStopSigns.made = true;
-  const small = WD.roads.filter(r => r.cls === "street" || r.cls === "lane"), spots = [];
-  const meets = (p, self) => WD.roads.some(r => r !== self && r.points.some((q, k) => { if (k + 1 >= r.points.length) return false; const [ax, az] = q, [bx, bz] = r.points[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = clamp(((p[0] - ax) * vx + (p[1] - az) * vz) / L, 0, 1); return Math.hypot(ax + vx * t - p[0], az + vz * t - p[1]) < r.width / 2 + 2; }));
-  for (const r of small) for (const end of [0, 1]) {
-    const pts = r.points; if (pts.length < 2) continue;
-    const p = end ? pts[pts.length - 1] : pts[0], q = end ? pts[pts.length - 2] : pts[1], L = Math.hypot(p[0] - q[0], p[1] - q[1]); if (L < 12 || !meets(p, r)) continue;
-    const ux = (p[0] - q[0]) / L, uz = (p[1] - q[1]) / L, back = 7, off = r.width / 2 + 0.8;   // heading into the junction; the left kerb is to the left of that
-    const x = p[0] - ux * back - uz * off, z = p[1] - uz * back + ux * off;
-    if (spots.some(s => Math.hypot(s.x - x, s.z - z) < 6) || blocked(x, z, 0.4)) continue;
-    spots.push({ x, z, yaw: Math.atan2(-ux, -uz) });   // its face toward the oncoming driver
+  if (!GG || ggStopSigns.made) return;
+  if (typeof buildTrafficNet === "function") buildTrafficNet();
+  if (!NET.nodes.length) return; ggStopSigns.made = true;
+  // a stop sign on each way into a junction that has to stop (game_cars.js junctionControl): on the driver's
+  // left kerb, a few metres back from the junction, facing the driver
+  const spots = [];
+  for (const n of NET.nodes) for (const en of n.ends) {
+    if (!n.stops || !n.stops.has(en.e)) continue;
+    const pts = en.e.pts, q = en.at === 0 ? pts[1] : pts[pts.length - 2], L = Math.hypot(n.x - q[0], n.z - q[1]); if (L < 8) continue;
+    const ux = (n.x - q[0]) / L, uz = (n.z - q[1]) / L, back = 7, off = en.e.width / 2 + 0.8;
+    const x = n.x - ux * back - uz * off, z = n.z - uz * back + ux * off;
+    if (spots.some(s => Math.hypot(s.x - x, s.z - z) < 4) || blocked(x, z, 0.4)) continue;
+    spots.push({ x, z, yaw: Math.atan2(-ux, -uz) });
   }
   if (!spots.length) return;
   const T = stopSignTemplate();
@@ -14437,9 +14466,19 @@ function intLayout(h) {
 // the two beam pads outside a building: at its front (toward its street) and at its back
 function intPads(h) {
   const b = h.made; if (!b) return null;
-  const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2, yaw = h.yaw ?? ggFacing(h), fx = Math.sin(yaw), fz = Math.cos(yaw);
-  const reach = Math.abs(fx) * (b.maxX - b.minX) / 2 + Math.abs(fz) * (b.maxZ - b.minZ) / 2 + 1.4;
-  return { front: { x: cx + fx * reach, z: cz + fz * reach }, back: { x: cx - fx * reach, z: cz - fz * reach }, yaw };
+  // square to the walls (the house is set down square to the street), on its own ground: never on the road or
+  // the pavement, never in another building. Close to the wall if the yard is small, slid along the wall if need be.
+  const raw = h.yaw ?? ggFacing(h), yaw = Math.round(raw / (Math.PI / 2)) * (Math.PI / 2), fx = Math.round(Math.sin(yaw)), fz = Math.round(Math.cos(yaw));
+  const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2, half = Math.abs(fx) * (b.maxX - b.minX) / 2 + Math.abs(fz) * (b.maxZ - b.minZ) / 2, along = Math.abs(fz) * (b.maxX - b.minX) / 2 + Math.abs(fx) * (b.maxZ - b.minZ) / 2;
+  const free = (x, z) => !onRoad(x, z, 1.6) && !blockers.some(q => q !== b && !q.walk && x > q.minX - 0.6 && x < q.maxX + 0.6 && z > q.minZ - 0.6 && z < q.maxZ + 0.6);
+  const spot = dir => {
+    for (const out of [1.4, 1.0, 0.75]) for (const slide of [0, -2, 2, -along * 0.6, along * 0.6]) {
+      const x = cx + fx * dir * (half + out) + fz * slide, z = cz + fz * dir * (half + out) - fx * slide;
+      if (free(x, z)) return { x, z };
+    }
+    return { x: cx + fx * dir * (half + 0.7), z: cz + fz * dir * (half + 0.7) };   // tight against the wall
+  };
+  return { front: spot(1), back: spot(-1), yaw };
 }
 const padMat = new THREE.MeshBasicMaterial({ color: 0x8fe8ff, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -6 });
 const padGeo = new THREE.RingGeometry(0.75, 0.95, 40);
@@ -15475,3 +15514,113 @@ function phoneHome() {
     return _pc.apply(this, arguments);
   };
 }
+/* ---------- grass like fur ----------
+   Every patch of grass round you is a carpet, not scattered clumps: the ground is drawn again a few centimetres up,
+   layer on layer (shells), each layer keeping only the blade tips that reach that high, so the grass stands as a
+   thick, even pile. Parks, suburb gardens and the HQ lawns are cut short and neat; open veld, hills and the forest
+   floor grow longer and ragged. Never on roads, pavements, paved squares, water, rock, sand, or under a building.
+   Rules (tweak here): GRASS.LAWN and GRASS.WILD are the blade heights in metres; GRASS.SHELLS the number of layers;
+   GRASS.R how far round you the carpet reaches. */
+const GRASS = { LAWN: 0.09, WILD: 0.32, SHELLS: phone ? 7 : 16, R: phone ? 55 : 85, SEG: phone ? 44 : 84, at: null, meshes: [], geo: null, tiles: new Map(), mats: [] };
+const GRASS_T = 2.5;   // the grass map's cell, in metres
+// what grows in each 100 m tile: 0 nothing, 1 lawn (short, cut), 2 wild (long), 3 sparse (dusty yards)
+function grassTile(tx, tz) {
+  const key = tx + "," + tz; if (GRASS.tiles.has(key)) return GRASS.tiles.get(key);
+  const N = 40, x0 = tx * 100, z0 = tz * 100, g = new Uint8Array(N * N);
+  const LAWN = { park: 1, suburb: 1, base: 1 }, PAVED = { cbd: 1, market: 1, flats: 1, services: 1, industrial: 1, school: 1, farm: 1, farmland: 1 };
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const x = x0 + (i + 0.5) * GRASS_T, z = z0 + (j + 0.5) * GRASS_T, k = GGR.at(x, z);
+    g[j * N + i] = k === "w" || k === "m" || k === "d" ? 0 : 2;
+  }
+  // town blocks: lawns, dusty yards, paving
+  for (const t of GG.towns) for (const b of t.blocks) {
+    if (b.x > x0 + 100 || b.x + b.w < x0 || b.z > z0 + 100 || b.z + b.d < z0) continue;
+    const v = LAWN[b.type] ? 1 : PAVED[b.type] ? 0 : b.type === "township" ? 3 : 2;
+    for (let j = Math.max(0, Math.floor((b.z - z0) / GRASS_T)); j < Math.min(N, Math.ceil((b.z + b.d - z0) / GRASS_T)); j++)
+      for (let i = Math.max(0, Math.floor((b.x - x0) / GRASS_T)); i < Math.min(N, Math.ceil((b.x + b.w - x0) / GRASS_T)); i++) g[j * N + i] = v;
+  }
+  // roads and pavements (and the tunnels' open ramps)
+  const clear = (x, z) => { const i = Math.floor((x - x0) / GRASS_T), j = Math.floor((z - z0) / GRASS_T); if (i >= 0 && j >= 0 && i < N && j < N) g[j * N + i] = 0; };
+  for (const list of [WD.roads, typeof TUN_ROADS !== "undefined" ? TUN_ROADS : []]) for (const r of list) {
+    const half = r.width / 2 + 1.6;
+    for (let k = 0; k + 1 < r.points.length; k++) {
+      const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1];
+      if (Math.max(ax, bx) + half < x0 || Math.min(ax, bx) - half > x0 + 100 || Math.max(az, bz) + half < z0 || Math.min(az, bz) - half > z0 + 100) continue;
+      const L = Math.hypot(bx - ax, bz - az) || 1, nx = -(bz - az) / L, nz = (bx - ax) / L;
+      for (let s = 0; s <= L; s += GRASS_T * 0.7) for (let o = -half; o <= half; o += GRASS_T * 0.7) clear(ax + (bx - ax) * s / L + nx * o, az + (bz - az) * s / L + nz * o);
+    }
+  }
+  // under the buildings
+  for (const h of GG_HOUSES) {
+    const r = Math.max(h.w || 8, h.d || 8) / 2 + 0.5; if (h.x + r < x0 || h.x - r > x0 + 100 || h.z + r < z0 || h.z - r > z0 + 100) continue;
+    for (let z = h.z - r; z <= h.z + r; z += GRASS_T) for (let x = h.x - r; x <= h.x + r; x += GRASS_T) clear(x, z);
+  }
+  GRASS.tiles.set(key, g); if (GRASS.tiles.size > 60) GRASS.tiles.delete(GRASS.tiles.keys().next().value);
+  return g;
+}
+function grassKind(x, z) { const tx = Math.floor(x / 100), tz = Math.floor(z / 100), g = grassTile(tx, tz); return g[Math.floor((z - tz * 100) / GRASS_T) * 40 + Math.floor((x - tx * 100) / GRASS_T)] || 0; }
+
+function grassInit() {
+  const S = GRASS.R * 2, geo = new THREE.PlaneGeometry(S, S, GRASS.SEG, GRASS.SEG); geo.rotateX(-Math.PI / 2);
+  const n = geo.attributes.position.count; geo.setAttribute("aLen", new THREE.Float32BufferAttribute(new Float32Array(n), 1)); geo.setAttribute("aKind", new THREE.Float32BufferAttribute(new Float32Array(n), 1));
+  GRASS.geo = geo;
+  // blade tips: a random height for each few millimetres of ground, tiled
+  const W = 256, data = new Uint8Array(W * W * 4);
+  for (let i = 0; i < W * W; i++) { const v = Math.random(), c = Math.random(); data[i * 4] = Math.pow(v, 0.7) * 255; data[i * 4 + 1] = c * 255; data[i * 4 + 2] = 0; data[i * 4 + 3] = 255; }
+  const tips = new THREE.DataTexture(data, W, W, THREE.RGBAFormat); tips.wrapS = tips.wrapT = THREE.RepeatWrapping; tips.magFilter = THREE.NearestFilter; tips.minFilter = THREE.NearestFilter; tips.needsUpdate = true;
+  const time = { value: 0 };
+  for (let i = 1; i <= GRASS.SHELLS; i++) {
+    const f = i / GRASS.SHELLS;
+    const m = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    m.onBeforeCompile = sh => {
+      sh.uniforms.uShell = { value: f }; sh.uniforms.uTips = { value: tips }; sh.uniforms.uTime = time; sh.uniforms.uCam = { value: camera.position };
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute float aLen; attribute float aKind; uniform float uShell; uniform float uTime; varying vec2 vW; varying float vKind; varying float vLen;")
+        .replace("#include <begin_vertex>", `#include <begin_vertex>
+          vKind = aKind; vLen = aLen;
+          transformed.y += aLen * uShell;
+          vec4 wp0 = modelMatrix * vec4(transformed, 1.0); vW = wp0.xz;
+          float sway = sin(uTime * 1.6 + wp0.x * 0.35 + wp0.z * 0.27) * 0.5 + sin(uTime * 2.7 + wp0.x * 0.9) * 0.25;
+          transformed.x += sway * aLen * uShell * uShell * 0.35; transformed.z += sway * aLen * uShell * uShell * 0.2;`);
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uShell; uniform sampler2D uTips; uniform vec3 uCam; varying vec2 vW; varying float vKind; varying float vLen;")
+        .replace("#include <color_fragment>", `#include <color_fragment>
+          if (vLen < 0.01) discard;
+          float dist = length(vW - uCam.xz);
+          // far off, the upper layers thin out to nothing so the carpet never shimmers
+          if (uShell > 1.0 - smoothstep(30.0, 80.0, dist) * 0.85) discard;
+          vec4 tp = texture2D(uTips, vW * (vKind > 1.5 ? 2.2 : 3.4));
+          float need = uShell * (vKind > 2.5 ? 1.25 : 1.0);
+          if (tp.r < need) discard;
+          if (vKind > 2.5 && tp.g < 0.45) discard;
+          vec3 lawnLo = vec3(0.07, 0.15, 0.04), lawnHi = vec3(0.26, 0.46, 0.10), wildLo = vec3(0.13, 0.16, 0.05), wildHi = vec3(0.45, 0.46, 0.17);
+          vec3 lo = vKind < 1.5 ? lawnLo : wildLo, hi = vKind < 1.5 ? lawnHi : wildHi;
+          diffuseColor.rgb = mix(lo, hi, uShell) * (0.82 + tp.g * 0.3);
+          if (vKind < 1.5) diffuseColor.rgb *= 0.9 + 0.14 * step(0.5, fract(vW.x / 5.0));   // mowing stripes on the lawns`);
+    };
+    m.customProgramCacheKey = () => "gill-grass-" + i;
+    GRASS.mats.push(m);
+    const me = new THREE.Mesh(geo, m); me.frustumCulled = false; me.receiveShadow = true; me.renderOrder = 1; scene.add(me); GRASS.meshes.push(me);
+  }
+  GRASS.time = time;
+}
+// the carpet follows you, laid over the ground under you
+function grassPlace(cx, cz) {
+  const p = GRASS.geo.attributes.position, L = GRASS.geo.attributes.aLen, K = GRASS.geo.attributes.aKind;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i) + cx, z = p.getZ(i) + cz, k = grassKind(x, z);
+    p.setY(i, terrainAt(x, z) + 0.02);
+    K.setX(i, k); L.setX(i, k === 1 ? GRASS.LAWN : k === 2 ? GRASS.WILD * (0.7 + 0.6 * ((Math.sin(x * 0.13) * Math.cos(z * 0.11) + 1) / 2)) : k === 3 ? GRASS.WILD * 0.5 : 0);
+  }
+  p.needsUpdate = true; L.needsUpdate = true; K.needsUpdate = true; GRASS.geo.computeVertexNormals();
+  for (const m of GRASS.meshes) m.position.set(cx, 0, cz);
+  GRASS.at = { x: cx, z: cz };
+}
+function grassTick(dt) {
+  if (!GG || !koda) return;
+  if (!GRASS.geo) grassInit();
+  const inside = typeof INSIDE !== "undefined" && INSIDE.in, under = typeof TUN !== "undefined" && TUN.inside;
+  for (const m of GRASS.meshes) m.visible = !inside && !under && state !== "title";
+  GRASS.time.value += dt;
+  const step = (GRASS.R * 2) / GRASS.SEG * 4, cx = Math.round(koda.pos.x / step) * step, cz = Math.round(koda.pos.z / step) * step;
+  if (!GRASS.at || Math.hypot(cx - GRASS.at.x, cz - GRASS.at.z) > step * 0.5) grassPlace(cx, cz);
+}
+if (GG) { const _ttG = townTick; townTick = function (dt) { _ttG(dt); try { grassTick(dt); } catch (e) { console.warn(e); } }; }
