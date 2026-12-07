@@ -8,7 +8,7 @@
 //
 // The vote page is a list you scroll. That is the wrong thing to paste into a
 // TikTok bio: the person arrives, sees nine entries and has to find yours.
-// This is the page for "vote for me" — one name, one song, one button.
+// This is the page for "vote for me": one name, one song, one button.
 //
 //
 // IT WORKS BEFORE VOTING OPENS, ON PURPOSE
@@ -69,7 +69,8 @@ export default function SchoolSessionsEntryPage() {
   const [entry, setEntry]       = useState(null);
   const [comp, setComp]         = useState(null);
   const [votes, setVotes]       = useState(0);
-  const [myVoteId, setMyVoteId] = useState(null);
+  // every entry this person has voted for (judges and admins get 3), and how many votes they get
+  const [myVotes, setMyVotes] = useState({ allowance: 1, entries: [] });
   const [loading, setLoading]   = useState(true);
   const [voting, setVoting]     = useState(false);
   const [copied, setCopied]     = useState(false);
@@ -117,13 +118,8 @@ export default function SchoolSessionsEntryPage() {
       setVotes(mine ? Number(mine.votes) : 0);
 
       if (user) {
-        const { data: v } = await supabase
-          .from('school_sessions_votes')
-          .select('entry_id')
-          .eq('competition_id', e.competition_id)
-          .eq('user_id', user.id)
-          .maybeSingle();
-        setMyVoteId(v?.entry_id || null);
+        const { data: v } = await supabase.rpc('sessions_my_votes', { p_competition_id: e.competition_id });
+        if (v) setMyVotes(v);
       }
     }
 
@@ -136,8 +132,9 @@ export default function SchoolSessionsEntryPage() {
   const phase = phaseFromDates(comp);
   const track = entry?.track;
   const isThis = track && currentTrack?.id === track.id;
-  const votedForThis = myVoteId && entry && myVoteId === entry.id;
-  const votedElsewhere = myVoteId && entry && myVoteId !== entry.id;
+  const votedForThis = !!entry && (myVotes.entries || []).includes(entry.id);
+  const votesLeft = Math.max(0, (myVotes.allowance || 1) - (myVotes.entries || []).length);
+  const votedElsewhere = !!entry && !votedForThis && votesLeft === 0;
 
   const play = () => {
     if (!track?.id) return;
@@ -168,25 +165,22 @@ export default function SchoolSessionsEntryPage() {
   };
 
   const castVote = async () => {
-    if (!user) { navigate(`/login?next=${encodeURIComponent(`/sessions/entry/${id}`)}`); return; }
+    if (!user) { navigate(`/login?redirect=${encodeURIComponent(`/sessions/entry/${id}`)}`); return; }
     setVoting(true);
     setError('');
-    try {
-      const { error: voteErr } = await supabase.from('school_sessions_votes').insert({
-        competition_id: entry.competition_id,
-        entry_id: entry.id,
-        user_id: user.id,
-      });
-      if (voteErr) throw voteErr;
-      setMyVoteId(entry.id);
-      setVotes(v => v + 1);
-    } catch (err) {
-      setError(
-        /duplicate/i.test(err.message || '')
-          ? 'You have already used your vote in this competition.'
-          : 'Could not cast your vote. Try again in a moment.'
-      );
-    }
+    const { data, error: voteErr } = await supabase.rpc('sessions_cast_vote', { p_entry_id: entry.id });
+    if (voteErr) setError(voteErr.message || 'Could not cast your vote. Try again in a moment.');
+    else { setMyVotes(data); setVotes(v => v + 1); }
+    setVoting(false);
+  };
+
+  // a wrong tap is never permanent while voting is open
+  const takeBack = async () => {
+    setVoting(true);
+    setError('');
+    const { data, error: backErr } = await supabase.rpc('sessions_take_back_vote', { p_entry_id: entry.id });
+    if (backErr) setError(backErr.message || 'Could not take that vote back.');
+    else { setMyVotes(data); setVotes(v => Math.max(0, v - 1)); }
     setVoting(false);
   };
 
@@ -356,13 +350,19 @@ export default function SchoolSessionsEntryPage() {
 
           {phase === 'open' && gate.allowed && (
             votedForThis ? (
-              <p className="flex items-center gap-1.5 text-sm text-lime-400 font-semibold">
-                <Check className="w-4 h-4" /> You voted for this entry
-              </p>
+              <div className="flex items-center justify-between gap-3">
+                <p className="flex items-center gap-1.5 text-sm text-lime-400 font-semibold">
+                  <Check className="w-4 h-4" /> You voted for this entry
+                </p>
+                <button onClick={takeBack} disabled={voting}
+                  className="px-3 py-2 rounded-lg border border-white/15 text-xs font-semibold text-white/70 disabled:opacity-50">
+                  Take back
+                </button>
+              </div>
             ) : votedElsewhere ? (
               <p className="text-sm text-white/40">
-                You have already used your vote in this competition.{' '}
-                <Link to="/sessions/vote" className="text-lime-400">See all entries</Link>
+                Your vote is already in. Take it back on the{' '}
+                <Link to="/sessions/vote" className="text-lime-400">vote page</Link> to vote for this entry instead.
               </p>
             ) : (
               <button onClick={castVote} disabled={voting}
@@ -374,7 +374,7 @@ export default function SchoolSessionsEntryPage() {
           )}
 
           <p className="text-[11px] text-white/25">
-            One vote per person. Judges pick the winner; this is the separate People&rsquo;s Choice pick.
+            One vote per person (judges get 3), and you can take it back while voting is open. The top 20 go through to the judges.
           </p>
 
           {error && <p className="text-xs text-red-400">{error}</p>}

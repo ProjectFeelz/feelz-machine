@@ -108,6 +108,7 @@ const RecentlyDiscoveredPage = React.lazy(() => import('./pages/RecentlyDiscover
 const ListenerProfilePage = React.lazy(() => import('./pages/ListenerProfilePage'));
 const SchoolSessionsPage = React.lazy(() => import('./pages/SchoolSessionsPage'));
 const SchoolSessionsVotePage = React.lazy(() => import('./pages/SchoolSessionsVotePage'));
+const SessionsLivePage = React.lazy(() => import('./pages/SessionsLivePage'));
 const SchoolSessionsEntryPage = React.lazy(() => import('./pages/SchoolSessionsEntryPage'));
 const SessionsPrizeConsentPage = React.lazy(() => import('./pages/SessionsPrizeConsentPage'));
 const SessionsEntryConsentPage = React.lazy(() => import('./pages/SessionsEntryConsentPage'));
@@ -419,8 +420,8 @@ function PaymentCancel() {
 // ── When a screen's code is not there ────────────────────────────────────────
 //
 // This app lazy-loads its routes, so opening a screen fetches that screen's
-// JavaScript. If that fetch fails — offline, or mid-deploy when the old file
-// names have gone — the lazy component rejects, React unmounts the tree, and
+// JavaScript. If that fetch fails (offline, or mid-deploy when the old file
+// names have gone), the lazy component rejects, React unmounts the tree, and
 // what is left on screen is the Suspense fallback below: a black div, one
 // hundred viewport units tall, forever.
 //
@@ -430,7 +431,7 @@ function PaymentCancel() {
 //
 // React cannot recover from this on its own, and only an error boundary gets
 // told it happened. So this catches it and says the true thing, which offline
-// is not "something went wrong" but "this screen is not on your phone" — and
+// is not "something went wrong" but "this screen is not on your phone", and
 // then points at the music that IS, because saved tracks live in IndexedDB and
 // do not need the network or this screen.
 class RouteBoundary extends React.Component {
@@ -526,6 +527,8 @@ export default function AppRouter() {
                   renders at all, which is the whole idea of the screen.
                   PlayerProvider wraps the entire route table, so the audio
                   element and the queue carry straight through. */}
+              {/* The judges' live tally as a clean full-screen page, for OBS on the night of the final. */}
+              <Route path="/sessions/live/screen" element={<PageTitle title="Sessions: Live final"><SessionsLivePage /></PageTitle>} />
               <Route path="/driving" element={<DrivingPage />} />
               {/* Feelz Run lives in public/run as a static game. */}
               <Route path="/run" element={<GameRedirect />} />
@@ -577,6 +580,10 @@ export default function AppRouter() {
                 <Route path="/sessions/vote" element={
                   <PageTitle title="Vote: Sessions"><SchoolSessionsVotePage /></PageTitle>
                 } />
+                {/* The judges' live vote on the day of the final. */}
+                <Route path="/sessions/live" element={
+                  <PageTitle title="Live final: Sessions"><SessionsLivePage /></PageTitle>
+                } />
                 <Route path="/sessions/terms" element={
                   <PageTitle title="Sessions: Terms"><SchoolSessionsTermsPage /></PageTitle>
                 } />
@@ -598,6 +605,9 @@ export default function AppRouter() {
                 } />
                 <Route path="/schoolsessions/vote" element={
                   <PageTitle title="Vote: Sessions"><SchoolSessionsVotePage /></PageTitle>
+                } />
+                <Route path="/schoolsessions/live" element={
+                  <PageTitle title="Live final: Sessions"><SessionsLivePage /></PageTitle>
                 } />
                 <Route path="/schoolsessions/terms" element={
                   <PageTitle title="Sessions: Terms"><SchoolSessionsTermsPage /></PageTitle>

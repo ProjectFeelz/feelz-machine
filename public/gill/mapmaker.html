@@ -592,6 +592,37 @@ function tidyRoads() {
         if (!mine(keep)) keep.pts = k === 0 ? [[off, lo], [off, hi]] : [[lo, off], [hi, off]];
         drop.dead = true; changed = true; } }
     map.roads = map.roads.filter(r => !r.dead);
+    // a straight street alongside one leg of a longer road (a link or the ring): a link's end leg moves onto the street;
+    // a street running beside the middle of the ring gives way to it (cut back, or gone when the ring carries it all)
+    const segAx = (a, b) => Math.abs(a[0] - b[0]) < 0.5 ? "v" : Math.abs(a[1] - b[1]) < 0.5 ? "h" : null;
+    for (const A of map.roads.filter(r => onGround(r) && r.cls !== "driveway" && !r.dead && axis(r))) {
+      const ax = axis(A), k = ax === "v" ? 0 : 1, o = 1 - k, offA = A.pts[0][k];
+      const a0 = Math.min(A.pts[0][o], A.pts[1][o]), a1 = Math.max(A.pts[0][o], A.pts[1][o]);
+      for (const Bq of map.roads) { if (Bq === A || Bq.dead || !onGround(Bq) || Bq.pts.length < 3 || mine(Bq) || Bq.cls === "driveway") continue;
+        for (let i = 1; i < Bq.pts.length; i++) { const p0 = Bq.pts[i - 1], p1 = Bq.pts[i]; if (segAx(p0, p1) !== ax) continue;
+          const offB = p0[k], gap = Math.abs(offA - offB); if (gap >= 24 || gap < 0.5) continue;
+          const b0 = Math.min(p0[o], p1[o]), b1 = Math.max(p0[o], p1[o]), m0 = Math.max(a0, b0), m1 = Math.min(a1, b1); if (m1 - m0 < 15) continue;
+          const endLeg = i === 1 || i === Bq.pts.length - 1, closed = Math.hypot(Bq.pts[0][0] - Bq.pts[Bq.pts.length - 1][0], Bq.pts[0][1] - Bq.pts[Bq.pts.length - 1][1]) < 1;
+          if (endLeg && !closed) { p0[k] = offA; p1[k] = offA; changed = true; }
+          else if (!mine(A) && rank(Bq) >= rank(A)) {
+            const left = m0 - a0, right = a1 - m1;
+            if (Math.max(left, right) < 15) A.dead = true;
+            else A.pts = left >= right ? (k === 0 ? [[offA, a0], [offA, m0]] : [[a0, offA], [m0, offA]]) : (k === 0 ? [[offA, m1], [offA, a1]] : [[m1, offA], [a1, offA]]);
+            changed = true; }
+          break; }
+        if (A.dead) break; } }
+    // a bent link joining two streets that run side by side (under 24 m apart): a short straight cross piece instead
+    const onAx = (r, p) => { if (!axis(r)) return false; const k = axis(r) === "v" ? 0 : 1, o = 1 - k; return Math.abs(r.pts[0][k] - p[k]) < gw(r) / 2 + 3 && p[o] >= Math.min(r.pts[0][o], r.pts[1][o]) - 3 && p[o] <= Math.max(r.pts[0][o], r.pts[1][o]) + 3; };
+    for (const L of map.roads) { if (L.dead || mine(L) || !onGround(L) || L.pts.length < 3 || L.cls === "driveway") continue;
+      const P = L.pts[0], Q = L.pts[L.pts.length - 1]; if (Math.hypot(P[0] - Q[0], P[1] - Q[1]) < 1) continue;
+      const R1 = map.roads.find(r => r !== L && !r.dead && onAx(r, P)), R2 = map.roads.find(r => r !== L && r !== R1 && !r.dead && onAx(r, Q));
+      if (!R1 || !R2 || axis(R1) !== axis(R2)) continue;
+      const k = axis(R1) === "v" ? 0 : 1, o = 1 - k, gap = Math.abs(R1.pts[0][k] - R2.pts[0][k]); if (gap < 0.5 || gap >= 24) continue;
+      const lo = Math.max(Math.min(R1.pts[0][o], R1.pts[1][o]), Math.min(R2.pts[0][o], R2.pts[1][o])), hi = Math.min(Math.max(R1.pts[0][o], R1.pts[1][o]), Math.max(R2.pts[0][o], R2.pts[1][o]));
+      if (hi < lo - 0.5) continue;
+      const c = Math.max(lo, Math.min(hi, P[o])), y1 = R1.pts[0][k], y2 = R2.pts[0][k];
+      L.pts = k === 1 ? [[c, y1], [c, y2]] : [[y1, c], [y2, c]]; changed = true; }
+    map.roads = map.roads.filter(r => !r.dead);
     // ends that stop short, and roads going nowhere
     const segs = []; for (const r of map.roads) if (onGround(r)) for (let i = 1; i < r.pts.length; i++) segs.push([r, r.pts[i - 1], r.pts[i]]);
     const touches = (r, p) => segs.some(([q, a, b]) => { if (q === r) return false; const vx = b[0] - a[0], vz = b[1] - a[1], L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vz) / L)); return Math.hypot(a[0] + vx * t - p[0], a[1] + vz * t - p[1]) < gw(q) / 2 + 3; });

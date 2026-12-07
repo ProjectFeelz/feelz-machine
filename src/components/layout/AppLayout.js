@@ -18,6 +18,7 @@ import useNotifications from '../../contexts/useNotifications';
 import { OfflineBanner } from '../../hooks/useOffline';
 import ErrorBoundary from '../ErrorBoundary';
 import CoursePrompt from '../CoursePrompt';
+import SessionsVoteBanner from '../SessionsVoteBanner';
 import { useStreak } from '../../hooks/useStreak';
 import { StreakContext } from '../../contexts/StreakContext';
 import InstallPrompt from '../InstallPrompt';
@@ -433,6 +434,9 @@ export default function AppLayout() {
               sidebar without needing a number of its own, and it sits below
               the header on a phone like any other page content. */}
           <AdminNav />
+
+          {/* Sessions voting, flagged on every page while it is open (or the final is live). */}
+          <SessionsVoteBanner />
 
           <div className="md:px-8 md:pt-8 w-full">
             <ErrorBoundary>
