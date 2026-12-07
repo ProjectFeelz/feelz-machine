@@ -509,7 +509,7 @@ body.no-build #buildBtn, body.no-build #worldsBtn, body.no-build #btnBuildHud { 
 .card-x { position: absolute; top: 10px; right: 10px; width: 36px; height: 36px; min-width: 0; padding: 0; border-radius: 50%; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); color: #ece8f4; font-size: 22px; line-height: 1; cursor: pointer; }
 .card-x:hover, .card-x.padfocus { background: rgba(255,255,255,.18); }
 
-/* GHOST-HOUSE look: deep violet glass for every panel and button, never a warm brown over the sand. */
+/* G.I.L.L. look: deep violet glass for every panel and button, never a warm brown over the sand. */
 .tbtn { backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 .tbtn.on { background: rgba(106, 50, 201, .35); border-color: var(--violet); }
 
@@ -522,3 +522,5 @@ body.no-build #buildBtn, body.no-build #worldsBtn, body.no-build #btnBuildHud { 
 
 /* The action button names what it will do; longer words wrap inside it. */
 #btnAction { font-size: 11px; line-height: 1.05; white-space: normal; text-align: center; letter-spacing: .02em; padding: 0 4px; }
+/* the Feelz Run songs, listed after the album's missions */
+.mission-head { grid-column: 1 / -1; margin: 14px 0 4px; font: 800 11px Inter, Arial, sans-serif; letter-spacing: .14em; text-transform: uppercase; opacity: .6; }

@@ -123,6 +123,34 @@ const move = (id, x, z) => { const o = OLD.zones.find(q => q.id === id), n = zon
 const clues = {};
 for (const [k, v] of Object.entries(CL)) { if (k === "rooms") continue; clues[k] = v.map(s => { const p = move(k, s.x, s.z); return p ? { ...s, x: p[0], z: p[1] } : s; }); }
 clues.rooms = (CL.rooms || []).map(r => { const id = r.id.replace("room-", ""), p = move(id, r.x, r.z); return p ? { ...r, x: p[0], z: p[1] } : r; });
+// NO LOOSE ENDS. A road that stops just short of another (the map maker's town streets end a few metres from the
+// road out of town, or a link road stops at the town's edge) is carried on to it: the end runs on, the way it was
+// heading, to the nearest point of another road within JOIN_MAX metres ahead of it. Driveways are left as they are.
+{
+  const JOIN_MAX = 70, TOUCH = 4;
+  const ground = G.roads.filter(r => (r.level || "ground") === "ground" && r.points.length >= 2);
+  const nearOn = (r, x, z) => { let b = null; const P = r.points; for (let i = 0; i + 1 < P.length; i++) { const [ax, az] = P[i], [bx, bz] = P[i + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)), px = ax + vx * t, pz = az + vz * t, d = Math.hypot(px - x, pz - z); if (!b || d < b.d) b = { d, x: px, z: pz }; } return b; };
+  for (const r of ground) { if (r.cls === "driveway") continue;
+    for (const e of [0, 1]) {
+      const P = r.points, end = e ? P[P.length - 1] : P[0], prev = e ? P[P.length - 2] : P[1];
+      const touching = ground.some(o => { if (o === r) return false; const n = nearOn(o, end[0], end[1]); return n && n.d < TOUCH + (o.width || 8) / 2; });
+      if (touching) continue;
+      const hx = end[0] - prev[0], hz = end[1] - prev[1], hl = Math.hypot(hx, hz) || 1;
+      let best = null;
+      for (const o of ground) { if (o === r) continue; const n = nearOn(o, end[0], end[1]); if (!n || n.d > JOIN_MAX) continue;
+        const cos = ((n.x - end[0]) * hx + (n.z - end[1]) * hz) / (hl * (n.d || 1)); if (cos < 0.35) continue;   // ahead of it, not behind or off to the side
+        if (!best || n.d < best.d) best = n; }
+      if (!best) continue;
+      // never through a house: the new stretch must run over open ground
+      const L = best.d, clear = (() => { for (let u = 2; u < L - 1; u += 2) { const x = end[0] + (best.x - end[0]) * u / L, z = end[1] + (best.z - end[1]) * u / L;
+        for (const t of G.towns) for (const h of t.houses || []) if (Math.abs(h.x - x) < (h.w || 8) / 2 + 2 && Math.abs(h.z - z) < (h.d || 8) / 2 + 2) return false; } return true; })();
+      if (!clear) continue;
+      const pt = [+best.x.toFixed(1), +best.z.toFixed(1)];
+      if (e) P.push(pt); else P.unshift(pt);
+      (G.joined = G.joined || []).push({ road: r.id, at: pt, gap: +best.d.toFixed(1) });
+    }
+  }
+}
 // FLOWING CORNERS. Two roads of the same kind that just meet end to end (an L, nothing else joining there) become one
 // road, so its lines run round the bend instead of crossing over each other; then every sharp bend in a road is
 // rounded off (wider roads, wider curves). A bend where another road joins stays a corner, so nothing comes adrift.

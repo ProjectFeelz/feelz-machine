@@ -3154,7 +3154,7 @@ async function startMission(i, { showIntro = true } = {}) {
     const ck = CINE_FOR[def.cutscene] || CINE_FOR[def.song];
     if (ck) await playCine(ck);
     const cs = def.cutscene && S.cutscenes[def.cutscene];
-    await showCard({ kicker: `MISSION ${i + 1} OF ${S.missions.length}`, title: def.song, lines: cs,
+    await showCard({ kicker: def.extra ? `FEELZ RUN SONG ${i - STORY_N + 1} OF ${S.missions.length - STORY_N}` : `MISSION ${i + 1} OF ${STORY_N}`, title: def.song, lines: cs,
       goal: def.goal + " Each lit place on the map holds one part of the song. Unlock them in any order to build your own mix. Take your time: the song plays until it's complete.", button: "Start the mission" });
   }
   await loading;
@@ -3239,11 +3239,10 @@ function stashSpot(qd) {
   if (spots.length) {
     const m = spots[Math.floor(qd.r() * spots.length)], x = m.rec.x, z = m.rec.z;
     // Inside a building he can walk into: the part waits right there, indoors.
-    if (nearBlocks(x, z, 0.5).some(b => b.interior && x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ)) return { x, z };
-    return freeSpot(x, z, 1.2, qd.r);
+    return outsideSpot(x, z, qd.r);   // never indoors: right outside, where you can see it and walk to it
   }
   if (qd.r() < 0.85) {
-    const boxes = inBox(q.x0 + 4, q.z0 + 4, q.x0 + q.w - 4, q.z0 + q.d - 4).filter(b => SEARCHABLE[b.prop] && !b.holds && Math.hypot((b.minX + b.maxX) / 2 - c.x, (b.minZ + b.maxZ) / 2 - c.y) > 12);
+    const boxes = inBox(q.x0 + 4, q.z0 + 4, q.x0 + q.w - 4, q.z0 + q.d - 4).filter(b => SEARCHABLE[b.prop] && !b.holds && !inBuilding((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2, 0.2) && Math.hypot((b.minX + b.maxX) / 2 - c.x, (b.minZ + b.maxZ) / 2 - c.y) > 12);
     if (boxes.length) {
       const b = boxes[Math.floor(qd.r() * boxes.length)];
       b.holds = qd;
@@ -3265,7 +3264,26 @@ function spotReachable(x, z) {
     for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const a = i + di, c = j + dj; if (a < 0 || c < 0 || a >= W || c >= NAV.h) continue; const n = c * W + a; if (seen.has(n) || navAt(n)) continue; seen.add(n); q.push(n); } }
   return false;
 }
+// Is (x, z) inside a building, or inside a city house's plot (its walls and yard), loaded yet or not? A part never
+// waits there: houses stream in as you come close, so a spot that looked open from far away can end up indoors.
+function inBuilding(x, z, pad = 0.8) {
+  for (const b of nearBlocks(x, z, pad)) if ((b.building || b.interior || b.ghost) && x > b.minX - pad && x < b.maxX + pad && z > b.minZ - pad && z < b.maxZ + pad) return true;
+  if (typeof GG_HOUSES !== "undefined") for (const h of GG_HOUSES) { if (h.type === "trafficlight" || h.gone || Math.abs(h.x - x) > 40 || Math.abs(h.z - z) > 40) continue;
+    const t = Math.round((h.yaw ?? 0) / (Math.PI / 2)) % 2 !== 0, hw = (t ? h.d : h.w) / 2 + pad, hd = (t ? h.w : h.d) / 2 + pad;
+    if (Math.abs(x - h.x) < hw && Math.abs(z - h.z) < hd) return true; }
+  return false;
+}
+// The nearest open ground to (x, z): outside every building and yard, off the road, somewhere you can walk to.
+function outsideSpot(x, z, rand = Math.random) {
+  for (let ring = 0; ring < 50; ring++) { const d = ring * 1.5;
+    for (let t = 0; t < (ring ? 12 : 1); t++) { const a = rand() * Math.PI * 2, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
+      if (inBuilding(px, pz) || blocked(px, pz, 0.9) || onRiver(px, pz, 1) || onRoad(px, pz, 0.6) || !spotReachable(px, pz)) continue;
+      return { x: px, z: pz }; } }
+  return freeSpot(x, z, 1.2, rand);
+}
 function stashPart(qd, s) {
+  if (s.in && inBuilding((s.in.minX + s.in.maxX) / 2, (s.in.minZ + s.in.maxZ) / 2, 0.2)) { if (s.in.holds === qd) s.in.holds = null; s = { x: s.x, z: s.z }; }
+  if (!s.in) s = outsideSpot(s.x, s.z, qd.r);
   if (!s.in && !spotReachable(s.x, s.z)) { const o = freeSpot(s.x, s.z, 1.2, qd.r); for (let t = 0; t < 6 && !spotReachable(o.x, o.z); t++) Object.assign(o, freeSpot(s.x + (qd.r() - 0.5) * 30, s.z + (qd.r() - 0.5) * 30, 1.2, qd.r)); s = o; }
   qd.orb = makeOrb(PART_COLOURS[qd.k]);
   qd.orb.position.set(s.x, s.in ? s.in.top : (typeof floorAt === "function" ? floorAt(s.x, s.z) : terrainAt(s.x, s.z)), s.z);
@@ -4091,6 +4109,8 @@ function updateQuads(dt, now) {
     const F = FOCUS[qd.focus];
     if (F && F.update) F.update(qd, dt, now);
     if (qd.orb) {
+      // every part, however it got there, is checked once: one that landed in a building or a yard steps outside
+      if (qd.orbChecked !== qd.orb && !qd.stash) { qd.orbChecked = qd.orb; const o = qd.orb.position; if (inBuilding(o.x, o.z, 0.3)) { const f = outsideSpot(o.x, o.z); o.set(f.x, terrainAt(f.x, f.z), f.z); } }
       const u = qd.orb.userData, d = dist2(koda.pos, qd.orb.position);
       // A hidden part shows itself only when you're close.
       if (qd.stash) qd.orb.visible = false;
@@ -4275,7 +4295,7 @@ function finishMission() {
   const prev = save.best[m.index];
   const isBest = !prev || sc.total > prev.total;
   if (isBest) save.best[m.index] = { total: sc.total, grade: sc.grade, order: m.order };
-  save.unlocked = Math.max(save.unlocked, Math.min(S.missions.length - 1, m.index + 1));
+  if (m.index < STORY_N) save.unlocked = Math.max(save.unlocked, Math.min(STORY_N - 1, m.index + 1));   // the Feelz Run songs have their own order (missionOpen)
   if (m.def.final) save.finished = true;
   const earned = m.def.grants === "superspeed" && !save.superspeed;
   if (m.def.grants === "superspeed") save.superspeed = true;
@@ -4291,7 +4311,7 @@ function finishMission() {
   $("scoreRows").innerHTML = sc.rows.map(([k, v]) => `<div><span>${k}</span><b>${v >= 0 ? "" : "-"}${Math.abs(v)}</b></div>`).join("") +
     `<div class="total"><span>Total${isBest ? " · new best" : ""}</span><b>${sc.total}</b></div>`;
   $("scoreMix").textContent = "Your mix: " + m.order.join(" → ") + (earned ? "  ·  SUPERSPEED UNLOCKED: hold BOOST (Q, LB) to run like the wind." : "");
-  const last = m.index >= S.missions.length - 1;
+  const last = m.index === STORY_N - 1 || m.index >= S.missions.length - 1;
   $("nextBtn").textContent = last ? "Back to the title" : `Next: ${S.missions[m.index + 1].song}`;
   $("score").classList.remove("hidden");
   $("hud").classList.add("hidden");
@@ -4300,7 +4320,7 @@ function finishMission() {
 $("nextBtn").addEventListener("click", () => {
   $("score").classList.add("hidden");
   const m = mission;
-  if (!m || m.failed || m.index >= S.missions.length - 1) return toTitle();
+  if (!m || m.failed || m.index === STORY_N - 1 || m.index >= S.missions.length - 1) return toTitle();
   state = "play";
   startMission(m.index + 1);
 });
@@ -5749,8 +5769,8 @@ function updateDayNight(dt) {
   const az = (h / 24) * Math.PI * 2;
   DAY.dir.set(Math.cos(az) * 22, 14 + Math.max(0, up) * 22, Math.sin(az) * 12 + 8);
   if (up > 0) tmpC.copy(S_DUSK).lerp(S_DAY, clamp(up * 2.5, 0, 1)); else tmpC.copy(S_DUSK).lerp(S_NIGHT, clamp(-up * 4, 0, 1));
-  sun.color.copy(tmpC); sun.intensity = 0.55 + 2.3 * day;
-  hemi.intensity = 0.32 + 0.5 * day;
+  sun.color.copy(tmpC); sun.intensity = 0.55 + 2.0 * day;
+  hemi.intensity = 0.5 + 0.8 * day;   // the sky fills the shade: shadows read as shade, not black
   if (up > 0) tmpC.copy(C_DUSK).lerp(C_DAY, clamp(up * 2.2, 0, 1)); else tmpC.copy(C_DUSK).lerp(C_NIGHT, clamp(-up * 4, 0, 1));
   scene.fog.color.copy(tmpC); scene.background.copy(tmpC);
   scene.fog.near = 30 + 10 * day; scene.fog.far = 75 + 35 * day;
@@ -6080,6 +6100,10 @@ function showBuildBtn() {
   const why = /[?&]build=1/.test(location.search) && buildWhyNot;
   b.classList.toggle("hidden", !why); b.disabled = true; if (why) b.textContent = buildWhyNot;
 }
+const STORY_N = S.missions.filter(m => !m.extra).length;   // the album's own missions come first; the Feelz Run songs after them
+// open: the next story mission in order; a Feelz Run song once Mission 1 is played and the one before it is too
+const adminNow = () => { try { return canBuild; } catch (e) { return false; } };   // the admin check is declared further down
+function missionOpen(i) { if (adminNow()) return true; if (i < STORY_N) return i <= save.unlocked; return !!save.best[0] && (i === STORY_N || !!save.best[i - 1]); }
 function toTitle() {
   state = "title";
   if (myWorld) leaveWorld();
@@ -6090,11 +6114,12 @@ function toTitle() {
   showBuildBtn();
   const next = save.unlocked;
   $("playBtn").textContent = next > 0 ? `Continue: Mission ${next + 1}` : "Play";
-  $("missionList").innerHTML = S.missions.map((m, i) => {
-    const b = save.best[i];
-    const open = i <= save.unlocked;
-    return `<button class="mission${open ? "" : " locked"}" data-i="${i}" ${open ? "" : "disabled"}><span>${i + 1}</span><b>${m.song}</b><em>${b ? b.grade : open ? "" : "locked"}</em></button>`;
-  }).join("");
+  const row = (m, i) => { const b = save.best[i], open = missionOpen(i);
+    return `<button class="mission${open ? "" : " locked"}" data-i="${i}" ${open ? "" : "disabled"}><span>${m.extra ? "FR" + (i - STORY_N + 1) : i + 1}</span><b>${m.song}</b><em>${b ? b.grade : open ? "" : "locked"}</em></button>`; };
+  $("missionList").innerHTML = S.missions.slice(0, STORY_N).map(row).join("") +
+    (S.missions.length > STORY_N ? `<p class="mission-head">Feelz Run songs${save.best[0] || adminNow() ? "" : " · play Mission 1 to open these"}</p>` + S.missions.slice(STORY_N).map((m, k) => row(m, k + STORY_N)).join("") : "");
+  // free roam opens once you've played a mission; it covers the places of the missions you've played
+  { const rb = $("roamBtn"), any = adminNow() || Object.keys(save.best || {}).length > 0; rb.disabled = !any; rb.title = any ? "" : "Play Mission 1 first"; rb.textContent = any ? "Free roam" : "Free roam · play Mission 1 first"; }
   $("missionList").querySelectorAll("button.mission:not(.locked)").forEach(btn => btn.addEventListener("click", () => begin(+btn.dataset.i)));
 }
 // On phones the game takes the whole screen and turns sideways, so you see more of the city.
@@ -11986,6 +12011,7 @@ function placePumps() {
     const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
     if (b.prop === "pump") { const x = cx - 3.2, z = cz; if (!PUMPS.some(p => Math.hypot(p.x - x, p.z - z) < 7)) makePumpRing(x, z); continue; }
     if (PUMPS.some(p => Math.hypot(p.x - cx, p.z - cz) < Math.max(b.maxX - b.minX, b.maxZ - b.minZ) / 2 + 14)) continue;   // this station has its circle already (it was rebuilt close up)
+    if (b.building === "filling" && b.mesh) { stationLanes(b); continue; }
     let best = null;
     for (const r of WD.roads) for (let k = 0; k + 1 < r.points.length; k++) {
       const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1;
@@ -12007,7 +12033,32 @@ function placePumps() {
     if (spot) makePumpRing(spot[0], spot[1]);
   }
 }
-const pumpNear = () => koda && PUMPS.find(p => Math.hypot(p.x - koda.pos.x, p.z - koda.pos.z) < 2.9);
+// A filling station: its two pump islands stand under the canopy, and you fill up from either side of either island.
+// Each lane beside an island (three of them: outside, between, outside) is marked on the forecourt, and stopping
+// anywhere along a lane counts. Where the islands are, measured off the station model (-9..9 across, -8.5..8.5 deep).
+const STATION_LANES = { x: [-8.0, -3.45, 1.2], z0: -3.4, z1: 2.6, w: 2.3 };
+function stationLanes(b) {
+  const m = b.mesh, yaw = m.rotation.y, c = Math.cos(yaw), s = Math.sin(yaw), cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
+  const turned = Math.round(yaw / (Math.PI / 2)) % 2 !== 0, kx = ((turned ? b.maxZ - b.minZ : b.maxX - b.minX) / 2) / 9, kz = ((turned ? b.maxX - b.minX : b.maxZ - b.minZ) / 2) / 8.45;
+  const W = (lx, lz) => [cx + lx * kx * c + lz * kz * s, cz - lx * kx * s + lz * kz * c];
+  const L = STATION_LANES, len = (L.z1 - L.z0) * kz, mid = (L.z0 + L.z1) / 2;
+  for (const lx of L.x) {
+    const [x, z] = W(lx, mid), [ax, az] = W(lx, L.z0), [bx, bz] = W(lx, L.z1);
+    const mark = new THREE.Mesh(new THREE.PlaneGeometry(L.w * kx, len), pumpRingMat);
+    // on top of the station's own forecourt slab (the model has a concrete floor), not under it
+    let y = groundAt(x, z); try { const rc = new THREE.Raycaster(new THREE.Vector3(x, y + 1.2, z), new THREE.Vector3(0, -1, 0), 0, 2.5); const hit = rc.intersectObject(m, true)[0]; if (hit) y = Math.max(y, hit.point.y); } catch (e) { }
+    mark.rotation.x = -Math.PI / 2; mark.rotation.z = yaw; mark.position.set(x, y + 0.06, z); mark.renderOrder = 2; scene.add(mark);
+    PUMPS.push({ x, z, ring: mark, sign: null, seg: [ax, az, bx, bz], r: L.w * kx / 2 + 0.6 });
+  }
+  // one FUEL sign over the forecourt
+  const cv = document.createElement("canvas"); cv.width = 256; cv.height = 96; const g = cv.getContext("2d");
+  g.fillStyle = "#111"; g.fillRect(0, 0, 256, 96); g.fillStyle = "#f2b544"; g.font = "900 58px Impact, Arial Black, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("FUEL", 128, 52);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  const [sx, sz] = W(-3.45, L.z1 + 2.5), sign = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.82), new THREE.MeshBasicMaterial({ map: t, side: THREE.DoubleSide }));
+  sign.position.set(sx, groundAt(sx, sz) + 6.8, sz); scene.add(sign); PUMPS[PUMPS.length - 1].sign = sign;
+}
+const segDist = (x, z, [ax, az, bx, bz]) => { const vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = clamp(((x - ax) * vx + (z - az) * vz) / L, 0, 1); return Math.hypot(x - ax - vx * t, z - az - vz * t); };
+const pumpNear = () => koda && PUMPS.find(p => p.seg ? segDist(koda.pos.x, koda.pos.z, p.seg) < p.r : Math.hypot(p.x - koda.pos.x, p.z - koda.pos.z) < 2.9);
 function carFuel(c) {
   if (c.fuel === undefined) { const g = c.mine && (life.garage || []).find(g => g.m === c.kind.m && g.paint === c.paint); c.fuel = g && g.fuel !== undefined ? g.fuel : c.mine ? 1 : 0.35 + Math.random() * 0.55; }
   return c.fuel;
@@ -12015,7 +12066,7 @@ function carFuel(c) {
 function fuelTick(dt) {
   const c = carDriving() && GILL_CARS.driving;
   fuelHud.style.display = c ? "block" : "none";
-  for (const p of PUMPS) { p.ring.material.opacity = 0.5 + Math.sin(performance.now() / 300) * 0.25; p.sign.quaternion.copy(camera.quaternion); }
+  for (const p of PUMPS) { p.ring.material.opacity = 0.5 + Math.sin(performance.now() / 300) * 0.25; if (p.sign) p.sign.quaternion.copy(camera.quaternion); }
   if (!c) return;
   carFuel(c);
   const moved = Math.hypot(koda.pos.x - (c.fx ?? koda.pos.x), koda.pos.z - (c.fz ?? koda.pos.z)); c.fx = koda.pos.x; c.fz = koda.pos.z;
@@ -15965,7 +16016,7 @@ function grassInit() {
   // blade tips: a random height for each few millimetres of ground, tiled
   const W = 256, data = new Uint8Array(W * W * 4);
   for (let i = 0; i < W * W; i++) { const v = Math.random(), c = Math.random(); data[i * 4] = Math.pow(v, 0.7) * 255; data[i * 4 + 1] = c * 255; data[i * 4 + 2] = 0; data[i * 4 + 3] = 255; }
-  const tips = new THREE.DataTexture(data, W, W, THREE.RGBAFormat); tips.wrapS = tips.wrapT = THREE.RepeatWrapping; tips.magFilter = THREE.NearestFilter; tips.minFilter = THREE.NearestFilter; tips.needsUpdate = true;
+  const tips = new THREE.DataTexture(data, W, W, THREE.RGBAFormat); tips.wrapS = tips.wrapT = THREE.RepeatWrapping; tips.magFilter = THREE.NearestFilter; tips.minFilter = THREE.LinearMipmapLinearFilter; tips.generateMipmaps = true; tips.needsUpdate = true;   // mipmaps: far blades blend into an even carpet instead of sparkling
   const time = { value: 0 };
   for (let i = 1; i <= GRASS.SHELLS; i++) {
     const f = i / GRASS.SHELLS;
@@ -15985,13 +16036,13 @@ function grassInit() {
           float dist = length(vW - uCam.xz);
           // far off, the upper layers thin out to nothing so the carpet never shimmers
           if (uShell > 1.0 - smoothstep(18.0, 55.0, dist) * 0.9) discard;
-          vec4 tp = texture2D(uTips, vW * (vKind > 1.5 ? 0.2 : 0.3));   // one blade every 1.5 to 2 cm; any finer and it shimmers into noise
+          vec4 tp = texture2D(uTips, vW * (vKind > 1.5 ? 0.11 : 0.16));   // one blade every 2.5 to 3.5 cm; any finer and a phone shows it as sparkling noise
           float need = uShell * (vKind > 2.5 ? 1.25 : 1.0);
           if (tp.r < need) discard;
           if (vKind > 2.5 && tp.g < 0.45) discard;
-          vec3 lawnLo = vec3(0.10, 0.20, 0.06), lawnHi = vec3(0.24, 0.42, 0.11), wildLo = vec3(0.16, 0.20, 0.07), wildHi = vec3(0.34, 0.38, 0.14);   // close together: a soft carpet, not specks
+          vec3 lawnLo = vec3(0.21, 0.34, 0.08), lawnHi = vec3(0.29, 0.44, 0.11), wildLo = vec3(0.27, 0.33, 0.09), wildHi = vec3(0.36, 0.42, 0.13);   // close together and near the ground's own green: an even carpet, no specks, no dark patches
           vec3 lo = vKind < 1.5 ? lawnLo : wildLo, hi = vKind < 1.5 ? lawnHi : wildHi;
-          diffuseColor.rgb = mix(lo, hi, uShell) * (0.9 + tp.g * 0.14);
+          diffuseColor.rgb = mix(lo, hi, uShell) * (0.96 + tp.g * 0.06);
           if (vKind < 1.5) diffuseColor.rgb *= 0.9 + 0.14 * step(0.5, fract(vW.x / 5.0));   // mowing stripes on the lawns`);
     };
     m.customProgramCacheKey = () => "gill-grass-" + i;
@@ -16699,6 +16750,202 @@ if (resumeRead()) { const go = setInterval(() => { const b = $("roamBtn"); if (s
 // back to the title on purpose: no jumping back in next time
 { const q = $("quitBtn"); if (q) q.addEventListener("click", () => { try { localStorage.removeItem(RESUME.KEY); } catch (e) { } }); }
 
+/* ---------- street props wear their real models ----------
+   Bins, dumpsters, crates, crate stacks, benches and barriers were plain boxes. Each one now wears its model
+   (made in Meshy), fitted to the same size, so what you search looks like what the game calls it. The box stays
+   underneath as what you bump into and what you search, so nothing about how they play changes.
+   Only props within PROP_DRESS.R of Koda are dressed, a few at a time; a model that can't load leaves the box. */
+const PROP_DRESS = { R: 140, EVERY: 0.8, t: 0, PER: 12, hide: new THREE.MeshBasicMaterial({ visible: false }),
+  MODEL: { bin: "wheeliebin", dumpster: "dumpster", crate: "crate", stack: "cratestack", bench: "parkbench", barrier: "barrier" } };
+["dumpster", "crate", "cratestack"].forEach(n => OWN_MODELS.add(n));
+async function dressProp(b) {
+  b.dressed = true;
+  const name = PROP_DRESS.MODEL[b.prop], box = b.mesh; if (!name || !box) return;
+  const src = await staticModel(name); if (!src || !box.parent) return;
+  const m = src.clone(true), w = b.maxX - b.minX, d = b.maxZ - b.minZ, h = b.top - b.base;
+  // turn it so its long side runs along the box's long side
+  let bb = new THREE.Box3().setFromObject(m), sz = bb.getSize(new THREE.Vector3());
+  if ((sz.x > sz.z) !== (w > d) && Math.abs(w - d) > 0.05) { m.rotation.y = Math.PI / 2; bb = new THREE.Box3().setFromObject(m); sz = bb.getSize(new THREE.Vector3()); }
+  const k = Math.min(w / Math.max(sz.x, 0.01), d / Math.max(sz.z, 0.01), h / Math.max(sz.y, 0.01)) * 1.02;
+  const g = new THREE.Group(); m.scale.multiplyScalar(k); g.add(m);
+  const b2 = new THREE.Box3().setFromObject(g), c = b2.getCenter(new THREE.Vector3());
+  m.position.x -= c.x; m.position.z -= c.z; m.position.y -= b2.min.y;
+  m.traverse(o => { if (o.isMesh) { o.castShadow = !phone; o.receiveShadow = true; } });
+  // the box is scaled to the prop's size: the model sits inside it with that scale undone
+  g.scale.set(1 / box.scale.x, 1 / box.scale.y, 1 / box.scale.z); g.position.y = -0.5;
+  box.add(g); box.material = PROP_DRESS.hide; box.castShadow = false;
+}
+function propDressTick(dt) {
+  if (!koda || (PROP_DRESS.t -= dt) > 0) return; PROP_DRESS.t = PROP_DRESS.EVERY;
+  let n = 0; const x = koda.pos.x, z = koda.pos.z, R = PROP_DRESS.R;
+  for (const b of blockers) { if (n >= PROP_DRESS.PER) break; if (b.dressed || !b.prop || !PROP_DRESS.MODEL[b.prop] || !b.mesh || !b.mesh.isMesh || b.mesh.geometry !== propGeo) continue;
+    if (Math.abs(b.minX - x) > R || Math.abs(b.minZ - z) > R) continue; n++; dressProp(b); }
+}
+{ const _ttP = townTick; townTick = function (dt) { _ttP(dt); try { propDressTick(dt); } catch (e) { } }; }
+/* ---------- free roam covers the places you've played ----------
+   Free roam opens once you've played a mission, and it takes in the places of every mission you've played (the
+   album's and the Feelz Run songs). A place none of them has taken you yet stays closed: walk or drive up to its
+   edge and you're turned back, with the name of the mission that opens it. The big map shades the closed places.
+   The admin goes everywhere. */
+const ACCESS = { last: null, warnT: 0, t: 0 };
+function openPlaces() {
+  const set = new Set();
+  S.missions.forEach((m, i) => { if (save.best && save.best[i]) for (const q of m.quadrants || []) set.add(q); });
+  return set;
+}
+function placeAt(x, z) { for (const q of S.quadrants) if (x >= q.x0 && x <= q.x0 + q.w && z >= q.z0 && z <= q.z0 + q.d) return q; return null; }
+function opensWith(q) { const i = S.missions.findIndex((m, k) => (m.quadrants || []).includes(q.id) && missionOpen(k)); return i >= 0 ? S.missions[i] : S.missions.find(m => (m.quadrants || []).includes(q.id)); }
+const roamLimited = () => mission && mission.def.free && !adminNow() && !(typeof myWorld !== "undefined" && myWorld) && !(typeof coop !== "undefined" && coop.ch);
+function accessTick(dt) {
+  if (!koda || state !== "play" || !roamLimited()) { ACCESS.last = null; ACCESS.startIn = null; return; }
+  ACCESS.warnT -= dt;
+  const q = placeAt(koda.pos.x, koda.pos.z);
+  if (!ACCESS.last && q) ACCESS.startIn = q.id;   // he starts out in this place (the spawn, or where he was): it stays open while he's in it
+  if (!ACCESS.last && !q) ACCESS.startIn = null;
+  const open = !q || openPlaces().has(q.id) || q.id === ACCESS.startIn;
+  if (open) { ACCESS.last = { x: koda.pos.x, z: koda.pos.z }; if (ACCESS.startIn && (!q || q.id !== ACCESS.startIn)) ACCESS.startIn = null; return; }   // once he's left it, it closes behind him like the rest
+  koda.pos.set(ACCESS.last.x, groundAt(ACCESS.last.x, ACCESS.last.z), ACCESS.last.z); if (typeof CAR !== "undefined") CAR.v = 0;
+  if (ACCESS.warnT <= 0) { ACCESS.warnT = 3; const m = opensWith(q); toast(m ? `${q.name} opens when you play "${m.song}".` : `${q.name} isn't open yet.`, 3); }
+}
+{ const _ttA = townTick; townTick = function (dt) { _ttA(dt); try { accessTick(dt); } catch (e) { } }; }
+// the big map: closed places drawn over in grey, with a lock
+{ const _dbmA = drawBigMap; drawBigMap = function () { _dbmA(); try {
+  if (!roamLimited() || !MAPV.k) return;
+  const cv = $("bigmap"), g = cv.getContext("2d"), dpr = cv.width / (cv.clientWidth || innerWidth), k = MAPV.k * dpr, X = x => cv.width / 2 + (x - MAPV.cx) * k, Z = z => cv.height / 2 + (z - MAPV.cz) * k, open = openPlaces();
+  for (const q of S.quadrants) { if (open.has(q.id)) continue;
+    g.fillStyle = "rgba(12,11,16,.62)"; g.fillRect(X(q.x0), Z(q.z0), q.w * k, q.d * k);
+    g.fillStyle = "rgba(255,255,255,.75)"; g.font = `800 ${Math.round(12 * dpr)}px Inter, Arial, sans-serif`; g.textAlign = "center"; g.fillText("🔒 " + q.name, X(q.x0 + q.w / 2), Z(q.z0 + q.d / 2)); }
+} catch (e) { } }; }
+/* ---------- ATMs and the bank ----------
+   ATMs stand where people need cash, the way a real town keeps them: outside the malls, shop strips, filling stations,
+   taxi ranks, offices, hospitals and train stations, on the pavement in front, facing the street (never two within
+   BANK.GAP metres). Walk up and press ACTION.
+   The ATM shows your money in three places, with pictures and the sums written out every time, so the maths is
+   always in front of you:
+     WALLET   what you carry and spend
+     BANK     safe in the bank: putting in is free, taking out costs a BANK.FEE fee
+     SAVINGS  grows by BANK.RATE % every day you leave it there
+   Signed in, the bank lives on Feelz Machine (supabase/gill_bank.sql); not signed in, on this device. */
+const BANK = { GAP: 60, FEE: 2, RATE: 1, R: 2.2, HOSTS: ["mall", "shopstrip", "filling", "taxirank", "office", "hospital", "trainstation", "clinic"], state: null, el: null, goal: null };
+GG_MODEL.atm = ["atm", 2.2, 1.2];
+if (GG) {
+  const atms = [];
+  for (const h of GG_HOUSES.slice()) {
+    if (!BANK.HOSTS.includes(h.type) || atms.some(a => Math.hypot(a.x - h.x, a.z - h.z) < BANK.GAP)) continue;
+    const yaw = h.yaw ?? ggFacing(h), fx = Math.sin(yaw), fz = Math.cos(yaw), sx = fz, sz = -fx;
+    const turned = Math.round(yaw / (Math.PI / 2)) % 2 !== 0, hd = ((turned ? h.w : h.d) || 10) / 2, hw = ((turned ? h.d : h.w) || 10) / 2;
+    // on the pavement in front, off to one side of the door
+    let x = h.x + fx * (hd + 1.4) + sx * hw * 0.55, z = h.z + fz * (hd + 1.4) + sz * hw * 0.55;
+    for (let t = 0; t < 6 && onRoad(x, z, 0.8); t++) { x -= fx * 0.6; z -= fz * 0.6; }
+    if (onRoad(x, z, 0.8)) continue;
+    const a = { id: "atm:" + Math.round(x) + "," + Math.round(z), type: "atm", x, z, rot: 0, w: 1.2, d: 1.2, town: h.town, made: null, busy: false, yaw, address: h.address || "", host: h.type };
+    atms.push(a); GG_HOUSES.push(a);
+  }
+  BANK.atms = atms;
+}
+const atmNear = () => koda && BANK.atms && BANK.atms.find(a => Math.hypot(a.x - koda.pos.x, a.z - koda.pos.z) < BANK.R);
+
+// ---- the account: on the server when signed in, on this device otherwise ----
+function bankLocal() { life.bank = life.bank || { bank: 0, savings: 0, at: Date.now(), log: [] }; return life.bank; }
+function bankLocalInterest() {
+  const b = bankLocal(), days = Math.floor((Date.now() - b.at) / 864e5); let paid = 0;
+  for (let i = 0; i < Math.min(days, 365); i++) paid += Math.floor((b.savings + paid) * BANK.RATE / 100);
+  if (days > 0) { b.at += days * 864e5; b.savings += paid; if (paid) b.log.unshift({ kind: "interest", amount: paid, fee: 0, at: Date.now() }); lifeSave(); }
+  return { credits: life.coins || 0, bank: b.bank, savings: b.savings, rate: BANK.RATE, fee: BANK.FEE, paid, days, log: b.log.slice(0, 8) };
+}
+async function bankState() {
+  if (online()) {
+    try { const { data, error } = await ONLINE.rpc("gill_bank_state");
+      if (!error && data) { credits = data.credits; return data; }
+      if (!missingFn(error)) { toast("The bank isn't answering. Try again.", 2.5); return null; }
+    } catch (e) { toast("The bank isn't answering. Try again.", 2.5); return null; }
+  }
+  return bankLocalInterest();   // not signed in, or the bank isn't on the server yet
+}
+async function bankMove(kind, amount) {
+  if (online()) {
+    try { const { data, error } = await ONLINE.rpc("gill_bank_move", { p_kind: kind, p_amount: amount });
+      if (!error && data) { credits = data.credits; drawInventory(); drawHotbar(); return data; }
+      if (!missingFn(error)) { toast(error && error.message ? error.message : "The bank isn't answering.", 2.5); return null; }
+    } catch (e) { toast("The bank isn't answering. Try again.", 2.5); return null; }
+  }
+  const b = bankLocal(); let fee = 0;
+  if (kind === "deposit") { if ((life.coins || 0) < amount) return toast("Not enough in your wallet.", 2), null; life.coins -= amount; b.bank += amount; }
+  else if (kind === "withdraw") { fee = BANK.FEE; if (b.bank < amount + fee) return toast("Not enough in the bank.", 2), null; b.bank -= amount + fee; life.coins = (life.coins || 0) + amount; }
+  else if (kind === "save") { if (b.bank < amount) return toast("Not enough in the bank.", 2), null; b.bank -= amount; b.savings += amount; }
+  else if (kind === "unsave") { if (b.savings < amount) return toast("Not enough in savings.", 2), null; b.savings -= amount; b.bank += amount; }
+  b.log.unshift({ kind, amount, fee, at: Date.now() }); b.log.length = Math.min(b.log.length, 20); lifeSave(); drawHotbar();
+  return bankLocalInterest();
+}
+
+// ---- the ATM screen ----
+const ICON = { wallet: "👛", bank: "🏦", savings: "🐷" };
+const nf = n => Math.round(n).toLocaleString("en-ZA");
+// what a move does to each pot, written out as sums
+function bankSums(kind, a, s) {
+  const f = kind === "withdraw" ? s.fee : 0;
+  if (kind === "deposit") return [`${ICON.wallet} ${nf(s.credits)} − ${nf(a)} = <b>${nf(s.credits - a)}</b>`, `${ICON.bank} ${nf(s.bank)} + ${nf(a)} = <b>${nf(s.bank + a)}</b>`];
+  if (kind === "withdraw") return [`${ICON.bank} ${nf(s.bank)} − ${nf(a)} − ${f} fee = <b>${nf(s.bank - a - f)}</b>`, `${ICON.wallet} ${nf(s.credits)} + ${nf(a)} = <b>${nf(s.credits + a)}</b>`];
+  if (kind === "save") return [`${ICON.bank} ${nf(s.bank)} − ${nf(a)} = <b>${nf(s.bank - a)}</b>`, `${ICON.savings} ${nf(s.savings)} + ${nf(a)} = <b>${nf(s.savings + a)}</b>`];
+  return [`${ICON.savings} ${nf(s.savings)} − ${nf(a)} = <b>${nf(s.savings - a)}</b>`, `${ICON.bank} ${nf(s.bank)} + ${nf(a)} = <b>${nf(s.bank + a)}</b>`];
+}
+// something to save for: the nearest house for sale and the cheapest car you don't have
+function bankGoals(s) {
+  const out = [];
+  try { const h = GG_HOUSES.filter(h => h.forSale && h.price).sort((a, b) => Math.hypot(a.x - koda.pos.x, a.z - koda.pos.z) - Math.hypot(b.x - koda.pos.x, b.z - koda.pos.z))[0]; if (h) out.push({ icon: "🏠", name: (h.type || "house").replace(/^\w/, c => c.toUpperCase()), price: h.price }); } catch (e) { }
+  try { const c = Object.entries(CAR_PRICE).sort((a, b) => a[1] - b[1])[0]; if (c) out.push({ icon: "🚗", name: "A car", price: c[1] }); } catch (e) { }
+  return out;
+}
+function bankHTML(s, pick) {
+  const total = s.credits + s.bank + s.savings, daily = Math.floor(s.savings * s.rate / 100);
+  const pot = (k, v, label) => `<div class="bk-pot"><span class="bk-ic">${ICON[k]}</span><span class="bk-lb">${label}</span><b>${nf(v)}</b></div>`;
+  const amts = [10, 50, 100, 500];
+  const row = (kind, icon, label, have) => `<div class="bk-row"><span class="bk-ic2">${icon}</span><span class="bk-act">${label}</span>${amts.map(a => `<button data-k="${kind}" data-a="${a}" ${a + (kind === "withdraw" ? s.fee : 0) > have ? "disabled" : ""}>${a}</button>`).join("")}<button data-k="${kind}" data-a="all" ${have - (kind === "withdraw" ? s.fee : 0) < 1 ? "disabled" : ""}>ALL</button></div>`;
+  const goals = bankGoals(s).map(g => { const left = Math.max(0, g.price - total), per = Math.max(1, daily); return `<div class="bk-goal"><span class="bk-ic2">${g.icon}</span><span>${g.name}: ${nf(g.price)}</span><span class="bk-sum">${nf(g.price)} − ${nf(total)} = <b>${nf(left)}</b> to go${left && daily ? ` · ${nf(left)} ÷ ${nf(daily)} a day ≈ <b>${nf(Math.ceil(left / per))}</b> days` : ""}</span></div>`; }).join("");
+  const log = (s.log || []).slice(0, 5).map(l => `<li>${{ deposit: "👛→🏦", withdraw: "🏦→👛", save: "🏦→🐷", unsave: "🐷→🏦", interest: "🐷✨" }[l.kind] || l.kind} <b>${l.kind === "withdraw" || l.kind === "deposit" || l.kind === "save" || l.kind === "unsave" ? "" : "+"}${nf(l.amount)}</b>${l.fee ? ` (fee ${l.fee})` : ""}</li>`).join("");
+  return `<div class="bk-head"><b>🏧 ATM</b><button class="bk-x" data-x="1">✕</button></div>
+    <div class="bk-pots">${pot("wallet", s.credits, "Wallet")}${pot("bank", s.bank, "Bank")}${pot("savings", s.savings, "Savings")}</div>
+    <p class="bk-total">${ICON.wallet} ${nf(s.credits)} + ${ICON.bank} ${nf(s.bank)} + ${ICON.savings} ${nf(s.savings)} = <b>${nf(total)}</b></p>
+    ${s.paid ? `<p class="bk-paid">${ICON.savings} ✨ ${s.days} day${s.days > 1 ? "s" : ""} of interest: <b>+${nf(s.paid)}</b></p>` : ""}
+    <p class="bk-rate">${ICON.savings} ${nf(s.savings)} × ${s.rate}% = <b>${nf(daily)}</b> a day</p>
+    ${pick ? `<div class="bk-preview">${bankSums(pick.kind, pick.a, s).map(x => `<p>${x}</p>`).join("")}<div class="bk-ok"><button data-go="1">✔ OK</button><button data-no="1">✕</button></div></div>` : `
+    ${row("deposit", "👛→🏦", "Put in", s.credits)}${row("withdraw", "🏦→👛", "Take out", s.bank)}${row("save", "🏦→🐷", "Save", s.bank)}${row("unsave", "🐷→🏦", "Unsave", s.savings)}
+    <p class="bk-fee">🏦→👛 fee: ${s.fee}</p>`}
+    ${goals ? `<div class="bk-goals">${goals}</div>` : ""}
+    ${log ? `<ul class="bk-log">${log}</ul>` : ""}`;
+}
+async function openBank() {
+  const s = await bankState(); if (!s) return;
+  BANK.state = s;
+  if (!BANK.el) {
+    BANK.el = document.createElement("div"); BANK.el.id = "bankPanel"; document.body.appendChild(BANK.el);
+    const st = document.createElement("style");
+    st.textContent = `#bankPanel{position:fixed;z-index:90;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,94vw);max-height:92vh;overflow-y:auto;background:#0f1a14;border:2px solid #3fbf7f;border-radius:18px;color:#eafff2;font:600 14px Inter,Arial,sans-serif;padding:12px 14px;box-shadow:0 18px 50px rgba(0,0,0,.6)}
+#bankPanel.hidden{display:none}.bk-head{display:flex;justify-content:space-between;align-items:center;font-size:18px}.bk-x{background:none;border:0;color:#fff;font-size:20px;cursor:pointer}
+.bk-pots{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}.bk-pot{background:rgba(255,255,255,.06);border-radius:12px;padding:8px;text-align:center}.bk-pot .bk-ic{font-size:30px;display:block}.bk-pot .bk-lb{display:block;font-size:11px;opacity:.65}.bk-pot b{font-size:20px;color:#8ff0b8}
+.bk-total,.bk-rate,.bk-paid,.bk-fee{margin:4px 0;font-size:13px;opacity:.9}.bk-total b,.bk-rate b,.bk-paid b,.bk-sum b,.bk-preview b{color:#ffd27a}
+.bk-row{display:flex;align-items:center;gap:5px;margin:6px 0;flex-wrap:wrap}.bk-ic2{font-size:20px;width:58px}.bk-act{width:64px;font-size:12px;opacity:.7}
+.bk-row button,.bk-ok button{min-width:46px;padding:8px 6px;border-radius:10px;border:0;background:#3fbf7f;color:#04140b;font:900 14px Inter,Arial,sans-serif;cursor:pointer}.bk-row button:disabled{background:#2a3a31;color:#6c8576;cursor:default}
+.bk-preview{background:rgba(255,210,122,.08);border:1px solid rgba(255,210,122,.4);border-radius:12px;padding:8px 10px;margin:8px 0;font-size:17px}.bk-preview p{margin:4px 0}.bk-ok{display:flex;gap:8px;margin-top:6px}.bk-ok button[data-no]{background:#5a2a2a;color:#fff}
+.bk-goals{margin-top:8px}.bk-goal{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;margin:4px 0;background:rgba(255,255,255,.04);border-radius:10px;padding:6px}.bk-sum{width:100%;padding-left:58px;opacity:.9}
+.bk-log{list-style:none;padding:0;margin:8px 0 0;font-size:12px;opacity:.75;display:flex;flex-wrap:wrap;gap:4px 12px}`;
+    document.head.appendChild(st);
+    BANK.el.addEventListener("click", async e => {
+      const t = e.target.closest("button"); if (!t) return;
+      if (t.dataset.x) return closeBank();
+      if (t.dataset.no) { BANK.pick = null; return drawBank(); }
+      if (t.dataset.go && BANK.pick) { const r = await bankMove(BANK.pick.kind, BANK.pick.a); BANK.pick = null; if (r) { BANK.state = r; sfxUnlock && sfxUnlock(); } return drawBank(); }
+      if (t.dataset.k) { const s = BANK.state, k = t.dataset.k, have = { deposit: s.credits, withdraw: s.bank - s.fee, save: s.bank, unsave: s.savings }[k];
+        BANK.pick = { kind: k, a: t.dataset.a === "all" ? have : Math.min(+t.dataset.a, have) }; if (BANK.pick.a < 1) BANK.pick = null; drawBank(); }
+    });
+  }
+  BANK.pick = null; drawBank(); BANK.el.classList.remove("hidden");
+  if (state === "play") { state = "paused"; BANK.paused = true; }
+}
+function drawBank() { if (BANK.el) BANK.el.innerHTML = bankHTML(BANK.state, BANK.pick); }
+function closeBank() { if (BANK.el) BANK.el.classList.add("hidden"); if (BANK.paused) { BANK.paused = false; state = "play"; lastT = performance.now(); } }
+{ const _actB = action; action = function () { const walk = !(typeof carDriving === "function" && carDriving()); if (walk && atmNear()) { openBank(); return; } return _actB.apply(this, arguments); }; }
+{ const _ttB = townTick; townTick = function (dt) { _ttB(dt); try { const a = atmNear(); if (a && a !== BANK.hint) { BANK.hint = a; popText("ACTION: ATM"); } if (!a) BANK.hint = null; } catch (e) { } }; }
 // boot log: the first 40 frames, split into the game's own work and the drawing
 {
   let n = 0; const f0 = frame;
