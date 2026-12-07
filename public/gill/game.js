@@ -61,6 +61,8 @@ const WORLD_W = WD.size[0], WORLD_H = WD.size[1];
 const GG = window.GILL_GAUTENG || null;
 // Room to pass: roads between towns are twice as wide as drawn on the map, town streets half as wide again.
 if (GG) for (const r of WD.roads) if (!r.widened) { r.widened = true; r.width = Math.round(r.width * (r.town ? 1.5 : 2)); }
+// Roads laid Underground in the map maker: the tunnels (game_tunnels.js). Kept out of WD.roads, so nothing is put up along them.
+var TUN_ROADS = GG ? (GG.roads || []).filter(r => r.level === "under" && r.points && r.points.length >= 2).map(r => ({ ...r, width: Math.round(r.width * (r.town ? 1.5 : 2)), tunnel: true })) : [];
 // What lies on the ground anywhere on the map: a town's own sheet where there is one, the world's sheet
 // everywhere else. One letter per cell: m mountain, h hill, f forest, v grass, d desert, w water.
 const GGR = GG ? (() => {
@@ -301,7 +303,7 @@ function ridgeRaw(x, z) {
 const inZoneRaw = (x, z) => S.quadrants.some(q => x >= q.x0 && x <= q.x0 + q.w && z >= q.z0 && z <= q.z0 + q.d);
 function roadDistRaw(x, z) {
   let best = 1e9, half = 0;
-  for (const r of WD.roads) for (let k = 0; k + 1 < r.points.length; k++) {
+  for (const list of [WD.roads, TUN_ROADS]) for (const r of list) for (let k = 0; k + 1 < r.points.length; k++) {
     const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1];
     const vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1;
     const t = clamp(((x - ax) * vx + (z - az) * vz) / L, 0, 1);
@@ -328,6 +330,7 @@ const RIDGE = { minX: 0, maxX: 0, minZ: 0, maxZ: 0, top: 999, base: 0, walk: fal
 function terrainAt(x, z) {
   for (const q of S.quadrants) if (x >= q.x0 && x <= q.x0 + q.w && z >= q.z0 && z <= q.z0 + q.d) return q.elev;
   const fx = clamp(x / TH.cell, 0, TH.w - 1.001), fz = clamp(z / TH.cell, 0, TH.h - 1.001);
+  if (TUNNELS) { const f = tunnelFloor(x, z); if (f !== null) return f; }   // inside a tunnel, its floor
   const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j, D = TH.data, W = TH.w;
   return (D[j * W + i] * (1 - u) + D[j * W + i + 1] * u) * (1 - v) + (D[(j + 1) * W + i] * (1 - u) + D[(j + 1) * W + i + 1] * u) * v;
 }
@@ -3996,7 +3999,7 @@ const themeState = { roll: 0 };
 let waterSurface = null;
 const WATER_Y = 1.05;
 // Swimming: in the water missions, and anywhere on the Gauteng map deep enough (shallow edges you wade through).
-const swimming = () => !!(koda && koda.has("swim") && kUp() < 0.6 && ((mission && mission.def.theme === "water") || (GG && terrainAt(koda.pos.x, koda.pos.z) < -0.95 && onRiver(koda.pos.x, koda.pos.z))));
+const swimming = () => !!(koda && koda.has("swim") && !(typeof tunnelIn === "function" && tunnelIn()) && kUp() < 0.6 && ((mission && mission.def.theme === "water") || (GG && terrainAt(koda.pos.x, koda.pos.z) < -0.95 && onRiver(koda.pos.x, koda.pos.z))));
 function applyTheme(theme, dt, reset) {
   const cv = renderer.domElement;
   if (reset) {
@@ -12128,7 +12131,7 @@ function phoneApp() {
   const esc2 = s => String(s).replace(/[<>&"]/g, "");
   const inRoom = typeof coop !== "undefined" && !!coop.ch;
   if (RADIO.app === "drone") return prankApp();
-  if (RADIO.app && RADIO.app.startsWith("shop") && typeof shopHTML === "function") return `<div style="display:flex;gap:6px;margin:6px 8px 0"><button data-p="shoptab" data-i="shop-tune" class="${RADIO.app === "shop-tune" ? "on" : ""}">Tune shop</button><button data-p="shoptab" data-i="shop-furn" class="${RADIO.app === "shop-furn" ? "on" : ""}">Furniture</button></div>` + shopHTML(RADIO.app === "shop-tune" ? "tune" : "furniture");
+  if (RADIO.app && RADIO.app.startsWith("shop") && typeof shopHTML === "function") return `<div style="display:flex;gap:6px;margin:6px 8px 0"><button data-p="shoptab" data-i="shop-tune" class="${RADIO.app === "shop-tune" ? "on" : ""}">Tune shop</button><button data-p="shoptab" data-i="shop-furn" class="${RADIO.app === "shop-furn" ? "on" : ""}">Furniture</button><button data-p="shoptab" data-i="shop-cred" class="${RADIO.app === "shop-cred" ? "on" : ""}">Credits</button></div>` + shopHTML(RADIO.app === "shop-tune" ? "tune" : RADIO.app === "shop-cred" ? "credits" : "furniture");
   if (RADIO.app === "car") return `<div class="app"><p class="note2" style="margin-top:40px">The city's cars are free to drive since the Veil broke. Call one and it pulls up right beside you.</p><button class="vbtn" data-p="callcar" style="margin-top:14px">Bring me a car</button><p class="note2" style="margin-top:10px">Or take a bus or a taxi from any bus stop, or the train from a station.</p></div>`;
   if (RADIO.app === "chat") {
     if (!inRoom) return `<div class="app"><p class="note2" style="margin-top:50px">Chat is with friends in your room. Open a room right where you are: friends who join with its code come into your game, and you carry on playing.</p><button class="vbtn" data-p="room" style="margin-top:14px">Make or join a room</button></div>`;
@@ -14796,6 +14799,7 @@ function mirrorCamTick() {
 /* ---------- the shop on the phone: tune parts for your car, and furniture for your home ---------- */
 function shopHTML(tab) {
   const O = owned(), K = kit(), cr = money(wallet());
+  if (tab === "credits") return credHTML(cr);
   if (tab === "tune") {
     const row = (k, [name, price]) => { const have = (O[k] || 0) > 0, slot = k.split("_")[0], on = K[slot === "glow" ? "glow" : slot] === k;
       return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin:4px 0"><span>${name}</span>${have ? `<button data-p="fit" data-i="${k}" class="${on ? "on" : ""}">${on ? "Fitted" : "Fit"}</button>` : `<button data-p="buy" data-i="${k}">${money(price)}</button>`}</div>`; };
@@ -14806,6 +14810,8 @@ function shopHTML(tab) {
     `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin:4px 0"><span>${name}${O[k] ? ` <small style="opacity:.6">× ${O[k]}</small>` : ""}</span><button data-p="buy" data-i="${k}" ${H ? "" : "disabled"}>${money(price)}</button></div>`).join("")}</div>`;
 }
 async function shopCmd(p, i) {
+  if (p === "credbuy") { credBuy(i); return true; }
+  if (p === "credpay") { CRED.pay = i; RADIO.draw(); return true; }
   if (p === "buy") { if (await shopBuy(i)) { popText("BOUGHT"); if (SHOP.tune[i]) { const slot = i.split("_")[0]; kit()[slot] = i; lifeSave(); applyKit(GILL_CARS.driving); } else if (INSIDE.in && INSIDE.in.room && ownsHouse(INSIDE.in.h.id)) deliver(INSIDE.in.room); } RADIO.draw(); return true; }
   if (p === "fit") { const slot = i.split("_")[0], K = kit(); K[slot] = K[slot] === i ? null : i; lifeSave(); applyKit(GILL_CARS.driving); RADIO.draw(); return true; }
   return false;
@@ -14956,7 +14962,7 @@ if (GG) {
     try { if (!STREAM.made) streamInit(); streamTick(dt); } catch (e) { }
   };
   // the phone: a Shop app with the tune parts and the furniture
-  const _pc = playerCmd; playerCmd = function (p, i) { if ((p === "buy" || p === "fit") && RADIO.app && RADIO.app.startsWith("shop")) { shopCmd(p, i); return; } if (p === "shoptab") { RADIO.app = i; return RADIO.draw(); } return _pc.apply(this, arguments); };
+  const _pc = playerCmd; playerCmd = function (p, i) { if ((p === "buy" || p === "fit" || p === "credbuy" || p === "credpay") && RADIO.app && RADIO.app.startsWith("shop")) { shopCmd(p, i); return; } if (p === "shoptab") { RADIO.app = i; return RADIO.draw(); } return _pc.apply(this, arguments); };
   // interiors: furniture on your account; deliveries; the shopkeeper
   const _bi = beamIn; beamIn = function (h, side) { _bi(h, side); const R = INSIDE.in && INSIDE.in.room; if (!R) return;
     addKeeper(R);
@@ -14965,3 +14971,295 @@ if (GG) {
   // the builder: the town's own song
   const _sb = startBuild; startBuild = function () { _sb.apply(this, arguments); if (state === "build" && typeof music !== "undefined") { music.radio = townSongIndex(); setTimeout(() => { if (state === "build") roamRadio(); }, 1400); } };
 }
+
+
+/* ---------- credits for real money ----------
+   Packs of credits, priced on the server (gill_credit_packs). In rand through Paystack (card, instant EFT,
+   Capitec Pay, QR), in dollars through PayPal. The payment page opens, and when it sends you back here the game
+   checks with the server and your new balance shows. Credits are only ever added by the server, after the
+   payment provider confirms the money arrived. */
+const CRED = { packs: null, rand: false, paypal: false, pay: null, busy: false, loading: false };
+async function credToken() { try { const { data } = await ONLINE.auth.getSession(); return data && data.session ? data.session.access_token : null; } catch (e) { return null; } }
+async function credCall(body) {
+  const r = await fetch("/.netlify/functions/gill-credits", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  let j = {}; try { j = await r.json(); } catch (e) { }
+  return j;
+}
+async function credLoad() {
+  if (CRED.loading || CRED.packs) return; CRED.loading = true;
+  try { const j = await credCall({ action: "packs" }); CRED.packs = j.packs || []; CRED.rand = !!j.rand; CRED.paypal = !!j.paypal;
+    if (!CRED.pay) CRED.pay = CRED.rand && /Johannesburg|Africa\/(Harare|Maputo|Gaborone|Maseru|Mbabane|Windhoek)/.test(Intl.DateTimeFormat().resolvedOptions().timeZone || "") ? "rand" : (CRED.paypal ? "paypal" : "rand");
+  } catch (e) { CRED.packs = []; }
+  CRED.loading = false; if (RADIO.app === "shop-cred") RADIO.draw();
+}
+function credHTML(cr) {
+  if (!ONLINE) return `<div class="app" style="font-size:12px"><b>Credits</b><p class="note2">Buying credits works on feelzmachine.com, signed in.</p></div>`;
+  if (!CRED.packs) { credLoad(); return `<div class="app" style="font-size:12px"><b>Credits</b> · you have ${cr}<p class="note2">Loading the packs...</p></div>`; }
+  const rand = CRED.pay === "rand";
+  const tab = (k, t, on) => `<button data-p="credpay" data-i="${k}" class="${CRED.pay === k ? "on" : ""}" ${on ? "" : "disabled"}>${t}</button>`;
+  const price = p => rand ? "R" + (p.zar_cents / 100).toFixed(2) : "$" + (p.usd_cents / 100).toFixed(2);
+  return `<div class="app" style="text-align:left;font-size:12px"><b>Credits</b> · you have ${cr}
+    <div style="display:flex;gap:6px;margin:6px 0">${tab("rand", "Rand (South Africa)", CRED.rand)}${tab("paypal", "PayPal (dollars)", CRED.paypal)}</div>
+    <p class="note2" style="margin:4px 0">${rand ? "Card, instant EFT, Capitec Pay or QR, through Paystack." : "PayPal, or a card through PayPal."} Ask whoever pays the bills before you buy.</p>
+    ${CRED.packs.map(p => `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin:4px 0"><span><b>${p.name}</b> · ${money(p.credits)}</span><button data-p="credbuy" data-i="${p.id}" ${CRED.busy ? "disabled" : ""}>${price(p)}</button></div>`).join("")}
+  </div>`;
+}
+async function credBuy(id) {
+  if (CRED.busy) return;
+  const token = await credToken();
+  if (!token) { toast("Sign in with your Feelz Machine account first.", 3); return; }
+  CRED.busy = true; RADIO.draw(); toast("Opening the payment page...", 2);
+  const j = await credCall({ token, action: CRED.pay === "paypal" ? "paypal" : "paystack", pack: id });
+  CRED.busy = false;
+  if (!j.url) { toast(j.message || "The payment page did not open. Try again.", 3.5); RADIO.draw(); return; }
+  try { localStorage.setItem("gill.credref", j.reference); } catch (e) { }
+  location.href = j.url;
+}
+// Back from the payment page: ask the server whether the money landed, then show the new balance.
+async function credReturn() {
+  const q = new URLSearchParams(location.search);
+  const ps = q.get("credits"), pr = q.get("ppref"), pc = q.get("ppcancel");
+  if (!ps && !pr && !pc) return;
+  history.replaceState(null, "", location.pathname);
+  if (pc) { setTimeout(() => toast("Payment cancelled. Nothing was charged.", 3.5), 2500); return; }
+  for (let i = 0; i < 60 && !ONLINE; i++) await new Promise(r => setTimeout(r, 500));
+  let token = null; for (let i = 0; i < 20 && !(token = await credToken()); i++) await new Promise(r => setTimeout(r, 500));
+  if (!token) return;
+  const body = pr ? { token, action: "paypal_capture", reference: pr, order: q.get("token") || undefined } : { token, action: "status", reference: ps };
+  for (let i = 0; i < 10; i++) {
+    const j = await credCall(body);
+    if (j.status === "paid") {
+      if (typeof j.balance === "number") credits = j.balance; else if (typeof refreshInv === "function") await refreshInv();
+      try { drawInventory(); drawHotbar(); } catch (e) { }
+      const say = () => { popText("+" + money(j.credits || 0)); pushMsg("note", `${money(j.credits || 0)} added. Spend them in the phone's Shop.`, 6); };
+      if (typeof koda !== "undefined" && koda) say(); else setTimeout(say, 4000);
+      try { localStorage.removeItem("gill.credref"); } catch (e) { }
+      return;
+    }
+    if (j.status === "mismatch" || j.status === "not_paid") { setTimeout(() => toast("The payment did not go through. Nothing was added.", 4), 2500); return; }
+    await new Promise(r => setTimeout(r, 3000));
+  }
+  setTimeout(() => toast("Your payment is still being confirmed. The credits will show once it lands.", 5), 2500);
+}
+credReturn();
+/* ---------- tunnels: roads laid Underground in the map maker ----------
+   A road set to Underground in the map maker is a real tunnel here. From each end it drops down a ramp between
+   retaining walls (an open cutting with paving round it), then runs covered: a concrete box under the land, and a
+   see-through glass tube where it passes under a lake or river, with the lake dug deep round it so the water is
+   over your head. Inside, the floor is the tunnel's; above it, the land and the water are as they always were.
+   Rules (tweak here):
+     TUN.D      how far down the tunnel runs, below the road ends (m)
+     TUN.R      the longest a ramp gets (m)
+     TUN.OPEN   a stretch is open to the sky while the floor is less than this far down (m)
+     TUN.H      wall height inside (m); the roof arches a further TUN.ARCH above
+   You are "in the tunnel" once you go down a ramp; until you come out (up a ramp, or off its line) the floor
+   under you is the tunnel's, so walking or driving over the top of one stays on the surface. */
+const TUN = { D: -9.5, R: 55, A: 8, OPEN: -6.3, H: 5.0, ARCH: 1.0, inside: null, off: false, made: false, tint: null };
+
+function tunSm(t) { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); }
+function tunRaw(x, z) { TUN.off = true; try { return terrainAt(x, z); } finally { TUN.off = false; } }
+function tunMake(r) {
+  const segs = []; let len = 0, x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+  for (let k = 0; k + 1 < r.points.length; k++) {
+    const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az); if (L < 0.5) continue;
+    segs.push({ ax, az, bx, bz, L, s0: len, dx: (bx - ax) / L, dz: (bz - az) / L }); len += L;
+    x0 = Math.min(x0, ax, bx); z0 = Math.min(z0, az, bz); x1 = Math.max(x1, ax, bx); z1 = Math.max(z1, az, bz);
+  }
+  if (!segs.length) return null;
+  const half = r.width / 2, pad = half + 2, h0 = tunRaw(...r.points[0]), h1 = tunRaw(...r.points[r.points.length - 1]);
+  // the floor runs TUN.D below the lower end (and below the water), and each ramp is long enough to stay drivable
+  const Y = Math.min(h0, h1, 0) + TUN.D, room = len / 2 - TUN.A - 5;
+  const R0 = Math.min(room, Math.max(TUN.R, (h0 - Y) * 6)), R1 = Math.min(room, Math.max(TUN.R, (h1 - Y) * 6));
+  if (room < 20) return null;
+  const t = { r, segs, len, half, R0, R1, Y, h0, h1, bb: [x0 - pad, z0 - pad, x1 + pad, z1 + pad], deck: [], rel: [], wet: [] };
+  // sampled every 2 m: the floor's height, how far under the land it is, and whether it's under water
+  for (let s = 0; s <= len + 2; s += 2) {
+    const q = Math.min(s, len), u0 = tunSm((q - TUN.A) / R0), u1 = tunSm((len - TUN.A - q) / R1), p = tunAt(t, q);
+    const d = Y + (h0 - Y) * (1 - u0) + (h1 - Y) * (1 - u1), land = tunRaw(p.x, p.z);
+    t.deck.push(d); t.rel.push(Math.min(d - land, 0)); t.wet.push(typeof GGR !== "undefined" && GGR.at(p.x, p.z) === "w");
+  }
+  return t;
+}
+// the point s metres along the tunnel, and which way it runs there
+function tunAt(t, s) {
+  const g = t.segs.find(g => s <= g.s0 + g.L) || t.segs[t.segs.length - 1], u = Math.max(0, Math.min(g.L, s - g.s0));
+  return { x: g.ax + g.dx * u, z: g.az + g.dz * u, dx: g.dx, dz: g.dz };
+}
+// the floor's height at s, and how far under the land it is there (0 at the ends; past TUN.OPEN it is roofed)
+function tunLerp(a, s) { const f = Math.max(0, Math.min(a.length - 1.001, s / 2)), i = Math.floor(f), u = f - i; return a[i] * (1 - u) + a[i + 1] * u; }
+function tunRel(t, s) { return tunLerp(t.rel, s); }
+function tunDeck(t, s) { return tunLerp(t.deck, s); }
+function tunWet(t, s) { return !!t.wet[Math.max(0, Math.min(t.wet.length - 1, Math.round(s / 2)))]; }
+// open to the sky: not deep under the land yet, and not under water (under water it is always roofed in glass)
+function tunOpen(t, s) { return tunRel(t, s) > TUN.OPEN && !tunWet(t, s) && !tunWet(t, s - 2) && !tunWet(t, s + 2); }
+// nearest point on the tunnel's line: s along it and d to the side (signed)
+function tunNear(t, x, z) {
+  let best = null;
+  for (const g of t.segs) {
+    const u = Math.max(0, Math.min(g.L, (x - g.ax) * g.dx + (z - g.az) * g.dz)), px = g.ax + g.dx * u, pz = g.az + g.dz * u;
+    const dd = Math.hypot(x - px, z - pz);
+    if (!best || dd < Math.abs(best.d)) best = { s: g.s0 + u, d: ((x - g.ax) * -g.dz + (z - g.az) * g.dx) >= 0 ? dd : -dd };
+  }
+  return best;
+}
+// terrainAt asks this first: the tunnel floor, where the floor is the tunnel's (null: the land as it is)
+function tunnelFloor(x, z) {
+  if (!TUNNELS || TUN.off) return null;
+  for (const t of TUNNELS) {
+    const b = t.bb; if (x < b[0] || z < b[1] || x > b[2] || z > b[3]) continue;
+    const n = tunNear(t, x, z); if (!n || Math.abs(n.d) > t.half + 0.8) continue;
+    const rel = tunRel(t, n.s); if (rel > -0.05) continue;
+    if (TUN.inside === t || tunOpen(t, n.s)) return tunDeck(t, n.s);
+  }
+  return null;
+}
+function tunnelIn() { return !!TUN.inside; }
+
+var TUNNELS = null;
+if (GG && TUN_ROADS.length) { TUNNELS = TUN_ROADS.map(tunMake).filter(Boolean); if (!TUNNELS.length) TUNNELS = null; }
+
+/* the tunnel itself: floor, walls, roof (glass under water), lights, and paving round the open ramps */
+function tunBuild() {
+  if (TUN.made || !TUNNELS || !window.GILL_GROUND || !window.GILL_LAND) return; TUN.made = true;
+  const concrete = new THREE.MeshStandardMaterial({ color: 0xa8a49c, roughness: 0.92, side: THREE.DoubleSide });
+  const glass = new THREE.MeshStandardMaterial({ color: 0x8fdcff, transparent: true, opacity: 0.25, roughness: 0.05, metalness: 0.1, side: THREE.DoubleSide, depthWrite: false });
+  const lamp = new THREE.MeshBasicMaterial({ color: 0xfff1cf });
+  const earth = new THREE.MeshStandardMaterial({ color: 0x7a6a50, roughness: 1, side: THREE.DoubleSide });
+  const pave = new THREE.MeshStandardMaterial({ map: groundTexture("mc"), roughness: 0.88, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide });
+  // the water round the glass, seen from inside: blue on every side and a bright surface overhead
+  const sea = new THREE.MeshBasicMaterial({ color: 0x1d78a6, transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false });
+  const seaTop = new THREE.MeshBasicMaterial({ color: 0x63c2ea, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false });
+  TUN.vol = new THREE.Group(); TUN.vol.visible = false; scene.add(TUN.vol);
+  const B = () => ({ pos: [], idx: [], uv: [] });
+  const quad = (o, a, b, c, d, u0 = 0, u1 = 1, v0 = 0, v1 = 1) => { const n = o.pos.length / 3; o.pos.push(...a, ...b, ...c, ...d); o.uv.push(u0, v0, u1, v0, u1, v1, u0, v1); o.idx.push(n, n + 1, n + 2, n, n + 2, n + 3); };
+  const mesh = (o, m) => { if (!o.idx.length) return null; const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(o.pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(o.uv, 2)); g.setIndex(o.idx); g.computeVertexNormals(); const me = new THREE.Mesh(g, m); me.receiveShadow = true; scene.add(me); return me; };
+  for (const t of TUNNELS) {
+    const C = B(), G = B(), F = B(), P = B(), V = B(), S = B(), lights = [], hw = t.half + 0.3, step = 2;
+    // the arch across the roof, as offsets [side, up] from the wall tops
+    const ARC = []; for (let i = 0; i <= 6; i++) { const a = i / 6; ARC.push([-hw + 2 * hw * a, TUN.ARCH * Math.sin(Math.PI * a)]); }
+    for (let s = 0; s + step <= t.len + 0.01; s += step) {
+      const p = tunAt(t, s), q = tunAt(t, s + step), ya = tunDeck(t, s), yb = tunDeck(t, s + step), ra = tunRel(t, s), rb = tunRel(t, s + step);
+      const ends = ra > -0.05 && rb > -0.05;
+      const nxa = -p.dz, nza = p.dx, nxb = -q.dz, nzb = q.dx;
+      const at = (o, side, y) => [o.x + (o === p ? nxa : nxb) * side, y, o.z + (o === p ? nza : nzb) * side];
+      // the road along the floor
+      quad(F, at(p, -t.half, ya + 0.04), at(p, t.half, ya + 0.04), at(q, t.half, yb + 0.04), at(q, -t.half, yb + 0.04), 0, t.half / 3, s / 6, (s + step) / 6);
+      const covered = !tunOpen(t, s) || !tunOpen(t, s + step), wet = tunWet(t, s + step / 2), M = wet && covered ? G : C;
+      if (wet && covered) { const o = hw + 2, top = -0.62;
+        for (const side of [-1, 1]) quad(V, at(p, o * side, ya - 0.5), at(q, o * side, yb - 0.5), at(q, o * side, top), at(p, o * side, top));
+        quad(S, at(p, -o, top), at(p, o, top), at(q, o, top), at(q, -o, top)); }
+      // a headwall over each tunnel mouth, up to the land
+      if (covered !== t._cov && t._cov !== undefined) { const o = covered ? q : p, y = covered ? yb : ya, top = Math.max(tunRaw(o.x, o.z), y + TUN.H + TUN.ARCH) + 0.6;
+        quad(C, at(o, -hw - 0.6, y + TUN.H), at(o, hw + 0.6, y + TUN.H), at(o, hw + 0.6, top), at(o, -hw - 0.6, top)); }
+      t._cov = covered;
+      // walls: up to the roof where it's covered, a little over the land where it's open
+      for (const side of [-1, 1]) {
+        const topA = covered ? ya + TUN.H : Math.max(ya + 1.1, tunRaw(...[p.x + nxa * hw * side, p.z + nza * hw * side]) + 0.5);
+        const topB = covered ? yb + TUN.H : Math.max(yb + 1.1, tunRaw(...[q.x + nxb * hw * side, q.z + nzb * hw * side]) + 0.5);
+        if (!ends) quad(M, at(p, hw * side, ya), at(q, hw * side, yb), at(q, hw * side, topB), at(p, hw * side, topA));
+        // open ramps get paving round them, over the land
+        if (!covered && (Math.min(ra, rb) < -0.02 || s < TUN.A + 6 || s > t.len - TUN.A - 8)) {
+          const o1 = hw * side, o2 = (hw + 13) * side, o3 = (hw + 26) * side;
+          const g = (o, off) => tunRaw(o.x + (o === p ? nxa : nxb) * off, o.z + (o === p ? nza : nzb) * off) + 0.04;
+          const A1 = at(p, o1, Math.max(g(p, o1), topA)), A2 = at(p, o2, g(p, o2)), A3 = at(p, o3, g(p, o3)), B1 = at(q, o1, Math.max(g(q, o1), topB)), B2 = at(q, o2, g(q, o2)), B3 = at(q, o3, g(q, o3));
+          if (side < 0) { quad(P, A2, A1, B1, B2, 0, 2, s / 8, (s + step) / 8); quad(P, A3, A2, B2, B3, 0, 2, s / 8, (s + step) / 8); }
+          else { quad(P, A1, A2, B2, B1, 0, 2, s / 8, (s + step) / 8); quad(P, A2, A3, B3, B2, 0, 2, s / 8, (s + step) / 8); }
+        }
+      }
+      if (covered) {
+        for (let i = 0; i + 1 < ARC.length; i++) quad(M, at(p, ARC[i][0], ya + TUN.H + ARC[i][1]), at(p, ARC[i + 1][0], ya + TUN.H + ARC[i + 1][1]), at(q, ARC[i + 1][0], yb + TUN.H + ARC[i + 1][1]), at(q, ARC[i][0], yb + TUN.H + ARC[i][1]));
+        if (Math.round(s) % 6 === 0) lights.push([(p.x + q.x) / 2, (ya + yb) / 2 + TUN.H + TUN.ARCH - 0.08, (p.z + q.z) / 2, Math.atan2(p.dx, p.dz)]);
+        // concrete ribs hold the glass, every 8 m
+        if (wet && Math.round(s) % 8 === 0) {
+          const r0 = 0.0, r1 = 0.5, e = (o, side, y, k) => [o.x + nxa * side + p.dx * k, y, o.z + nza * side + p.dz * k];
+          for (const side of [-1, 1]) quad(C, e(p, hw * side * 0.98, ya, r0), e(p, hw * side * 0.98, ya, r1), e(p, hw * side * 0.98, ya + TUN.H, r1), e(p, hw * side * 0.98, ya + TUN.H, r0));
+          for (let i = 0; i + 1 < ARC.length; i++) quad(C, e(p, ARC[i][0] * 0.98, ya + TUN.H + ARC[i][1] - 0.05, r0), e(p, ARC[i + 1][0] * 0.98, ya + TUN.H + ARC[i + 1][1] - 0.05, r0), e(p, ARC[i + 1][0] * 0.98, ya + TUN.H + ARC[i + 1][1] - 0.05, r1), e(p, ARC[i][0] * 0.98, ya + TUN.H + ARC[i][1] - 0.05, r1));
+        }
+      }
+    }
+    // earth under the cut, so where the land is opened there's ground below, never sky
+    { const E = B(), W = hw + 40, ext = (q0, k) => { const g = q0 < 0 ? t.segs[0] : t.segs[t.segs.length - 1], base = q0 < 0 ? [g.ax, g.az] : [g.bx, g.bz], o = q0 < 0 ? q0 : q0 - t.len; return { x: base[0] + g.dx * o, z: base[1] + g.dz * o, dx: g.dx, dz: g.dz }; };
+      const pt = q0 => q0 < 0 || q0 > t.len ? ext(q0) : tunAt(t, q0);
+      for (let q0 = -20; q0 < t.len + 20; q0 += 4) {
+        const a0 = Math.max(0, Math.min(t.len, q0)), a1 = Math.max(0, Math.min(t.len, q0 + 4));
+        if (!(tunOpen(t, a0) || tunOpen(t, a1))) continue;
+        const A = pt(q0), Bq = pt(q0 + 4), ya0 = Math.min(tunDeck(t, a0), tunRaw(A.x, A.z)) - 0.6, yb0 = Math.min(tunDeck(t, a1), tunRaw(Bq.x, Bq.z)) - 0.6;
+        quad(E, [A.x + A.dz * W, ya0, A.z - A.dx * W], [A.x - A.dz * W, ya0, A.z + A.dx * W], [Bq.x - Bq.dz * W, yb0, Bq.z + Bq.dx * W], [Bq.x + Bq.dz * W, yb0, Bq.z - Bq.dx * W]);
+      }
+      mesh(E, earth); }
+    mesh(F, window.GILL_GROUND.roadMat); mesh(C, concrete); const gm = mesh(G, glass); if (gm) gm.renderOrder = 3; mesh(P, pave);
+    for (const [o, m] of [[V, sea], [S, seaTop]]) { const me = mesh(o, m); if (me) { scene.remove(me); me.renderOrder = 1; TUN.vol.add(me); } }
+    if (lights.length) {
+      const im = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 0.06, 1.8), lamp, lights.length), m = new THREE.Matrix4(), qn = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1);
+      lights.forEach(([x, y, z, yaw], i) => { qn.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw); m.compose(new THREE.Vector3(x, y, z), qn, sc); im.setMatrixAt(i, m); });
+      scene.add(im);
+    }
+  }
+  tunGround();
+}
+// The land over the open ramps is cut away (the paving covers the edges), and the lake bed is dug deep round
+// the glass, so the water stands over the tube.
+function tunGround() {
+  const L = window.GILL_LAND, geo = L.geo, p = geo.attributes.position, ix = geo.index; if (!ix) return;
+  const X = k => p.getX(k) + WORLD_W / 2, Z = k => p.getZ(k) + WORLD_H / 2;
+  for (let k = 0; k < p.count; k++) {
+    const x = X(k), z = Z(k);
+    for (const t of TUNNELS) {
+      const b = t.bb; if (x < b[0] - 34 || z < b[1] - 34 || x > b[2] + 34 || z > b[3] + 34) continue;
+      const n = tunNear(t, x, z); if (!n || Math.abs(n.d) > t.half + 34) continue;
+      if (tunOpen(t, n.s) || typeof GGR === "undefined" || GGR.at(x, z) !== "w") continue;
+      const want = tunDeck(t, n.s) - 0.8, f = tunSm((Math.abs(n.d) - t.half - 4) / 30);
+      p.setY(k, Math.min(p.getY(k), want + (p.getY(k) - want) * f));
+    }
+  }
+  const keep = [], a = ix.array;
+  for (let i = 0; i < a.length; i += 3) {
+    const cx = (X(a[i]) + X(a[i + 1]) + X(a[i + 2])) / 3, cz = (Z(a[i]) + Z(a[i + 1]) + Z(a[i + 2])) / 3;
+    let cut = false;
+    for (const t of TUNNELS) {
+      const b = t.bb; if (cx < b[0] - 14 || cz < b[1] - 14 || cx > b[2] + 14 || cz > b[3] + 14) continue;
+      const n = tunNear(t, cx, cz); if (!n || Math.abs(n.d) > t.half + 14) continue;
+      if (tunOpen(t, n.s) && (tunRel(t, n.s) < -0.02 || n.s < TUN.A + 6 || n.s > t.len - TUN.A - 6)) { cut = true; break; }
+    }
+    if (!cut) keep.push(a[i], a[i + 1], a[i + 2]);
+  }
+  geo.setIndex(keep); p.needsUpdate = true; geo.computeVertexNormals();
+}
+
+/* in or out: going down a ramp takes you in; coming up one, or leaving its line, takes you out */
+function tunTick() {
+  if (!TUNNELS || !koda) return;
+  if (!TUN.made) tunBuild();
+  const P = koda.pos; let now = null;
+  for (const t of TUNNELS) {
+    const b = t.bb; if (P.x < b[0] || P.z < b[1] || P.x > b[2] || P.z > b[3]) continue;
+    const n = tunNear(t, P.x, P.z); if (!n || Math.abs(n.d) > t.half + 0.8) continue;
+    const rel = tunRel(t, n.s); if (rel > -0.3) continue;
+    if (TUN.inside === t || (tunOpen(t, n.s) && P.y < tunRaw(P.x, P.z) - 0.4)) { now = t;
+      // the walls hold you in
+      const lim = t.half - 0.35; if (rel < -1.2 && Math.abs(n.d) > lim) { const a = tunAt(t, n.s), side = n.d > 0 ? 1 : -1; P.x = a.x - a.dz * lim * side; P.z = a.z + a.dx * lim * side; }
+      TUN.s = n.s; }
+  }
+  TUN.inside = now;
+  // under water: the light goes blue
+  const wet = !!(now && tunWet(now, TUN.s));
+  if (!TUN.tint) { TUN.tint = document.createElement("div"); TUN.tint.style.cssText = "position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 30%,rgba(60,170,220,.10),rgba(10,60,110,.32));opacity:0;transition:opacity .8s;z-index:2"; document.body.appendChild(TUN.tint); }
+  TUN.tint.style.opacity = wet ? "1" : "0";
+  if (TUN.vol) TUN.vol.visible = !!now;
+}
+// inside, the camera stays under the roof and between the walls
+if (typeof updateCamera === "function") {
+  const _ucT = updateCamera;
+  updateCamera = function (dt, snap) {
+    _ucT(dt, snap);
+    const t = TUN.inside; if (!t) return;
+    const c = camera.position, n = tunNear(t, c.x, c.z); if (!n) return;
+    const lim = t.half - 0.4, a = tunAt(t, n.s);
+    if (Math.abs(n.d) > lim) { const side = n.d > 0 ? 1 : -1; c.x = a.x - a.dz * lim * side; c.z = a.z + a.dx * lim * side; }
+    const rel = tunRel(t, n.s), floor = tunDeck(t, n.s);
+    if (!tunOpen(t, n.s)) c.y = Math.min(c.y, floor + TUN.H + TUN.ARCH * 0.6);
+    c.y = Math.max(c.y, floor + 0.6);
+    camera.lookAt(koda.pos.x, koda.pos.y + 1.2, koda.pos.z);
+  };
+}
+if (GG && TUNNELS) { const _ttT = townTick; townTick = function (dt) { _ttT(dt); try { tunTick(); } catch (e) { console.warn(e); } }; }

@@ -65,6 +65,8 @@ const merchFulfil = require('../lib/merch-fulfil');
 // venue's player ends up disagreeing with its billing.
 const retailSub = require('../lib/retailPaystackSub');
 const tierSub = require('../lib/tierPaystackSub');
+// GHOST-HOUSE credit packs bought in rand (references start gcr_). See netlify/lib/gillCredits.js.
+const gillCredits = require('../lib/gillCredits');
 // The split arithmetic. Imported rather than repeated so this end cannot
 // disagree with the end that grossed the charge up.
 const pricing = require('../lib/pricing');
@@ -248,6 +250,22 @@ exports.handler = async (event) => {
     }
     const out = await retailSub.handleRetailCharge({ admin, reference, tx: subTx });
     return out.retry ? retry(out.note || 'retail_charge_failed') : ok('retail:' + (out.note || 'charge'));
+  }
+
+  // A GHOST-HOUSE credit pack, on a reference this site issued with the gcr_
+  // prefix. The prefix only chooses the route: credits are added only when a
+  // gill_credit_orders row carries that exact reference and the amount Paystack
+  // confirms matches it, so a made-up reference buys nothing.
+  if (String(reference).startsWith(gillCredits.PAYSTACK_PREFIX)) {
+    let gTx;
+    try {
+      gTx = await verifyTransaction(reference);
+    } catch (err) {
+      console.error('[paystack-webhook] verify failed for game credits reference', reference, ':', err.message);
+      return retry('verify_failed');
+    }
+    const out = await gillCredits.settlePaystack({ admin, reference, tx: gTx, allowTest: ALLOW_TEST });
+    return out.retry ? retry(out.note || 'gill_credits_failed') : ok('gill_credits:' + (out.note || 'charge'));
   }
 
   // A first tier payment, on a reference this site issued: art_ for an artist
@@ -743,4 +761,4 @@ exports.handler = async (event) => {
   }));
 
   return ok(recordError ? 'recorded_with_problems' : 'recorded');
-};
+};
