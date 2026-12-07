@@ -351,6 +351,50 @@ function Step({ n, title, children }) {
 // early. A rule about who may submit has to be readable from wherever
 // submitting happens.
 
+// THE BUTTON THAT IS ALWAYS THERE.
+// Pinned to the top of the screen the whole way down the page, so nobody has to
+// hunt for it. While voting is on it is the Vote button, for everyone. While
+// entries are open it only unlocks once the reader has scrolled through how to
+// enter and the rules (the marker after the phases panel); before that it takes
+// them there. Read once is remembered for the season on this device.
+function SessionsActionBar({ phase, comp, eligible, rulesRead, onEnter, onRules, season }) {
+  const voting = phase === 'voting' || phase === 'done';
+  if (!voting && !eligible) return null;
+  const closes = voting ? comp?.voting_close_at : comp?.entries_close_at;
+  const left = closes ? new Date(closes).getTime() - Date.now() : 0;
+  const days = Math.floor(left / 86400000), hours = Math.floor((left % 86400000) / 3600000);
+  const clock = left > 0 ? (days > 0 ? `${days}d ${hours}h left` : `${hours}h left`) : null;
+  const label = voting ? (phase === 'done' ? 'Sessions is over: see the results' : 'Voting is open')
+    : phase === 'submissions' ? 'Entries are open' : `Season ${season || 1} is coming`;
+  return (
+    <div className="sticky top-0 z-30 -mx-6 lg:-mx-10 px-6 lg:px-10 py-3 mb-6 bg-black/90 backdrop-blur border-b border-white/[0.06]"
+      style={{ paddingTop: 'calc(0.75rem + env(safe-area-inset-top, 0px))' }}>
+      <div className="flex items-center gap-3 max-w-7xl mx-auto">
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-bold text-white truncate">{label}</p>
+          {clock && <p className="text-[11px] text-white/45">{clock}</p>}
+        </div>
+        {voting ? (
+          <Link to="/sessions/vote" className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-lime-400 text-black text-sm font-extrabold whitespace-nowrap">
+            <ThumbsUp className="w-4 h-4" />{phase === 'done' ? 'Results' : 'Vote now'}
+          </Link>
+        ) : rulesRead ? (
+          <button onClick={onEnter} className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-lime-400 text-black text-sm font-extrabold whitespace-nowrap">
+            {entryCta(comp, { signedIn: true }).label}<ArrowRight className="w-4 h-4" />
+          </button>
+        ) : (
+          <button onClick={onRules} className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-lime-400/60 text-lime-300 text-sm font-bold whitespace-nowrap">
+            Read the rules to enter<ChevronRight className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+      {!voting && !rulesRead && (
+        <p className="text-[11px] text-white/40 mt-1.5 max-w-7xl mx-auto">Scroll down through how to enter and the rules. The Enter button unlocks when you reach the end.</p>
+      )}
+    </div>
+  );
+}
+
 export default function SchoolSessionsPage() {
   // One line, and the reports on /admin/app-usage have something to say.
   React.useEffect(() => { step('sessions_viewed'); return screen('sessions'); }, []);
@@ -358,6 +402,17 @@ export default function SchoolSessionsPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const gate = useSchoolSessions();
+  // Has this reader been through the rules? (see SessionsActionBar)
+  const rulesKey = `fm_sessions_rules_read_s${gate.config?.season || 1}`;
+  const [rulesRead, setRulesRead] = React.useState(false);
+  const rulesEndRef = React.useRef(null);
+  React.useEffect(() => { try { if (localStorage.getItem(rulesKey) === '1') setRulesRead(true); } catch { /* private window */ } }, [rulesKey]);
+  React.useEffect(() => {
+    const el = rulesEndRef.current; if (!el || rulesRead) return undefined;
+    const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { setRulesRead(true); try { localStorage.setItem(rulesKey, '1'); } catch { /* private window */ } io.disconnect(); } });
+    io.observe(el);
+    return () => io.disconnect();
+  });
   // Lessons, if a course has been broken into them. Declared up here with the
   // other hooks rather than beside the courses they belong to, because this
   // component returns early while the gate is loading and a hook below that
@@ -444,7 +499,7 @@ export default function SchoolSessionsPage() {
   // different positions in the DOM, so it is built here and each copy is
   // hidden at the breakpoint it does not serve. Duplicating the JSX instead
   // would mean two buttons that drift apart the first time one is edited.
-  const ctaBlock = !eligible ? null
+  const ctaBlock = (!eligible && phase !== 'voting' && phase !== 'done') ? null
     : (phase === 'voting' || phase === 'done') ? (
       <button
         onClick={() => navigate('/sessions/vote')}
@@ -504,7 +559,16 @@ export default function SchoolSessionsPage() {
           Below lg nothing changes. The two columns are one column again, in
           the order they were already in, which is why the button is rendered
           twice and each copy is hidden at the other breakpoint. */}
-      <div className="max-w-lg lg:max-w-7xl mx-auto px-6 lg:px-10 pt-14 lg:pt-16 pb-24">
+      <div className="max-w-lg lg:max-w-7xl mx-auto px-6 lg:px-10 pt-0 pb-24">
+      <SessionsActionBar phase={phase} comp={comp} eligible={eligible} rulesRead={rulesRead} season={gate.config?.season}
+        onRules={() => { const el = document.getElementById('how-to-enter'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}
+        onEnter={() => {
+          const cta = entryCta(comp, { signedIn: !!user });
+          const hash = cta.to.includes('#') ? cta.to.slice(cta.to.indexOf('#') + 1) : '';
+          const target = hash ? document.getElementById(hash) : null;
+          if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' }); else navigate(cta.to);
+        }} />
+      <div className="pt-8 lg:pt-10" />
       {/* The column wash is desktop only. On a phone there is one column
           already and tinting it just makes the page muddy. */}
       <style>{`@media (min-width: 1024px) { .ss-col { background: ${TONES.column}; } }`}</style>
@@ -635,7 +699,7 @@ export default function SchoolSessionsPage() {
             So the sequence is said out loud instead of being implied by
             position. It survives any future layout change for the same
             reason. */}
-        <Panel tone="steps" className="space-y-6 lg:space-y-7">
+        <Panel tone="steps" id="how-to-enter" className="space-y-6 lg:space-y-7">
           <p className="text-lime-400 text-xs lg:text-sm font-bold tracking-widest uppercase">How to enter</p>
 
           <Step n={1} title="Get the song">
@@ -778,6 +842,8 @@ export default function SchoolSessionsPage() {
             })}
           </div>
         </Panel>
+        {/* the end of the rules: reaching here unlocks the Enter button in the bar at the top */}
+        <div ref={rulesEndRef} aria-hidden="true" />
 
 
         {/* Courses */}

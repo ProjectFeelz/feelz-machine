@@ -137,11 +137,11 @@ export default function SchoolSessionsVotePage() {
       .some(v => (v || '').toLowerCase().includes(q)));
   }, [ranked, entries, order, query]);
 
-  if (gate.loading || (gate.allowed && loading)) {
+  if (gate.loading || (gate.enabled && loading)) {
     return <div className="min-h-screen bg-black flex items-center justify-center"><Loader className="w-5 h-5 text-white/30 animate-spin" /></div>;
   }
 
-  if (!gate.enabled || !gate.allowed) {
+  if (!gate.enabled || !comp) {   // anyone anywhere can vote; only entering is limited by country
     return (
       <div className="min-h-screen bg-black flex flex-col items-center justify-center px-6 text-center space-y-3">
         <GraduationCap className="w-8 h-8 text-white/20" />

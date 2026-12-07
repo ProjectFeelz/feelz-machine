@@ -17,6 +17,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import useGoBack from '../hooks/useGoBack';
 import TipButton from '../components/TipButton';
 import LiveStage from '../components/LiveStage';
+import { SessionsStreamPanel } from '../components/SessionsShow';
 import DirectStage from '../components/DirectStage';
 import StreamThumbPicker from '../components/StreamThumbPicker';
 import useDirectLive from '../hooks/useDirectLive';
@@ -2088,6 +2089,9 @@ export default function ListeningSessionPage() {
               )}
             </div>
           </div>
+
+          {/* A Sessions stream carries the live final under the video: the show, the judges' votes, the host's cues */}
+          {/sessions/i.test(session.title || '') && <SessionsStreamPanel />}
 
           {/* Who's watching */}
           {showListeners && listeners.length > 0 && (

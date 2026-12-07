@@ -1,6 +1,6 @@
 import { coverUrl } from '../utils/coverUrl';
 import React, { useRef, useEffect, useState, useCallback } from 'react';
-import { Download, Share2, X, Loader, Link, Check, Film, QrCode } from 'lucide-react';
+import { Download, Share2, X, Loader, Link, Check, Film, QrCode, Play, Square } from 'lucide-react';
 import QrCodeSheet from './QrCodeSheet';
 import { supabase } from '../supabaseClient';
 import { parseLyrics, activeLineIndex } from '../utils/lyrics';
@@ -397,6 +397,31 @@ export default function ShareCard({ track, artist, shareUrl, onClose }) {
       a.onloadedmetadata = () => setDuration(Math.floor(a.duration) || 30);
     }
   }, [audioUrl]);
+
+  // HEAR WHERE THE VIDEO STARTS.
+  // A timestamp means nothing on a song without lyrics, so letting go of the
+  // Start from slider plays a few seconds from that spot, and the button beside
+  // it plays or stops the same snippet again.
+  const earRef = useRef(null);
+  const earStop = useRef(null);
+  const [previewing, setPreviewing] = useState(false);
+  const stopPreview = useCallback(() => {
+    clearTimeout(earStop.current);
+    if (earRef.current) earRef.current.pause();
+    setPreviewing(false);
+  }, []);
+  const playPreview = useCallback((from) => {
+    if (!audioUrl) return;
+    if (!earRef.current) { earRef.current = new window.Audio(); earRef.current.preload = 'auto'; }
+    const a = earRef.current;
+    if (a.src !== audioUrl) a.src = audioUrl;
+    clearTimeout(earStop.current);
+    const go = () => { try { a.currentTime = from; } catch { /* not seekable yet */ } a.play().then(() => setPreviewing(true)).catch(() => setPreviewing(false)); };
+    if (a.readyState >= 1) go(); else a.addEventListener('loadedmetadata', go, { once: true });
+    earStop.current = setTimeout(() => { a.pause(); setPreviewing(false); }, 8000);
+  }, [audioUrl]);
+  useEffect(() => () => { clearTimeout(earStop.current); if (earRef.current) { earRef.current.pause(); earRef.current.src = ''; } }, []);
+  useEffect(() => { if (recording) stopPreview(); }, [recording, stopPreview]);
 
   // ── SVG vinyl to canvas image ────────────────────────────────────────────────
   // Renders the VinylRecord SVG to an HTMLImageElement so the canvas draw
@@ -1216,14 +1241,24 @@ export default function ShareCard({ track, artist, shareUrl, onClose }) {
                   {Math.floor(startTime / 60)}:{String(startTime % 60).padStart(2, '0')}
                 </p>
               </div>
-              <input
-                type="range"
-                min={0}
-                max={Math.max(0, duration - 30)}
-                value={startTime}
-                onChange={e => { setStartTime(Number(e.target.value)); setVideoBlob(null); }}
-                className="w-full accent-purple-500"
-              />
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(0, duration - 30)}
+                  value={startTime}
+                  onChange={e => { setStartTime(Number(e.target.value)); setVideoBlob(null); }}
+                  onPointerUp={e => playPreview(Number(e.currentTarget.value))}
+                  onKeyUp={e => playPreview(Number(e.currentTarget.value))}
+                  className="flex-1 accent-purple-500"
+                />
+                <button type="button" onClick={() => (previewing ? stopPreview() : playPreview(startTime))}
+                  aria-label={previewing ? 'Stop the preview' : 'Hear it from here'}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-[11px] font-semibold text-white/80 flex-shrink-0">
+                  {previewing ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                  {previewing ? 'Stop' : 'Hear it'}
+                </button>
+              </div>
             </div>
           )}
 
@@ -1292,4 +1327,4 @@ export default function ShareCard({ track, artist, shareUrl, onClose }) {
       </div>
     </div>
   );
-}
+}

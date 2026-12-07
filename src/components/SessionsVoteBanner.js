@@ -43,14 +43,17 @@ export default function SessionsVoteBanner() {
   }, [comp?.id]);
 
   const onSessions = /^\/(school)?sessions/.test(location.pathname);
-  if (gate.loading || !gate.enabled || !gate.allowed || onSessions) return null;
+  if (gate.loading || !gate.enabled || onSessions) return null;   // voting is open to everyone, wherever they are
   if (!live && (!votingOpen || hidden)) return null;
 
   const closeDay = closes ? new Date(closes).toLocaleDateString('en-ZA', { day: 'numeric', month: 'long' }) : null;
   const hide = () => { try { localStorage.setItem(HIDE_KEY, today()); } catch { /* private window */ } setHidden(true); };
 
   return (
-    <div className="px-3 pt-3 md:px-8 md:pt-6">
+    // On a phone the app's floating header (live, bell, profile) sits over the top of every page, so the
+    // banner starts below it; on a desktop there is no floating header.
+    <div className="px-3 md:px-8 fm-sessions-banner">
+      <style>{`.fm-sessions-banner { padding-top: calc(max(env(safe-area-inset-top, 0px), 12px) + 52px); } @media (min-width: 768px) { .fm-sessions-banner { padding-top: 1.5rem; } }`}</style>
       <div className="relative overflow-hidden rounded-2xl border border-lime-400/40 bg-gradient-to-r from-lime-400/[0.16] via-lime-400/[0.07] to-transparent">
         <Link to={live ? '/sessions/live' : '/sessions/vote'} className="flex items-center gap-3 p-3 pr-11">
           <span className="w-10 h-10 rounded-xl bg-lime-400 text-black flex items-center justify-center flex-shrink-0">

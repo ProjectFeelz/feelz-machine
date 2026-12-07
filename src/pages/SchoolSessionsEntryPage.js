@@ -23,9 +23,8 @@
 //
 // WHO CAN SEE IT VERSUS WHO CAN VOTE
 //
-// Sessions is gated to South Africa. That gate stays on the VOTE, because
-// R10,000 and open worldwide voting do not belong in the same sentence. It is
-// deliberately NOT on the page: an entrant with family abroad should be able
+// Entering Sessions is limited by country; voting is open to anyone, anywhere,
+// and so is this page: an entrant with family abroad should be able
 // to send them the song, and a share that opens on "not available in your
 // country" is a share nobody makes twice.
 
@@ -38,7 +37,6 @@ import TikTokEmbed from '../components/TikTokEmbed';
 import { screen } from '../utils/track';
 import { useAuth } from '../contexts/AuthContext';
 import { usePlayer } from '../contexts/PlayerContext';
-import useSchoolSessions from '../hooks/useSchoolSessions';
 
 const BASE_URL = 'https://www.feelzmachine.com';
 
@@ -63,7 +61,6 @@ export default function SchoolSessionsEntryPage() {
   const location = useLocation();
   const fromVote = location.state?.from === 'vote';
   const { user } = useAuth();
-  const gate = useSchoolSessions();
   const { playTrack, currentTrack, isPlaying } = usePlayer();
 
   const [entry, setEntry]       = useState(null);
@@ -342,13 +339,7 @@ export default function SchoolSessionsEntryPage() {
             <p className="text-sm text-white/50">Voting has closed. Final count above.</p>
           )}
 
-          {phase === 'open' && !gate.loading && !gate.allowed && (
-            <p className="text-sm text-white/50">
-              Voting is open to South Africa only. You can still listen and share.
-            </p>
-          )}
-
-          {phase === 'open' && gate.allowed && (
+          {phase === 'open' && (
             votedForThis ? (
               <div className="flex items-center justify-between gap-3">
                 <p className="flex items-center gap-1.5 text-sm text-lime-400 font-semibold">
