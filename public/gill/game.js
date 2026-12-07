@@ -1640,8 +1640,17 @@ async function ggMake(h) {
     if (ggMoved(h.id)) { ggUnmake(h); h.gone = true; return; }
     h.piece = { rec: { kind: "kit", model: "trafficlight", label: h.id, x: h.x, z: h.z, rot: h.yaw || 0, w: 0.8, d: 0.8, h: 4.2, interior: false, y: null }, meshes: [blk.mesh], blocks: [], roofs: [], lamps: [], city: { prop: { gg: h } }, gg: true };
     placed.push(h.piece);
-  }
+  } else if (h.type !== "trafficlight" && !ggPiece(h, blk)) return;
   if (!ggNear(h, GG_R + 140)) ggUnmake(h);   // walked off while it was loading
+}
+// every building can be picked in the builder: moved (it keeps its name, so it stays where you put it) or taken
+// away. False when it has been moved or taken away already (then it isn't built here at all).
+function ggPiece(h, blk) {
+  if (typeof placed === "undefined") return true;
+  if (h.piece) { const i = placed.indexOf(h.piece); if (i >= 0) placed.splice(i, 1); h.piece = null; }
+  if (ggMoved(h.id)) { ggUnmake(h); h.gone = true; return false; }
+  h.piece = { rec: { kind: "kit", model: (GG_MODEL[h.type] || [h.type])[0], label: h.id, x: h.x, z: h.z, rot: h.yaw || 0, w: +(blk.maxX - blk.minX).toFixed(2), d: +(blk.maxZ - blk.minZ).toFixed(2), h: +((blk.top || 5) - (blk.base || 0)).toFixed(2), interior: false, y: null }, meshes: [blk.mesh], blocks: [blk], roofs: [], lamps: [], city: { prop: { gg: h } }, gg: true };
+  placed.push(h.piece); return true;
 }
 // a street fixture that's been moved or removed in the builder: a saved piece carries its name
 const ggMoved = id => placed.some(p => !p.gg && p.rec && p.rec.label === id);
@@ -1676,6 +1685,7 @@ async function ggSwap(h, hi) {
   if (old) { if (old.mesh && old.mesh.parent) old.mesh.parent.remove(old.mesh); const i = blockers.indexOf(old); if (i >= 0) blockers.splice(i, 1); const f = FAR_CULL.indexOf(old.mesh); if (f >= 0) FAR_CULL.splice(f, 1);
     if (old.mesh) old.mesh.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) m.dispose && m.dispose(); }); }
   blk.ggId = h.id; blk.address = h.address; h.made = blk; h.hi = hi;
+  if (h.type !== "trafficlight" && !ggPiece(h, blk)) return;
   if (!ggNear(h, GG_R + 50)) ggUnmake(h);
 }
 function ggUnmake(h) {
@@ -6757,7 +6767,7 @@ function updateBuild(dt) {
     for (const m of placed) {
       const bb = m.blocks[0], r = m.rec; if (r.y != null && r.y <= -90) continue;   // a removed fixture's marker
       const dd = bb ? Math.hypot(Math.max(0, bb.minX - x, x - bb.maxX), Math.max(0, bb.minZ - z, z - bb.maxZ)) : Math.hypot(r.x - x, r.z - z);
-      if (dd < 1.2 && dd < nd) { nd = dd; near = m; }
+      if (dd < 2.0 && dd < nd) { nd = dd; near = m; }
     }
   }
   if (near !== B.near) {
@@ -13860,7 +13870,10 @@ function forestFill(cx, cz) {
   for (const t of FOREST.near) t.n = 0;
   for (const f of FOREST.far) if (f) f.n = 0;
   FOREST.trunks.clear();
+  // trees taken away in the builder stay away (a saved marker named forest:x,z)
+  FOREST.gone = new Set((typeof placed !== "undefined" ? placed : []).filter(p => p.rec && p.rec.label && p.rec.label.startsWith("forest:")).map(p => p.rec.label.slice(7)));
   forestEach(cx, cz, FOREST_FAR, (x, z, y, r, d) => {
+    if (FOREST.gone.size && FOREST.gone.has(Math.round(x) + "," + Math.round(z))) return;
     const h = 7 + r * 7, yaw = r * 40;
     if (d < FOREST_NEAR) {
       const t = FOREST.near[Math.floor(r * 997) % FOREST.near.length]; if (!t || t.n >= t.parts[0].instanceMatrix.count) return;
@@ -14489,6 +14502,7 @@ function intPadsTick() {
   for (const p of INSIDE.pads) p.keep = false;
   for (const h of GG_HOUSES) {
     if (!h.made || h.type === "trafficlight" || !INT_OF[h.type] || Math.abs(h.x - koda.pos.x) > 45 || Math.abs(h.z - koda.pos.z) > 45) continue;
+    if (!enterable(h)) continue;
     let p = INSIDE.pads.find(q => q.h === h && q.blk === h.made);
     if (!p) { const P = intPads(h); if (!P) continue; p = { h, blk: h.made, P, front: padMesh(P.front.x, groundAt(P.front.x, P.front.z), P.front.z), back: padMesh(P.back.x, groundAt(P.back.x, P.back.z), P.back.z) }; INSIDE.pads.push(p); }
     p.keep = true;
@@ -14502,6 +14516,17 @@ function padNear() {
   return null;
 }
 // who may go in: anyone into a shop or office; a home only its owner, or the owner's friends in the room when invited
+// Not every building has a way in, so a street of friends isn't spread across a dozen rooms: one home in three,
+// one shop or tavern in two, one in four of everything else (the same ones for everyone). Your own home, a friend's
+// home that lets you in, and every home for sale always have their pads.
+const ENTER_EVERY = { home: 3, shop: 2, tavern: 2, other: 4 };
+function enterable(h) {
+  if (HOME_TYPES.has(h.type) && (ownsHouse(h.id) || mayEnter(h))) return true;
+  if (typeof GILL_HOME_SALE === "function" && GILL_HOME_SALE(h).forSale) return true;
+  const kind = HOME_TYPES.has(h.type) ? "home" : INT_OF[h.type] === "shop" ? "shop" : INT_OF[h.type] === "tavern" ? "tavern" : "other";
+  let n = 0; for (const c of String(h.id)) n = (n * 31 + c.charCodeAt(0)) >>> 0;
+  return n % ENTER_EVERY[kind] === 0;
+}
 function mayEnter(h) {
   if (!HOME_TYPES.has(h.type)) return true;
   if (ownsHouse(h.id)) return true;
@@ -15512,6 +15537,60 @@ function phoneHome() {
       RADIO.paused = !RADIO.paused; RADIO.paused ? ac.suspend() : ac.resume(); RADIO.draw(); miniDraw(); return;
     }
     return _pc.apply(this, arguments);
+  };
+}
+
+/* ---------- the builder: point at anything to pick it ----------
+   The mouse (or the hologram you walk with the controller) picks the nearest thing it touches, by its outline, so a
+   thin pole or a sign is as easy to catch as a house. Every city building, street piece, park tree and wild tree can
+   be picked: a building or street piece picks up to move (or bin) it; a wild tree in the forest can be taken away
+   (plant one from Nature where you want it). Picking something up shows it in the drawer, so you see what you hold. */
+{
+  const _box = new THREE.Box3(), _hitP = new THREE.Vector3(), _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
+  const forestPicks = new Map();
+  pieceUnderMouse = function () {
+    if (!B.mouse || performance.now() - B.mouse.t > 4000) return null;
+    _ndc.set(B.mouse.x / innerWidth * 2 - 1, -(B.mouse.y / innerHeight) * 2 + 1);
+    raycaster.setFromCamera(_ndc, camera);
+    let best = null, bd = 1e9;
+    for (const m of placed) {
+      const r = m.rec; if (!r || (r.y != null && r.y <= -90) || Math.abs(r.x - koda.pos.x) > 70 || Math.abs(r.z - koda.pos.z) > 70) continue;
+      const bb = m.blocks && m.blocks[0];
+      if (bb) { const pad = 0.35; _box.min.set(bb.minX - pad, bb.base ?? terrainAt(r.x, r.z), bb.minZ - pad); _box.max.set(bb.maxX + pad, (bb.top ?? (terrainAt(r.x, r.z) + (r.h || 2))) + pad, bb.maxZ + pad); }
+      else { const w = Math.max(1.4, r.w || 1) / 2, d = Math.max(1.4, r.d || 1) / 2, y = terrainAt(r.x, r.z); _box.min.set(r.x - w, y, r.z - d); _box.max.set(r.x + w, y + Math.max(1.6, r.h || 2), r.z + d); }
+      if (raycaster.ray.intersectBox(_box, _hitP)) { const dd = _hitP.distanceTo(raycaster.ray.origin) + (bb && (bb.maxX - bb.minX) * (bb.maxZ - bb.minZ) > 60 ? 6 : 0); if (dd < bd) { bd = dd; best = m; } }
+    }
+    // a wild tree in the forest
+    if (!best && typeof FOREST !== "undefined" && FOREST.near) {
+      for (const t of FOREST.near) for (const im of t.parts) {
+        const hs = raycaster.intersectObject(im, false); if (!hs.length || hs[0].distance > 80) continue;
+        im.getMatrixAt(hs[0].instanceId, _fM); _v1.setFromMatrixPosition(_fM);
+        const key = Math.round(_v1.x) + "," + Math.round(_v1.z);
+        let f = forestPicks.get(key);
+        if (!f) { f = { rec: { kind: "kit", model: "tree", label: "forest:" + key, x: _v1.x, z: _v1.z, rot: 0, w: 2, d: 2, h: 8, interior: false, y: null }, meshes: [], blocks: [], roofs: [], lamps: [], city: { prop: { forest: key } }, forest: true }; forestPicks.set(key, f); }
+        if (hs[0].distance < bd) { bd = hs[0].distance; best = f; }
+      }
+    }
+    return best;
+  };
+  const _pu = buildPickUp;
+  buildPickUp = function (made) {
+    if (made && made.forest) { popText("TAKE IT AWAY (B / DELETE), THEN PLANT ONE FROM NATURE"); return; }
+    const g = made && made.city && made.city.prop && made.city.prop.gg;
+    _pu.apply(this, arguments);
+    if (g && B.carry) { g.gone = true; if (typeof CK !== "undefined") CK.dirty = true; }
+    // the drawer shows what you're holding
+    if (B.carry) try { const def = B.carry.def || {}; for (const c of catList()) { const ps = piecesIn(c), i = ps.findIndex(p => p.kind === def.kind && (p.model || "") === (def.model || "") && (!def.name || p.name === def.name || def.name === "Street piece")); if (i >= 0) { B.cat = c; B.i = i; renderBuildBar(); break; } } } catch (e) { }
+  };
+  const _rm = buildRemove;
+  buildRemove = async function (made) {
+    if (made && made.forest) {
+      if (!placed.includes(made)) placed.push(made);
+      const r = await _rm.apply(this, arguments);
+      if (typeof FOREST !== "undefined") { (FOREST.gone = FOREST.gone || new Set()).add(made.city.prop.forest); if (typeof forestFill === "function" && koda) forestFill(koda.pos.x, koda.pos.z); }
+      return r;
+    }
+    return _rm.apply(this, arguments);
   };
 }
 /* ---------- grass like fur ----------

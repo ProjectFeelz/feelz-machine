@@ -113,6 +113,7 @@ input, select { font: 500 13px var(--body); color: var(--ink); background: #120e
         <button id="clearRails">Clear all railways</button>
       </div>
       <div class="row" style="margin-top:6px"><button id="roundRoads">Round every corner</button></div>
+      <div class="row" style="margin-top:6px"><button id="fillReal">Fill every block like the real place</button></div>
       <p class="hint">Streets round every block, links between them with spare routes, a ring road, roads out to the wild, tunnels through mountains and bridges over water. Your own roads stay.</p>
     </div>
     <div class="sec">
@@ -568,6 +569,64 @@ const undoStack = [];
 // Round a road's corners: each bend becomes a smooth curve (tighter on streets, wide on highways), so nothing
 // turns at a sharp angle. A closed loop (a ring road) is rounded all the way round.
 const CURVE_R = { street: 9, main: 16, highway: 34, driveway: 4, gravel: 10, rail: 40 };
+// Tidy the network the builder made, before it's rounded:
+//  - two roads running side by side less than 24 m apart become one (the bigger kind keeps it, over both lengths);
+//  - a road end that stops short of a road (within 32 m, straight ahead) is carried on to meet it;
+//  - a short road still going nowhere is taken away. Roads you drew yourself are never changed.
+function tidyRoads() {
+  const mine = r => r.own && !r.inner, rank = r => ({ highway: 3, main: 2, street: 1 })[r.cls] || 0, gw = r => (ROAD[r.cls] || ROAD.main).w;
+  const axis = r => { if (r.pts.length !== 2) return null; const [a, b] = r.pts; return Math.abs(a[0] - b[0]) < 0.5 ? "v" : Math.abs(a[1] - b[1]) < 0.5 ? "h" : null; };
+  for (let pass = 0; pass < 3; pass++) {
+    let changed = false;
+    // side by side
+    const ground = map.roads.filter(r => onGround(r) && r.cls !== "driveway");
+    for (const A of ground) { const ax = axis(A); if (!ax || A.dead) continue;
+      for (const Bq of ground) { if (Bq === A || Bq.dead || axis(Bq) !== ax) continue;
+        const k = ax === "v" ? 0 : 1, o = 1 - k, offA = A.pts[0][k], offB = Bq.pts[0][k]; if (Math.abs(offA - offB) >= 24 || Math.abs(offA - offB) < 0.5) continue;
+        const a0 = Math.min(A.pts[0][o], A.pts[1][o]), a1 = Math.max(A.pts[0][o], A.pts[1][o]), b0 = Math.min(Bq.pts[0][o], Bq.pts[1][o]), b1 = Math.max(Bq.pts[0][o], Bq.pts[1][o]);
+        if (Math.min(a1, b1) - Math.max(a0, b0) < 15) continue;
+        const keep = mine(A) || (!mine(Bq) && rank(A) >= rank(Bq)) ? A : Bq, drop = keep === A ? Bq : A; if (mine(drop)) continue;
+        const lo = Math.min(a0, b0), hi = Math.max(a1, b1), off = keep.pts[0][k];
+        if (!mine(keep)) keep.pts = k === 0 ? [[off, lo], [off, hi]] : [[lo, off], [hi, off]];
+        drop.dead = true; changed = true; } }
+    map.roads = map.roads.filter(r => !r.dead);
+    // ends that stop short, and roads going nowhere
+    const segs = []; for (const r of map.roads) if (onGround(r)) for (let i = 1; i < r.pts.length; i++) segs.push([r, r.pts[i - 1], r.pts[i]]);
+    const touches = (r, p) => segs.some(([q, a, b]) => { if (q === r) return false; const vx = b[0] - a[0], vz = b[1] - a[1], L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vz) / L)); return Math.hypot(a[0] + vx * t - p[0], a[1] + vz * t - p[1]) < gw(q) / 2 + 3; });
+    const edge = p => p[0] < 20 || p[1] < 20 || p[0] > map.w - 20 || p[1] > map.h - 20;
+    for (const r of map.roads) { if (!onGround(r) || mine(r) || r.cls === "driveway" || r.pts.length < 2) continue;
+      if (Math.hypot(r.pts[0][0] - r.pts[r.pts.length - 1][0], r.pts[0][1] - r.pts[r.pts.length - 1][1]) < 1) continue;   // a loop (the ring road) has no ends
+      for (const end of [0, 1]) {
+        const p = end ? r.pts[r.pts.length - 1] : r.pts[0], q = end ? r.pts[r.pts.length - 2] : r.pts[1];
+        if (edge(p) || touches(r, p)) continue;
+        const L = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1, ux = (p[0] - q[0]) / L, uz = (p[1] - q[1]) / L; let reach = null;
+        for (let d = 2; d <= 32 && !reach; d += 2) { const x = p[0] + ux * d, z = p[1] + uz * d; if (touches(r, [x, z])) reach = [snap(x, 1), snap(z, 1)]; }
+        if (reach) { if (end) r.pts[r.pts.length - 1] = reach; else r.pts[0] = reach; changed = true; }
+      }
+      // an end poking out past the road it crosses (going nowhere beyond it): cut back to that road
+      for (const end of [0, 1]) {
+        const p = end ? r.pts[r.pts.length - 1] : r.pts[0], q = end ? r.pts[r.pts.length - 2] : r.pts[1];
+        if (edge(p)) continue;
+        let cut = null, cd = 1e9;
+        for (const [o2, a, b] of segs) { if (o2 === r) continue;
+          const den = (p[0] - q[0]) * (b[1] - a[1]) - (p[1] - q[1]) * (b[0] - a[0]); if (Math.abs(den) < 1e-6) continue;
+          const t = ((a[0] - q[0]) * (b[1] - a[1]) - (a[1] - q[1]) * (b[0] - a[0])) / den, u = ((a[0] - q[0]) * (p[1] - q[1]) - (a[1] - q[1]) * (p[0] - q[0])) / den;
+          if (t <= 0 || t > 1.0001 || u < -0.02 || u > 1.02) continue;
+          const x = q[0] + (p[0] - q[0]) * t, z = q[1] + (p[1] - q[1]) * t, d = Math.hypot(p[0] - x, p[1] - z);
+          if (d > gw(o2) / 2 + 2 && d < 32 && d < cd) { cd = d; cut = [snap(x, 1), snap(z, 1), o2]; } }
+        if (!cut) continue;
+        const others = segs.filter(([o2]) => o2 !== r && o2 !== cut[2]);
+        const stillTouches = others.some(([o2, a, b]) => { const vx = b[0] - a[0], vz = b[1] - a[1], L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vz) / L)); return Math.hypot(a[0] + vx * t - p[0], a[1] + vz * t - p[1]) < gw(o2) / 2 + 3; });
+        if (!stillTouches) { if (end) r.pts[r.pts.length - 1] = [cut[0], cut[1]]; else r.pts[0] = [cut[0], cut[1]]; changed = true; }
+      }
+      const len = r.pts.slice(1).reduce((n, p2, i) => n + Math.hypot(p2[0] - r.pts[i][0], p2[1] - r.pts[i][1]), 0);
+      const loose = [0, 1].filter(end => { const p2 = end ? r.pts[r.pts.length - 1] : r.pts[0]; return !edge(p2) && !touches(r, p2); }).length;
+      if (loose && len < 70 || loose === 2) { r.dead = true; changed = true; }
+    }
+    map.roads = map.roads.filter(r => !r.dead);
+    if (!changed) break;
+  }
+}
 function roundPts(pts, R) {
   if (!pts || pts.length < 3) return pts;
   const closed = Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1;
@@ -834,6 +893,60 @@ function refitBlock(b, kids) {
     map.houses = map.houses.filter(o => o === q || keep.includes(o) || !(Math.abs(o[1] - q[1]) < ((HOUSES[o[0]] || HOUSES.rdp).w + t.w) / 2 + 2 && Math.abs(o[2] - q[2]) < ((HOUSES[o[0]] || HOUSES.rdp).d + t.d) / 2 + 2));
   }
 }
+// Filling a block the way the real place is built: a plot for every house, side by side along the street, front
+// doors to the street, and the next row back to back behind. Township plots are 10 x 20 m (a 42 m2 RDP house on a
+// 200 m2 plot, as in Braamfischerville, Soweto), many with a backyard room and a spaza or tavern on the corners;
+// suburbs have big plots with the house set back; flats stand in rows; the city centre is a solid wall of buildings
+// along every street, tall and short mixed; shops line their street; warehouses sit in yards.
+// The rules, to tweak: plot width and depth (m), how far the house sits back from the street, what's built and how often.
+const REAL_FILL = {
+  township: { pw: 10, pd: 20, back: 2, mix: [["rdp", 5], ["rdp2", 2], ["matchbox", 3]], yard: 0.45, corner: [["spaza", 3], ["tuckshop", 2], ["shebeen", 1]] },
+  suburb: { pw: 25, pd: 40, back: 7, mix: [["townhouse", 6], ["tuscan", 4]], yard: 0.15 },
+  flats: { pw: 18, pd: 22, back: 4, mix: [["flats", 5], ["apartments", 5]] },
+  cbd: { pw: 18, pd: 24, back: 0, mix: [["office", 4], ["apartments", 4], ["shopstrip", 2]] },
+  market: { pw: 22, pd: 14, back: 1, mix: [["shopstrip", 5], ["spaza", 2], ["tuckshop", 2], ["shebeen", 1]] },
+  industrial: { pw: 30, pd: 30, back: 5, mix: [["warehouse", 1]] }
+};
+function fillReal(b, L) {
+  const R = REAL_FILL[b.type]; let seed = 0; for (const ch of String(b.id || b.x + "," + b.z)) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const pickOf = list => { const tot = list.reduce((n, [, w]) => n + w, 0); let r = rnd() * tot; for (const [k, w] of list) { if ((r -= w) <= 0) return k; } return list[0][0]; };
+  // the block split into cells by the streets through it
+  const xs = [b.x, ...L.xs, b.x + b.w], zs = [b.z, ...L.zs, b.z + b.d], laneHalf = 5;
+  let n = 0;
+  for (let ci = 0; ci + 1 < xs.length; ci++) for (let cj = 0; cj + 1 < zs.length; cj++) {
+    const x0 = xs[ci] + (ci ? laneHalf : 1), x1 = xs[ci + 1] - (ci + 2 < xs.length ? laneHalf : 1), z0 = zs[cj] + (cj ? laneHalf : 1), z1 = zs[cj + 1] - (cj + 2 < zs.length ? laneHalf : 1);
+    const cw = x1 - x0, cd = z1 - z0; if (cw < R.pw || cd < Math.min(R.pd, 12)) continue;
+    // rows of plots back to back, a street between each pair of rows (every 40 m in a township), front doors to
+    // the street; the city centre instead builds a solid wall all the way round each block, courtyard in the middle
+    const laneW = 8, across = Math.floor(cw / R.pw), pw = cw / across, rows = [];
+    if (b.type === "cbd") { rows.push([z0, 0, R.pd]); if (cd >= R.pd * 2) rows.push([z1, 2, R.pd]); }
+    else {
+      const pair = R.pd * 2, np = Math.max(1, Math.floor((cd + laneW) / (pair + laneW)));
+      if (cd < pair) rows.push([z0, 0, cd]);
+      else { const used = np * pair + (np - 1) * laneW, pad0 = (cd - used) / 2;
+        for (let k = 0; k < np; k++) { const top = z0 + pad0 + k * (pair + laneW); rows.push([top, 0, R.pd], [top + pair, 2, R.pd]);
+          if (k + 1 < np) { const lz = snap(top + pair + laneW / 2, 1); map.roads.push({ id: nid("r"), cls: "street", pts: [[x0 - 4, lz], [x1 + 4, lz]], own: true, inner: b.id }); } } }
+    }
+    const place = (k, x, z, rot) => { map.houses.push([k, Math.round(x), Math.round(z), rot]); n++; };
+    for (const [edge, rot, pd] of rows) for (let i = 0; i < across; i++) {
+      const corner = i === 0 || i === across - 1;
+      let k = corner && R.corner && rnd() < 0.5 ? pickOf(R.corner) : pickOf(R.mix);
+      let t = HOUSES[k] || HOUSES.rdp; if (t.w > pw - 1 || t.d > pd - R.back) { k = R.mix.map(m => m[0]).find(q => HOUSES[q] && HOUSES[q].w <= pw - 1 && HOUSES[q].d <= pd - R.back) || k; t = HOUSES[k] || t; }
+      if (t.w > pw + 0.5) continue;
+      const cx = x0 + pw * (i + 0.5), front = rot === 0 ? edge + R.back + t.d / 2 : edge - R.back - t.d / 2;
+      place(k, cx, front, rot);
+      // a room in the backyard, at the back of the plot
+      if (R.yard && rnd() < R.yard && pd >= 16) place("wendy", cx + (rnd() - 0.5) * (pw - 6), rot === 0 ? edge + pd - 3 : edge - pd + 3, rot ? 0 : 2);
+    }
+    // the city centre's wall carries on down the two sides
+    if (b.type === "cbd" && cd >= R.pd * 2 + R.pw) {
+      const down = Math.floor((cd - R.pd * 2) / R.pw), ph = (cd - R.pd * 2) / down;
+      for (const [ex, rot] of [[x0, 3], [x1, 1]]) for (let j = 0; j < down; j++) { const k = pickOf(R.mix), t = HOUSES[k] || HOUSES.office; place(k, rot === 3 ? ex + t.d / 2 : ex - t.d / 2, z0 + R.pd + ph * (j + 0.5), rot); }
+    }
+  }
+  return n > 0;
+}
 function fillBlock(b) {
   map.houses = map.houses.filter(q => !(q[1] > b.x && q[1] < b.x + b.w && q[2] > b.z && q[2] < b.z + b.d));
   map.roads = map.roads.filter(r => r.inner !== b.id);
@@ -846,6 +959,7 @@ function fillBlock(b) {
   if (!b.house) return;
   if (b.type === "base") { const hq = [b.house, Math.round(b.x + b.w / 2), Math.round(b.z + b.d / 2), 0]; map.houses.push(hq); if (houseOnRoad(hq)) { const p = clearSpotFor(hq); if (p) { hq[1] = p[0]; hq[2] = p[1]; } } return; }   // one HQ, in the middle of its grounds
   const onLane = (x, z, t) => L.xs.some(lx => Math.abs(x - lx) < t.w / 2 + 6) || L.zs.some(lz => Math.abs(z - lz) < t.d / 2 + 6);
+  if (REAL_FILL[b.type] && fillReal(b, L)) return;
   const t = HOUSES[b.house], gap = t.w < 10 ? 3 : 5, lane = 8, pad = 6, lay = b.layout || "rows";
   const across = Math.max(1, Math.floor((b.w - pad * 2 + gap) / (t.w + gap)));
   let z = b.z + pad + t.d / 2, rowN = 0;
@@ -871,7 +985,7 @@ function buildNetwork(quiet) {
   const add = (cls, pts, name) => { const clean = []; for (const p of pts) { const q = [snap(p[0], 5), snap(p[1], 5)]; const l = clean[clean.length - 1]; if (!l || l[0] !== q[0] || l[1] !== q[1]) clean.push(q); } if (clean.length > 1) map.roads.push({ id: nid("r"), cls, pts: clean, name }); };
   // Streets round every block. Two blocks side by side share ONE street down the middle of the gap between them
   // (never two streets a few metres apart), and every street along the same line is one straight road.
-  const o = 5, SHARE = 26, H = new Map(), V = new Map();   // horizontal lines by z, vertical lines by x: [from, to] spans
+  const o = 5, SHARE = 40, H = new Map(), V = new Map();   // horizontal lines by z, vertical lines by x: [from, to] spans
   const span = (M, k, a0, a1) => { k = snap(k, 5); if (!M.has(k)) M.set(k, []); M.get(k).push([Math.min(a0, a1), Math.max(a0, a1)]); };
   const overlap = (a0, a1, b0, b1) => Math.min(a1, b1) - Math.max(a0, b0) > 4;
   const sideOff = (b, side) => {   // how far out from this side its street runs: halfway to a facing block when one is close
@@ -920,6 +1034,17 @@ function buildNetwork(quiet) {
   const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
   add("highway", [[mx, z0], [mx, 0]], "North road"); add("highway", [[mx, z1], [mx, map.h]], "South road");
   add("highway", [[x0, mz], [0, mz]], "West road"); add("highway", [[x1, mz], [map.w, mz]], "East road");
+  // the town joins the ring road: from each side of the ring, straight in to the streets of the nearest blocks
+  // (two ways in per side where there's room), so the ring is part of the town, not a road going round it
+  { const sides = [["N", b => b.z, (b, x) => [[x, z0], [x, b.z - 5]]], ["S", b => -(b.z + b.d), (b, x) => [[x, z1], [x, b.z + b.d + 5]]],
+      ["W", b => b.x, (b, zz) => [[x0, zz], [b.x - 5, zz]]], ["E", b => -(b.x + b.w), (b, zz) => [[x1, zz], [b.x + b.w + 5, zz]]]];
+    for (const [side, key, path] of sides) {
+      const near = B.filter(b => b.type !== "park").sort((p2, q2) => key(p2) - key(q2)).slice(0, 4); let made2 = 0;
+      for (const b of near) { if (made2 >= 2) break;
+        const along = side === "N" || side === "S" ? snap(b.x + b.w / 2, 5) : snap(b.z + b.d / 2, 5), pth = path(b, along);
+        if (Math.hypot(pth[1][0] - pth[0][0], pth[1][1] - pth[0][1]) < 6 || crossesBlock(pth)) continue;
+        if (map.roads.some(r => r.cls === "main" && r.pts.length === 2 && Math.hypot(r.pts[0][0] - pth[0][0], r.pts[0][1] - pth[0][1]) < 40)) continue;
+        add("main", pth, side === "N" ? "North gate" : side === "S" ? "South gate" : side === "W" ? "West gate" : "East gate"); made2++; } } }
   // the base at the heart of it all: straight roads out to the ring
   const base = map.blocks.find(b => b.type === "base") || map.marks.find(m => m.type === "base");
   if (base) {
@@ -935,6 +1060,7 @@ function buildNetwork(quiet) {
       add("main", best, name);
     }
   }
+  tidyRoads();
   for (const r of map.roads) if (!r.own) roundRoad(r);
   // tunnels through mountains, bridges over water
   for (const r of [...map.roads]) splitTerrain(r);
@@ -1121,6 +1247,7 @@ function settleTunnels() {
 document.getElementById("autoRoads").onclick = () => buildNetwork();
 // a clean slate: every road (yours too) or every railway goes, with the tunnels and bridges that came with them. Undo brings them back.
 document.getElementById("clearRoads").onclick = () => { if (!map.roads.length) return toast("There are no roads here"); if (!confirm(`Take away all ${map.roads.length} roads on ${map.name || "this map"}? Undo brings them back.`)) return; remember(); map.roads = []; map.marks = map.marks.filter(m => !m.auto && m.type !== "bridge" && m.type !== "tunnel"); sel = null; showSel(); draw(); dirty(); toast("All roads cleared. Lay them again, or tap Build the road network"); };
+document.getElementById("fillReal").onclick = () => { if (map.kind === "world") return toast("Open a town to fill its blocks"); if (!confirm("Refill every block with houses laid out like the real place? Undo brings the old ones back.")) return; remember(); const before = map.houses.length; for (const b of map.blocks) fillBlock(b); draw(); dirty(); toast(`${map.houses.length} buildings (was ${before})`); };
 document.getElementById("roundRoads").onclick = () => { remember(); let n = 0; for (const r of map.roads) { const before = r.pts.length; r.round = false; roundRoad(r); if (r.pts.length !== before) n++; } for (const r of map.rails) { const before = r.pts.length; r.round = false; roundRoad(r, "rail"); if (r.pts.length !== before) n++; } draw(); dirty(); toast(n ? `${n} roads and tracks now curve round their corners` : "No sharp corners to round"); };
 document.getElementById("clearRails").onclick = () => { if (!map.rails.length) return toast("There are no railways here"); if (!confirm(`Take away all ${map.rails.length} railway lines on ${map.name || "this map"}? Undo brings them back.`)) return; remember(); map.rails = []; sel = null; showSel(); draw(); dirty(); toast("All railways cleared"); };
 
