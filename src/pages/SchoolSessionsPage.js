@@ -434,7 +434,7 @@ export default function SchoolSessionsPage() {
   const pageUrl = `${BASE_URL}/sessions`;
   const pageTitle = 'Sessions, write your verse · Feelz Machine';
   const pageDesc = comp?.prize_breakdown_text || comp?.prize_description
-    || 'The chorus is done. Write your own verses over the backing track. Cash prizes, judged by a panel, with a public People\u2019s Choice vote too.';
+    || 'The chorus is done. Write your own verses over the backing track. Cash prizes. The public vote picks the top 20 and the judges choose the winner live.';
 
   // THE BUTTON, DEFINED ONCE AND PLACED TWICE.
   //
@@ -719,7 +719,7 @@ export default function SchoolSessionsPage() {
         <Panel tone="judging" className="flex items-start space-x-3">
           <ThumbsUp className="w-4 h-4 text-lime-400 flex-shrink-0 mt-0.5" />
           <p className="text-xs lg:text-base text-white/50 leading-relaxed">
-            <span className="text-white font-semibold">A judging panel picks the finalists and the winner</span> (announced closer to the time). The public vote runs alongside as a separate <span className="text-white font-semibold">People's Choice</span> pick, post your cover on TikTok and rally votes.
+            <span className="text-white font-semibold">Your votes pick the top 20.</span> The judges cut them to 10 and pick the winner <span className="text-white font-semibold">live on the stream</span>. Post your cover on TikTok and rally votes.
           </p>
         </Panel>
 
@@ -751,7 +751,7 @@ export default function SchoolSessionsPage() {
                 desc: 'Download the backing track, record your verses over it, and toggle "Enter into Sessions" when you upload.' },
               { key: 'voting', icon: ThumbsUp, title: 'Voting',
                 when: comp?.voting_close_at ? `Ends ${phaseDate(comp.voting_close_at)}` : null,
-                desc: 'Judges announce finalists and pick the winner. The public votes separately for the People\u2019s Choice pick.' },
+                desc: 'The public vote picks the top 20. The judges cut them to 10 and choose the winner, live on the stream.' },
             ].map((p, i) => {
               const active = eligible && p.key === phase;
               return (

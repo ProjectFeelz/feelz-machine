@@ -16,6 +16,18 @@ window.GILL_JUNCTION = function (legs) {
   if (through.length >= 2 && side.length) return { kind: "stop", stops: side.map(l => l.i) };
   return { kind: "stop", stops: L.filter(l => !BIG(l.cls) || big < 2).map(l => l.i) };
 };
+/* ---------- boot log ----------
+   Writes where the game has got to while it starts (and how long the first frames take) into this browser's
+   storage under "gill.boot", so a start that stalls on one computer can be traced afterwards. Costs nothing
+   once the first 40 frames are drawn. */
+const BOOTLOG_LIST = [];
+function BOOTLOG(what) {
+  BOOTLOG_LIST.push(Math.round(performance.now()) + " " + what);
+  if (BOOTLOG_LIST.length > 400) BOOTLOG_LIST.shift();
+  try { localStorage.setItem("gill.boot", JSON.stringify({ at: new Date().toISOString(), ua: navigator.userAgent, log: BOOTLOG_LIST })); } catch (e) { /* no storage */ }
+}
+BOOTLOG("start");
+BOOTLOG("game_head.js");
 /* ---------------------------------------------------------------------------
    G.I.L.L. (Good Intentions Last Longest)
 
@@ -80,6 +92,8 @@ const GG = window.GILL_GAUTENG || null;
 // Room to pass: roads between towns are twice as wide as drawn on the map, town streets half as wide again.
 if (GG) for (const r of WD.roads) if (!r.widened) { r.widened = true; r.width = Math.round(r.width * (r.town ? 1.5 : 2)); }
 // Roads laid Underground in the map maker: the tunnels (game_tunnels.js). Kept out of WD.roads, so nothing is put up along them.
+// Forest trails (game_trails.js): dirt tracks through the forests, each running out to a road. Count as road underfoot.
+var TRAIL_ROADS = [];
 var TUN_ROADS = GG ? (GG.roads || []).filter(r => r.level === "under" && r.points && r.points.length >= 2).map(r => ({ ...r, width: Math.round(r.width * (r.town ? 1.5 : 2)), tunnel: true })) : [];
 // What lies on the ground anywhere on the map: a town's own sheet where there is one, the world's sheet
 // everywhere else. One letter per cell: m mountain, h hill, f forest, v grass, d desert, w water.
@@ -321,7 +335,7 @@ function ridgeRaw(x, z) {
 const inZoneRaw = (x, z) => S.quadrants.some(q => x >= q.x0 && x <= q.x0 + q.w && z >= q.z0 && z <= q.z0 + q.d);
 function roadDistRaw(x, z) {
   let best = 1e9, half = 0;
-  for (const list of [WD.roads, TUN_ROADS]) for (const r of list) for (let k = 0; k + 1 < r.points.length; k++) {
+  for (const list of [WD.roads, TUN_ROADS, TRAIL_ROADS]) for (const r of list) for (let k = 0; k + 1 < r.points.length; k++) {
     const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1];
     const vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1;
     const t = clamp(((x - ax) * vx + (z - az) * vz) / L, 0, 1);
@@ -1602,6 +1616,7 @@ function freeSpot(x, z, r = 1.2, rand = Math.random) {
   return { x, z };
 }
 
+BOOTLOG("game_gg.js");
 
 /* ---------- the map maker's world (GG) ----------
    When the game is built from public/gill/world/gauteng.js, every house, shop and service on the map
@@ -1873,6 +1888,7 @@ function ggMapImage() {
   for (const t of GG.towns) for (const b of t.blocks) { g.fillStyle = BC[b.type] || "#555"; g.fillRect(b.x / S, b.z / S, b.w / S, b.d / S); }
   return (GG_MAPIMG = c);
 }
+BOOTLOG("gill_pose.js");
 /* ---------- arm correction (ported from Feelz Run's char3d.js) ----------
    The moves were made on bodies with narrower shoulders, so arms sink into
    chests and hands fold across the middle. After each animation step the arms
@@ -1978,6 +1994,7 @@ function armClear(root, wide) {
   }
 }
 
+BOOTLOG("game_body.js");
 /* ---------- animated characters ---------- */
 // Keep moves in place: the game moves the body, not the clip. Each clip's sideways and
 // forward hip motion is centred on the resting spot, so changing moves never makes a body
@@ -8232,10 +8249,10 @@ function showRoomButtons() {
 (async function boot() {
   $("playBtn").disabled = true;
   titleShowStart();
-  buildGround();
+  BOOTLOG("boot: buildGround"); buildGround();
   requestAnimationFrame(frame);
   try {
-    koda = await makeActor("koda.glb", 1.62);
+    BOOTLOG("boot: makeActor"); koda = await makeActor("koda.glb", 1.62);
     koda.armIn = KODA_ARM_IN; koda.reach = 0;
     applyGear(koda, save.gear);
     scene.add(koda.root);
@@ -8249,27 +8266,27 @@ function showRoomButtons() {
     return;
   }
   cam.view = save.view || 0; $("btnView").textContent = VIEWS[cam.view];
-  await buildCity(p => { $("loading").textContent = "Building the city… " + Math.round(p * 100) + "%"; });
-  buildRivers();
-  buildShrines();
-  buildProps();
+  BOOTLOG("boot: buildCity"); await buildCity(p => { $("loading").textContent = "Building the city… " + Math.round(p * 100) + "%"; const tenth = Math.floor(p * 10); if (tenth !== boot.lastTenth) { boot.lastTenth = tenth; BOOTLOG("city " + tenth * 10 + "%"); } });
+  BOOTLOG("boot: buildRivers"); buildRivers();
+  BOOTLOG("boot: buildShrines"); buildShrines();
+  BOOTLOG("boot: buildProps"); buildProps();
   $("loading").textContent = "Setting up the streets…";
-  await buildTownPlan();
-  buildHitches();
-  buildAwnings();
-  buildNav();
-  buildRoadNet();
+  BOOTLOG("boot: buildTownPlan"); await buildTownPlan();
+  BOOTLOG("boot: buildHitches"); buildHitches();
+  BOOTLOG("boot: buildAwnings"); buildAwnings();
+  BOOTLOG("boot: buildNav"); buildNav();
+  BOOTLOG("boot: buildRoadNet"); buildRoadNet();
   $("loading").textContent = "Adding the city's own pieces…";
-  applyGone();
-  await loadPieces();
-  await seedClues();
-  cityPieces();
+  BOOTLOG("boot: applyGone"); applyGone();
+  BOOTLOG("boot: loadPieces"); await loadPieces();
+  BOOTLOG("boot: seedClues"); await seedClues();
+  BOOTLOG("boot: cityPieces"); cityPieces();
   // Opened with ?build=1 but building isn't open to this browser: the button says why.
-  checkBuilder().then(showBuildBtn).then(showBuildChoices);
-  refreshInv();
+  BOOTLOG("boot: checkBuilder"); checkBuilder().then(showBuildBtn).then(showBuildChoices);
+  BOOTLOG("boot: refreshInv"); refreshInv();
   $("loading").textContent = "";
   $("playBtn").disabled = false;
-  toTitle();
+  BOOTLOG("boot: toTitle"); toTitle();
   window.GILL_FLOATS = () => floats; window.GILL_DRONES = () => drones;
   window.GILL_DBG = { get placed() { return placed; }, get cam() { return cam; }, STREET_PROPS };
   window.GILL = { mount, action, updateDayNight, horses, blockers, camera, setView, FAR_CULL, CLUE_MADE, critters, give: (k, n) => { inv[k] = (inv[k] || 0) + n; drawInventory(); }, startMission, currentTarget, startBuild, B, buildPick, buildPlace, buildPickUp, placedCount: () => placed.length, inv: () => Object.assign({}, inv), dustCount: () => dust.pool.filter(p => p.life > 0).length, flyerCount: () => flyers.length, zones: S.quadrants, ambientCount: () => ambient.map(p => p.job).join(","), moveWithCollision, shrines, travelTo, prayNear, guideRoute, buildStep: dt => updateBuild(dt), scene, DAY, terrainAt, groundAt, ridgeAt, blocked, pathLine, camera, CAM_OFFSET, get koda() { return koda; }, get zora() { return zora; }, get mission() { return mission; },
@@ -8277,6 +8294,7 @@ function showRoomButtons() {
     makeActor, horses, mount, dismount, nearHorse, critters, placeThing, staticModel: n => staticModel(n),
     sim(seconds) { let t = performance.now(); for (let i = 0; i < seconds * 30; i++) { t += 33; tick(1 / 30, t); } } };
 })();
+BOOTLOG("game_life.js");
 
 /* ===========================================================================
    LIFE IN THE CITY: the Minecraft side of G.I.L.L.
@@ -9408,6 +9426,7 @@ function farmFromFriend(q) {
   for (const f of FRIEND_PLOTS.values()) if (f.g && f.crop && cropStage(f) !== f.shown) _drawPlotOwn(f);
   if ((t += dt) < 20 || typeof coop === "undefined" || !coop.ch || !life.plots.length) return; t = 0;
   try { coop.ch.send({ type: "broadcast", event: "farm", payload: life.plots.slice(-120).map(p => ({ x: p.x, z: p.z, crop: p.crop || null, at: p.at || 0 })) }); } catch (e) { } }; }
+BOOTLOG("game_sky.js");
 
 /* ---------- sky, clouds, weather, grass, water and air traffic ----------
    The sky is a dome that follows the clock: blue by day, gold and pink at dusk, deep blue
@@ -9711,6 +9730,7 @@ function skyTick(dt) {
   if (cv.style.filter !== grade) cv.style.filter = grade;
 }
 window.GILL_SKY = { SKY, LIVE, grassWild, clouds };
+BOOTLOG("game_cars.js");
 
 /* ---------- hover cars ----------
    The city's cars are the ones people know, rebuilt to fly: the minibus taxi, the kombi, the
@@ -10840,6 +10860,7 @@ function lampsTick() {
   if (d) { const f = new THREE.Vector3(Math.sin(d.yaw), 0, Math.cos(d.yaw)), p = d.g.position, L = d.kind.len / 2;
     HEADLAMP.position.set(p.x + f.x * L, p.y + 0.8, p.z + f.z * L); HEADLAMP.target.position.set(p.x + f.x * (L + 25), p.y - 1.5, p.z + f.z * (L + 25)); }
 }
+BOOTLOG("game_ads.js");
 
 /* ---------- ads: billboards and bus shelters carry Feelz Machine ads, as in Feelz Run ----------
    A billboard's two faces are tri-vision boards: the slats turn one after another to the next ad.
@@ -10968,6 +10989,7 @@ function dressAds(name, root) {
 }
 function adsTick() { ADS_U.uTime.value = performance.now() / 1000; }
 window.GILL_ADS = { ADS, AD_FACES, get boardMat() { return boardMat; } };
+BOOTLOG("game_gear.js");
 
 /* ---------- Koda's style: gear the player puts on him ----------
    Everyone plays Koda; what makes him theirs is what he wears. Each piece is a model fitted to
@@ -11366,6 +11388,7 @@ if ($("style")) (() => {
   $("styleDone").addEventListener("click", () => { $("style").classList.add("hidden"); if (state === "title") $("title").classList.remove("hidden"); window.GILL_NOCAM = false; if (koda) updateCamera(0, true); });
 })();
 window.GILL_GEAR = { GEAR, applyGear, jet, jetUnlocked, gearPiece, boneRegion, tintMaterial };
+BOOTLOG("game_cine.js");
 
 /* ---------- cutscenes ----------
    Short scenes played in the city itself, with the game's own people, cars and light, before the
@@ -11714,6 +11737,7 @@ if (FILM) (async function film() {
   const end = document.createElement("div"); end.style.cssText = card.style.cssText; end.innerHTML = `<div style="font:900 30px Impact,Arial Black,sans-serif">THAT'S A WRAP</div><div style="opacity:.8">The videos are in your Downloads folder.</div>`;
   document.body.appendChild(end);
 })();
+BOOTLOG("game_street.js");
 
 /* ---------- street life: paying, fuel, stalls, the dealership, engine sound ----------
    Small things bought on the street (food at a stall, fuel at the pumps) come out of the same
@@ -12055,6 +12079,7 @@ function dashTick(dt) {
   c.blinkL = left && on; c.blinkR = right && on; c.lightsOn = DASH.lights;   // the car's own lamp lenses light up (the shader in game_cars)
   for (const b of el.querySelectorAll("button")) { const d = b.dataset.d; b.classList.toggle("on", (d === "l" && left && on) || (d === "r" && right && on) || (d === "lights" && DASH.lights) || (d === "hazard" && DASH.hazard)); }
 }
+BOOTLOG("game_radio.js");
 // the phone and its radio work in free roam and in the builder
 function radioHere() { return (state === "play" && !!(mission && mission.def.free)) || state === "build"; }
 
@@ -12269,6 +12294,7 @@ async function callCityCar() {
   if (typeof warpFx === "function") warpFx(at.x, groundAt(at.x, at.z), at.z);
   popText("YOUR RIDE");
 }
+BOOTLOG("game_wild.js");
 
 /* ---------- the wild: forests to forage in, and animals that give ----------
    Out past the places, on the open land, there are forests: trees, berry bushes, mushrooms
@@ -12384,6 +12410,7 @@ function wildTick(dt) {
     h.g.rotation.y = angleLerp(h.g.rotation.y, Math.atan2(dx, dz), Math.min(1, dt * 8));
   }
 }
+BOOTLOG("game_market.js");
 
 /* ---------- the player market ----------
    A board in each town where players trade with each other: someone who likes chasing hens
@@ -12512,6 +12539,7 @@ function marketTick() {
     ch.subscribe(s => { if (s === "SUBSCRIBED") ch.track({ at: Date.now() }); });
   } catch (e) { /* offline is fine */ }
 })();
+BOOTLOG("game_town.js");
 
 /* ---------- the town keeps time ----------
    People live by the clock: the pavements fill for the morning and evening rush and thin out late
@@ -12966,6 +12994,7 @@ function popTick() {
     if (!SAFETY.logged) { SAFETY.logged = true; safetyStatus(); gillLog("session"); }
   } catch (e) { /* offline */ }
 }
+BOOTLOG("game_hub.js");
 
 /* ---------- the Ghosthouse hub look ----------
    The menus wear the Ghosthouse command hub's skin from the FiveM server: dark violet glass with
@@ -13105,6 +13134,7 @@ function styleOffset() {
   addEventListener("gamepaddisconnected", () => { lastPad = 0; document.body.classList.remove("pad"); });
   addEventListener("touchstart", () => { lastPad = 0; document.body.classList.remove("pad"); }, { passive: true });
 })();
+BOOTLOG("game_kit.js");
 
 /* ---------- the new Meshy pieces in the world ----------
    The forests' hens, hives, mushrooms and berry bushes, the market board, logs, boulders, cliffs,
@@ -13251,6 +13281,7 @@ function slideTick(dt) {
 }
 // ACTION by a slide rides it.
 { const _action = action; action = function () { if (state === "play" && slideGo()) return; return _action.apply(this, arguments); }; }
+BOOTLOG("game_fly.js");
 
 /* ---------- flying: the bush plane and the helicopter ----------
    Both wait by Ghost House HQ. Walk up and press ACTION to get in.
@@ -13494,6 +13525,7 @@ function flyTick(dt) {
 { const _v = cycleView; cycleView = function () { if (FLY.on) { FLY.cockpit = !FLY.cockpit; FLY.camP = null; toast(FLY.cockpit ? "Cockpit view" : "Chase view", 1.2); return; } return _v.apply(this, arguments); }; }
 { const _j = jump; jump = function () { if (FLY.on) return; return _j.apply(this, arguments); }; }
 { const _t = attack; attack = function () { if (FLY.on) return; return _t.apply(this, arguments); }; }
+BOOTLOG("game_gg2.js");
 
 /* ---------- buying homes and land on the Gauteng map ----------
    Every home on the map maker's sheets has a street address and a price (dearer in the cities, near the main
@@ -13606,6 +13638,7 @@ if (GG && ONLINE) { let told = 0;
     if (ev && ev.new && ev.new.id === "fixtures_auto") return;   // the game's own list of street pieces, not a new map
     if (performance.now() - told < 60000) return; told = performance.now();
     pushMsg("note", "The map has just been updated. Reload the game to step into the new one.", 12); }).subscribe(); } catch (e) { /* no live updates */ } }
+BOOTLOG("game_bagphone.js");
 
 /* ---------- the BAG lives on the phone ----------
    No more menu across the whole screen: the BAG opens on Koda's phone, beside the game, as apps you flip
@@ -13672,6 +13705,7 @@ RADIO.draw = function () {
 // the phone's own close button closes the bag too
 const _toggle = togglePlayer;
 togglePlayer = function (on = !RADIO.open) { _toggle(on); if (!on && life.packPaused) { life.packPaused = false; state = "play"; lastT = performance.now(); drawHotbar(); } };
+BOOTLOG("game_drivers.js");
 
 /* ---------- people at the wheel ----------
    Every car and bike out on the road has someone driving it: one of the townsfolk, sat in the driver's seat
@@ -13720,6 +13754,7 @@ function paxTick(dt) {
     if (near && !c.paxDone) addPassengers(c);
     if (c.pax) for (const a of c.pax) { a.root.visible = near; if (near) { a.update(dt); a.last.copy(a.pos); } } }
 }
+BOOTLOG("game_padcursor.js");
 
 /* ---------- the controller's pointer ----------
    With the phone, the map or any menu open, the right stick moves a pointer round the screen and A clicks
@@ -13803,6 +13838,49 @@ pollPad = function () {
   const on = () => document.body.classList.toggle("padon", !!(navigator.getGamepads && [...navigator.getGamepads()].some(Boolean)));
   addEventListener("gamepadconnected", on); addEventListener("gamepaddisconnected", on); setInterval(on, 3000); on();
 })();
+BOOTLOG("game_trails.js");
+/* ---------- forest trails ----------
+   Dense forest needs a way through: dirt trails run straight through every forest on a grid (every 128 m, both ways),
+   and each one carries on out of the trees until it meets a road (up to 250 m), so a trail always leads back to the
+   roads. No trees or tall grass on them; on foot or in a car they're as good as a road.
+   Rules (tweak here): TRAILS.EVERY how many forest cells (16 m) apart; TRAILS.REACH how far a trail looks for a road. */
+const TRAILS = { EVERY: 8, REACH: 250, W: 4.5, cells: new Set(), made: false };
+function onTrailCell(i, j) { return TRAILS.cells.has(i * 4096 + j); }
+(function trailsPlan() {
+  if (!GG || typeof GGH === "undefined" || !GGH) return;
+  const FC = 16, NI = Math.floor(WORLD_W / FC), NJ = Math.floor(WORLD_H / FC);
+  const kindAt = (i, j) => { const x = i * FC + 8, z = j * FC + 8, k = Math.floor(z / GGH.C) * GGH.w + Math.floor(x / GGH.C); return GGH.flat[k] ? null : GGH.kind[k]; };   // towns are flattened ground, never forest
+  const roadNear = (x, z) => { const r = roadDistRaw(x, z); return r.d < r.half + 2; };
+  const lay = (vertical, line) => {
+    const N = vertical ? NJ : NI; let k = 0;
+    while (k < N) {
+      const at = q => vertical ? kindAt(line, q) : kindAt(q, line);
+      if (at(k) !== "f") { k++; continue; }
+      let e = k; while (e + 1 < N && (at(e + 1) === "f" || (at(e + 1) === "h" && e + 2 < N && at(e + 2) === "f"))) e++;
+      if (e - k >= 3) {
+        // out of the trees at both ends, on to the nearest road ahead
+        const reach = Math.ceil(TRAILS.REACH / FC);
+        let a = k, b = e;
+        for (let s = 1; s <= reach && k - s >= 0; s++) { const q = k - s, x = vertical ? line * FC + 8 : q * FC + 8, z = vertical ? q * FC + 8 : line * FC + 8; if (roadNear(x, z)) { a = q; break; } if (s === reach) a = k - 2; }
+        for (let s = 1; s <= reach && e + s < N; s++) { const q = e + s, x = vertical ? line * FC + 8 : q * FC + 8, z = vertical ? q * FC + 8 : line * FC + 8; if (roadNear(x, z)) { b = q; break; } if (s === reach) b = e + 2; }
+        for (let q = a; q <= b; q++) TRAILS.cells.add(vertical ? line * 4096 + q : q * 4096 + line);
+        const c = line * FC + 8, p0 = a * FC + 8, p1 = b * FC + 8;
+        TRAIL_ROADS.push({ name: "Forest trail", cls: "trail", width: TRAILS.W, points: vertical ? [[c, p0], [c, p1]] : [[p0, c], [p1, c]], trail: true });
+      }
+      k = e + 1;
+    }
+  };
+  for (let i = TRAILS.EVERY / 2; i < NI; i += TRAILS.EVERY) lay(true, i);
+  for (let j = TRAILS.EVERY / 2; j < NJ; j += TRAILS.EVERY) lay(false, j);
+})();
+// the trails themselves: packed dirt over the land
+function trailsMake() {
+  if (TRAILS.made || !GG || !TRAIL_ROADS.length || typeof ribbon !== "function") return; TRAILS.made = true;
+  const mat = new THREE.MeshStandardMaterial({ color: 0x7d6649, roughness: 1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+  for (const r of TRAIL_ROADS) ribbon(r.points, r.width, 0.05, mat);
+}
+if (GG) { const _ttR = townTick; townTick = function (dt) { _ttR(dt); try { trailsMake(); } catch (e) { console.warn(e); } }; }
+BOOTLOG("game_forest.js");
 
 /* ---------- forests, as the map draws them ----------
    Every forest cell on the map maker's sheet is thick with trees, with bushes and ferns under them; hills
@@ -13817,7 +13895,8 @@ const forestHash = (i, j, s) => { let h = (i * 73856093) ^ (j * 19349663) ^ (s *
 function forestSpots(i, j) {
   const x0 = i * FOREST_CELL, z0 = j * FOREST_CELL, k = Math.floor(z0 / GGH.C) * GGH.w + Math.floor(x0 / GGH.C);
   const g = GGH.kind[k]; if (!g || GGH.flat[k]) return 0;
-  return g === "f" ? 3 : g === "h" ? (forestHash(i, j, 7) < 0.5 ? 1 : 0) : g === "m" ? (forestHash(i, j, 7) < 0.3 ? 1 : 0) : g === "v" ? (forestHash(i, j, 7) < 0.06 ? 1 : 0) : 0;
+  if (g === "f" && typeof onTrailCell === "function" && onTrailCell(i, j)) return 0;   // the trails stay open
+  return g === "f" ? (phone ? 4 : 7) : g === "h" ? (forestHash(i, j, 7) < 0.5 ? 1 : 0) : g === "m" ? (forestHash(i, j, 7) < 0.3 ? 1 : 0) : g === "v" ? (forestHash(i, j, 7) < 0.06 ? 1 : 0) : 0;
 }
 function forestEach(cx, cz, R, fn) {
   const i0 = Math.max(0, Math.floor((cx - R) / FOREST_CELL)), i1 = Math.min(Math.floor(WORLD_W / FOREST_CELL) - 1, Math.floor((cx + R) / FOREST_CELL));
@@ -13853,7 +13932,7 @@ async function instSet(urls, per, shadow) {
 async function forestInit() {
   if (!GG || FOREST.busy || FOREST.ready) return; FOREST.busy = true;
   const names = ["commontree_1", "commontree_2", "commontree_3", "commontree_4", "commontree_5", "twistedtree_2"];
-  const per = phone ? 500 : 1400;
+  const per = phone ? 700 : 2200;
   FOREST.near = (await instSet(names.map(n => "models/nature/" + n + ".glb"), per, !phone)).map((t, gi) => Object.assign(t, { trunk: names[gi].startsWith("twisted") ? 0.05 : 0.04 }));
   // the forest floor: grass of different heights and bushes and ferns; on the mountains, rocks and boulders
   FOREST.grass = await instSet(["grass_common_short", "grass_common_tall", "grass_wispy_short", "fern_1", "bush_common", "bush_common_flowers"].map(n => "models/nature/" + n + ".glb"), phone ? 300 : 1400, false);
@@ -13868,7 +13947,7 @@ async function forestInit() {
   // far off: the same kind of tree, as a picture of itself. Each tree model is photographed once from the side
   // and stood up as two crossed cards, so the tree you see far off is the very tree you walk up to: same shape,
   // same greens, only the detail fills in as you come close.
-  FOREST.far = FOREST.near.map(t => forestImpostor(t, phone ? 900 : 2600));
+  FOREST.far = FOREST.near.map(t => forestImpostor(t, phone ? 1400 : 4600));
   // the grass and bushes too, as pictures of themselves out past where the real ones stop, so the ground reads full
   FOREST.grassFar = FOREST.grass.map(t => forestImpostor(t, phone ? 1500 : 6000));
   FOREST.ready = true; FOREST.busy = false; FOREST.at = null;
@@ -13980,6 +14059,7 @@ if (GG) {
   const _tt = townTick;
   townTick = function (dt) { _tt(dt); try { forestTick(); } catch (e) { console.warn(e); } };
 }
+BOOTLOG("game_transit.js");
 
 /* ---------- bus stops: take a bus or a taxi ----------
    Every town has bus shelters along its main streets. At one, ACTION opens a small panel: the bus goes to
@@ -14255,6 +14335,7 @@ function legendBuild() {
   }
 }
 if (GG) { const _dbm = drawBigMap; drawBigMap = function () { _dbm(); try { legendBuild(); if (LEGEND.el) LEGEND.el.style.display = mission && mission.def.free ? "flex" : "none"; } catch (e) { console.warn(e); } }; }
+BOOTLOG("game_coopcar.js");
 
 /* ---------- driving together ----------
    In a room, friends see you in the car you're driving, moving with you, and can ride along: walk up to a friend's
@@ -14303,6 +14384,7 @@ function passengerOut() {
   const _uc = updateCoop;
   updateCoop = function (dt) { _uc(dt); try { passengerTick(); } catch (e) { } };
 }
+BOOTLOG("game_jobs2.js");
 
 /* ---------- driving jobs on the Gauteng map ----------
    Taxi driver: pick up a passenger waiting at a bus stop or taxi rank and get them to where they're going, in any car,
@@ -14358,6 +14440,7 @@ if (GG) {
     }
   };
 }
+BOOTLOG("game_corridor.js");
 /* ---------- Corridor Key: the far city ----------
    Close round you the houses are the real models (game_gg.js). Past them, out to the haze, every house is a
    picture of itself: each kind of house, in each paint it wears, is photographed once from its four sides and
@@ -14476,6 +14559,7 @@ async function fixtureUpload() {
   try { await ONLINE.from("gill_maps").upsert({ id: "fixtures_auto", map: { list, at: new Date().toISOString() }, name: "Street pieces, as the game put them up", saved_at: new Date().toISOString() }); } catch (e) { FIXUP.sent = 0; }
 }
 if (GG) { const _ttf = townTick; townTick = function (dt) { _ttf(dt); if ((FIXUP.t += dt) > 25) { FIXUP.t = 0; fixtureUpload(); } }; }
+BOOTLOG("game_interiors.js");
 /* ---------- interiors: beaming in ----------
    Every house, shop, tavern, office and station has an inside. There are no doors to open: at the front of the
    building (and at the back) a beam pad glows, and ACTION there beams you in, the same warp as getting into a car.
@@ -14716,6 +14800,7 @@ if (GG) {
     const g = typeof getPad === "function" && getPad(); if (g && INSIDE.carry) { const lb = !!(g.buttons[4] && g.buttons[4].pressed), rb = !!(g.buttons[5] && g.buttons[5].pressed); if (lb && !INSIDE.lb) turnCarry(1); if (rb && !INSIDE.rb) turnCarry(-1); INSIDE.lb = lb; INSIDE.rb = rb; }
   } catch (e) { console.warn(e); } };
 }
+BOOTLOG("game_extras.js");
 /* ---------- GHOST-HOUSE extras ----------
    Crashes (people knocked flying, cars crumpling), mirrors, the tune shop (underglow, stance, spoilers, bumpers),
    the furniture shop and homes kept on your account, shopkeepers, crops on the farms, far-off traffic as light,
@@ -15173,6 +15258,7 @@ applyPrices();
   if (!ONLINE) return;
   try { const { data } = await ONLINE.from("gill_economy").select("value").eq("key", "price_x").maybeSingle(); if (data && +data.value > 0) { PRICE_X = +data.value; applyPrices(); } } catch (e) { }
 })();
+BOOTLOG("game_tunnels.js");
 /* ---------- tunnels: roads laid Underground in the map maker ----------
    A road set to Underground in the map maker is a real tunnel here. From each end it drops down a ramp between
    retaining walls (an open cutting with paving round it), then runs covered: a concrete box under the land, and a
@@ -15407,6 +15493,7 @@ if (typeof updateCamera === "function") {
   };
 }
 if (GG && TUNNELS) { const _ttT = townTick; townTick = function (dt) { _ttT(dt); try { tunTick(); } catch (e) { console.warn(e); } }; }
+BOOTLOG("game_ui2.js");
 /* ---------- the builder's drawer, the phone's home screen, and the Walkman's play button ----------
    Builder: every piece shows a picture of itself (the real model, or the piece as the game builds it: crates, stairs,
    trees, people, enforcers, horses), the pictures are big, the one you're on stands out, and a large preview of it
@@ -15631,6 +15718,7 @@ function phoneHome() {
     return _rm.apply(this, arguments);
   };
 }
+BOOTLOG("game_grass.js");
 /* ---------- grass like fur ----------
    Every patch of grass round you is a carpet, not scattered clumps: the ground is drawn again a few centimetres up,
    layer on layer (shells), each layer keeping only the blade tips that reach that high, so the grass stands as a
@@ -15658,7 +15746,7 @@ function grassTile(tx, tz) {
   }
   // roads and pavements (and the tunnels' open ramps)
   const clear = (x, z) => { const i = Math.floor((x - x0) / GRASS_T), j = Math.floor((z - z0) / GRASS_T); if (i >= 0 && j >= 0 && i < N && j < N) g[j * N + i] = 0; };
-  for (const list of [WD.roads, typeof TUN_ROADS !== "undefined" ? TUN_ROADS : []]) for (const r of list) {
+  for (const list of [WD.roads, typeof TUN_ROADS !== "undefined" ? TUN_ROADS : [], typeof TRAIL_ROADS !== "undefined" ? TRAIL_ROADS : []]) for (const r of list) {
     const half = r.width / 2 + 1.6;
     for (let k = 0; k + 1 < r.points.length; k++) {
       const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1];
@@ -15741,6 +15829,7 @@ function grassTick(dt) {
   if (!GRASS.at || Math.hypot(cx - GRASS.at.x, cz - GRASS.at.z) > step * 0.5) grassPlace(cx, cz);
 }
 if (GG) { const _ttG = townTick; townTick = function (dt) { _ttG(dt); try { grassTick(dt); } catch (e) { console.warn(e); } }; }
+BOOTLOG("game_city2.js");
 /* ---------- the city: a street at a time, fading in, and solid from the first moment ----------
    Buildings come up a whole street at a time (every house on that street, built over a few frames so nothing stalls),
    then the street fades in together over its pictures, and only then do the pictures go: no popping, no gaps.
@@ -15815,3 +15904,17 @@ function citySolidTick() {
   }
 }
 if (GG) { const _ttC = townTick; townTick = function (dt) { _ttC(dt); try { cityFadeTick(dt); if ((CITY2.t -= dt) <= 0) { CITY2.t = 0.5; citySolidTick(); } } catch (e) { console.warn(e); } }; }
+// boot log: the first 40 frames, split into the game's own work and the drawing
+{
+  let n = 0; const f0 = frame;
+  frame = function (now) {
+    if (n >= 40) return f0(now);
+    const t = performance.now(); BOOTLOG("frame " + n + " begins (" + state + ")");
+    f0(now); BOOTLOG("frame " + n + " done in " + Math.round(performance.now() - t) + " ms"); n++;
+  };
+  const r0 = renderer.render.bind(renderer); let rn = 0;
+  renderer.render = function (s, c) {
+    if (rn >= 60) return r0(s, c);
+    const t = performance.now(); r0(s, c); BOOTLOG("draw " + rn++ + " took " + Math.round(performance.now() - t) + " ms, programs " + renderer.info.programs.length + ", calls " + renderer.info.render.calls); };
+  BOOTLOG("all code loaded");
+}
