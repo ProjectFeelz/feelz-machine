@@ -10037,7 +10037,8 @@ function hoverPose(car, dt, x, z, yaw, v) {
   car.acc = (car.acc || 0) + (clamp(accel, -30, 30) - (car.acc || 0)) * Math.min(1, dt * 2);
   car.roll += (clamp(-dyaw * 1.2 * Math.min(1, v / 8), -0.08, 0.08) - car.roll) * Math.min(1, dt * 3);
   car.pitch += (clamp(-car.acc * 0.004, -0.05, 0.05) - car.pitch) * Math.min(1, dt * 2.5);
-  const gy = groundAt(x, z); car.gy = car.gy === undefined || Math.abs(gy - car.gy) > 3 ? gy : car.gy + (gy - car.gy) * Math.min(1, dt * 10);
+  if (TUNNELS) TUN.ctx = tunCarCtx(car, x, z);   // in a tunnel: its floor (game_tunnels.js)
+  const gy = groundAt(x, z); if (TUNNELS) TUN.ctx = undefined; car.gy = car.gy === undefined || Math.abs(gy - car.gy) > 3 ? gy : car.gy + (gy - car.gy) * Math.min(1, dt * 10);
   const hv = car.hover ?? HOVER, y = car.gy + hv + Math.sin(car.t * 2.2) * 0.025; car.glow.position.y = -hv + 0.05;   // a lowering kit (or a lift) changes how high it floats
   car.g.position.set(x, y, z); car.g.rotation.set(0, car.yaw, 0);
   car.body.rotation.set(car.pitch, 0, car.roll);
@@ -10052,7 +10053,7 @@ function hoverPose(car, dt, x, z, yaw, v) {
    (it rebuilds itself when the road count changes). */
 const NET = { nodes: [], edges: [], sig: "" };
 function buildTrafficNet() {
-  const roads = WD.roads.filter(r => r.cls !== "driveway"), sig = roads.length + ":" + roads.reduce((n, r) => n + r.points.length, 0);   // traffic keeps off driveways
+  const roads = WD.roads.concat(typeof TUN_ROADS !== "undefined" ? TUN_ROADS : []).filter(r => r.cls !== "driveway"), sig = roads.length + ":" + roads.reduce((n, r) => n + r.points.length, 0);   // traffic keeps off driveways
   if (sig === NET.sig) return; NET.sig = sig;
   const segs = [];
   roads.forEach((r, ri) => { for (let k = 0; k + 1 < r.points.length; k++) segs.push({ ri, k, a: r.points[k], b: r.points[k + 1] }); });
@@ -10061,6 +10062,7 @@ function buildTrafficNet() {
   // Crossings between roads.
   for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
     const A = segs[i], B = segs[j]; if (A.ri === B.ri) continue;
+    if (!!roads[A.ri].tunnel !== !!roads[B.ri].tunnel) continue;   // a tunnel passes under a road: no junction there
     const [ax, az] = A.a, [bx, bz] = A.b, [cx, cz] = B.a, [dx, dz] = B.b;
     const den = (bx - ax) * (dz - cz) - (bz - az) * (dx - cx); if (Math.abs(den) < 1e-6) continue;
     const t = ((cx - ax) * (dz - cz) - (cz - az) * (dx - cx)) / den, u = ((cx - ax) * (bz - az) - (cz - az) * (bx - ax)) / den;
@@ -10071,6 +10073,7 @@ function buildTrafficNet() {
     const [px, pz] = r.points[k];
     for (const B of segs) {
       if (B.ri === ri) continue;
+      if (roads[B.ri].tunnel && !r.tunnel) continue;   // a road ending over a tunnel doesn't join it
       const [ax, az] = B.a, [bx, bz] = B.b, vx = bx - ax, vz = bz - az, L2 = vx * vx + vz * vz || 1;
       const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / L2));
       if (Math.hypot(ax + vx * t - px, az + vz * t - pz) < Math.max(4, roads[B.ri].width / 2 + 2)) addCut(B, t);
@@ -10088,13 +10091,13 @@ function buildTrafficNet() {
         if (t < 0.001 && k === 0) { start = nodeAt(x, z); cur = [[x, z]]; continue; }
         cur.push([x, z]);
         const end = nodeAt(x, z);
-        if (cur.length > 1 && (end !== start || cur.length > 2)) edges.push({ pts: cur, n0: start, n1: end, width: r.width, limit: r.limit });
+        if (cur.length > 1 && (end !== start || cur.length > 2)) edges.push({ pts: cur, n0: start, n1: end, width: r.width, limit: r.limit, tunR: r.tunnel ? r : null });
         start = end; cur = [[x, z]];
       }
       cur.push([bx, bz]);
     }
     const end = nodeAt(P[P.length - 1][0], P[P.length - 1][1]);
-    if (cur.length > 1) edges.push({ pts: cur, n0: start, n1: end, width: r.width, limit: r.limit });
+    if (cur.length > 1) edges.push({ pts: cur, n0: start, n1: end, width: r.width, limit: r.limit, tunR: r.tunnel ? r : null });
   });
   for (const e of edges) {
     e.cum = [0]; for (let i = 1; i < e.pts.length; i++) e.cum.push(e.cum[i - 1] + Math.hypot(e.pts[i][0] - e.pts[i - 1][0], e.pts[i][1] - e.pts[i - 1][1]));
@@ -15042,6 +15045,32 @@ async function credReturn() {
   setTimeout(() => toast("Your payment is still being confirmed. The credits will show once it lands.", 5), 2500);
 }
 credReturn();
+
+/* ---------- the economy: one number sets every price ----------
+   gill_economy.price_x on the server multiplies what everything costs (materials, cars, homes, land, tune parts,
+   furniture, fuel, food, fares). The game reads the same number and shows prices with it, so the price on screen is
+   the price the server charges. 2 until the server says otherwise. Jobs pay what they always paid. */
+let PRICE_X = 2;
+const PRICE_BASE = { car: { ...CAR_PRICE }, street: { ...STREET_PRICE }, house: typeof HOUSE_PRICE !== "undefined" ? { ...HOUSE_PRICE } : {},
+  mats: Object.fromEntries(Object.entries(SHOP_ITEMS).map(([k, v]) => [k, v[2]])),
+  shop: Object.fromEntries(Object.entries({ ...SHOP.tune, ...SHOP.furniture }).map(([k, v]) => [k, v[1]])) };
+const px = n => Math.round(n * PRICE_X);
+function applyPrices() {
+  for (const k in PRICE_BASE.car) CAR_PRICE[k] = px(PRICE_BASE.car[k]);
+  for (const k in PRICE_BASE.street) STREET_PRICE[k] = px(PRICE_BASE.street[k]);
+  if (typeof HOUSE_PRICE !== "undefined") for (const k in PRICE_BASE.house) HOUSE_PRICE[k] = px(PRICE_BASE.house[k]);
+  for (const k in PRICE_BASE.mats) SHOP_ITEMS[k][2] = px(PRICE_BASE.mats[k]);
+  for (const k in PRICE_BASE.shop) (SHOP.tune[k] || SHOP.furniture[k])[1] = px(PRICE_BASE.shop[k]);
+  // homes and land for sale in the map's towns carry their price with the map
+  if (GG) { const all = [].concat(typeof GG_HOUSES !== "undefined" ? GG_HOUSES : [], GG.plots || [], ...(GG.towns || []).map(t => t.houses || []));
+    for (const h of all) { if (h.price == null) continue; if (h.price0 == null) h.price0 = h.price; h.price = px(h.price0); } }
+}
+applyPrices();
+(async function priceLoad() {
+  for (let i = 0; i < 40 && !ONLINE; i++) await new Promise(r => setTimeout(r, 500));
+  if (!ONLINE) return;
+  try { const { data } = await ONLINE.from("gill_economy").select("value").eq("key", "price_x").maybeSingle(); if (data && +data.value > 0) { PRICE_X = +data.value; applyPrices(); } } catch (e) { }
+})();
 /* ---------- tunnels: roads laid Underground in the map maker ----------
    A road set to Underground in the map maker is a real tunnel here. From each end it drops down a ramp between
    retaining walls (an open cutting with paving round it), then runs covered: a concrete box under the land, and a
@@ -15054,7 +15083,7 @@ credReturn();
      TUN.H      wall height inside (m); the roof arches a further TUN.ARCH above
    You are "in the tunnel" once you go down a ramp; until you come out (up a ramp, or off its line) the floor
    under you is the tunnel's, so walking or driving over the top of one stays on the surface. */
-const TUN = { D: -9.5, R: 55, A: 8, OPEN: -6.3, H: 5.0, ARCH: 1.0, inside: null, off: false, made: false, tint: null };
+const TUN = { D: -9.5, R: 55, A: 8, OPEN: -6.3, H: 5.0, ARCH: 1.0, inside: null, ctx: undefined, off: false, made: false, tint: null };
 
 function tunSm(t) { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); }
 function tunRaw(x, z) { TUN.off = true; try { return terrainAt(x, z); } finally { TUN.off = false; } }
@@ -15109,11 +15138,24 @@ function tunnelFloor(x, z) {
     const b = t.bb; if (x < b[0] || z < b[1] || x > b[2] || z > b[3]) continue;
     const n = tunNear(t, x, z); if (!n || Math.abs(n.d) > t.half + 0.8) continue;
     const rel = tunRel(t, n.s); if (rel > -0.05) continue;
-    if (TUN.inside === t || tunOpen(t, n.s)) return tunDeck(t, n.s);
+    if ((TUN.ctx !== undefined ? TUN.ctx : TUN.inside) === t || tunOpen(t, n.s)) return tunDeck(t, n.s);
   }
   return null;
 }
 function tunnelIn() { return !!TUN.inside; }
+// Which tunnel's floor a car rides on. Yours (and a taxi you're in) go where you go; city traffic in a tunnel is on a
+// tunnel road; any other car (parked, or a friend's) goes in the way you do, down a ramp, and keeps the one it was left in.
+function tunCarCtx(car, x, z) {
+  if ((typeof GILL_CARS !== "undefined" && car === GILL_CARS.driving) || (typeof taxiCar !== "undefined" && car === taxiCar)) return (car.tunIn = TUN.inside);
+  if (car.e) { const e = car.e; if (!e.tunR) return null; return e.tunT || (e.tunT = TUNNELS.find(t => t.r === e.tunR) || null); }
+  let now = null;
+  for (const t of TUNNELS) {
+    const b = t.bb; if (x < b[0] || z < b[1] || x > b[2] || z > b[3]) continue;
+    const n = tunNear(t, x, z); if (!n || Math.abs(n.d) > t.half + 0.8 || tunRel(t, n.s) > -0.3) continue;
+    if (car.tunIn === t || (tunOpen(t, n.s) && car.gy !== undefined && car.gy < tunRaw(x, z) - 0.4)) now = t;
+  }
+  return (car.tunIn = now);
+}
 
 var TUNNELS = null;
 if (GG && TUN_ROADS.length) { TUNNELS = TUN_ROADS.map(tunMake).filter(Boolean); if (!TUNNELS.length) TUNNELS = null; }
@@ -15263,3 +15305,173 @@ if (typeof updateCamera === "function") {
   };
 }
 if (GG && TUNNELS) { const _ttT = townTick; townTick = function (dt) { _ttT(dt); try { tunTick(); } catch (e) { console.warn(e); } }; }
+/* ---------- the builder's drawer, the phone's home screen, and the Walkman's play button ----------
+   Builder: every piece shows a picture of itself (the real model, or the piece as the game builds it: crates, stairs,
+   trees, people, enforcers, horses), the pictures are big, the one you're on stands out, and a large preview of it
+   sits at the top of the drawer. Pictures are kept on this device so they show at once next time.
+   Phone: it opens on a home screen of app icons; open one, and Home takes you back. On a touch screen it's bigger
+   and its screen scrolls.
+   Walkman and phone: play starts the music when nothing is playing (or the browser had it held), and pauses it
+   when it is. */
+
+/* pictures: kept on this device between visits */
+const THUMB_LS = "gill.th2:";
+const thumbLsGet = k => { try { return localStorage.getItem(THUMB_LS + k); } catch (e) { return null; } };
+const thumbLsSet = (k, v) => { try { if (v && v.length < 60000) localStorage.setItem(THUMB_LS + k, v); } catch (e) { } };
+function piecesIn(cat) { const keep = B.cat; B.cat = cat; try { return catPieces(); } finally { B.cat = keep; } }
+const hashStr = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); };
+// a piece the game builds by hand (or a person): build it far off, photograph it, take it away
+async function pieceShot(id) {
+  const [cat, i] = id.split("|"), p = piecesIn(cat)[+i]; if (!p) return null;
+  let obj = null, done = () => { };
+  if (p.kind === "enforcer" || p.kind === "person") {
+    const kind = (p.model || "").replace(/^horse:/, ""), file = p.kind === "person" ? "townsfolk/" + TOWNSFOLK[hashStr(p.model) % TOWNSFOLK.length] + ".glb" : kind + ".glb";
+    const a = await makeActor(file, p.kind === "person" ? 1.65 : (ENEMIES[kind] || 1.9)).catch(() => null); if (!a) return null;
+    try { a.play(a.has("fight_idle") ? "fight_idle" : "idle"); a.update(0.01); } catch (e) { }
+    obj = a.root;
+  } else if (p.kind === "horse" || p.kind === "hitch") {
+    const h = makeHorse(-6000, -6000, 0.6, { owner: "piece" }); obj = h.root; done = () => removeHorse(h);
+  } else if (p.kind === "block" || p.kind === "tile") {
+    let bm = BLOCK_MATS[p.mat] || BLOCK_MATS.stone; obj = new THREE.Mesh(new THREE.BoxGeometry(1, p.kind === "tile" ? 0.15 : 1, 1), bm);
+  } else if (p.model && (p.kind === "kit" || p.kind === "building" || p.kind === "store")) {
+    const src = await staticModel(p.model).catch(() => null); obj = src ? src.clone(true) : null;
+  } else {
+    const rec = { kind: p.kind, model: p.model, label: p.kind === "store" ? p.name : p.name, sells: p.sells, x: -6000 - (+i) * 30, z: -6000, y: 0, rot: 0.6, w: p.w, d: p.d, h: p.h, interior: false };
+    let made = null; try { made = await makePiece(rec); } catch (e) { return null; }
+    if (!made || !made.meshes.length) { if (made) unmakePiece(made); return null; }
+    const g = new THREE.Group(); for (const m of made.meshes) if (m) { m.visible = true; g.add(m); }
+    obj = g; done = () => unmakePiece(made);
+  }
+  if (!obj) return null;
+  let url = null; try { url = thumbStudio(obj); } catch (e) { url = null; }
+  try { done(); } catch (e) { }
+  return url;
+}
+{
+  const _tf = thumbFor;
+  thumbFor = function (key) {
+    if (THUMB.cache[key]) return THUMB.cache[key];
+    const ls = thumbLsGet(key); if (ls) return (THUMB.cache[key] = Promise.resolve(ls));
+    if (key.startsWith("p:")) return (THUMB.cache[key] = (THUMB.q = THUMB.q.then(() => pieceShot(key.slice(2)).catch(() => null))).then(u => { thumbLsSet(key, u); return u; }));
+    return _tf(key).then(u => { thumbLsSet(key, u); return u; });
+  };
+}
+
+/* the drawer */
+(function drawerLook() {
+  const css = document.createElement("style");
+  css.textContent = `
+    .build-left { width: min(300px, 34vw) !important; }
+    .build-items { grid-template-columns: repeat(2, 1fr) !important; gap: 8px !important; padding: 6px 4px 10px; }
+    .build .bitem { position: relative; padding: 6px 4px 7px !important; font-size: 11px !important; line-height: 1.15; border-radius: 12px; transition: transform .14s ease, box-shadow .14s ease, background .14s ease; }
+    .build .bitem img, .build .bitem i { width: 86px !important; height: 86px !important; font-size: 36px !important; border-radius: 10px; background: radial-gradient(circle at 50% 60%, rgba(169,138,224,.22), transparent 70%); }
+    .build .bitem.on { transform: scale(1.1); z-index: 3; background: rgba(106,50,201,.38) !important; border-color: #c9b2ff !important; box-shadow: 0 0 0 2px #c9b2ff, 0 10px 26px rgba(106,50,201,.6) !important; }
+    .build .bitem.on img { filter: drop-shadow(0 4px 10px rgba(201,178,255,.7)); }
+    #buildPreview { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 12px; background: radial-gradient(circle at 30% 50%, rgba(106,50,201,.35), rgba(20,15,36,.2) 70%); border: 1px solid rgba(201,178,255,.25); }
+    #buildPreview img { width: 120px; height: 120px; object-fit: contain; flex: none; filter: drop-shadow(0 6px 14px rgba(0,0,0,.6)); }
+    #buildPreview b { font-size: 14px; display: block; } #buildPreview small { color: #a59fb3; font-size: 11px; display: block; margin-top: 4px; }
+    @media (pointer: coarse) {
+      .build-left { width: min(250px, 38vw) !important; }
+      .build .bitem img, .build .bitem i { width: 64px !important; height: 64px !important; font-size: 28px !important; }
+      #buildPreview img { width: 78px; height: 78px; }
+    }
+    @media (max-height: 520px) { #buildPreview img { width: 64px; height: 64px; } #buildPreview { padding: 5px; } }`;
+  document.head.appendChild(css);
+})();
+function drawerPictures() {
+  const box = $("buildItems"); if (!box) return;
+  const ps = catPieces();
+  [...box.querySelectorAll(".bitem")].forEach((b, i) => {
+    const p = ps[i]; if (!p) return;
+    const img = b.querySelector("img"), glyph = b.querySelector("i");
+    // anything without its own model picture: photographed as the game builds it
+    const needs = !img || ["enforcer", "person", "store", "horse", "hitch"].includes(p.kind) || (!p.model && p.kind !== "block" && p.kind !== "tile");
+    if (!needs) return;
+    const im = img || document.createElement("img"); im.alt = ""; im.removeAttribute("src"); delete im.dataset.done; im.dataset.thumb = "p:" + B.cat + "|" + i;
+    if (!img) { im.style.display = "none"; b.insertBefore(im, b.firstChild); im.addEventListener("load", () => { im.style.display = ""; if (glyph) glyph.style.display = "none"; }, { once: true }); }
+  });
+  thumbFill(box);
+}
+function drawerPreview() {
+  const left = document.querySelector(".build-left"); if (!left) return;
+  let pv = $("buildPreview");
+  if (!pv) { pv = document.createElement("div"); pv.id = "buildPreview"; pv.innerHTML = `<img alt=""><div><b></b><small></small></div>`; const head = left.querySelector(".build-head"); head ? head.after(pv) : left.prepend(pv); }
+  const p = catPieces()[B.i] || {}, on = $("buildItems").querySelector(".bitem.on img");
+  const im = pv.querySelector("img"); if (on && on.src && im.src !== on.src) im.src = on.src; im.style.visibility = on && on.src ? "" : "hidden";
+  pv.querySelector("b").textContent = p.name || "";
+  pv.querySelector("small").textContent = p.cost ? Object.entries(p.cost).map(([k, n]) => n + " " + k).join(" · ") : (p.w ? `${p.w} x ${p.d} m` : "");
+}
+{
+  const _rb = renderBuildBar;
+  renderBuildBar = function () { _rb.apply(this, arguments); try { drawerPictures(); drawerPreview(); } catch (e) { console.warn(e); } };
+  // the preview follows the pick, and a picture that arrives later shows there too
+  let lastKey = "";
+  setInterval(() => { if (state !== "build" || !$("buildItems")) return; const on = $("buildItems").querySelector(".bitem.on img"), key = B.cat + "|" + B.i + "|" + (on ? on.src.length : 0); if (key !== lastKey) { lastKey = key; try { drawerPreview(); } catch (e) { } } }, 250);
+}
+
+/* the phone's home screen */
+(function phoneLook() {
+  const css = document.createElement("style");
+  css.textContent = `
+    #player .scr { max-height: calc(100vh - 110px); overflow-y: auto; scrollbar-width: none; }
+    #player .scr::-webkit-scrollbar { display: none; }
+    #player .home { display: flex; flex-direction: column; gap: 14px; padding-top: 6px; }
+    #player .clock { text-align: center; font: 300 46px Inter, Arial, sans-serif; color: #fff; letter-spacing: .02em; text-shadow: 0 4px 18px rgba(0,0,0,.6); }
+    #player .clock small { display: block; font: 600 12px Inter, Arial, sans-serif; color: rgba(255,255,255,.6); letter-spacing: .04em; }
+    #player .hgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px 10px; }
+    #player .happ { display: flex; flex-direction: column; align-items: center; gap: 6px; border: 0; background: none; color: #fff; font: 600 12px Inter, Arial, sans-serif; cursor: pointer; padding: 0; }
+    #player .happ .ic { width: 62px; height: 62px; border-radius: 18px; display: grid; place-items: center; font-size: 30px; background: linear-gradient(160deg, rgba(255,255,255,.22), rgba(255,255,255,.06)); border: 1px solid rgba(255,255,255,.18); box-shadow: 0 8px 20px rgba(0,0,0,.45); }
+    #player .happ:active .ic, #player .happ:hover .ic { transform: scale(1.08); background: linear-gradient(160deg, #8a5bdc, #6a32c9); }
+    #player .nowbar { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 16px; background: rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.1); }
+    #player .nowbar i { width: 40px; height: 40px; border-radius: 10px; background: #1f1740 center/cover; flex: none; }
+    #player .nowbar span { flex: 1; min-width: 0; font: 700 12px Inter, Arial, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #player .nowbar button { width: 36px; height: 36px; border-radius: 50%; border: 0; background: #fff; color: #000; font: 900 13px Inter, Arial, sans-serif; cursor: pointer; flex: none; }
+    #player .hb { border: 0; border-radius: 999px; padding: 7px 14px; background: rgba(0,0,0,.55); color: #fff; font: 800 12px Inter, Arial, sans-serif; cursor: pointer; }
+    @media (pointer: coarse) {
+      #player .ph { width: min(360px, 58vw); }
+      #player .happ .ic { width: 68px; height: 68px; font-size: 34px; }
+      #player .happ { font-size: 13px; }
+      #player .apps button, #player .lists button { font-size: 13px; }
+    }`;
+  document.head.appendChild(css);
+})();
+const HOME_ID = "launch";
+function phoneHome() {
+  if (RADIO.style !== "phone") return;
+  const scr = RADIO.el.querySelector(".scr"), top = scr && scr.querySelector(".top"); if (!scr || !top) return;
+  const apps = scr.querySelector(".apps");
+  if (RADIO.app === HOME_ID) {
+    const list = apps ? [...apps.querySelectorAll("button")].map(b => [b.dataset.i, b.textContent.trim()]) : [];
+    const tile = ([k, t]) => { const m = t.match(/^(\S+)\s+(.+)$/), ic = ({ garage: "🅿️" })[k] || (m ? m[1] : t.slice(0, 1)), lb = m ? m[2] : t; return `<button class="happ" data-p="app" data-i="${k}"><span class="ic">${ic}</span><span>${lb}</span></button>`; };
+    const now = RADIO.now, d = new Date();
+    while (top.nextSibling) top.nextSibling.remove();
+    top.insertAdjacentHTML("afterend", `<div class="home"><div class="clock">${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}<small>${d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</small></div>
+      <div class="hgrid">${list.map(tile).join("")}</div>
+      ${now ? `<div class="nowbar"><i style="background-image:url('${String(now.cover || "cover.webp").replace(/'/g, "%27")}')"></i><span>${String(now.song || "").replace(/[<>&"]/g, "")}</span><button data-p="play" aria-label="play or pause">${RADIO.paused ? "▶" : "❚❚"}</button></div>` : ""}</div>`);
+  } else {
+    if (apps) apps.style.display = "none";
+    const mode = top.querySelector(".mode"); if (mode) mode.outerHTML = `<button class="hb" data-p="app" data-i="${HOME_ID}">‹ Home</button>`;
+  }
+}
+{
+  const _draw = RADIO.draw;
+  RADIO.draw = function () { _draw.apply(this, arguments); if (RADIO.open) try { phoneHome(); } catch (e) { console.warn(e); } };
+  const _tp = togglePlayer;
+  togglePlayer = function (on = !RADIO.open) { if (on === false) RADIO.app = HOME_ID; else if (!RADIO.open && (!RADIO.app || RADIO.app === "music") && !RADIO.keepApp) RADIO.app = HOME_ID; return _tp(on); };
+  if (!RADIO.app) RADIO.app = HOME_ID;
+}
+
+/* play: starts the music when nothing is playing, pauses it when it is */
+{
+  const _pc = playerCmd;
+  playerCmd = function (p, i) {
+    if (p === "play" && radioHere()) {
+      const ac = typeof audioCtx === "function" ? audioCtx() : music.ac;
+      const silent = !music.sources || !music.sources.length || !RADIO.now;
+      if (!ac || silent) { RADIO.paused = false; if (ac && ac.state === "suspended") ac.resume(); roamRadio(); RADIO.draw(); return; }
+      if (!RADIO.paused && ac.state !== "running") { ac.resume(); RADIO.draw(); return; }   // the browser was holding it: let it play
+      RADIO.paused = !RADIO.paused; RADIO.paused ? ac.suspend() : ac.resume(); RADIO.draw(); miniDraw(); return;
+    }
+    return _pc.apply(this, arguments);
+  };
+}
