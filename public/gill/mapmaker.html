@@ -108,6 +108,10 @@ input, select { font: 500 13px var(--body); color: var(--ink); background: #120e
       <div class="row">
         <button id="autoRoads" class="go">Build the road network</button>
       </div>
+      <div class="row" style="margin-top:6px">
+        <button id="clearRoads">Clear all roads</button>
+        <button id="clearRails">Clear all railways</button>
+      </div>
       <p class="hint">Streets round every block, links between them with spare routes, a ring road, roads out to the wild, tunnels through mountains and bridges over water. Your own roads stay.</p>
     </div>
     <div class="sec">
@@ -575,6 +579,8 @@ cv.addEventListener("pointerdown", e => {
   let force = null;
   if (tool === "block" || tool === "house") { const b = [...map.blocks].reverse().find(b => x >= b.x && x <= b.x + b.w && z >= b.z && z <= b.z + b.d); const hh = tool === "house" ? hit(x, z) : null;
     if (tool === "block" && sel && sel.kind === "block" && handleAt(sel.o, x, z)) force = sel; else if (tool === "block" && b) force = { kind: "block", o: b }; else if (hh && hh.kind === "house") force = hh; }
+  // the thing you've selected can be grabbed and moved with its own tool too (a road with Roads, a landmark with Landmarks)
+  if (!force && sel && (tool === "road" || tool === "rail" || tool === "mark")) { const hh = hit(x, z); if (hh && hh.o === sel.o) force = hh; }
   if (force) { moveOnce = tool; tool = "move"; }
   if (tool === "block") { drag = { box: { x: snap(x), z: snap(z), w: 0, d: 0 }, x0: snap(x), z0: snap(z) }; return; }
   if (tool === "road") { const p = joinPt(x, z, "road").p; drag = { road: [p, p.slice()], a: p }; return; }
@@ -788,19 +794,49 @@ function buildNetwork(quiet) {
   const B = map.blocks.slice();
   if (!B.length) { if (!quiet) toast("Draw some blocks first"); draw(); return; }
   const add = (cls, pts, name) => { const clean = []; for (const p of pts) { const q = [snap(p[0], 5), snap(p[1], 5)]; const l = clean[clean.length - 1]; if (!l || l[0] !== q[0] || l[1] !== q[1]) clean.push(q); } if (clean.length > 1) map.roads.push({ id: nid("r"), cls, pts: clean, name }); };
-  // streets round every block, set back so the houses face onto them
-  for (const b of B) { const o = 5; add("street", [[b.x - o, b.z - o], [b.x + b.w + o, b.z - o], [b.x + b.w + o, b.z + b.d + o], [b.x - o, b.z + b.d + o], [b.x - o, b.z - o]]); }
-  // join every block to its neighbours: a tree first, then extra links so there are other ways round
-  const C = B.map(b => [b.x + b.w / 2, b.z + b.d / 2]), n = B.length, inT = new Set([0]), links = [];
-  const dist = (i, j) => Math.hypot(C[i][0] - C[j][0], C[i][1] - C[j][1]);
-  while (inT.size < n) { let best = null; for (const i of inT) for (let j = 0; j < n; j++) if (!inT.has(j) && (!best || dist(i, j) < best[2])) best = [i, j, dist(i, j)]; links.push(best); inT.add(best[1]); }
-  const has = (i, j) => links.some(([a, b]) => (a === i && b === j) || (a === j && b === i));
-  for (let i = 0; i < n; i++) { const near = [...Array(n).keys()].filter(j => j !== i).sort((a, b) => dist(i, a) - dist(i, b)).slice(0, 2); for (const j of near) if (!has(i, j) && dist(i, j) < 420) links.push([i, j, dist(i, j)]); }
+  // Streets round every block. Two blocks side by side share ONE street down the middle of the gap between them
+  // (never two streets a few metres apart), and every street along the same line is one straight road.
+  const o = 5, SHARE = 26, H = new Map(), V = new Map();   // horizontal lines by z, vertical lines by x: [from, to] spans
+  const span = (M, k, a0, a1) => { k = snap(k, 5); if (!M.has(k)) M.set(k, []); M.get(k).push([Math.min(a0, a1), Math.max(a0, a1)]); };
+  const overlap = (a0, a1, b0, b1) => Math.min(a1, b1) - Math.max(a0, b0) > 4;
+  const sideOff = (b, side) => {   // how far out from this side its street runs: halfway to a facing block when one is close
+    let best = null;
+    for (const q of B) { if (q === b) continue;
+      if (side === "N" && overlap(b.x, b.x + b.w, q.x, q.x + q.w)) { const g = b.z - (q.z + q.d); if (g > 0 && g <= SHARE) best = Math.min(best ?? 1e9, g / 2); }
+      if (side === "S" && overlap(b.x, b.x + b.w, q.x, q.x + q.w)) { const g = q.z - (b.z + b.d); if (g > 0 && g <= SHARE) best = Math.min(best ?? 1e9, g / 2); }
+      if (side === "W" && overlap(b.z, b.z + b.d, q.z, q.z + q.d)) { const g = b.x - (q.x + q.w); if (g > 0 && g <= SHARE) best = Math.min(best ?? 1e9, g / 2); }
+      if (side === "E" && overlap(b.z, b.z + b.d, q.z, q.z + q.d)) { const g = q.x - (b.x + b.w); if (g > 0 && g <= SHARE) best = Math.min(best ?? 1e9, g / 2); } }
+    return best ?? o;
+  };
+  for (const b of B) {
+    const n2 = sideOff(b, "N"), s2 = sideOff(b, "S"), w2 = sideOff(b, "W"), e2 = sideOff(b, "E");
+    const X0 = b.x - w2, X1 = b.x + b.w + e2, Z0 = b.z - n2, Z1 = b.z + b.d + s2;
+    span(H, Z0, X0, X1); span(H, Z1, X0, X1); span(V, X0, Z0, Z1); span(V, X1, Z0, Z1);
+  }
+  const merged = M => { const out = []; for (const [k, list] of M) { list.sort((p, q) => p[0] - q[0]); let cur = null;
+    for (const [a0, a1] of list) { if (cur && a0 <= cur[1] + 6) cur[1] = Math.max(cur[1], a1); else { if (cur) out.push([k, cur]); cur = [a0, a1]; } } if (cur) out.push([k, cur]); } return out; };
+  for (const [z, [x0, x1]] of merged(H)) add("street", [[x0, z], [x1, z]]);
+  for (const [x, [z0, z1]] of merged(V)) add("street", [[x, z0], [x, z1]]);
+  // Join the blocks that aren't side by side: the shortest tree first, then a spare link only where going round
+  // would be much longer than going straight. Each link is a straight road where the blocks face each other.
+  const C = B.map(b => [b.x + b.w / 2, b.z + b.d / 2]), n = B.length;
+  const gap = (i, j) => { const p = B[i], q = B[j], dx = Math.max(0, q.x - (p.x + p.w), p.x - (q.x + q.w)), dz = Math.max(0, q.z - (p.z + p.d), p.z - (q.z + q.d)); return Math.hypot(dx, dz); };
+  const near = (i, j) => gap(i, j) <= SHARE;
+  const inT = new Set([0]), links = [];
+  while (inT.size < n) { let best = null; for (const i of inT) for (let j = 0; j < n; j++) if (!inT.has(j) && (!best || gap(i, j) < best[2])) best = [i, j, gap(i, j)]; links.push(best); inT.add(best[1]); }
+  // how far apart two blocks are when you have to go round by the links already there
+  const around = (s, t) => { const D = Array(n).fill(1e9); D[s] = 0; const q = [s]; const adj = i => links.filter(l => l[0] === i || l[1] === i).map(l => [l[0] === i ? l[1] : l[0], l[2] + 20]);
+    for (let it = 0; it < n * 4 && q.length; it++) { q.sort((a2, b2) => D[a2] - D[b2]); const i = q.shift(); for (const [j, w] of adj(i)) if (D[i] + w < D[j]) { D[j] = D[i] + w; q.push(j); } } return D[t]; };
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) { const g = gap(i, j); if (g > 260 || links.some(l => (l[0] === i && l[1] === j) || (l[0] === j && l[1] === i))) continue; if (around(i, j) > g * 2.2 + 60) links.push([i, j, g]); }
   for (const [i, j] of links) {
-    const a = edgeToward(B[i], C[j]), b = edgeToward(B[j], C[i]);
-    const l1 = [a, [b[0], a[1]], b], l2 = [a, [a[0], b[1]], b];
-    const pick2 = cost(l1) <= cost(l2) ? l1 : l2;
-    add("main", pick2);
+    if (near(i, j)) continue;   // side by side: their shared street already joins them
+    const p = B[i], q = B[j], ox0 = Math.max(p.x, q.x), ox1 = Math.min(p.x + p.w, q.x + q.w), oz0 = Math.max(p.z, q.z), oz1 = Math.min(p.z + p.d, q.z + q.d);
+    let path;
+    if (ox1 - ox0 > 10) { const x = snap((ox0 + ox1) / 2, 5), up = p.z < q.z; path = [[x, up ? p.z + p.d + o : p.z - o], [x, up ? q.z - o : q.z + q.d + o]]; }
+    else if (oz1 - oz0 > 10) { const z = snap((oz0 + oz1) / 2, 5), lf = p.x < q.x; path = [[lf ? p.x + p.w + o : p.x - o, z], [lf ? q.x - o : q.x + q.w + o, z]]; }
+    else { const a = edgeToward(p, C[j]), b2 = edgeToward(q, C[i]), l1 = [a, [b2[0], a[1]], b2], l2 = [a, [a[0], b2[1]], b2]; path = cost(l1) <= cost(l2) ? l1 : l2; }
+    if (crossesBlock(path)) continue;
+    add("main", path);
   }
   // a ring road round the built-up land, and roads out from it to the four edges of the map
   const pad = 45, xs = B.flatMap(b => [b.x, b.x + b.w]), zs = B.flatMap(b => [b.z, b.z + b.d]);
@@ -1007,6 +1043,9 @@ function settleTunnels() {
   }
 }
 document.getElementById("autoRoads").onclick = () => buildNetwork();
+// a clean slate: every road (yours too) or every railway goes, with the tunnels and bridges that came with them. Undo brings them back.
+document.getElementById("clearRoads").onclick = () => { if (!map.roads.length) return toast("There are no roads here"); if (!confirm(`Take away all ${map.roads.length} roads on ${map.name || "this map"}? Undo brings them back.`)) return; remember(); map.roads = []; map.marks = map.marks.filter(m => !m.auto && m.type !== "bridge" && m.type !== "tunnel"); sel = null; showSel(); draw(); dirty(); toast("All roads cleared. Lay them again, or tap Build the road network"); };
+document.getElementById("clearRails").onclick = () => { if (!map.rails.length) return toast("There are no railways here"); if (!confirm(`Take away all ${map.rails.length} railway lines on ${map.name || "this map"}? Undo brings them back.`)) return; remember(); map.rails = []; sel = null; showSel(); draw(); dirty(); toast("All railways cleared"); };
 
 /* ---------- saving: every town is its own sheet, kept with this page, where Claude reads it ---------- */
 let db = null, dirtyFlag = false, townId = "main", towns = [{ id: "main", name: "Monte Sole" }];
@@ -1425,7 +1464,7 @@ const OUT = { n: [0, -1], s: [0, 1], w: [-1, 0], e: [1, 0] };
 // A road on the grid from one town's exit to another's: out from the edge, one or two turns, in to the other edge.
 function gridRoute(A, B) {
   const a = [A.x + OUT[A.side][0] * 60, A.z + OUT[A.side][1] * 60], b = [B.x + OUT[B.side][0] * 60, B.z + OUT[B.side][1] * 60];
-  const opts = [[a, [b[0], a[1]], b], [a, [a[0], b[1]], b], [a, [(a[0] + b[0]) / 2, a[1]], [(a[0] + b[0]) / 2, b[1]], b], [a, [a[0], (a[1] + b[1]) / 2], [b[0], (a[1] + b[1]) / 2], b]];
+  const opts = [[a, b], [a, [b[0], a[1]], b], [a, [a[0], b[1]], b], [a, [(a[0] + b[0]) / 2, a[1]], [(a[0] + b[0]) / 2, b[1]], b], [a, [a[0], (a[1] + b[1]) / 2], [b[0], (a[1] + b[1]) / 2], b]];
   const crosses = path => { let n = 0; for (let i = 1; i < path.length; i++) { const [x0, z0] = path[i - 1], [x1, z1] = path[i], L = Math.hypot(x1 - x0, z1 - z0); for (let s2 = 0; s2 <= L; s2 += 20) { const x = x0 + (x1 - x0) * s2 / (L || 1), z = z0 + (z1 - z0) * s2 / (L || 1); if (map.towns.some(t => { const f = foot(t); return f && x > f.x + 2 && x < f.x + f.w - 2 && z > f.z + 2 && z < f.z + f.d - 2; })) n++; } } return n; };
   const len = path => path.slice(1).reduce((s2, p, i) => s2 + Math.hypot(p[0] - path[i][0], p[1] - path[i][1]), 0);
   const best = opts.map(p => ({ p, c: crosses(p) * 1e4 + len(p) })).sort((x, y) => x.c - y.c)[0].p;
@@ -1442,14 +1481,17 @@ function joinTowns(quiet) {
   if (!quiet) remember(); map.roads = map.roads.filter(r => r.own); map.marks = map.marks.filter(m => !m.auto);
   const H = foot(hubT), hc = [H.x + H.w / 2, H.z + H.d / 2];
   const rest = map.towns.filter(t => t !== hubT).map(t => ({ t, f: foot(t) })).filter(o => o.f).sort((a, b) => Math.atan2(a.f.z - hc[1], a.f.x - hc[0]) - Math.atan2(b.f.z - hc[1], b.f.x - hc[0]));
-  let n = 0;
-  for (const { t } of rest) { const [A, B] = bestExits(hubT, t); map.roads.push({ id: nid("r"), cls: "highway", pts: gridRoute(A, B), name: N_ROADS[n++ % N_ROADS.length] }); }
-  // outer towns joined to their nearest neighbour too, so there's another way round
-  let k = 0; const done = new Set();
-  for (const A of rest) { const B = rest.filter(o => o !== A).sort((p, q) => Math.hypot(p.f.x - A.f.x, p.f.z - A.f.z) - Math.hypot(q.f.x - A.f.x, q.f.z - A.f.z))[0]; if (!B) continue;
-    const key = [A.t.id, B.t.id].sort().join("|"); if (done.has(key)) continue; done.add(key);
-    const [ea, eb] = bestExits(A.t, B.t);
-    map.roads.push({ id: nid("r"), cls: "main", pts: gridRoute(ea, eb), name: R_ROADS[k++ % R_ROADS.length] }); }
+  // The shortest set of roads that reaches every town, then a highway straight to the centre only from towns that
+  // would otherwise have to go a long way round. Each road runs straight between the towns' exits where it can.
+  const all = [{ t: hubT, f: H }, ...rest], N = all.length, cen = o => [o.f.x + o.f.w / 2, o.f.z + o.f.d / 2];
+  const dd = (i, j) => { const a = cen(all[i]), b = cen(all[j]); return Math.hypot(a[0] - b[0], a[1] - b[1]); };
+  const inT = new Set([0]), links = [];
+  while (inT.size < N) { let best = null; for (const i of inT) for (let j = 0; j < N; j++) if (!inT.has(j) && (!best || dd(i, j) < best[2])) best = [i, j, dd(i, j)]; links.push(best); inT.add(best[1]); }
+  const around = (s0, t0) => { const D = Array(N).fill(1e12); D[s0] = 0; const q = [s0]; while (q.length) { q.sort((x, y) => D[x] - D[y]); const i = q.shift(); for (const l of links) { const j = l[0] === i ? l[1] : l[1] === i ? l[0] : -1; if (j >= 0 && D[i] + l[2] < D[j]) { D[j] = D[i] + l[2]; q.push(j); } } } return D[t0]; };
+  for (let j = 1; j < N; j++) if (!links.some(l => (l[0] === 0 && l[1] === j) || (l[1] === 0 && l[0] === j)) && around(0, j) > dd(0, j) * 1.6) links.push([0, j, dd(0, j)]);
+  let n = 0, k = 0;
+  for (const [i, j] of links) { const hub = i === 0 || j === 0, [A, B] = bestExits(all[i].t, all[j].t);
+    map.roads.push({ id: nid("r"), cls: hub ? "highway" : "main", pts: gridRoute(A, B), name: hub ? N_ROADS[n++ % N_ROADS.length] : R_ROADS[k++ % R_ROADS.length] }); }
   for (const r of [...map.roads]) splitTerrain(r);
   if (!quiet) { toast(`Joined: ${n} highways out of ${H.name}`); draw(); dirty(); }
 }
