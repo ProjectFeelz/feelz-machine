@@ -174,7 +174,7 @@ input, select { font: 500 13px var(--body); color: var(--ink); background: #120e
     if (!s || !s.session) return "signin";
     const { data } = await sb.rpc("is_platform_admin"); if (data !== true) return "notadmin";
     // first time on the site: bring in the maps as they are in the game today
-    const { count } = await sb.from("gill_maps").select("id", { count: "exact", head: true });
+    const { count } = await sb.from("gill_maps").select("id", { count: "exact", head: true }).eq("id", "world");   // no world map saved yet (the game's own list of street pieces doesn't count)
     if (!count) { const seed = await fetch("world/maps_seed.json").then(r => r.json()); const rows = Object.entries(seed).map(([id, map]) => ({ id, map, name: map.name || id, saved_at: new Date().toISOString() }));
       const { error } = await sb.from("gill_maps").upsert(rows); if (error) return "seedfail:" + error.message; }
     return "ok";
