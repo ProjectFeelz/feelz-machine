@@ -162,8 +162,8 @@ export default function SchoolSessionsVotePage() {
     <div className="min-h-screen bg-black text-white">
       <div className="px-4 md:px-0 pt-6 pb-36 max-w-2xl mx-auto space-y-5">
 
-        {/* header */}
-        <div className="flex items-center justify-between">
+        {/* header: on a phone the voting badge sits under the name, clear of the app's floating buttons (live, bell, profile) */}
+        <div className="flex flex-col items-start gap-2 md:flex-row md:items-center md:justify-between">
           <Link to="/sessions" className="flex items-center space-x-2.5">
             <div className="w-8 h-8 rounded-lg border border-lime-400 flex items-center justify-center text-lime-400 font-bold text-xs">FM</div>
             <div>
@@ -220,12 +220,12 @@ export default function SchoolSessionsVotePage() {
         {/* search and order */}
         {entries.length > 3 && (
           <div className="flex gap-2">
-            <label className="flex-1 min-w-0 flex items-center gap-2 rounded-xl bg-white/[0.05] border border-white/[0.08] px-3">
-              <Search className="w-4 h-4 text-white/35" />
+            <label className="flex-1 min-w-0 flex items-center gap-2 rounded-xl bg-white/[0.05] border border-white/[0.08] px-3 overflow-hidden">
+              <Search className="w-4 h-4 text-white/35 flex-shrink-0" />
               <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Find an entrant, song or school"
-                className="flex-1 bg-transparent py-2.5 text-sm outline-none placeholder:text-white/30" />
+                className="flex-1 min-w-0 w-full bg-transparent py-2.5 text-sm outline-none placeholder:text-white/30 text-ellipsis" />
             </label>
-            <div className="flex rounded-xl bg-white/[0.05] border border-white/[0.08] p-1 text-xs font-semibold">
+            <div className="flex flex-shrink-0 rounded-xl bg-white/[0.05] border border-white/[0.08] p-1 text-xs font-semibold">
               {[['top', 'Top'], ['az', 'A to Z']].map(([k, l]) => (
                 <button key={k} onClick={() => setOrder(k)} className={`px-3 rounded-lg whitespace-nowrap ${order === k ? 'bg-white text-black' : 'text-white/50'}`}>{l}</button>
               ))}
