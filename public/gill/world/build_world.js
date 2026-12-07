@@ -123,6 +123,54 @@ const move = (id, x, z) => { const o = OLD.zones.find(q => q.id === id), n = zon
 const clues = {};
 for (const [k, v] of Object.entries(CL)) { if (k === "rooms") continue; clues[k] = v.map(s => { const p = move(k, s.x, s.z); return p ? { ...s, x: p[0], z: p[1] } : s; }); }
 clues.rooms = (CL.rooms || []).map(r => { const id = r.id.replace("room-", ""), p = move(id, r.x, r.z); return p ? { ...r, x: p[0], z: p[1] } : r; });
+// FLOWING CORNERS. Two roads of the same kind that just meet end to end (an L, nothing else joining there) become one
+// road, so its lines run round the bend instead of crossing over each other; then every sharp bend in a road is
+// rounded off (wider roads, wider curves). A bend where another road joins stays a corner, so nothing comes adrift.
+{
+  const RAD = { street: 9, lane: 6, main: 16, highway: 34, gravel: 10, driveway: 4 };
+  const key = p => Math.round(p[0]) + "," + Math.round(p[1]);
+  const ground = G.roads.filter(r => (r.level || "ground") === "ground" && r.points.length >= 2);
+  for (let pass = 0; pass < 4; pass++) {
+    const ends = new Map();
+    for (const r of ground) if (!r.gone) for (const e of [0, 1]) { const k = key(e ? r.points[r.points.length - 1] : r.points[0]); if (!ends.has(k)) ends.set(k, []); ends.get(k).push([r, e]); }
+    let merged = 0;
+    for (const [k, l] of ends) {
+      if (l.length !== 2) continue;
+      const [[a, ea], [b, eb]] = l;
+      if (a === b || a.gone || b.gone || a.cls !== b.cls || a.width !== b.width || (a.town || "") !== (b.town || "")) continue;
+      // a road from somewhere else passing right by this spot means it's a junction, not an L
+      const [kx, kz] = k.split(",").map(Number);
+      if (ground.some(r => r !== a && r !== b && !r.gone && r.points.some(p => Math.hypot(p[0] - kx, p[1] - kz) < 6))) continue;
+      const A = ea ? a.points : a.points.slice().reverse(), Bp = eb ? b.points.slice().reverse() : b.points;
+      a.points = A.concat(Bp.slice(1)); b.gone = true; merged++;
+    }
+    if (!merged) break;
+  }
+  for (let i = G.roads.length - 1; i >= 0; i--) if (G.roads[i].gone) G.roads.splice(i, 1);
+  const endsAt = new Set(); for (const r of G.roads) if (r.points.length) { endsAt.add(key(r.points[0])); endsAt.add(key(r.points[r.points.length - 1])); }
+  const roundPts = (pts, R) => {
+    if (!pts || pts.length < 3) return pts;
+    const closed = Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1;
+    const P = closed ? pts.slice(0, -1) : pts.slice(), n = P.length, o = [];
+    for (let i = 0; i < n; i++) {
+      const cur = P[i];
+      if ((!closed && (i === 0 || i === n - 1))) { o.push(cur.slice()); continue; }
+      // another road ends right at this bend: leave the corner where it is, so that road still meets this one
+      let joined = false; for (let dx = -3; dx <= 3 && !joined; dx++) for (let dz = -3; dz <= 3 && !joined; dz++) if (endsAt.has((Math.round(cur[0]) + dx) + "," + (Math.round(cur[1]) + dz))) joined = true;
+      const prev = P[(i - 1 + n) % n], next = P[(i + 1) % n];
+      const ax = prev[0] - cur[0], az = prev[1] - cur[1], bx = next[0] - cur[0], bz = next[1] - cur[1], la = Math.hypot(ax, az), lb = Math.hypot(bx, bz);
+      if (joined || la < 1 || lb < 1) { o.push(cur.slice()); continue; }
+      const ang = Math.acos(Math.max(-1, Math.min(1, (ax * bx + az * bz) / (la * lb))));
+      if (ang > Math.PI * 0.89) { o.push(cur.slice()); continue; }
+      const t = Math.min(R / Math.tan(ang / 2), la * 0.45, lb * 0.45);
+      const p0 = [cur[0] + ax / la * t, cur[1] + az / la * t], p2 = [cur[0] + bx / lb * t, cur[1] + bz / lb * t], steps = Math.max(4, Math.round((Math.PI - ang) / 0.15));
+      for (let k = 0; k <= steps; k++) { const u = k / steps, w0 = (1 - u) * (1 - u), w1 = 2 * u * (1 - u), w2 = u * u; o.push([+(w0 * p0[0] + w1 * cur[0] + w2 * p2[0]).toFixed(1), +(w0 * p0[1] + w1 * cur[1] + w2 * p2[1]).toFixed(1)]); }
+    }
+    if (closed) o.push(o[0].slice());
+    return o;
+  };
+  for (const r of G.roads) if ((r.level || "ground") === "ground") r.points = roundPts(r.points, RAD[r.cls] || 12);
+}
 const roads = G.roads.filter(r => r.level !== "under" && r.level !== "sky" && r.points.length >= 2).map(r => ({ name: r.name || r.cls, width: r.width, points: r.points, cls: r.cls, town: r.town, limit: r.limit, gid: r.id }));
 const world = { size: G.size, regions: Object.values(REG).map(n => ({ name: n, note: "", colour: "#9a9a9a" })), zones, roads, river: [], bridges: [], songs: OLD.songs, gauteng: true };
 

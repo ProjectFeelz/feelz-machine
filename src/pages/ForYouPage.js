@@ -482,6 +482,8 @@ function FloatingHearts({ trackId, isActive }) {
 }
 
 // ── Story feed card ───────────────────────────────────────────────────────────
+// Story cards in the For You feed (see the note where they would be dealt in). Off.
+const STORIES_IN_FEED = false;
 function StoryFeedCard({ item, isActive, onOpen, navigate }) {
   const { artist, stories } = item;
   const first = stories[0];
@@ -1948,8 +1950,10 @@ export default function ForYouPage() {
         }))];
       }
 
-      // Fetch stories from followed artists, inject every 5 tracks
-      if (offset === 0 && user) {
+      // Stories from followed artists used to be dealt into the feed every 5 tracks. They're off: For You opens
+      // on music and stays music (a story card has no song, so the first thing you met could be silence).
+      // A followed artist's story still shows as the ring on their name, one tap away.
+      if (STORIES_IN_FEED && offset === 0 && user) {
         try {
           const { data: follows } = await supabase
             .from('follows').select('artist_id').eq('follower_id', user.id).limit(20);

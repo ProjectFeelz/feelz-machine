@@ -423,7 +423,24 @@ let glbQueue = Promise.resolve();
 // Meshy's bump pictures are strong: at full strength every wall, car and jacket looks ridged and blotchy like
 // moulded plastic. Every model is loaded with its bumps turned well down.
 // Models keep the finish they were made with: their own bumps, shine and roughness, as in Meshy's viewer.
-function softBumps(g) { return g; }
+// Phones keep every picture on a model to 1024 pixels at most (512 on iPhones): a 4K texture on one prop can be
+// most of what Safari allows a whole page, and running out is what makes the game close itself on an iPhone.
+const TEX_CAP = iOS ? 512 : phone ? 1024 : 4096, _texDone = new WeakSet();
+function capTexture(t) {
+  const im = t && t.image; if (!im || _texDone.has(t) || !(im.width > TEX_CAP || im.height > TEX_CAP)) return;
+  _texDone.add(t);
+  try {
+    const k = TEX_CAP / Math.max(im.width, im.height), c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k));
+    c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+    if (im.close) try { im.close(); } catch (e) { }
+    t.image = c; t.needsUpdate = true;
+  } catch (e) { /* keep the original */ }
+}
+function softBumps(g) {
+  if (TEX_CAP < 4096 && g && g.scene) g.scene.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) if (m) for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "aoMap"]) capTexture(m[k]); });
+  return g;
+}
 async function loadGLB(url) {
   if (iOS) { const run = glbQueue.then(() => loadGLB1(url)).then(softBumps); glbQueue = run.catch(() => null); return run; }
   return loadGLB1(url).then(softBumps);
@@ -944,7 +961,7 @@ async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = fals
   });
   scene.add(m); FAR_CULL.push(m);
   const b = new THREE.Box3().setFromObject(m);
-  const blk = { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, base, mesh: m, mats, faded: false, building: name, cells: GG && !OPEN_BUILDINGS.has(name) ? null : buildingCells(m, base, b, !OPEN_BUILDINGS.has(name)), paintKey: PAINTABLE.has(name) ? paintKey(x, z) : null };
+  const blk = { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, base, mesh: m, mats, faded: false, building: name, cells: GG && !OPEN_BUILDINGS.has(name) ? yardCells(m, base, b, name + "|" + (hi ? 1 : 0) + "|" + Math.round(m.rotation.y / (Math.PI / 2)) + "|" + k.toFixed(3), x, z) : buildingCells(m, base, b, !OPEN_BUILDINGS.has(name)), paintKey: PAINTABLE.has(name) ? paintKey(x, z) : null };
   blockers.push(blk);
   // (no added roller doors: a building shows its own doors, as it was made)
   return blk;
@@ -1008,6 +1025,59 @@ function buildingCells(root, base, box, solid = false) {
     open.clear(); for (const [k, v] of next) open.set(k, v);
   }
   return boxes;
+}
+/* A city house with its yard: the house itself is solid (its walls above fence height, filled in), and round it only
+   what stands at body height is: the fence and the gate posts. The pavement and the yard are open ground you walk on.
+   Worked out once per model, size and turn, then shared by every house like it. */
+const YARD_CELLS = new Map();
+function yardCells(root, base, box, key, x, z) {
+  let rel = YARD_CELLS.get(key);
+  if (rel === undefined) {
+    rel = null;
+    try {
+      const C = 0.6, nx = Math.max(1, Math.ceil((box.max.x - box.min.x) / C)), nz = Math.max(1, Math.ceil((box.max.z - box.min.z) / C));
+      const tall = box.max.y - base, core = new Uint8Array(nx * nz), low = new Uint8Array(nx * nz);
+      const A = new THREE.Vector3(), B = new THREE.Vector3(), Cc = new THREE.Vector3(), P = new THREE.Vector3(), AB = new THREE.Vector3(), AC = new THREE.Vector3();
+      const coreLo = base + Math.min(2.3, tall * 0.45), coreHi = base + Math.min(4.5, tall * 0.8), lowLo = base + 0.35, lowHi = base + 1.9;
+      root.updateMatrixWorld(true);
+      root.traverse(o => {
+        if (!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
+        const pos = o.geometry.attributes.position, idx = o.geometry.index, n = idx ? idx.count : pos.count;
+        for (let t = 0; t + 2 < n; t += 3) {
+          A.fromBufferAttribute(pos, idx ? idx.getX(t) : t).applyMatrix4(o.matrixWorld);
+          B.fromBufferAttribute(pos, idx ? idx.getX(t + 1) : t + 1).applyMatrix4(o.matrixWorld);
+          Cc.fromBufferAttribute(pos, idx ? idx.getX(t + 2) : t + 2).applyMatrix4(o.matrixWorld);
+          const y0 = Math.min(A.y, B.y, Cc.y), y1 = Math.max(A.y, B.y, Cc.y);
+          if (y1 < lowLo || y0 > coreHi) continue;
+          AB.copy(B).sub(A); AC.copy(Cc).sub(A);
+          const L = Math.max(AB.length(), AC.length(), B.distanceTo(Cc)), steps = Math.min(40, Math.max(1, Math.ceil(L / (C * 0.5))));
+          for (let i = 0; i <= steps; i++) for (let j = 0; j <= steps - i; j++) {
+            P.copy(A).addScaledVector(AB, i / steps).addScaledVector(AC, j / steps);
+            const gx = Math.floor((P.x - box.min.x) / C), gz = Math.floor((P.z - box.min.z) / C); if (gx < 0 || gz < 0 || gx >= nx || gz >= nz) continue;
+            if (P.y >= coreLo && P.y <= coreHi) core[gz * nx + gx] = 1;
+            if (P.y >= lowLo && P.y <= lowHi) low[gz * nx + gx] = 1;
+          }
+        }
+      });
+      // the house: everything between its upper walls, along the row and down the column
+      const rs = new Int32Array(nz).fill(-1), re = new Int32Array(nz).fill(-1), cs = new Int32Array(nx).fill(-1), ce = new Int32Array(nx).fill(-1);
+      for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) if (core[j * nx + i]) { if (rs[j] < 0) rs[j] = i; re[j] = i; if (cs[i] < 0) cs[i] = j; ce[i] = j; }
+      let nCore = 0; for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i; if (!core[k] && rs[j] >= 0 && i > rs[j] && i < re[j] && cs[i] >= 0 && j > cs[i] && j < ce[i]) core[k] = 1; nCore += core[k]; }
+      // the house fills (nearly) the whole plot: no yard to walk into, keep the plain box
+      if (nCore > 4 && nCore < nx * nz * 0.85) {
+        const grid = core; for (let k = 0; k < grid.length; k++) grid[k] |= low[k];
+        const boxes = [], open = new Map();
+        for (let j = 0; j <= nz; j++) { const runs = [];
+          if (j < nz) for (let i = 0; i < nx; i++) if (grid[j * nx + i]) { const i0 = i; while (i < nx && grid[j * nx + i]) i++; runs.push(i0 + ":" + i); }
+          const next = new Map(); for (const r of runs) next.set(r, open.has(r) ? open.get(r) : j);
+          for (const [r, j0] of open) if (!next.has(r) || next.get(r) !== j0) { const [i0, i1] = r.split(":").map(Number); boxes.push({ minX: box.min.x + i0 * C - x, maxX: box.min.x + i1 * C - x, minZ: box.min.z + j0 * C - z, maxZ: box.min.z + j * C - z }); }
+          open.clear(); for (const [r, v] of next) open.set(r, v); }
+        rel = boxes;
+      }
+    } catch (e) { rel = null; }
+    YARD_CELLS.set(key, rel);
+  }
+  return rel && rel.map(c => ({ minX: c.minX + x, maxX: c.maxX + x, minZ: c.minZ + z, maxZ: c.maxZ + z }));
 }
 const inCells = (cells, x, z, r) => cells.some(c => x > c.minX - r && x < c.maxX + r && z > c.minZ - r && z < c.maxZ + r);
 // A Meshy tree, standing on the ground, with a trunk you bump into.
@@ -1561,6 +1631,8 @@ function blocked(x, z, r, y = null, isKoda = false) {
     // a garage bay: open once its door is up
     if (b.bay && [b.bay, ...(b.bays || [])].some(y => y.open && x > y.minX + r * 0.5 && x < y.maxX - r * 0.5 && z > y.minZ + r * 0.5 && z < y.maxZ - r * 0.5)) continue;
     if (b.mud) { if (isKoda) continue; if (b.bridgeOver) continue; if (onBridge(x, z)) continue; }
+    // road barriers are for cars: Koda can jump them (feet off the ground), people on foot stay behind them
+    if (isKoda && y > b.base + 0.3 && /barrier|jersey|bollard|cone/.test(b.prop || (b.piece && b.piece.rec && (b.piece.rec.model || b.piece.rec.kind)) || "")) continue;
     else if ((b.ramp ? rampTop(b, x, z) : b.top) <= y + STEP_UP) continue;
     if (x > b.minX - r && x < b.maxX + r && z > b.minZ - r && z < b.maxZ + r) { if (!b.cells || inCells(b.cells, x, z, r)) return b; }
   }
@@ -1833,17 +1905,19 @@ function ggBusy() {
   return (ggBusyAt = { t: now, people: pp ?? people, cars: pc ?? cars });
 }
 const ggPeople = () => 0.3 + 1.2 * ggBusy().people;
-const ggCars = () => Math.max(2, Math.round(TRAFFIC_N * (0.25 + 0.6 * ggBusy().cars)));   // a few cars, spread out: queues of them cost more than they add
+const ggCars = () => Math.max(4, Math.round(TRAFFIC_N * (0.55 + 0.45 * ggBusy().cars)));   // a few cars, spread out: queues of them cost more than they add
 // Railways: the map maker's lines on the ground, ballast and two steel rails, with a station platform at each
 // station; a hover train runs each line end to end and back, and only on its track.
-const GG_TRAINS = [];
+const GG_TRAINS = [], GG_RAIL_SURFACE = false;   // true puts the old surface track and hover trains back
 function ggOffset(pts, d) {
   return pts.map((p, i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [p[0] - (b[1] - a[1]) / L * d, p[1] + (b[0] - a[0]) / L * d]; });
 }
 function ggRails() {
   const ballast = new THREE.MeshStandardMaterial({ color: 0x6d6259, roughness: 1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
   const steel = new THREE.MeshStandardMaterial({ color: 0xb9bcc2, metalness: 0.8, roughness: 0.35, polygonOffset: true, polygonOffsetFactor: -7, polygonOffsetUnits: -7 });
-  for (const r of GG.rails) { if (r.level !== "ground" || r.points.length < 2) continue;
+  // The lines run underground now (a metro): no track or train on the streets, where they crossed the roads and ran
+  // over the traffic. The stations stay as the way in, and ACTION there still takes the train to the other stations.
+  for (const r of GG.rails) { if (!GG_RAIL_SURFACE || r.level !== "ground" || r.points.length < 2) continue;
     ribbon(r.points, 3.4, 0.04, ballast); for (const s of [-0.75, 0.75]) ribbon(ggOffset(r.points, s), 0.12, 0.12, steel);
     const segs = []; let len = 0; for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az); segs.push({ ax, az, bx, bz, L, s0: len }); len += L; }
     if (len > 60) GG_TRAINS.push({ r, segs, len, s: Math.random() * len, dir: 1, cars: [], made: false, wait: 0 }); }
@@ -3179,9 +3253,22 @@ function stashSpot(qd) {
   return hiddenSpot(qd);
 }
 // Put a part in its spot: inside a container (hidden until searched) or on the ground.
+// Can you walk out from (x, z) to open ground? A flood over the walking grid, at most 40 m out. A spot shut inside
+// walls (a building whose door is blocked or that has none you can use) fails, and the part goes outside instead.
+function spotReachable(x, z) {
+  if (!NAV.grid) return true;
+  const [si, sj] = navCell(x, z), W = NAV.w, seen = new Set(), q = [];
+  const [oi, oj] = nearestOpen(si, sj); if (Math.hypot(oi - si, oj - sj) > 2) return false;
+  q.push(oj * W + oi); seen.add(q[0]);
+  for (let h = 0; h < q.length && h < 9000; h++) { const k = q[h], i = k % W, j = (k - i) / W;
+    if (Math.hypot(i - si, j - sj) * NAV.cell > 30) return true;
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const a = i + di, c = j + dj; if (a < 0 || c < 0 || a >= W || c >= NAV.h) continue; const n = c * W + a; if (seen.has(n) || navAt(n)) continue; seen.add(n); q.push(n); } }
+  return false;
+}
 function stashPart(qd, s) {
+  if (!s.in && !spotReachable(s.x, s.z)) { const o = freeSpot(s.x, s.z, 1.2, qd.r); for (let t = 0; t < 6 && !spotReachable(o.x, o.z); t++) Object.assign(o, freeSpot(s.x + (qd.r() - 0.5) * 30, s.z + (qd.r() - 0.5) * 30, 1.2, qd.r)); s = o; }
   qd.orb = makeOrb(PART_COLOURS[qd.k]);
-  qd.orb.position.set(s.x, s.in ? s.in.top : terrainAt(s.x, s.z), s.z);
+  qd.orb.position.set(s.x, s.in ? s.in.top : (typeof floorAt === "function" ? floorAt(s.x, s.z) : terrainAt(s.x, s.z)), s.z);
   if (s.in) { qd.stash = s.in; qd.orb.visible = false; }
 }
 function searchNear() {
@@ -4009,7 +4096,13 @@ function updateQuads(dt, now) {
       if (qd.stash) qd.orb.visible = false;
       else if (qd.hidden) { const show = d < 6; u.gem.visible = show; u.beam.visible = false; u.ring.visible = show; }
       u.gem.rotation.y += dt * 1.6; u.gem.position.y = 1.2 + Math.sin(now / 380) * 0.15;
-      if (!qd.done && !qd.stash && d < 1.5 && Math.abs(koda.pos.y - qd.orb.position.y) < 1.2) unlockPart(qd);
+      if (!qd.done && !qd.stash && d < 1.5 && Math.abs(koda.pos.y - qd.orb.position.y) < 2) unlockPart(qd);
+      // Right beside it for a few seconds and still can't get it (a wall, a floor above, a door that won't open):
+      // it comes out to you, so a part is never stuck where nobody can reach it.
+      if (!qd.done && !qd.stash && qd.orb.visible !== false) {
+        qd.nearT = d < 6 && d >= 1.5 ? (qd.nearT || 0) + dt : 0;
+        if (qd.nearT > 4) { qd.nearT = 0; const f = freeSpot(koda.pos.x, koda.pos.z, 0.5); qd.orb.position.set(f.x, koda.pos.y, f.z); qd.hidden = false; popText(qd.partName.toUpperCase() + " IS HERE", "good"); }
+      }
     }
   }
   // The part you're near plays a little louder before you have it: find it by ear.
@@ -5662,7 +5755,10 @@ function updateDayNight(dt) {
   scene.fog.color.copy(tmpC); scene.background.copy(tmpC);
   scene.fog.near = 30 + 10 * day; scene.fog.far = 75 + 35 * day;
   lampBulbMat.emissiveIntensity = 0.15 + 2.6 * (1 - day);
-  renderer.toneMappingExposure = 0.42 + 0.63 * day;
+  renderer.toneMappingExposure = (phone ? 0.66 : 0.5) + (phone ? 0.44 : 0.55) * day;   // nights stay readable, more so on a phone's small, dim screen
+  // a soft light that walks with Koda after dark, so he (and the street round him) never sink into the black
+  if (!updateDayNight.koLight) { updateDayNight.koLight = new THREE.PointLight(0xfff1dd, 0, 16, 1.6); scene.add(updateDayNight.koLight); }
+  if (koda) { updateDayNight.koLight.position.set(koda.pos.x, koda.pos.y + 3.2, koda.pos.z + 1.5); updateDayNight.koLight.intensity = (1 - day) * (phone ? 22 : 14); }
   lampBulbMat.emissiveIntensity *= 1.6 - 0.6 * day;
   const hh = Math.floor(h), mm = Math.floor((h - hh) * 60 / 10) * 10;
   const el = $("dayClock"); if (el) { el.textContent = `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`; el.dataset.night = day < 0.35 ? "1" : ""; }
@@ -6571,11 +6667,12 @@ function cityPieces() {
 // Run again whenever more of them are put up, so every one of them can be moved or removed in the builder.
 function cityProps() {
   if (typeof LAMP_PROPS !== "undefined" && LAMP_PROPS.length) { STREET_PROPS.push(...LAMP_PROPS); LAMP_PROPS.length = 0; }
-  const moved = new Set(placed.map(p => p.rec.label).filter(l => l && l.startsWith("prop:")));
+  const moved = new Set(placed.map(p => p.rec.label).filter(l => l && (l.startsWith("prop:") || l.startsWith("scene:"))));
   for (const sp of STREET_PROPS) {
     if (sp.made) continue;
+    if (sp.kind === "scene" && moved.has(sp.id)) { sp.made = true; continue; }   // a saved move already put it where it goes (see game_movable.js)
     if (moved.has(sp.id)) { if (sp.m.parent) sp.m.parent.remove(sp.m); if (sp.lamp) { const li = lamps.indexOf(sp.lamp); if (li >= 0) lamps.splice(li, 1); } if (sp.blk) { const i = blockers.indexOf(sp.blk); if (i >= 0) { blockers.splice(i, 1); navMark(sp.blk); } } sp.made = true; continue; }
-    const rec = { kind: "kit", model: sp.name, label: sp.id, x: sp.x, z: sp.z, rot: sp.yaw, w: +sp.w.toFixed(2), d: +sp.d.toFixed(2), h: +sp.h.toFixed(2), interior: false, y: null };
+    const rec = { kind: "kit", model: sp.kind === "scene" ? "scene" : sp.name, label: sp.id, x: sp.x, z: sp.z, rot: sp.yaw, w: +sp.w.toFixed(2), d: +sp.d.toFixed(2), h: +sp.h.toFixed(2), interior: false, y: null };
     const made = { rec, meshes: [sp.m], blocks: sp.blk ? [sp.blk] : [], roofs: [], lamps: [], city: { prop: sp } };
     if (sp.blk) sp.blk.piece = made;
     sp.made = made; placed.push(made);
@@ -6624,6 +6721,9 @@ const pickMat = new THREE.MeshBasicMaterial({ color: 0xff5a46, transparent: true
 const catList = () => [...new Set(PIECES.map(p => p.cat))];
 const catPieces = () => PIECES.filter(p => p.cat === B.cat);
 function startBuild() {
+  // the bag and phone close first, so nothing sits over the builder's buttons
+  try { const pk = $("pack"); if (pk && !pk.classList.contains("hidden") && typeof closePack === "function") closePack(); } catch (e) { }
+  try { if (typeof RADIO !== "undefined" && RADIO.open && typeof togglePlayer === "function") togglePlayer(false); } catch (e) { }
   if (!buildOK()) return;
   if (!canBuild && !coop.ch && !myWorld && !(mission && mission.def.free)) return;
   audioCtx(); goLandscape();
@@ -6771,7 +6871,9 @@ function updateBuild(dt) {
   readInput();
   const p = handPiece();
   if (!input.mag && updateGather(dt, keys.has("KeyE") || B.gathering)) koda.update(dt);
-  else if (p && !(B.mouse && performance.now() - B.mouse.t < 4000)) buildStep(dt, p);   // on the grid, a step at a time
+  // small pieces (blocks and tiles): a grid step at a time, so they line up; anything bigger, Koda walks freely
+  // and only the piece snaps (stepping a whole building's width at a time made him jump from block to block)
+  else if (p && !(B.mouse && performance.now() - B.mouse.t < 4000) && Math.max(pieceSize(p, B.rot).w, pieceSize(p, B.rot).d) <= 2.01) buildStep(dt, p);
   else updateKoda(dt);
   if (!p) return;
   const key = (B.carry ? "carry:" : "") + p.kind + (p.model || "") + p.name;
@@ -7088,15 +7190,16 @@ async function addTree(x, z, h, r, dry) {
   if (onRoad(x, z, 2) || onRiver(x, z, 3) || ridgeAt(x, z) > 0.3 || blocked(x, z, 1.2)) return;
   const kind = (dry ? "twistedtree_" : "commontree_") + (1 + Math.floor(r() * 5));
   const base = terrainAt(x, z);
-  blockers.push({ minX: x - 0.35, maxX: x + 0.35, minZ: z - 0.35, maxZ: z + 0.35, top: base + h, base, mats: [] });
+  const blk = { minX: x - 0.35, maxX: x + 0.35, minZ: z - 0.35, maxZ: z + 0.35, top: base + h, base, mats: [] }; blockers.push(blk);
   const g = await natureAt(kind, x, z, h, r() * 6.28);
-  if (g) { g.userData.tree = true; swayers.push({ g, ph: r() * 6.28, amp: 0.02 + r() * 0.015 }); }
+  if (g) { g.userData.tree = true; swayers.push({ g, ph: r() * 6.28, amp: 0.02 + r() * 0.015 }); sceneProp("tree", g, x, z, blk); }
 }
 // A flower bed: a low bush with flowers dotted over it.
 function addBed(x, z, w, r) {
   if (onRoad(x, z, w) || onRiver(x, z, 2) || ridgeAt(x, z) > 0.3 || blocked(x, z, w * 0.6)) return;
   const kinds = ["bush_common_flowers", "bush_common", "flower_3_group", "flower_4_group", "fern_1", "plant_7"];
-  return natureAt(kinds[Math.floor(r() * kinds.length)], x, z, 0.8 + r() * 0.7 + w * 0.15, r() * 6.28);
+  const kind = kinds[Math.floor(r() * kinds.length)];
+  return natureAt(kind, x, z, 0.8 + r() * 0.7 + w * 0.15, r() * 6.28).then(g => { if (g) sceneProp(/flower/.test(kind) ? "flowers" : "bush", g, x, z, null); return g; });
 }
 // Green places get greenery scattered through them: bushes, flowers, ferns and young trees, kept
 // off the roads and out of buildings. More of it in the leafy suburbs.
@@ -7222,8 +7325,11 @@ async function buildTownPlan() {
     // a kickabout pitch: two goals facing each other, a little stand, and a jungle gym for the small ones
     if (dist === "lc" || dist === "mc") {
       const px = cx - 30, pz = cz - 28;
-      jobs.push(placeThing("goal", px - 13, pz, Math.PI / 2, 7.3, { h: 2.4, pad: 0.2 }));
-      jobs.push(placeThing("goal", px + 13, pz, -Math.PI / 2, 7.3, { h: 2.4, pad: 0.2 }));
+      // a pitch is two goals or nothing: one goal on its own in the veld is just a net in the middle of nowhere
+      jobs.push(Promise.all([placeThing("goal", px - 13, pz, Math.PI / 2, 7.3, { h: 2.4, pad: 0.2 }), placeThing("goal", px + 13, pz, -Math.PI / 2, 7.3, { h: 2.4, pad: 0.2 })]).then(gs => {
+        if (gs[0] && gs[1]) return;
+        for (const t of gs) if (t) { if (t.m.parent) t.m.parent.remove(t.m); if (t.b) { const i = blockers.indexOf(t.b); if (i >= 0) { blockers.splice(i, 1); navMark(t.b); } } const k = STREET_PROPS.findIndex(sp => sp.m === t.m); if (k >= 0) STREET_PROPS.splice(k, 1); }
+      }));
       jobs.push(placeThing("bleacher", px, pz + 10, Math.PI, 6, { h: 2.6, pad: 0.3 }));
       jobs.push(placeThing("junglegym", px + 20, pz + 10, r() * 6, 3.5, { h: 3, pad: 0.3 }));
     }
@@ -10266,9 +10372,15 @@ async function ggSignalHeads(n) {
   const src = await staticModel("trafficlight"); if (!src) return;
   const bx0 = new THREE.Box3().setFromObject(src), k = 4.2 / Math.max(0.01, bx0.max.y - bx0.min.y);
   for (const en of n.ends) {
-    const [px, pz] = en.at === 0 ? en.e.pts[1] : en.e.pts[en.e.pts.length - 2];
-    const a = Math.atan2(px - n.x, pz - n.z), w = Math.max(en.e.width / 2, roadDist(n.x + Math.sin(a) * 8, n.z + Math.cos(a) * 8).half) + 1.0;
-    const ix = n.x + Math.sin(a) * 7 - Math.cos(a) * w, iz = n.z + Math.cos(a) * 7 + Math.sin(a) * w;
+    // 7 m back along the road itself (round its bend, if it has one), not along a line to its next point
+    const pts = en.at === 0 ? en.e.pts : en.e.pts.slice().reverse();
+    let left = 7, sx = pts[0][0], sz = pts[0][1], a = 0;
+    for (let k = 0; k + 1 < pts.length; k++) { const dx = pts[k + 1][0] - pts[k][0], dz = pts[k + 1][1] - pts[k][1], L = Math.hypot(dx, dz) || 1; a = Math.atan2(dx, dz);
+      if (L >= left) { sx = pts[k][0] + dx * left / L; sz = pts[k][1] + dz * left / L; left = 0; break; } left -= L; sx = pts[k + 1][0]; sz = pts[k + 1][1]; }
+    // on the kerb beside it: past the edge of the widest road there, and further out if that's still on a road
+    let w = Math.max(en.e.width / 2, roadDist(sx, sz).half) + 1.0, ix = sx - Math.cos(a) * w, iz = sz + Math.sin(a) * w;
+    for (let t = 0; t < 12 && onRoad(ix, iz, 0.4); t++) { w += 0.5; ix = sx - Math.cos(a) * w; iz = sz + Math.sin(a) * w; }
+    if (onRoad(ix, iz, 0.4)) continue;   // nowhere off the road to stand it: better no light than one in the traffic
     const id = "prop:signal:" + Math.round(ix) + "," + Math.round(iz);
     if (placed.some(p => !p.city && p.rec && p.rec.label === id)) continue;   // moved or removed in the builder
     const m = src.clone(true); m.scale.setScalar(k); m.rotation.y = a; m.position.set(ix, terrainAt(ix, iz) - bx0.min.y * k, iz);
@@ -10307,7 +10419,7 @@ function updateLights() {
 }
 
 // Traffic: cars driving the network near you, on the left as in South Africa.
-const TRAFFIC = [], TRAFFIC_N = phone ? 3 : BUSY ? 8 : 5;   // kept low until faraway cars become flat pictures (Corridor Key)
+const TRAFFIC = [], TRAFFIC_N = phone ? 7 : BUSY ? 20 : 16;   // the real cars round you (far off, the light copies in game_freeway.js carry the rest)
 let trafficBusy = false;
 const _spV = new THREE.Vector3();
 // Traffic follows the size of the road: a highway carries about six times the cars of a side street, a main road
@@ -11742,7 +11854,7 @@ if (FILM) (async function film() {
   F.out.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;object-fit:contain;background:#000;z-index:60";
   const card = document.createElement("div");
   card.style.cssText = "position:fixed;inset:0;z-index:61;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#fff;font:700 16px Inter,Arial,sans-serif;text-align:center;background:#000";
-  card.innerHTML = `<div style="font:900 34px Impact,Arial Black,sans-serif;letter-spacing:.06em">GHOST-HOUSE FILM</div><div id="filmNote" style="opacity:.8;max-width:560px">Loading the city…</div><button id="filmGo" disabled style="padding:14px 34px;border-radius:999px;border:0;background:#f2b544;color:#111;font:900 18px Inter,Arial,sans-serif;cursor:pointer;opacity:.4">ROLL</button>`;
+  card.innerHTML = `<div style="font:900 34px Impact,Arial Black,sans-serif;letter-spacing:.06em">G.I.L.L. FILM</div><div id="filmNote" style="opacity:.8;max-width:560px">Loading the city…</div><button id="filmGo" disabled style="padding:14px 34px;border-radius:999px;border:0;background:#f2b544;color:#111;font:900 18px Inter,Arial,sans-serif;cursor:pointer;opacity:.4">ROLL</button>`;
   document.body.appendChild(F.out); document.body.appendChild(card);
   while ($("playBtn").disabled) await filmWait(500);
   $("filmNote").textContent = `${list.length} scene${list.length > 1 ? "s" : ""}, ${F.w}x${F.h}. Each one saves as its own video. If Chrome asks about downloading several files, choose Allow.`;
@@ -13917,7 +14029,7 @@ BOOTLOG("game_forest.js");
    off. Each kind of tree is one instanced mesh, refilled as you move, so thousands of trees cost a handful
    of draws. You walk between the trunks, not round the crowns. */
 const FOREST = { ready: false, near: [], grass: [], rocks: [], far: null, at: null, trunks: new Map(), busy: false };
-const FOREST_NEAR = phone ? 50 : 95, FOREST_FAR = phone ? 330 : 760, FOREST_CELL = 16;
+const FOREST_NEAR = phone ? 70 : 110, FOREST_FAR = phone ? 330 : 760, FOREST_CELL = 16;
 const forestHash = (i, j, s) => { let h = (i * 73856093) ^ (j * 19349663) ^ (s * 83492791); h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 // how many trees a 16 m patch holds, by the ground under it
 function forestSpots(i, j) {
@@ -14036,7 +14148,7 @@ function forestFill(cx, cz) {
   // grass, ferns and bushes underfoot close by; rocks and boulders on the mountains
   for (const t of FOREST.grass.concat(FOREST.rocks)) t.n = 0;
   const put = (t, x, y, z, w, h, yaw) => { if (!t || !t.parts.length || t.n >= t.parts[0].instanceMatrix.count) return; _fQ.setFromAxisAngle(_fUp, yaw); _fS.set(w, h, w); _fP.set(x, y, z); _fM.compose(_fP, _fQ, _fS); for (const im of t.parts) im.setMatrixAt(t.n, _fM2.multiplyMatrices(_fM, im.userData.base)); t.n++; };
-  const GR = phone ? 35 : 70, RR = phone ? 120 : 260, GRF = phone ? 120 : 260;
+  const GR = phone ? 50 : 80, RR = phone ? 120 : 260, GRF = phone ? 130 : 280;
   for (const f of FOREST.grassFar || []) if (f) f.n = 0;
   for (let j = Math.floor((cz - RR) / 8); j <= Math.floor((cz + RR) / 8); j++) for (let i = Math.floor((cx - RR) / 8); i <= Math.floor((cx + RR) / 8); i++) {
     const x = (i + forestHash(i, j, 11)) * 8, z = (j + forestHash(i, j, 12)) * 8; if (x < 0 || z < 0 || x >= WORLD_W || z >= WORLD_H) continue;
@@ -14067,8 +14179,11 @@ function forestTick() {
   // the far trees' pictures: taken a moment after their textures arrive (twice, so a late texture still makes it)
   for (const f of FOREST.far.concat(FOREST.grassFar || [])) if (f && !f.shot && f.shoot()) { f.shot = 1; f.im.visible = true; f.again = performance.now() + 4000; }
   for (const f of FOREST.far.concat(FOREST.grassFar || [])) if (f && f.shot === 1 && performance.now() > f.again && f.shoot()) f.shot = 2;
-  const p = koda.pos;
-  if (!FOREST.at || Math.hypot(p.x - FOREST.at.x, p.z - FOREST.at.z) > 30) forestFill(p.x, p.z);
+  // the real trees and grass are laid out round where you're heading, not where you stand: pushed out ahead the
+  // way you face, and further when you're moving fast, so what's in front is already standing when you get there
+  const c2 = typeof CITY2 !== "undefined" ? CITY2 : null, fx = c2 ? c2.fx : 0, fz = c2 ? c2.fz : 0, vx = c2 ? c2.vx : 0, vz = c2 ? c2.vz : 0;
+  const ahead = FOREST_NEAR * 0.35, p = { x: koda.pos.x + fx * ahead + vx * 1.5, z: koda.pos.z + fz * ahead + vz * 1.5 };
+  if (!FOREST.at || Math.hypot(p.x - FOREST.at.x, p.z - FOREST.at.z) > 18) forestFill(p.x, p.z);
 }
 // a trunk in the way: you go round it, close to the bark
 const TREE_BLOCK = { minX: 0, maxX: 0, minZ: 0, maxZ: 0, top: 999, base: 0, walk: false, tree: true, mats: [] };
@@ -14234,7 +14349,11 @@ function ggGuardRails() {
   for (const r of WD.roads) { if (r.cls !== "highway" || r.town) continue; const off = r.width / 2 + 0.8;
     for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az); if (L < 4) continue; const ux = (bx - ax) / L, uz = (bz - az) / L;
       for (let s = 6; s + 6 <= L - 6; s += 6) { const x = ax + ux * s, z = az + uz * s; if (onRiver(x, z, 2) || nearJoin(x, z)) continue;
-        for (const sd of [-1, 1]) segs.push([x + uz * off * sd, z - ux * off * sd, ux, uz]); } } }
+        for (const sd of [-1, 1]) { const rx = x + uz * off * sd, rz = z - ux * off * sd;
+          // a rail stops where it would stand on a road: on the inside of a bend (where the next stretch's lane is)
+          // and where another road's surface reaches; so the two sides of a corner never cross over each other
+          const rd = roadDistRaw(rx, rz); if (rd.d < rd.half + 0.4) continue;
+          segs.push([rx, rz, ux, uz]); } } } }
   if (!segs.length) return;
   const beam = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.32, 6.05), new THREE.MeshStandardMaterial({ color: 0xb9bec4, roughness: 0.4, metalness: 0.7 }), segs.length);
   const post = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.75, 0.12), new THREE.MeshStandardMaterial({ color: 0x6b7077, roughness: 0.6, metalness: 0.5 }), segs.length);
@@ -14254,7 +14373,8 @@ function guardRailAt(x, z, r) {
   return null;
 }
 if (GG) {
-  const _blk2 = blocked; blocked = function (x, z, r, y, isKoda) { return guardRailAt(x, z, r || 0.3) || _blk2(x, z, r, y, isKoda); };
+  // Koda can jump a rail (feet off the ground); cars and people on foot can't get past it
+  const _blk2 = blocked; blocked = function (x, z, r, y, isKoda) { return (isKoda && y != null && y > terrainAt(x, z) + 0.3 ? null : guardRailAt(x, z, r || 0.3)) || _blk2(x, z, r, y, isKoda); };
   const _tt5 = townTick; townTick = function (dt) { _tt5(dt); try { ggGuardRails(); } catch (e) { console.warn(e); } };
 }
 
@@ -14829,7 +14949,7 @@ if (GG) {
   } catch (e) { console.warn(e); } };
 }
 BOOTLOG("game_extras.js");
-/* ---------- GHOST-HOUSE extras ----------
+/* ---------- G.I.L.L. extras ----------
    Crashes (people knocked flying, cars crumpling), mirrors, the tune shop (underglow, stance, spoilers, bumpers),
    the furniture shop and homes kept on your account, shopkeepers, crops on the farms, far-off traffic as light,
    racing wheels, and the builder playing each town's song. */
@@ -15018,14 +15138,40 @@ function mirrorCamTick() {
 function shopHTML(tab) {
   const O = owned(), K = kit(), cr = money(wallet());
   if (tab === "credits") return credHTML(cr);
+  // big pictures first (most of the people playing can't read yet): each part is a card with a drawing of a car
+  // wearing it, the furniture a picture of the piece, and the price or the Fit button under it
+  const card = (k, name, pic, btn) => `<div class="shopcard" title="${name}">${pic}<span>${name}</span>${btn}</div>`;
+  const grid = inner => `<style>.shopgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px;margin-top:6px}.shopcard{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 6px;border-radius:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);text-align:center}.shopcard svg,.shopcard img,.shopcard .emo{width:76px;height:56px;object-fit:contain}.shopcard .emo{font-size:40px;line-height:56px}.shopcard span{font-size:10.5px;line-height:1.15;color:#ece8f4;min-height:24px}.shopcard button{width:100%;padding:6px 4px;border-radius:9px;border:0;background:#a98ae0;color:#140f24;font:800 11px Inter,Arial,sans-serif}.shopcard button.on{background:#7fe39a}.shopcard button:disabled{opacity:.45}</style><div class="shopgrid">${inner}</div>`;
   if (tab === "tune") {
-    const row = (k, [name, price]) => { const have = (O[k] || 0) > 0, slot = k.split("_")[0], on = K[slot === "glow" ? "glow" : slot] === k;
-      return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin:4px 0"><span>${name}</span>${have ? `<button data-p="fit" data-i="${k}" class="${on ? "on" : ""}">${on ? "Fitted" : "Fit"}</button>` : `<button data-p="buy" data-i="${k}">${money(price)}</button>`}</div>`; };
-    return `<div class="app" style="text-align:left;font-size:12px"><b>Tune shop</b> · you have ${cr}<p class="note2" style="margin:4px 0">Bought once, yours to fit on any car you drive.</p>${Object.entries(SHOP.tune).map(([k, v]) => row(k, v)).join("")}</div>`;
+    const btnFor = (k, price) => { const have = (O[k] || 0) > 0, slot = k.split("_")[0], on = K[slot === "glow" ? "glow" : slot] === k;
+      return have ? `<button data-p="fit" data-i="${k}" class="${on ? "on" : ""}">${on ? "Fitted" : "Fit"}</button>` : `<button data-p="buy" data-i="${k}">${money(price)}</button>`; };
+    return `<div class="app" style="text-align:left;font-size:12px"><b>Tune shop</b> · you have ${cr}${grid(Object.entries(SHOP.tune).map(([k, v]) => card(k, v[0], tunePic(k, v), btnFor(k, v[1]))).join(""))}</div>`;
   }
   const H = typeof life !== "undefined" && life.home;
-  return `<div class="app" style="text-align:left;font-size:12px"><b>Furniture</b> · you have ${cr}<p class="note2" style="margin:4px 0">${H ? "Delivered to your home's back door: beam in there to find it." : "Buy a home first (Home, on the phone), then furnish it."}</p>${Object.entries(SHOP.furniture).map(([k, [name, price]]) =>
-    `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin:4px 0"><span>${name}${O[k] ? ` <small style="opacity:.6">× ${O[k]}</small>` : ""}</span><button data-p="buy" data-i="${k}" ${H ? "" : "disabled"}>${money(price)}</button></div>`).join("")}</div>`;
+  setTimeout(shopThumbs, 0);
+  return `<div class="app" style="text-align:left;font-size:12px"><b>Furniture</b> · you have ${cr}<p class="note2" style="margin:4px 0">${H ? "Delivered to your home's back door: beam in there to find it." : "Buy a home first (Home, on the phone), then furnish it."}</p>${grid(Object.entries(SHOP.furniture).map(([k, [name, price]]) =>
+    card(k, name + (O[k] ? ` × ${O[k]}` : ""), `<img data-thumb="${k}" alt=""><i class="emo" data-emo="${k}">${FURN_EMO[k] || "📦"}</i>`, `<button data-p="buy" data-i="${k}" ${H ? "" : "disabled"}>${money(price)}</button>`)).join(""))}</div>`;
+}
+const FURN_EMO = { couchset: "🛋️", doublebed: "🛏️", bunkbed: "🛏️", wardrobe: "🚪", tvunit: "📺", fridge: "🧊", kitchentable: "🍽️", desk: "🪑", "int-kitchen": "🍳", "int-bathroom": "🛁", "int-bookshelf": "📚", "int-lamp": "💡", "int-plant": "🪴", "int-rug": "🟫", "int-pooltable": "🎱", "int-arcade": "🕹️", "int-djbooth": "🎧", "int-studiodesk": "🎛️" };
+// the furniture's own picture, made from its model (the emoji shows until it's ready, or if there's none)
+function shopThumbs() {
+  if (typeof thumbFor !== "function") return;
+  for (const img of document.querySelectorAll("img[data-thumb]:not([data-tried])")) {
+    img.dataset.tried = "1"; img.style.display = "none";
+    Promise.resolve(thumbFor(img.dataset.thumb)).then(u => { if (!u) return; img.src = u; img.style.display = ""; const e = img.parentNode && img.parentNode.querySelector(`[data-emo="${img.dataset.thumb}"]`); if (e) e.remove(); }).catch(() => { });
+  }
+}
+// a little car wearing the part
+function tunePic(k, v) {
+  const hex = c => "#" + (c >>> 0).toString(16).padStart(6, "0");
+  const lift = k === "stance_low" ? 3 : k === "stance_slammed" ? 6 : k === "stance_high" ? -6 : 0;
+  const glow = k.startsWith("glow_") ? `<ellipse cx="38" cy="45" rx="32" ry="5" fill="${hex(v[2])}" opacity=".85"/><ellipse cx="38" cy="45" rx="36" ry="8" fill="${hex(v[2])}" opacity=".3"/>` : "";
+  const wheelY = 40 - Math.min(0, lift) * 0.4;
+  const extra = k === "spoiler_wing" ? `<path d="M6 ${16 + lift} h12 M9 ${16 + lift} v6 M15 ${16 + lift} v6" stroke="#ff8a3c" stroke-width="3" stroke-linecap="round"/>`
+    : k === "spoiler_lip" ? `<path d="M8 ${23 + lift} h8" stroke="#ff8a3c" stroke-width="3" stroke-linecap="round"/>`
+    : k === "bumper_sport" ? `<path d="M64 ${33 + lift} h8 v5 h-10" fill="#ff8a3c"/>` : "";
+  const hl = k.startsWith("stance") ? `<path d="M10 52 h56" stroke="#7fe39a" stroke-width="2" stroke-dasharray="3 3"/>` : "";
+  return `<svg viewBox="0 0 76 56" aria-hidden="true">${glow}${hl}<g transform="translate(0 ${lift})"><path d="M6 36 q0 -8 8 -9 l10 -1 l9 -9 h18 l10 9 l7 1 q6 1 6 9 v3 h-68z" fill="#5ad1ff"/><path d="M27 25 l7 -7 h7 v7z M44 18 h6 l8 7 h-14z" fill="#1d2a3a"/>${extra}</g><circle cx="20" cy="${wheelY}" r="6" fill="#111"/><circle cx="20" cy="${wheelY}" r="2.5" fill="#bbb"/><circle cx="56" cy="${wheelY}" r="6" fill="#111"/><circle cx="56" cy="${wheelY}" r="2.5" fill="#bbb"/></svg>`;
 }
 async function shopCmd(p, i) {
   if (p === "credbuy") { credBuy(i); return true; }
@@ -15592,7 +15738,26 @@ async function pieceShot(id) {
       .build .bitem img, .build .bitem i { width: 64px !important; height: 64px !important; font-size: 28px !important; }
       #buildPreview img { width: 78px; height: 78px; }
     }
-    @media (max-height: 520px) { #buildPreview img { width: 64px; height: 64px; } #buildPreview { padding: 5px; } }`;
+    @media (max-height: 520px) { #buildPreview img { width: 64px; height: 64px; } #buildPreview { padding: 5px; } }
+    /* Phones on their side: everything has to fit in the height. The kinds become one row you swipe sideways,
+       the panels end above the bottom edge and scroll inside, and the tools sit two to a row so Done is always
+       on screen (it's moved to the top as well). */
+    @media (max-height: 560px) {
+      .build-left { top: calc(env(safe-area-inset-top, 0px) + 50px) !important; bottom: 10px !important; gap: 6px !important; padding: 8px !important; overflow: hidden; }
+      .build-left .build-head { font-size: 12px; }
+      #buildPreview { padding: 4px !important; gap: 8px !important; } #buildPreview img { width: 48px !important; height: 48px !important; }
+      #buildPreview b { font-size: 12px !important; } #buildPreview small { font-size: 10px !important; margin-top: 1px !important; }
+      .build-left > p, .build-left .build-hint { display: none !important; }
+      .build-cats { flex-wrap: nowrap !important; overflow-x: auto; overflow-y: hidden; flex: 0 0 auto; padding-bottom: 2px; scrollbar-width: none; }
+      .build-cats::-webkit-scrollbar { display: none; }
+      .build-cats > * { flex: 0 0 auto; padding: 5px 10px !important; font-size: 11px !important; }
+      .build .bitem img, .build .bitem i { width: 52px !important; height: 52px !important; font-size: 24px !important; }
+      .build-actions { top: calc(env(safe-area-inset-top, 0px) + 50px) !important; bottom: auto !important; max-height: calc(100% - env(safe-area-inset-top, 0px) - 62px); overflow-y: auto; width: min(230px, 30vw) !important;
+        display: grid !important; grid-template-columns: 1fr 1fr; gap: 5px !important; padding: 7px !important; align-content: start; scrollbar-width: none; }
+      .build-actions::-webkit-scrollbar { display: none; }
+      .build-actions button { padding: 7px 6px !important; font-size: 11px !important; line-height: 1.15; min-height: 0; }
+    }
+    #bDone { order: -1; grid-column: 1 / -1; border-color: rgba(255,255,255,.35) !important; }`;
   document.head.appendChild(css);
 })();
 function drawerPictures() {
@@ -15819,14 +15984,14 @@ function grassInit() {
           if (vLen < 0.01) discard;
           float dist = length(vW - uCam.xz);
           // far off, the upper layers thin out to nothing so the carpet never shimmers
-          if (uShell > 1.0 - smoothstep(30.0, 80.0, dist) * 0.85) discard;
-          vec4 tp = texture2D(uTips, vW * (vKind > 1.5 ? 2.2 : 3.4));
+          if (uShell > 1.0 - smoothstep(18.0, 55.0, dist) * 0.9) discard;
+          vec4 tp = texture2D(uTips, vW * (vKind > 1.5 ? 0.2 : 0.3));   // one blade every 1.5 to 2 cm; any finer and it shimmers into noise
           float need = uShell * (vKind > 2.5 ? 1.25 : 1.0);
           if (tp.r < need) discard;
           if (vKind > 2.5 && tp.g < 0.45) discard;
-          vec3 lawnLo = vec3(0.07, 0.15, 0.04), lawnHi = vec3(0.26, 0.46, 0.10), wildLo = vec3(0.13, 0.16, 0.05), wildHi = vec3(0.45, 0.46, 0.17);
+          vec3 lawnLo = vec3(0.10, 0.20, 0.06), lawnHi = vec3(0.24, 0.42, 0.11), wildLo = vec3(0.16, 0.20, 0.07), wildHi = vec3(0.34, 0.38, 0.14);   // close together: a soft carpet, not specks
           vec3 lo = vKind < 1.5 ? lawnLo : wildLo, hi = vKind < 1.5 ? lawnHi : wildHi;
-          diffuseColor.rgb = mix(lo, hi, uShell) * (0.82 + tp.g * 0.3);
+          diffuseColor.rgb = mix(lo, hi, uShell) * (0.9 + tp.g * 0.14);
           if (vKind < 1.5) diffuseColor.rgb *= 0.9 + 0.14 * step(0.5, fract(vW.x / 5.0));   // mowing stripes on the lawns`);
     };
     m.customProgramCacheKey = () => "gill-grass-" + i;
@@ -15864,7 +16029,7 @@ BOOTLOG("game_city2.js");
    Every building you can reach is solid even while it's still a picture, so nobody walks or drives through one.
    Rules (tweak here): CITY2.FADE seconds to fade in; CITY2.BATCH the most houses in one street batch; CITY2.SOLID how far
    round you pictures are made solid (m). */
-const CITY2 = { FADE: 0.7, BATCH: 40, SOLID: 170, fades: [], ghosts: new Map(), t: 0 };
+const CITY2 = { FADE: 1.4, BATCH: 40, SOLID: 170, AHEAD: 3.5, fades: [], ghosts: new Map(), t: 0, last: null, vx: 0, vz: 0, fx: 0, fz: 1 };
 function cityFadeIn(blk, then) {
   if (!blk || !blk.mats) { then && then(); return; }
   for (const m of blk.mats) { if (m.userData.fadeKeep === undefined) m.userData.fadeKeep = [m.transparent, m.opacity, m.depthWrite]; m.transparent = true; m.opacity = 0; m.needsUpdate = true; }
@@ -15895,16 +16060,34 @@ function cityReveal(batch) {
   for (const h of batch.ready) { h.batch = null; if (!h.made) continue; h.made.mesh.visible = true; const blk = h.made; cityFadeIn(blk, () => { if (h.made === blk) { h.shown = true; if (typeof CK !== "undefined") CK.dirty = true; } }); }
 }
 // the next street: the nearest house still to build, and every other one on its street close enough to need building
+// THE CITY COMES UP AHEAD OF YOU. Where you'll be in a few seconds (from how fast and which way you're going, on
+// foot or driving) is where the real buildings are made, and everything in the half circle in front of you comes in
+// out to half as far again as the rest, so it's all standing (and faded in) well before you get there. Turn, and the
+// new half in front is the first to come in. Behind you they're kept a while before going back to pictures.
+function cityReach(h, p) {
+  const dx = h.x - p.x, dz = h.z - p.z, d = Math.hypot(dx, dz) || 1, front = (dx * CITY2.fx + dz * CITY2.fz) / d;
+  return d / (front > 0 ? 1 + 0.5 * front : 1);   // the distance as it counts: in front, it counts as nearer
+}
 ggStreamTick = function (dt) {
-  if (!GG || (ggT -= dt) > 0) return; ggT = 0.4;
-  const p = koda.pos;
-  for (const h of GG_HOUSES) if (h.made && !h.batch && Math.hypot(h.x - p.x, h.z - p.z) > GG_R + 50) ggUnmake(h);
+  if (!GG) return;
+  // which way and how fast: smoothed, so a jitter of the stick doesn't swing the city round
+  if (koda) {
+    const L = CITY2.last; if (L && dt > 0) { const k = Math.min(1, dt * 2); CITY2.vx += ((koda.pos.x - L.x) / dt - CITY2.vx) * k; CITY2.vz += ((koda.pos.z - L.z) / dt - CITY2.vz) * k; }
+    CITY2.last = { x: koda.pos.x, z: koda.pos.z };
+    const sp = Math.hypot(CITY2.vx, CITY2.vz);
+    if (sp > 0.8) { CITY2.fx = CITY2.vx / sp; CITY2.fz = CITY2.vz / sp; }
+    else if (typeof camera !== "undefined") { const f = new THREE.Vector3(); camera.getWorldDirection(f); const l = Math.hypot(f.x, f.z) || 1; CITY2.fx = f.x / l; CITY2.fz = f.z / l; }
+  }
+  if ((ggT -= dt) > 0) return; ggT = 0.3;
+  const sp = Math.min(40, Math.hypot(CITY2.vx, CITY2.vz)), p = { x: koda.pos.x + CITY2.vx * Math.min(1, sp / 40) * CITY2.AHEAD, z: koda.pos.z + CITY2.vz * Math.min(1, sp / 40) * CITY2.AHEAD };
+  p.x = koda.pos.x + CITY2.vx * CITY2.AHEAD; p.z = koda.pos.z + CITY2.vz * CITY2.AHEAD;   // where you'll be in a few seconds
+  for (const h of GG_HOUSES) if (h.made && !h.batch && cityReach(h, p) > GG_R + 60 && Math.hypot(h.x - koda.pos.x, h.z - koda.pos.z) > GG_R * 0.8) ggUnmake(h);
   if (!phone) { let swaps = 0; for (const h of GG_HOUSES) { if (swaps >= 2) break; if (!h.made || h.busy || h.batch || h.type === "trafficlight" || !CK_HI_SET.has((GG_MODEL[h.type] || [])[0])) continue;
     const want = h.hi ? ggWantHi(h, 30) : ggWantHi(h); if (want !== !!h.hi) { swaps++; ggSwap(h, want); } } }
   if (ggQueue > 0) return;
-  const todo = GG_HOUSES.filter(h => !h.made && !h.busy && !h.gone && !h.batch && Math.hypot(h.x - p.x, h.z - p.z) < GG_R);
+  const todo = GG_HOUSES.filter(h => !h.made && !h.busy && !h.gone && !h.batch && (cityReach(h, p) < GG_R || Math.hypot(h.x - koda.pos.x, h.z - koda.pos.z) < GG_R * 0.6));
   if (!todo.length) return;
-  todo.sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
+  todo.sort((a, b) => cityReach(a, p) - cityReach(b, p));
   const streets = []; const take = [];
   for (const h of todo) { const k = streetOf(h); if (!streets.includes(k)) streets.push(k); if (streets.length > 2 || take.length >= CITY2.BATCH) break; }
   for (const h of todo) if (streets.includes(streetOf(h)) && take.length < CITY2.BATCH) take.push(h);
@@ -15925,7 +16108,8 @@ function citySolidTick() {
     const g = CITY2.ghosts.get(h);
     if (need && !g) {
       const [, ht, foot] = GG_MODEL[h.type] || ["matchbox", 5, 9], yaw = Math.round((h.yaw = h.yaw ?? ggFacing(h)) / (Math.PI / 2)) % 2 !== 0;
-      const w = Math.min(Math.max(h.w || foot, 3), foot * 1.2) / 2, d = Math.min(Math.max(h.d || foot, 3), foot * 1.2) / 2, hw = yaw ? d : w, hd = yaw ? w : d, base = terrainAt(h.x, h.z);
+      const w = Math.min(Math.max(h.w || foot, 3), foot * 1.2) * 0.36, d = Math.min(Math.max(h.d || foot, 3), foot * 1.2) * 0.36,   // the house, not its yard or pavement
+        hw = yaw ? d : w, hd = yaw ? w : d, base = terrainAt(h.x, h.z);
       const b = { minX: h.x - hw, maxX: h.x + hw, minZ: h.z - hd, maxZ: h.z + hd, top: base + ht, base, mats: [], ghost: true };
       blockers.push(b); CITY2.ghosts.set(h, b);
     } else if (!need && g) { const i = blockers.indexOf(g); if (i >= 0) blockers.splice(i, 1); CITY2.ghosts.delete(h); }
@@ -16198,6 +16382,323 @@ function qualityTick(dt) {
 }
 // after every other system's tick (so what it hides stays hidden for this frame's drawing), timed by the clock
 { let last = 0; const _ttQ = townTick; townTick = function (dt) { _ttQ(dt); try { const now = performance.now(); const d = now - (last || now); if (d > 2 || !last) { qualityTick(Math.min(0.5, d / 1000)); last = now; } } catch (e) { } }; }
+/* ---------- everything in the city can be moved ----------
+   Things the city puts up by itself that aren't built from the piece catalogue (awnings, prayer points, flower
+   beds, bushes, the trees in the parks) are registered here as street pieces, so in the builder they can be
+   picked up, carried and put down, or taken away, like anything else. A move is saved as a piece with model
+   "scene" and the thing's own name (label), and on the next visit the very same object is moved there again.
+   Prayer points also keep clear of the roads now: any that would stand on one steps to the nearest open ground. */
+var SCENE_MOVES = new Map();
+function sceneProp(name, obj, x, z, blk, extra) {
+  if (typeof STREET_PROPS === "undefined" || !obj) return null;
+  obj.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(obj), sz = box.getSize(new THREE.Vector3());
+  const sp = Object.assign({ id: "scene:" + name + ":" + Math.round(x) + "," + Math.round(z), name, kind: "scene", m: obj, blk: blk || null, x, z, yaw: obj.rotation.y, w: +Math.max(0.4, sz.x).toFixed(2), d: +Math.max(0.4, sz.z).toFixed(2), h: +Math.max(0.3, sz.y).toFixed(2) }, extra || {});
+  STREET_PROPS.push(sp);
+  const mv = SCENE_MOVES.get(sp.id); if (mv) { SCENE_MOVES.delete(sp.id); sceneApply(sp, mv); }
+  if (typeof cityProps === "function" && typeof placed !== "undefined" && placed.length) cityProps();   // the builder can pick it up straight away
+  return sp;
+}
+// put a scene piece where a saved record says (or take it away)
+function sceneApply(sp, rec) {
+  const o = sp.m;
+  if (rec.y != null && rec.y <= -90) {   // taken away
+    if (o.parent) o.parent.remove(o);
+    if (sp.blk) { const i = blockers.indexOf(sp.blk); if (i >= 0) { blockers.splice(i, 1); navMark(sp.blk); } }
+    sp.made = true; return;
+  }
+  const dx = rec.x - sp.x, dz = rec.z - sp.z, dy = terrainAt(rec.x, rec.z) - terrainAt(sp.x, sp.z);
+  o.position.x += dx; o.position.z += dz; o.position.y += dy;
+  if (rec.rot != null) o.rotation.y = rec.rot;
+  if (!o.parent) scene.add(o);
+  if (sp.blk) { const b = sp.blk; if (!blockers.includes(b)) blockers.push(b); navMark(b); b.minX += dx; b.maxX += dx; b.minZ += dz; b.maxZ += dz; b.base += dy; b.top += dy; navMark(b); }
+  if (sp.roof) { sp.roof.x = rec.x; sp.roof.z = rec.z; }
+  if (sp.shrine) { sp.shrine.x = rec.x; sp.shrine.z = rec.z; }
+  sp.x = rec.x; sp.z = rec.z; sp.yaw = o.rotation.y;
+}
+{
+  const make0 = makePiece;
+  makePiece = async function (rec) {
+    if (rec && rec.model === "scene") {
+      const sp = typeof STREET_PROPS !== "undefined" && STREET_PROPS.find(s => s.id === rec.label);
+      const made = { rec, meshes: [], blocks: [], roofs: [], lamps: [] };
+      if (!sp) { SCENE_MOVES.set(rec.label, rec); return made; }
+      sceneApply(sp, rec);
+      if (rec.y != null && rec.y <= -90) return made;
+      made.meshes.push(sp.m); if (sp.blk) { made.blocks.push(sp.blk); sp.blk.piece = made; }
+      made.city = { prop: sp }; sp.made = made;
+      return made;
+    }
+    return make0.apply(this, arguments);
+  };
+  const unmake0 = unmakePiece;
+  unmakePiece = function (made) {
+    const r = unmake0.apply(this, arguments);
+    // a scene piece being carried: out of the way (and out of everyone's path) until it's put down
+    const sp = made && made.city && made.city.prop;
+    if (sp && sp.kind === "scene") { if (sp.m.parent) sp.m.parent.remove(sp.m); if (sp.blk) { const i = blockers.indexOf(sp.blk); if (i >= 0) { blockers.splice(i, 1); navMark(sp.blk); } } }
+    return r;
+  };
+}
+// the awnings the city puts up
+{
+  const aw0 = buildAwnings;
+  buildAwnings = function () { const r = aw0.apply(this, arguments); for (const a of roofs) if (a.group && !a.sp) a.sp = sceneProp("awning", a.group, a.x, a.z, null, { roof: a }); return r; };
+}
+// prayer points: off the roads, and movable
+{
+  const sh0 = buildShrines;
+  buildShrines = function () {
+    const r = sh0.apply(this, arguments);
+    for (const sh of shrines) {
+      const g = sh.flame && sh.flame.parent; if (!g) continue;
+      const blk = blockers.find(b => Math.abs(b.minX - (sh.x - 0.45)) < 1e-6 && Math.abs(b.minZ - (sh.z - 0.45)) < 1e-6) || null;
+      const sp = sceneProp("shrine", g, sh.x, sh.z, blk, { shrine: sh });
+      if (sp && onRoad(sh.x, sh.z, 2.6)) {
+        const to = { x: sh.x, z: sh.z }; clearOfRoads(to, 2.6, 60, false);
+        if (to.x !== sh.x || to.z !== sh.z) sceneApply(sp, { x: to.x, z: to.z, rot: 0, y: null });
+      }
+    }
+    return r;
+  };
+}
+/* ---------- conversations: people in the city talk about what is going on ----------
+   Walk up to anyone (a stall keeper, a barber, a passer-by on the pavement) and press ACTION. They pick the
+   conversation that fits best right now: the time of day, where you are, which song you're on, how many prayer
+   points you've lit, whether you've got money or a car. Each one is a few lines back and forth with Koda.
+   Every conversation you've had is kept in your save (save.talks), and the TALKS list on the pause screen shows
+   them all again, with where and when you had them. The full list of conversations, with what each one needs,
+   is written out in docs/gill_conversations.md (made from this file by tools/gill_talk_record.js).
+   Rules (tweak here):
+     TALK.GAP   seconds between lines
+     TALK.R     how close you stand to someone to talk (m)
+   A conversation's "when" can ask for:
+     time: "morning" | "day" | "evening" | "night"      song: the mission number (0 is Hold Me Down), or [from, to]
+     free: true (free roam, no mission)                 lit: the fewest prayer points lit
+     broke: true (under 20 credits)                     rich: true (200 credits or more)
+     driving: true (a car of yours is close by)          place: a word in the street or town name (lower case)
+   Lines can use {street}, {town}, {time}, {song}, {lit}, {name}. "k" is Koda, "t" is them. */
+const TALK = { GAP: 2.6, R: 2.8, busy: false };
+
+const TALK_NAMES = { vendor: "Vendor", realtor: "Estate agent", barber: "Barber", mechanic: "Mechanic", marshal: "Taxi marshal", musician: "Street musician", elder: "Elder", guard: "Security guard", walker: "Passer-by", local: "Local" };
+
+const CONVOS = [
+  // ---- anyone, any time ----
+  { id: "any-hello", who: ["any"], lines: [["t", "Eita! You're the one they talk about, with the music following you."], ["k", "Depends who's talking."], ["t", "Everybody. Go well."]] },
+  { id: "any-veil", who: ["any"], lines: [["t", "Since the Veil broke, the streets don't sit still. My shortcut moved twice this week."], ["k", "Moved where?"], ["t", "If I knew that it wouldn't be a shortcut, would it."]] },
+  { id: "any-gill", who: ["any"], lines: [["t", "My gran used to say it every morning. Good intentions last longest."], ["k", "Mine too."], ["t", "Then we both had wise grans."]] },
+  { id: "any-street", who: ["any"], lines: [["t", "You know {street}? I grew up right here."], ["k", "Still feels like home?"], ["t", "On a good day. Today's a good day."]] },
+  { id: "any-town", who: ["any"], lines: [["t", "Welcome to {town}. Don't believe what they say about us."], ["k", "What do they say?"], ["t", "That we're the best. It's worse. We're better."]] },
+  { id: "any-shoes", who: ["any"], lines: [["t", "Those kicks are clean. Where'd you get them?"], ["k", "Earned them."], ["t", "That's the best shop there is."]] },
+  { id: "any-music", who: ["any"], lines: [["t", "Can you hear that? Like a song coming out of the walls."], ["k", "I hear it."], ["t", "Thought I was going mad. Thank you."]] },
+  { id: "any-taxi", who: ["any"], lines: [["t", "The hover-taxis are running late again."], ["k", "When are they ever early?"], ["t", "Once. In 2009. People still talk about it."]] },
+  { id: "any-load", who: ["any"], lines: [["t", "Lights went off on our side last night, then came back on singing."], ["k", "Singing?"], ["t", "Humming, fine. But in tune."]] },
+  { id: "any-zora", who: ["any"], lines: [["t", "The girl in the posters. Zora. You looking for her?"], ["k", "Every day."], ["t", "Then I'll keep my eyes open for you."]] },
+  { id: "any-wardens", who: ["any"], lines: [["t", "The wardens came through earlier, asking questions."], ["k", "What did you tell them?"], ["t", "That I'm a simple person who sees nothing. Very convincing."]] },
+  { id: "any-kota", who: ["any"], lines: [["t", "Have you eaten? There's a kota place two streets down."], ["k", "With chips and polony?"], ["t", "And atchar. Don't be shy with the atchar."]] },
+  { id: "any-rain", who: ["any"], lines: [["t", "Smells like rain coming."], ["k", "Good for the gardens."], ["t", "Bad for my washing. You win some."]] },
+  { id: "any-jog", who: ["any"], lines: [["t", "You run everywhere. Don't you get tired?"], ["k", "Walking takes too long."], ["t", "Spoken like someone with young knees."]] },
+  { id: "any-build", who: ["any"], lines: [["t", "Somebody built a whole wall here overnight. Brick by brick."], ["k", "People are fixing things."], ["t", "Then the city's not finished with us yet."]] },
+
+  // ---- by time of day ----
+  { id: "morning-coffee", who: ["any"], when: { time: "morning" }, lines: [["t", "Morning! Too early for anything but tea."], ["k", "Rooibos?"], ["t", "Five sugars. Don't judge."]] },
+  { id: "morning-school", who: ["any"], when: { time: "morning" }, lines: [["t", "Kids are running late for school again. Every single morning."], ["k", "I was one of them."], ["t", "Look at you now. Still running."]] },
+  { id: "morning-queue", who: ["marshal"], when: { time: "morning" }, lines: [["t", "Morning rush! Town, town, town!"], ["k", "Is there space?"], ["t", "There's always space. Breathe in."]] },
+  { id: "day-heat", who: ["any"], when: { time: "day" }, lines: [["t", "This sun is not playing today."], ["k", "Find some shade."], ["t", "I am the shade. Stand behind me."]] },
+  { id: "day-lunch", who: ["vendor"], when: { time: "day" }, lines: [["t", "Lunch time! Vetkoek, mince, the works."], ["k", "How much for the works?"], ["t", "For you? The same as everybody. But with a smile."]] },
+  { id: "evening-home", who: ["any"], when: { time: "evening" }, lines: [["t", "Sun's going down. Everybody's heading home."], ["k", "Not me."], ["t", "Then mind yourself after dark."]] },
+  { id: "evening-braai", who: ["any"], when: { time: "evening" }, lines: [["t", "Can you smell that braai? Somebody's celebrating."], ["k", "Celebrating what?"], ["t", "It's Friday somewhere. That's enough."]] },
+  { id: "evening-lamps", who: ["elder"], when: { time: "evening" }, lines: [["t", "Watch the street lamps come on, one by one."], ["k", "They hum when they light."], ["t", "They hum the old songs. Listen properly."]] },
+  { id: "night-late", who: ["any"], when: { time: "night" }, lines: [["t", "What are you doing out this late?"], ["k", "Looking for someone."], ["t", "At this hour, they're looking for you too. Be careful."]] },
+  { id: "night-drones", who: ["any"], when: { time: "night" }, lines: [["t", "The drones' lights are brighter at night. You can see them coming."], ["k", "And they can see you."], ["t", "So stay under the awnings. Old trick."]] },
+  { id: "night-guard", who: ["guard"], when: { time: "night" }, lines: [["t", "Night shift. Just me and the moths."], ["k", "Quiet?"], ["t", "Too quiet. I like a bit of noise, it tells me where trouble is."]] },
+  { id: "night-musician", who: ["musician"], when: { time: "night" }, lines: [["t", "Night's when the songs come out properly."], ["k", "Play me one."], ["t", "This one's for whoever you're missing."]] },
+
+  // ---- by role ----
+  { id: "vendor-mango", who: ["vendor"], lines: [["t", "Mangoes, sweet ones! Taste one."], ["k", "That is sweet."], ["t", "Told you. I don't lie about mangoes."]] },
+  { id: "vendor-airtime", who: ["vendor"], lines: [["t", "Airtime, data, sweets. What you need?"], ["k", "Just looking."], ["t", "Looking is free. Buying is better."]] },
+  { id: "vendor-credit", who: ["vendor"], when: { broke: true }, lines: [["t", "You look like you're counting coins."], ["k", "Something like that."], ["t", "Take a job from your bag. Come back rich, buy everything."]] },
+  { id: "vendor-rich", who: ["vendor"], when: { rich: true }, lines: [["t", "Big spender! I can tell by the walk."], ["k", "You can tell that?"], ["t", "Twenty years at this stall. I can tell everything."]] },
+  { id: "realtor-starter", who: ["realtor"], lines: [["t", "Every player gets a starter house. Have you seen yours?"], ["k", "Where is it?"], ["t", "Open your map, I've marked the street for you."]] },
+  { id: "realtor-rich", who: ["realtor"], when: { rich: true }, lines: [["t", "With credits like yours, there's a lovely place on {street}."], ["k", "How lovely?"], ["t", "Garden, fence, view of the stacks. Come look."]] },
+  { id: "realtor-broke", who: ["realtor"], when: { broke: true }, lines: [["t", "Saving up for a place?"], ["k", "Trying."], ["t", "Jobs from the bag pay. A few of those and we'll talk."]] },
+  { id: "barber-fade", who: ["barber"], lines: [["t", "Chiskop or a fade? Sit, sit."], ["k", "Just a line-up."], ["t", "A line-up. Sharp. You'll walk out ten centimetres taller."]] },
+  { id: "barber-news", who: ["barber"], lines: [["t", "In this chair you hear everything."], ["k", "Heard anything about the Circle?"], ["t", "That they're scared of music. Make of that what you will."]] },
+  { id: "mechanic-scrap", who: ["mechanic"], lines: [["t", "Bring me scrap metal and I'll make it worth your while."], ["k", "Where do I find scrap?"], ["t", "Look under anything rusty. The city's full of it."]] },
+  { id: "mechanic-car", who: ["mechanic"], when: { driving: true }, lines: [["t", "That's your car? She's pulling a bit to the left."], ["k", "She's fine."], ["t", "She's fine like my uncle's fine. Bring her in."]] },
+  { id: "marshal-queue", who: ["marshal"], lines: [["t", "Queue here for the hover-taxi. Full in two minutes."], ["k", "You said that ten minutes ago."], ["t", "And I'll say it again. That's the job."]] },
+  { id: "marshal-fare", who: ["marshal"], when: { broke: true }, lines: [["t", "Can't pay the fare? Walk, my friend. Builds character."], ["k", "I've got a lot of character then."], ["t", "Then you'll go far. On foot."]] },
+  { id: "musician-zora", who: ["musician"], lines: [["t", "This one's for Zora."], ["k", "You know her?"], ["t", "Everyone who plays knows her. She taught half of us."]] },
+  { id: "musician-coin", who: ["musician"], lines: [["t", "Drop a coin if it moves you."], ["k", "It moves me."], ["t", "Then it did its work. Coins are a bonus."]] },
+  { id: "elder-before", who: ["elder"], lines: [["t", "Before the Veil fell, this whole street sang."], ["k", "It'll sing again."], ["t", "From your mouth to the ancestors' ears, my child."]] },
+  { id: "elder-gill", who: ["elder"], lines: [["t", "Do you know what they say? Good intentions last longest."], ["k", "What if the intentions fail?"], ["t", "Then the intention still stands. Try again."]] },
+  { id: "elder-walk", who: ["elder"], lines: [["t", "Slow down, child. The city isn't going anywhere."], ["k", "It moves around a lot, though."], ["t", "Ha! Fair. Then run."]] },
+  { id: "guard-move", who: ["guard"], lines: [["t", "Move along, nothing to see."], ["k", "There's never nothing to see."], ["t", "Today there's nothing. Tomorrow, who knows."]] },
+  { id: "guard-tired", who: ["guard"], lines: [["t", "Twelve hours on my feet."], ["k", "Sit down for a minute."], ["t", "If I sit, I sleep. If I sleep, the boss finds out. Hai."]] },
+
+  // ---- by song (how far into the story you are) ----
+  { id: "s0-search", who: ["any"], when: { song: 0 }, lines: [["t", "The Circle took that singer, didn't they? Zora."], ["k", "I'm bringing her back."], ["t", "Then start where the music's loudest."]] },
+  { id: "s0-parts", who: ["elder", "any"], when: { song: 0 }, lines: [["t", "The song broke into pieces when the Veil went up."], ["k", "Four pieces."], ["t", "Find them all. A song only works whole."]] },
+  { id: "s1-seen", who: ["any"], when: { song: 1 }, lines: [["t", "I keep seeing her. On the corner, in windows. Then she's gone."], ["k", "Me too."], ["t", "The emitters bend things. Don't trust your eyes too much."]] },
+  { id: "s1-sneak", who: ["guard", "any"], when: { song: 1 }, lines: [["t", "The searchlights sweep left, then right. Count it."], ["k", "And between?"], ["t", "Between, you move. Quietly."]] },
+  { id: "s2-rubble", who: ["any"], when: { song: 2 }, lines: [["t", "The Veil came down in pieces. Half my street is rubble."], ["k", "I'll help clear it."], ["t", "With what? Oh. With that speed. Okay."]] },
+  { id: "s2-stuck", who: ["any"], when: { song: 2 }, lines: [["t", "My neighbour's stuck behind the fallen wall."], ["k", "Which side?"], ["t", "Follow the shouting. You'll find him."]] },
+  { id: "s3-race", who: ["any"], when: { song: 3 }, lines: [["t", "Streets are open! People are racing all night."], ["k", "Who's winning?"], ["t", "Not me. Never me."]] },
+  { id: "s4-clue", who: ["any"], when: { song: 4 }, lines: [["t", "There's a note pinned on a door near here. In her handwriting."], ["k", "Which door?"], ["t", "One with music coming through it."]] },
+  { id: "s5-vane", who: ["any"], when: { song: 5 }, lines: [["t", "Commander Vane's wardens are everywhere today."], ["k", "Let them come."], ["t", "Brave. Also stretch first. They're big."]] },
+  { id: "s6-help", who: ["any"], when: { song: 6 }, lines: [["t", "You helped my sister last week. Thank you."], ["k", "Just did what anyone would do."], ["t", "Not anyone. You. We've got your back now."]] },
+  { id: "s7-blind", who: ["any"], when: { song: 7 }, lines: [["t", "I can't see the patrols any more. Can you?"], ["k", "No."], ["t", "Then listen to the neighbours. We see everything."]] },
+  { id: "s8-copies", who: ["any"], when: { song: 8 }, lines: [["t", "I saw Zora this morning. Then I saw her again, across the street. At the same time."], ["k", "Copies."], ["t", "Trust what you know about her. Not what you see."]] },
+  { id: "s9-colour", who: ["any"], when: { song: 9 }, lines: [["t", "Is it me, or is there more colour around today?"], ["k", "It's coming back."], ["t", "Then keep doing whatever you're doing."]] },
+  { id: "s10-water", who: ["any"], when: { song: 10 }, lines: [["t", "The water's gone dark by the river. Something moves in it."], ["k", "I'm going after it."], ["t", "Of course you are. Hold your breath."]] },
+  { id: "s11-tower", who: ["any", "elder"], when: { song: 11 }, lines: [["t", "Old Ridge Tower. Everybody's looking up at it tonight."], ["k", "That's where she is."], ["t", "Then the whole city is coming with you."]] },
+  { id: "late-story", who: ["any"], when: { song: [6, 11] }, lines: [["t", "People say you've brought half the songs back already."], ["k", "Half isn't all."], ["t", "Half is more than anyone else did. Keep going."]] },
+
+  // ---- free roam ----
+  { id: "free-explore", who: ["any"], when: { free: true }, lines: [["t", "Just walking around today?"], ["k", "Seeing the city."], ["t", "Go up high somewhere. You can see all the way to the stacks."]] },
+  { id: "free-job", who: ["any"], when: { free: true, broke: true }, lines: [["t", "Looking for work? Check your bag, there are jobs going."], ["k", "What kind?"], ["t", "Deliveries, mostly. You're fast, you'll do fine."]] },
+  { id: "free-build", who: ["any"], when: { free: true }, lines: [["t", "People have been building their own places out by the edge of town."], ["k", "Anyone can?"], ["t", "Anyone with bricks and patience."]] },
+
+  // ---- prayer points ----
+  { id: "lit-none", who: ["elder", "any"], when: { lit: 0, litMax: 0 }, lines: [["t", "Have you found a prayer point yet? Every place has one."], ["k", "What do they do?"], ["t", "Light one and you can always find your way back there."]] },
+  { id: "lit-some", who: ["elder", "any"], when: { lit: 1 }, lines: [["t", "I saw a prayer point light up last night. Was that you?"], ["k", "Maybe."], ["t", "{lit} lit so far, they say. The city remembers."]] },
+  { id: "lit-many", who: ["elder"], when: { lit: 6 }, lines: [["t", "{lit} prayer points burning. I haven't seen that since I was a girl."], ["k", "There are more."], ["t", "Then go. I'll keep praying here."]] },
+
+  // ---- driving ----
+  { id: "car-nice", who: ["any"], when: { driving: true }, lines: [["t", "Is that your car? Very nice."], ["k", "Thanks."], ["t", "Don't park it on my grass. Very nice, but not on the grass."]] },
+  { id: "car-lift", who: ["any"], when: { driving: true }, lines: [["t", "Any chance of a lift to town?"], ["k", "Not today."], ["t", "Ag, it's fine. My legs need the practice."]] },
+
+  // ---- by place ----
+  { id: "place-soweto", who: ["any"], when: { place: "soweto" }, lines: [["t", "Soweto! Best place in the world. Don't argue."], ["k", "Wasn't going to."], ["t", "Smart. You'll do well here."]] },
+  { id: "place-vilakazi", who: ["any"], when: { place: "vilakazi" }, lines: [["t", "Two Nobel prize winners lived on this one street."], ["k", "On Vilakazi?"], ["t", "On Vilakazi. Walk proud."]] },
+  { id: "place-maboneng", who: ["any"], when: { place: "maboneng" }, lines: [["t", "Every wall in Maboneng is a painting."], ["k", "Who painted them?"], ["t", "Everyone. That's the point."]] },
+  { id: "place-park", who: ["any"], when: { place: "park station" }, lines: [["t", "The trains run under us now. You can feel them in your feet."], ["k", "Where do they go?"], ["t", "Every station on the line. Step on the platform and ask."]] },
+  { id: "place-hatfield", who: ["any"], when: { place: "hatfield" }, lines: [["t", "Students everywhere. Hatfield never sleeps."], ["k", "Do you?"], ["t", "Between exams. Barely."]] },
+  { id: "place-union", who: ["any"], when: { place: "union" }, lines: [["t", "The gardens by the Union Buildings are beautiful this time of year."], ["k", "When aren't they?"], ["t", "Good answer."]] },
+  { id: "place-monte", who: ["any"], when: { place: "monte" }, lines: [["t", "Up on Monte Sole you can see the whole valley."], ["k", "Worth the climb?"], ["t", "Every step."]] },
+  { id: "place-cosmos", who: ["any"], when: { place: "cosmos" }, lines: [["t", "Cosmos City is growing every week. New houses everywhere."], ["k", "Who's moving in?"], ["t", "People like you. People like me."]] },
+  { id: "place-randburg", who: ["any"], when: { place: "randburg" }, lines: [["t", "Randburg traffic. Don't even start me."], ["k", "I'm on foot."], ["t", "Then you're winning."]] },
+  { id: "place-mall", who: ["any"], when: { place: "mall" }, lines: [["t", "The mall's got everything. Except parking."], ["k", "I don't need parking."], ["t", "Lucky. Very lucky."]] },
+  { id: "place-n-road", who: ["any"], when: { place: "n1" }, lines: [["t", "Walking next to the N1? Are you crazy?"], ["k", "There's a rail."], ["t", "Stay behind the rail then. Promise me."]] }
+];
+
+function talkTime() { const h = typeof DAY !== "undefined" ? DAY.hour : 12; return h >= 5 && h < 10 ? "morning" : h >= 10 && h < 17 ? "day" : h >= 17 && h < 20 ? "evening" : "night"; }
+function talkPlace() {
+  if (typeof GG_HOUSES === "undefined" || !koda) return { street: "this street", town: "this place" };
+  let best = null, bd = 1e9; for (const h of GG_HOUSES) { if (!h.address) continue; const d = Math.abs(h.x - koda.pos.x) + Math.abs(h.z - koda.pos.z); if (d < bd) { bd = d; best = h; } }
+  if (!best || bd > 400) return { street: "this street", town: "this place" };
+  const parts = best.address.split(","), street = (parts[0] || "").replace(/^\s*\d+\s*/, "").trim() || "this street", town = (parts[parts.length - 1] || "").trim() || "this place";
+  return { street, town };
+}
+function talkCtx() {
+  const lit = save && save.shrines ? Object.keys(save.shrines).length : 0, money = typeof wallet === "function" ? wallet() : 0, pl = talkPlace();
+  const mc = typeof life !== "undefined" && life && life.myCar, driving = !!(mc && koda && Math.hypot(mc.x - koda.pos.x, mc.z - koda.pos.z) < 40);
+  return { time: talkTime(), song: mission && !mission.def.free ? mission.index : -1, free: !mission || !!mission.def.free, songName: mission && mission.def.song || "", lit, money, driving, street: pl.street, town: pl.town, place: (pl.street + " " + pl.town).toLowerCase() };
+}
+// how well a conversation fits right now: 0 means it doesn't, more means it's more about this moment
+function talkFit(c, role, x) {
+  if (!c.who.includes(role) && !c.who.includes("any")) return 0;
+  let s = c.who.includes(role) ? 3 : 1; const w = c.when || {};
+  if (w.time) { if (w.time !== x.time) return 0; s += 2; }
+  if (w.song != null) { const [a, b] = Array.isArray(w.song) ? w.song : [w.song, w.song]; if (x.song < a || x.song > b) return 0; s += 4; }
+  if (w.free) { if (!x.free) return 0; s += 2; }
+  if (w.lit != null) { if (x.lit < w.lit) return 0; s += 2; }
+  if (w.litMax != null && x.lit > w.litMax) return 0;
+  if (w.broke) { if (x.money >= 20) return 0; s += 2; }
+  if (w.rich) { if (x.money < 200) return 0; s += 2; }
+  if (w.driving) { if (!x.driving) return 0; s += 2; }
+  if (w.place) { if (!x.place.includes(w.place)) return 0; s += 5; }
+  return s;
+}
+function talkPick(role) {
+  const x = talkCtx(), heard = (save.talks || {});
+  let best = [], bs = 0;
+  for (const c of CONVOS) { let f = talkFit(c, role, x); if (!f) continue;
+    // ones you haven't had come first; after that, the ones you heard longest ago
+    const h = heard[c.id]; f += h ? -6 + Math.min(5, (Date.now() - h.last) / 3.6e6) : 4; f += Math.random() * 1.5;
+    if (f > bs + 0.01) { bs = f; best = [c]; } else if (Math.abs(f - bs) <= 0.01) best.push(c); }
+  return { c: best[0] || null, x };
+}
+function talkFill(s, x, name) { return s.replace(/\{street\}/g, x.street).replace(/\{town\}/g, x.town).replace(/\{time\}/g, x.time).replace(/\{song\}/g, x.songName).replace(/\{lit\}/g, x.lit).replace(/\{name\}/g, name); }
+function talkSay(who, text) {
+  pushMsg("note", text, 4);
+  const box = $("msgs"), el = box && box.lastElementChild; if (el && el.dataset.text === text) { el.querySelector("b").textContent = who.toUpperCase(); el.classList.add(who === "Koda" ? "msg-koda" : "msg-talk"); }
+}
+function talkRun(role, a, onEnd) {
+  if (TALK.busy) return true;
+  const { c, x } = talkPick(role); if (!c) return false;
+  const name = TALK_NAMES[role] || "Local"; TALK.busy = true;
+  if (a && koda) { a.faceTo(koda.pos.x, koda.pos.z); try { a.play("talk"); } catch (e) { } }
+  c.lines.forEach(([s, line], i) => later(i * TALK.GAP, () => { talkSay(s === "k" ? "Koda" : name, talkFill(line, x, name)); }));
+  later(c.lines.length * TALK.GAP, () => { TALK.busy = false; if (a) try { a.play("idle"); } catch (e) { } if (onEnd) onEnd(); });
+  // kept: when and where you had it, and how often
+  save.talks = save.talks || {}; const h = save.talks[c.id] || { n: 0, first: Date.now() };
+  Object.assign(h, { n: h.n + 1, last: Date.now(), who: name, where: x.street + ", " + x.town, time: x.time }); save.talks[c.id] = h; writeSave();
+  return true;
+}
+// everyone you can walk up to: the people at work, the townsfolk standing about, and the people walking the pavements
+const _talkAmb = talkToAmbient;
+talkToAmbient = function () {
+  if (!koda) return false;
+  const pp = people.find(p => !p.made.gone && dist2(p.a.pos, koda.pos) < TALK.R);
+  if (pp) { const r = ROLES[pp.role] ? pp.role : "vendor"; if (pp.role === "realtor" && typeof lifeHomeHint === "function") lifeHomeHint(); return talkRun(r, pp.a); }
+  const p = ambient.find(p => dist2(p.a.pos, koda.pos) < TALK.R);
+  if (p) { if (p.job === "sell") return _talkAmb(); if (p.job === "walk") { p.wait = TALK.GAP * 4; p.to = null; } return talkRun("local", p.a); }
+  const w = typeof WALKERS !== "undefined" && WALKERS.find(w => w.a.root.visible && dist2(w.a.pos, koda.pos) < TALK.R);
+  if (w) { w.wait = Math.max(w.wait || 0, TALK.GAP * 4); return talkRun("walker", w.a); }
+  return false;
+};
+
+// the TALKS list on the pause screen: every conversation you've had, newest first, word for word
+function talksHTML() {
+  const T = save.talks || {}, ids = Object.keys(T).sort((a, b) => T[b].last - T[a].last), byId = Object.fromEntries(CONVOS.map(c => [c.id, c]));
+  if (!ids.length) return `<p class="talks-none">No conversations yet. Walk up to someone and press ACTION.</p>`;
+  const esc = s => String(s).replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
+  return `<p class="talks-count">${ids.length} of ${CONVOS.length} conversations</p>` + ids.filter(id => byId[id]).map(id => { const h = T[id], c = byId[id], x = { street: "the street", town: (h.where || "").split(", ").pop(), time: h.time, songName: "", lit: "" };
+    return `<div class="talk-rec"><small>${esc(h.who || "")} · ${esc(h.where || "")} · ${esc(h.time || "")}${h.n > 1 ? " · " + h.n + " times" : ""}</small>${c.lines.map(([s, l]) => `<p><b>${s === "k" ? "Koda" : esc(h.who || "")}</b> ${esc(talkFill(l, x, h.who || ""))}</p>`).join("")}</div>`; }).join("");
+}
+(function talksButton() {
+  const bar = $("pauseBtns"); if (!bar || $("talksBtn")) return;
+  const b = document.createElement("button"); b.className = "ghost"; b.id = "talksBtn"; b.textContent = "Talks"; bar.insertBefore(b, $("quitBtn"));
+  const panel = document.createElement("div"); panel.id = "talksPanel"; panel.className = "talks-panel hidden"; panel.innerHTML = `<div class="talks-head"><b>TALKS</b><button class="ghost" id="talksClose">Close</button></div><div class="talks-list"></div>`;
+  $("pause").appendChild(panel);
+  b.onclick = () => { panel.querySelector(".talks-list").innerHTML = talksHTML(); panel.classList.remove("hidden"); };
+  panel.querySelector("#talksClose").onclick = () => panel.classList.add("hidden");
+  const st = document.createElement("style");
+  st.textContent = `.talks-panel{position:absolute;inset:max(12px,env(safe-area-inset-top)) 12px 12px 12px;z-index:80;background:#0c0c11;border:1px solid rgba(255,255,255,.12);border-radius:14px;display:flex;flex-direction:column;color:#eee}
+.talks-panel.hidden{display:none}.talks-head{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,.1)}
+.talks-list{overflow-y:auto;padding:10px 14px;-webkit-overflow-scrolling:touch}.talk-rec{margin:0 0 14px;padding:10px 12px;background:rgba(255,255,255,.05);border-radius:10px}
+.talk-rec small{display:block;opacity:.55;margin-bottom:6px;font-size:11px}.talk-rec p{margin:3px 0;font-size:13px;line-height:1.35}.talk-rec b{color:#c9f26b;margin-right:4px}
+.talks-count,.talks-none{opacity:.6;font-size:12px;margin:0 0 10px}.msg-koda b{color:#c9f26b}.msg-talk b{color:#ffd27a}`;
+  document.head.appendChild(st);
+})();
+/* ---------- carry on where you were ----------
+   A phone throws the page away when it runs short of memory: turning it round, or popping out to read a message,
+   can reload the game from scratch. So while you roam, where you are (and the hour) is kept every few seconds, and
+   if the game opens again within RESUME.MAX it goes straight back into free roam, right where you were. */
+const RESUME = { KEY: "gill.resume", EVERY: 4, MAX: 15 * 60 * 1000, t: 0 };
+function resumeRead() { try { const r = JSON.parse(localStorage.getItem(RESUME.KEY) || "null"); return r && Date.now() - r.at < RESUME.MAX ? r : null; } catch (e) { return null; } }
+function resumeWrite() {
+  if (!koda || state !== "play" || !mission || !mission.def.free) return;
+  try { localStorage.setItem(RESUME.KEY, JSON.stringify({ at: Date.now(), x: +koda.pos.x.toFixed(1), z: +koda.pos.z.toFixed(1), hour: +DAY.hour.toFixed(2) })); } catch (e) { }
+}
+// the free roam button starts the roam (game_body.js); this runs right after it and puts Koda back
+function resumePlace(r) {
+  if (!r || !koda || state !== "play") return;
+  const s = freeSpot(r.x, r.z, 0.6);
+  koda.pos.set(s.x, groundAt(s.x, s.z), s.z); lastSafe.copy(koda.pos);
+  DAY.hour = r.hour; updateDayNight(0); updateCamera(0, true);
+}
+{ const b = $("roamBtn"); if (b) b.addEventListener("click", () => resumePlace(resumeRead())); }
+{ const _ttR = townTick; townTick = function (dt) { _ttR(dt); if ((RESUME.t -= dt) <= 0) { RESUME.t = RESUME.EVERY; resumeWrite(); } }; }
+// the moment the page is hidden too (a message, the home screen): that's when a phone is most likely to drop it
+document.addEventListener("visibilitychange", () => { if (document.hidden) resumeWrite(); });
+window.addEventListener("pagehide", resumeWrite);
+// opened again soon after: straight back in, once the title is up and the world is ready
+if (resumeRead()) { const go = setInterval(() => { const b = $("roamBtn"); if (state === "title" && koda && b && !b.disabled && b.offsetParent) { clearInterval(go); b.click(); } }, 400); setTimeout(() => clearInterval(go), 60000); }
+// back to the title on purpose: no jumping back in next time
+{ const q = $("quitBtn"); if (q) q.addEventListener("click", () => { try { localStorage.removeItem(RESUME.KEY); } catch (e) { } }); }
+
 // boot log: the first 40 frames, split into the game's own work and the drawing
 {
   let n = 0; const f0 = frame;

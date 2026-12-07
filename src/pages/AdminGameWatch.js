@@ -1,6 +1,6 @@
 /**
  * AdminGameWatch.js
- * The watchtower for GHOST-HOUSE: who's online, everything said and done with other
+ * The watchtower for G.I.L.L.: who's online, everything said and done with other
  * players, what the server flagged, what players reported, and who is muted or banned.
  * Lives as the "Game watch" tab on /admin/content. Every call is an admin-only RPC.
  */

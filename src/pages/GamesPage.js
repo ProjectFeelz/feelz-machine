@@ -56,8 +56,8 @@ const GAMES = [
   },
   {
     id: 'gill',
-    title: 'GHOST-HOUSE',
-    tagline: 'Set to G.I.L.L. by Big Feelz',
+    title: 'G.I.L.L.',
+    tagline: 'Good Intentions Last Longest, by Big Feelz',
     description: 'An open city set to the songs of Big Feelz. Bring each quadrant back to life to the music, roam free, ride, build, and play together with your family and friends.',
     image: `${GILL}cover-action.webp`,
     href: GILL,
@@ -86,7 +86,7 @@ function GillScenes({ className = '' }) {
   ));
 }
 
-// The map builder for GHOST-HOUSE: only platform admins see the way in. The page itself also checks before saving.
+// The map builder for G.I.L.L.: only platform admins see the way in. The page itself also checks before saving.
 function useIsAdmin() {
   const [admin, setAdmin] = useState(false);
   useEffect(() => {
@@ -112,7 +112,7 @@ function MapBuilderButton({ className = '' }) {
   );
 }
 
-// How many people are in GHOST-HOUSE right now: every open game joins one presence channel.
+// How many people are in G.I.L.L. right now: every open game joins one presence channel.
 // One channel for the whole page, however many places show the count: the realtime client hands
 // back the same channel for the same name, and a second listener can't be added once it has joined.
 const playing = { ch: null, n: 0, subs: new Set() };
@@ -272,7 +272,7 @@ function DesktopGames() {
           ))}
         </section>
 
-        {/* ── GHOST-HOUSE ───────────────────────────────────────────────────── */}
+        {/* ── G.I.L.L. ───────────────────────────────────────────────────── */}
         {GAMES.filter(g => g.status).map(g => (
           <section key={g.id} className="mt-12 relative h-[460px] rounded-3xl overflow-hidden border border-amber-300/25 group cursor-pointer" onClick={() => go(g.href)}>
             {g.id === 'gill'
