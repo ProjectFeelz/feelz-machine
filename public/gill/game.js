@@ -333,14 +333,31 @@ function ridgeRaw(x, z) {
   return h * gate * gate * (3 - 2 * gate) * bank;
 }
 const inZoneRaw = (x, z) => S.quadrants.some(q => x >= q.x0 && x <= q.x0 + q.w && z >= q.z0 && z <= q.z0 + q.d);
+// The nearest road to a spot. Roads are filed into 64 m squares (with every road within 48 m of a square
+// filed in it too), so a question only looks at the few roads near the spot instead of every road in the world.
+// Further than that from any road, the answer is "nowhere near" (d huge), which is all any caller needs.
+const RGRID = { C: 64, M: 48, cells: null, sig: "", w: 0 };
+function roadGrid() {
+  const lists = [WD.roads, TUN_ROADS, TRAIL_ROADS], sig = lists.map(l => l.length).join(",");
+  if (RGRID.cells && RGRID.sig === sig) return RGRID;
+  RGRID.sig = sig; RGRID.cells = new Map(); RGRID.w = Math.ceil((WORLD_W + 400) / RGRID.C) + 2;
+  for (const list of lists) for (const r of list) for (let k = 0; k + 1 < r.points.length; k++) {
+    const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], m = RGRID.M + r.width / 2;
+    const i0 = Math.floor((Math.min(ax, bx) - m) / RGRID.C), i1 = Math.floor((Math.max(ax, bx) + m) / RGRID.C);
+    const j0 = Math.floor((Math.min(az, bz) - m) / RGRID.C), j1 = Math.floor((Math.max(az, bz) + m) / RGRID.C);
+    const seg = [ax, az, bx, bz, r.width / 2];
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const key = j * 100003 + i; let c = RGRID.cells.get(key); if (!c) RGRID.cells.set(key, c = []); c.push(seg); }
+  }
+  return RGRID;
+}
 function roadDistRaw(x, z) {
+  const G = roadGrid(), c = G.cells.get(Math.floor(z / G.C) * 100003 + Math.floor(x / G.C));
   let best = 1e9, half = 0;
-  for (const list of [WD.roads, TUN_ROADS, TRAIL_ROADS]) for (const r of list) for (let k = 0; k + 1 < r.points.length; k++) {
-    const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1];
-    const vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1;
+  if (c) for (let k = 0; k < c.length; k++) {
+    const sg = c[k], ax = sg[0], az = sg[1], vx = sg[2] - ax, vz = sg[3] - az, L = vx * vx + vz * vz || 1;
     const t = clamp(((x - ax) * vx + (z - az) * vz) / L, 0, 1);
     const d = Math.hypot(x - ax - vx * t, z - az - vz * t);
-    if (d - r.width / 2 < best - half) { best = d; half = r.width / 2; }
+    if (d - sg[4] < best - half) { best = d; half = sg[4]; }
   }
   return { d: best, half };
 }
@@ -4386,12 +4403,13 @@ function updateKoda(dt) {
    in an arc; it never spins on the spot, carries its speed, and settles into the line of the
    street when you let the steering go. */
 const CAR = { v: 0, yaw: null };
-function roadDirAt(x, z) {
+function roadDirAt(x, z) {   // the way the road under (x, z) runs; only the roads filed near the spot are looked at
+  const G = roadGrid(), c = G.cells.get(Math.floor(z / G.C) * 100003 + Math.floor(x / G.C)); if (!c) return null;
   let best = null;
-  for (const r of WD.roads) for (let k = 0; k + 1 < r.points.length; k++) {
-    const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1;
+  for (const sg of c) {
+    const ax = sg[0], az = sg[1], vx = sg[2] - ax, vz = sg[3] - az, L = vx * vx + vz * vz || 1;
     const t = clamp(((x - ax) * vx + (z - az) * vz) / L, 0, 1), d = Math.hypot(ax + vx * t - x, az + vz * t - z);
-    if (d < r.width / 2 + 1 && (!best || d < best[1])) best = [Math.atan2(vx, vz), d];
+    if (d < sg[4] + 1 && (!best || d < best[1])) best = [Math.atan2(vx, vz), d];
   }
   return best ? best[0] : null;
 }
@@ -5083,25 +5101,30 @@ function buildPathLine(points) {
 }
 /* ---------- finding a way round buildings (for the guide arrow) ---------- */
 const NAV = { cell: 1, ox: -ROAD + 1, oz: -ROAD + 1, w: 0, h: 0, grid: null };
+// Lazy: a cell is only worked out the first time a route asks about it (0 = not yet, 1 = open, 2 = blocked).
+// Working out the whole world up front took most of a minute on a big map.
 function buildNav() {
   NAV.w = Math.ceil((WORLD_W + 2 * ROAD - 2) / NAV.cell); NAV.h = Math.ceil((WORLD_H + 2 * ROAD - 2) / NAV.cell);
   NAV.grid = new Uint8Array(NAV.w * NAV.h);
-  for (let j = 0; j < NAV.h; j++) for (let i = 0; i < NAV.w; i++)
-    NAV.grid[j * NAV.w + i] = blocked(NAV.ox + (i + 0.5) * NAV.cell, NAV.oz + (j + 0.5) * NAV.cell, 0.8) ? 1 : 0;
+}
+// is this cell blocked (1) or open (0)
+function navAt(k) {
+  let v = NAV.grid[k];
+  if (!v) { const i = k % NAV.w, j = (k - i) / NAV.w; v = NAV.grid[k] = blocked(NAV.ox + (i + 0.5) * NAV.cell, NAV.oz + (j + 0.5) * NAV.cell, 0.8) ? 2 : 1; }
+  return v === 2 ? 1 : 0;
 }
 function navMark(b) {
   if (!NAV.grid) return;
   const i0 = Math.max(0, Math.floor((b.minX - 1.5 - NAV.ox) / NAV.cell)), i1 = Math.min(NAV.w - 1, Math.ceil((b.maxX + 1.5 - NAV.ox) / NAV.cell));
   const j0 = Math.max(0, Math.floor((b.minZ - 1.5 - NAV.oz) / NAV.cell)), j1 = Math.min(NAV.h - 1, Math.ceil((b.maxZ + 1.5 - NAV.oz) / NAV.cell));
-  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++)
-    NAV.grid[j * NAV.w + i] = blocked(NAV.ox + (i + 0.5) * NAV.cell, NAV.oz + (j + 0.5) * NAV.cell, 0.8) ? 1 : 0;
+  for (let j = j0; j <= j1; j++) NAV.grid.fill(0, j * NAV.w + i0, j * NAV.w + i1 + 1);   // worked out again when next asked
 }
 const navCell = (x, z) => [clamp(Math.floor((x - NAV.ox) / NAV.cell), 0, NAV.w - 1), clamp(Math.floor((z - NAV.oz) / NAV.cell), 0, NAV.h - 1)];
 function nearestOpen(i, j) {
-  if (!NAV.grid[j * NAV.w + i]) return [i, j];
+  if (!navAt(j * NAV.w + i)) return [i, j];
   for (let r = 1; r < 12; r++) for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
     const a = i + di, b = j + dj;
-    if (a >= 0 && b >= 0 && a < NAV.w && b < NAV.h && !NAV.grid[b * NAV.w + a]) return [a, b];
+    if (a >= 0 && b >= 0 && a < NAV.w && b < NAV.h && !navAt(b * NAV.w + a)) return [a, b];
   }
   return [i, j];
 }
@@ -5114,9 +5137,10 @@ function wideClear(ax, az, bx, bz, r = 0.6) {
 function pathNext(x, z, tx, tz, full = false) {
   if (!NAV.grid || wideClear(x, z, tx, tz)) return full ? [{ x: tx, z: tz }] : { x: tx, z: tz };
   const [si, sj] = nearestOpen(...navCell(x, z)), [ti, tj] = nearestOpen(...navCell(tx, tz));
-  const W = NAV.w, N = W * NAV.h, start = sj * W + si, goal = tj * W + ti;
-  const came = new Int32Array(N).fill(-1), g = new Float32Array(N).fill(Infinity);
-  const heap = [[0, start]]; g[start] = 0; came[start] = start;
+  const W = NAV.w, start = sj * W + si, goal = tj * W + ti;
+  // only the cells the search touches (at most 60000), not two arrays the size of the whole world per route
+  const came = new Map(), g = new Map(), G = k => { const v = g.get(k); return v === undefined ? Infinity : v; };
+  const heap = [[0, start]]; g.set(start, 0); came.set(start, start);
   const push = (f, n) => { heap.push([f, n]); let c = heap.length - 1; while (c > 0) { const pr = (c - 1) >> 1; if (heap[pr][0] <= heap[c][0]) break; [heap[pr], heap[c]] = [heap[c], heap[pr]]; c = pr; } };
   const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let c = 0; for (;;) { const l = 2 * c + 1, r = l + 1; let m = c; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === c) break; [heap[m], heap[c]] = [heap[c], heap[m]]; c = m; } } return top; };
   let found = false, guard = 0;
@@ -5129,15 +5153,15 @@ function pathNext(x, z, tx, tz, full = false) {
       const a = ni + di, b = nj + dj;
       if (a < 0 || b < 0 || a >= W || b >= NAV.h) continue;
       const m = b * W + a;
-      if (NAV.grid[m] || (di && dj && (NAV.grid[nj * W + a] || NAV.grid[b * W + ni]))) continue;
-      const ng = g[n] + (di && dj ? 1.414 : 1);
-      if (ng < g[m]) { g[m] = ng; came[m] = n; push(ng + Math.hypot(ti - a, tj - b), m); }
+      if (navAt(m) || (di && dj && (navAt(nj * W + a) || navAt(b * W + ni)))) continue;
+      const ng = G(n) + (di && dj ? 1.414 : 1);
+      if (ng < G(m)) { g.set(m, ng); came.set(m, n); push(ng + Math.hypot(ti - a, tj - b), m); }
     }
   }
   if (!found) return full ? [{ x: tx, z: tz }] : { x: tx, z: tz };
   // Walk back from the goal; return the furthest point still in plain sight.
   const path = [];
-  for (let n = goal; n !== start; n = came[n]) path.push(n);
+  for (let n = goal; n !== start; n = came.get(n)) path.push(n);
   path.reverse();
   if (full) {
     // The whole way, with straight runs merged.
@@ -6566,8 +6590,11 @@ const CLUE_MADE = [];   // clue spot pieces, saved or from clues.js
 async function seedClues() {
   const moved = new Set(placed.filter(p => p.rec.kind === "clue" || p.rec.interior).map(p => p.rec.label));
   const all = window.GILL_CLUES || {};
+  // the rooms one after another (each one keeps clear of the last), then every clue spot at once
   for (const r0 of all.rooms || []) if (!moved.has(r0.id)) { const r = Object.assign({}, r0); clearOfRoads(r, Math.max(r.w, r.d) / 2 + 1, 40, false); placed.push(await makePiece({ kind: "building", model: r.model, label: r.id, x: r.x, z: r.z, rot: 0, w: r.w, d: r.d, h: r.h, interior: true, door: r.door, y: null })); }
-  for (const id in all) if (id !== "rooms") for (const s of all[id]) if (!moved.has(s.id)) placed.push(await makePiece({ kind: "clue", label: s.id, x: s.x, z: s.z, rot: 0, w: 1, d: 1, h: 1.2, interior: false, y: null }));
+  const clues = [];
+  for (const id in all) if (id !== "rooms") for (const s of all[id]) if (!moved.has(s.id)) clues.push({ kind: "clue", label: s.id, x: s.x, z: s.z, rot: 0, w: 1, d: 1, h: 1.2, interior: false, y: null });
+  for (const m of await Promise.all(clues.map(rec => makePiece(rec)))) placed.push(m);
 }
 const placed = [];   // pieces from Feelz Machine and the ones placed this visit
 const stores = [];   // store pieces: walk up to one to shop
@@ -6576,7 +6603,8 @@ async function loadPieces() {
   try {
     const { data, error } = await ONLINE.from("gill_world_pieces").select("id,kind,model,label,x,z,rot,w,d,h,interior,door,y").limit(5000);
     if (error || !data) return;
-    for (const rec of data) placed.push(await makePiece(rec));
+    // all at once (their models load side by side), kept in the saved order
+    for (const m of await Promise.all(data.map(rec => makePiece(rec)))) placed.push(m);
     // street pieces already standing that were moved or removed in the builder
     for (const m of placed.slice()) if (m.city && m.city.prop && !m.gg && placed.some(p => !p.city && p.rec.label === m.rec.label)) { unmakePiece(m); placed.splice(placed.indexOf(m), 1); }
     // traffic lights already standing that were moved or removed in the builder
@@ -15904,6 +15932,272 @@ function citySolidTick() {
   }
 }
 if (GG) { const _ttC = townTick; townTick = function (dt) { _ttC(dt); try { cityFadeTick(dt); if ((CITY2.t -= dt) <= 0) { CITY2.t = 0.5; citySolidTick(); } } catch (e) { console.warn(e); } }; }
+/* ---------- the far traffic ----------
+   Highways and main roads look busy all the way to the horizon: past the real traffic round you, the cars are
+   light copies (one drawing call for all of them) that drive the roads at road speed. Close to you they fade
+   out and the real cars take over, the ones you can stop, get into and take.
+   Rules (tweak here): FWY.N how many copies; FWY.NEAR inside this the copies hide (real traffic lives there);
+   FWY.FAR past this they are not drawn; FWY.SPEED metres a second by road class. */
+const FWY = { N: phone ? 220 : 900, NEAR: 140, FAR: 1700, SPEED: { highway: 30, main: 17 }, cars: [], body: null, cab: null, made: false, k: 0 };
+function fwyMake() {
+  if (FWY.made || !GG || !WD.roads) return; FWY.made = true;
+  const roads = WD.roads.filter(r => (r.cls === "highway" || r.cls === "main") && r.points.length > 1 && (r.level || "ground") === "ground").map(r => {
+    const cum = [0]; for (let i = 1; i < r.points.length; i++) cum.push(cum[i - 1] + Math.hypot(r.points[i][0] - r.points[i - 1][0], r.points[i][1] - r.points[i - 1][1]));
+    return { r, cum, L: cum[cum.length - 1], w: r.width || 10 };
+  }).filter(q => q.L > 60);
+  if (!roads.length) return;
+  // more copies on longer and bigger roads
+  const weight = q => q.L * (q.r.cls === "highway" ? 2.2 : 1), total = roads.reduce((n, q) => n + weight(q), 0);
+  const rnd = rng(9137);
+  for (let i = 0; i < FWY.N; i++) {
+    let pick = rnd() * total, q = roads[0]; for (const c of roads) { pick -= weight(c); if (pick <= 0) { q = c; break; } }
+    const dir = rnd() < 0.5 ? 1 : -1, lanes = Math.max(1, Math.floor(q.w / 7));
+    FWY.cars.push({ q, s: rnd() * q.L, dir, lane: (0.5 + Math.floor(rnd() * lanes)) * 3.2 * 0.5 + 1.2, v: (FWY.SPEED[q.r.cls] || 15) * (0.8 + rnd() * 0.4), seg: 0, y: 0, yt: 0 });
+  }
+  const box = new THREE.BoxGeometry(1.9, 1.0, 4.3); box.translate(0, 0.75, 0);
+  const cab = new THREE.BoxGeometry(1.7, 0.7, 2.2); cab.translate(0, 1.55, -0.2);
+  FWY.body = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({ color: 0xffffff }), FWY.N);
+  FWY.cab = new THREE.InstancedMesh(cab, new THREE.MeshLambertMaterial({ color: 0x1c2430 }), FWY.N);
+  const paints = [0xe8e8e8, 0x1d1d22, 0xb9bec7, 0x8c1b1b, 0x1f3a6b, 0xf2f2f0, 0x3c4a3e, 0xc9a227];
+  const col = new THREE.Color();
+  for (let i = 0; i < FWY.N; i++) FWY.body.setColorAt(i, col.setHex(paints[Math.floor(rnd() * paints.length)]));
+  for (const m of [FWY.body, FWY.cab]) { m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); }
+}
+const _fm = new THREE.Matrix4(), _fq = new THREE.Quaternion(), _fp = new THREE.Vector3(), _fs = new THREE.Vector3(1, 1, 1), _fy = new THREE.Vector3(0, 1, 0);
+function fwyTick(dt) {
+  if (!GG || !koda) return;
+  if (!FWY.made) fwyMake();
+  if (!FWY.body) return;
+  const inside = (typeof INSIDE !== "undefined" && INSIDE.in) || (typeof TUN !== "undefined" && TUN.inside);
+  FWY.body.visible = FWY.cab.visible = !inside && state !== "title";
+  if (!FWY.body.visible) return;
+  const px = koda.pos.x, pz = koda.pos.z; let n = 0; FWY.k++;
+  for (let i = 0; i < FWY.cars.length; i++) {
+    const c = FWY.cars[i], q = c.q, P = q.r.points;
+    c.s += c.v * dt * c.dir; if (c.s > q.L) c.s -= q.L; if (c.s < 0) c.s += q.L;
+    // the segment this car is on (it moves a little each frame, so step from where it was)
+    while (c.seg < q.cum.length - 2 && q.cum[c.seg + 1] < c.s) c.seg++;
+    while (c.seg > 0 && q.cum[c.seg] > c.s) c.seg--;
+    const a = P[c.seg], b = P[c.seg + 1], segL = (q.cum[c.seg + 1] - q.cum[c.seg]) || 1, t = (c.s - q.cum[c.seg]) / segL;
+    const ux = (b[0] - a[0]) / segL, uz = (b[1] - a[1]) / segL;
+    const x = a[0] + (b[0] - a[0]) * t - uz * c.lane * c.dir, z = a[1] + (b[1] - a[1]) * t + ux * c.lane * c.dir;   // keep left
+    const d = Math.hypot(x - px, z - pz);
+    if (d < FWY.NEAR || d > FWY.FAR) continue;
+    if ((i + FWY.k) % 12 === 0 || !c.yt) { c.y = terrainAt(x, z); c.yt = 1; }
+    _fq.setFromAxisAngle(_fy, Math.atan2(ux * c.dir, uz * c.dir)); _fp.set(x, c.y, z);
+    _fm.compose(_fp, _fq, _fs); FWY.body.setMatrixAt(n, _fm); FWY.cab.setMatrixAt(n, _fm); n++;
+  }
+  FWY.body.count = FWY.cab.count = n;
+  FWY.body.instanceMatrix.needsUpdate = FWY.cab.instanceMatrix.needsUpdate = true;
+  if (FWY.body.instanceColor) FWY.body.instanceColor.needsUpdate = false;
+}
+if (GG) { const _ttF = townTick; townTick = function (dt) { _ttF(dt); try { fwyTick(dt); } catch (e) { console.warn(e); } }; }
+/* ---------- play together: stay near the host ----------
+   In a room, whoever has been there longest is the host. Everyone else can explore freely round them, but not
+   further than TETHER.R metres: past that they are held at the edge (on foot or driving), and a ring of light
+   marks the edge as they get close, so it never comes as a surprise. The host goes wherever they like.
+   Rules (tweak here): TETHER.R the radius, TETHER.SHOW how close to the edge the ring starts to show. */
+const TETHER = { R: 450, SHOW: 90, ring: null, told: 0 };
+function tetherHost() {
+  if (!coop.ch) return null;
+  let st = {}; try { st = coop.ch.presenceState(); } catch (e) { return null; }
+  const all = Object.entries(st).map(([k, v]) => ({ k, at: (v[0] && v[0].at) || 0 })).sort((a, b) => a.at - b.at || (a.k < b.k ? -1 : 1));
+  return all.length > 1 ? all[0].k : null;
+}
+function tetherRing() {
+  if (TETHER.ring) return TETHER.ring;
+  const g = new THREE.CylinderGeometry(TETHER.R, TETHER.R, 40, 160, 1, true);
+  const m = new THREE.MeshBasicMaterial({ color: 0xa3e635, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, fog: false });
+  TETHER.ring = new THREE.Mesh(g, m); TETHER.ring.visible = false; TETHER.ring.renderOrder = 5; scene.add(TETHER.ring);
+  return TETHER.ring;
+}
+function tetherTick(dt) {
+  const host = typeof coop !== "undefined" && koda && state === "play" ? tetherHost() : null;
+  const o = host && host !== coop.id ? coop.others.get(host) : null;
+  if (!o || o.tx === undefined) { if (TETHER.ring) TETHER.ring.visible = false; return; }
+  const dx = koda.pos.x - o.tx, dz = koda.pos.z - o.tz, d = Math.hypot(dx, dz);
+  const ring = tetherRing(), near = d - (TETHER.R - TETHER.SHOW);
+  ring.visible = near > 0; ring.position.set(o.tx, (o.ty || 0) + 10, o.tz);
+  ring.material.opacity = Math.min(0.35, Math.max(0, near / TETHER.SHOW) * 0.35);
+  if (d > TETHER.R) {
+    koda.pos.x = o.tx + dx / d * TETHER.R; koda.pos.z = o.tz + dz / d * TETHER.R;
+    if (typeof CAR !== "undefined") CAR.v *= 0.3;
+    TETHER.told -= dt;
+    if (TETHER.told <= 0) { TETHER.told = 8; const who = (coopWho(host) || {}).name || "the host"; toast(`You're playing with ${who}: stay within ${TETHER.R} m of them.`, 3); }
+  }
+}
+if (typeof townTick === "function") { const _ttT = townTick; townTick = function (dt) { _ttT(dt); try { tetherTick(dt); } catch (e) { console.warn(e); } }; }
+/* ---------- Koda's Feelz Run moves, in the city ----------
+   Everyone has the double jump (it's a base move in Feelz Run). The rest are the SKILLS you unlock in Feelz Run
+   with RP, and they come with you here: triple jump, air dash, wall kick, ground pound and power slide.
+   Feelz Machine admins have every move without unlocking.
+     double jump   JUMP again in the air
+     triple jump   JUMP a third time in the air            (Feelz Run skill: triple_jump)
+     air dash      HIT in the air with nobody to hit        (air_dash)
+     wall kick     JUMP in the air against a wall           (wall_kick)
+     ground pound  CROUCH in the air                        (ground_pound)
+     power slide   CROUCH while running, out of a fight     (power_slide) */
+const MOVES = { unlocks: new Set(), all: false, loaded: false, pound: false };
+async function movesLoad() {
+  if (MOVES.loaded || !ONLINE) return; MOVES.loaded = true;
+  try { const { data: s } = await ONLINE.auth.getSession(); if (!s || !s.session) return; } catch (e) { return; }
+  try { const { data } = await ONLINE.rpc("game_me"); const u = data && data.unlocks; MOVES.unlocks = new Set(Array.isArray(u) ? u : u && typeof u === "object" ? Object.keys(u).filter(k => u[k]) : []); } catch (e) { }
+  try { const { data } = await ONLINE.rpc("is_platform_admin"); MOVES.all = data === true; } catch (e) { }
+}
+const hasMove = id => MOVES.all || MOVES.unlocks.has(id) || (typeof canBuild !== "undefined" && canBuild);
+movesLoad();
+
+// JUMP: the extra jumps and the wall kick
+{
+  const jump0 = jump;
+  jump = function () {
+    if (!koda || !air || koda.climb || koda.riding || (air.fall && air.t < 0.16) || attackLock > 0 || koda.sinking) return jump0();
+    if (typeof carDriving === "function" && carDriving()) return;
+    const f = forward(koda);
+    // against a wall in the air: kick off it, back the way you came
+    if (hasMove("wall_kick")) {
+      let wall = null; for (let i = 3; i <= 8 && !wall; i += 1) { const b = blocked(koda.pos.x + f.x * i * 0.1, koda.pos.z + f.y * i * 0.1, 0.3, koda.pos.y); if (b && b.top - koda.pos.y > 0.8) wall = b; }
+      if (wall) {
+        air.back = { x: -f.x, z: -f.y }; air.vy = 8; air.speed = 7; air.jumps = 1; air.kick = false;
+        koda.face(Math.atan2(-f.x, -f.y), 1); if (koda.has("backflip")) koda.play("backflip", { once: true, speed: 1.6 });
+        return;
+      }
+    }
+    const max = hasMove("triple_jump") ? 3 : 2;
+    air.jumps = air.jumps || 1;
+    if (air.jumps >= max) return;
+    air.jumps++; air.vy = air.jumps === 3 ? 7.8 : 7; air.fall = false; air.kick = false;
+    koda.play(koda.has("frontflip") ? "frontflip" : "jump", { once: true, speed: 1.7 });
+  };
+}
+// HIT in the air with nobody in reach: a dash forward
+{
+  const attack0 = attack;
+  attack = function () {
+    if (koda && air && !air.dashed && !air.kick && attackLock <= 0 && hasMove("air_dash") && !strikeTarget(4)) {
+      const f = forward(koda);
+      air.dashed = true; air.back = { x: f.x, z: f.y }; air.speed = 16; air.vy = Math.max(air.vy, 1.5); air.dashT = 0.28;
+      if (koda.has("flykick")) koda.play("flykick", { once: true, speed: 1.5 });
+      return;
+    }
+    return attack0();
+  };
+}
+// CROUCH: in the air a ground pound; running (out of a fight) a power slide
+{
+  const sneak0 = toggleSneak;
+  toggleSneak = function () {
+    if (state === "play" && koda && air && !MOVES.pound && hasMove("ground_pound")) {
+      air.vy = -30; air.back = null; air.speed = 0; MOVES.pound = true;
+      if (koda.has("crescent")) koda.play("crescent", { once: true, speed: 1.6 });
+      return;
+    }
+    if (state === "play" && koda && !air && attackLock <= 0 && hasMove("power_slide") && input.mag > 0.6 && !(typeof fightFoe === "function" && fightFoe())) {
+      const f = forward(koda);
+      lunge = { x: koda.pos.x + f.x * 7.5, z: koda.pos.z + f.y * 7.5, t: 0.6 };
+      koda.play(koda.has("roll") ? "roll" : "crouch_walk", { once: true, speed: 1.2 });
+      attackLock = 0.6; invuln = Math.max(invuln, 0.4);
+      return;
+    }
+    return sneak0();
+  };
+}
+// each frame: the dash ends, and a ground pound lands with a thump
+function movesTick(dt) {
+  if (!koda) return;
+  if (air && air.dashT) { air.dashT -= dt; if (air.dashT <= 0) { air.dashT = 0; air.back = null; air.speed = Math.min(air.speed, 7); } }
+  if (MOVES.pound && !air) {
+    MOVES.pound = false;
+    if (typeof shake === "function") shake(0.5);
+    // anyone fighting you close by is knocked back
+    if (typeof enemies !== "undefined") for (const e of enemies) { const a = e.a || e; if (a && a.pos && Math.hypot(a.pos.x - koda.pos.x, a.pos.z - koda.pos.z) < 4.5 && typeof e.hit === "function") try { e.hit(1, koda.pos); } catch (er) { } }
+  }
+}
+if (typeof townTick === "function") { const _ttM = townTick; townTick = function (dt) { _ttM(dt); try { movesTick(dt); } catch (e) { console.warn(e); } }; }
+/* ---------- the lobby, for Feelz Machine admins ----------
+   A LOBBY button beside the room pill while you're in a room: everyone in it, who the host is, how far away each
+   one is and how long they've been in, with GO TO to jump to them. Only admins see it. A room holds ROOM_MAX
+   players; the next to arrive spill into the room's next copy (ABCD 2, ABCD 3...). */
+const LOBBY = { open: false, btn: null, box: null, t: 0 };
+function lobbyMake() {
+  if (LOBBY.btn) return;
+  const css = document.createElement("style");
+  css.textContent = `#lobbyBtn { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 54px); right: 14px; z-index: 46; display: none; padding: 7px 12px; border-radius: 999px; border: 1px solid rgba(163,230,53,.6); background: rgba(10,10,14,.85); color: #a3e635; font: 900 11px Inter, Arial, sans-serif; letter-spacing: .08em; cursor: pointer; }
+    #lobbyBox { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 92px); right: 14px; z-index: 46; width: min(340px, calc(100vw - 28px)); max-height: 60vh; overflow: auto; display: none; padding: 12px; border-radius: 16px; background: rgba(10,10,14,.94); border: 1px solid rgba(255,255,255,.12); color: #fff; font: 600 12px Inter, Arial, sans-serif; }
+    #lobbyBox .row { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,.07); }
+    #lobbyBox .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+    #lobbyBox .who { flex: 1; min-width: 0; } #lobbyBox .who b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #lobbyBox small { color: rgba(255,255,255,.5); font-weight: 600; } #lobbyBox .tag { font-size: 9px; font-weight: 900; padding: 2px 6px; border-radius: 6px; background: #a3e635; color: #000; margin-left: 4px; }
+    #lobbyBox button { border: 1px solid rgba(255,255,255,.2); background: none; color: #fff; border-radius: 8px; padding: 5px 9px; font: 800 11px Inter, Arial, sans-serif; cursor: pointer; }`;
+  document.head.appendChild(css);
+  LOBBY.btn = document.createElement("button"); LOBBY.btn.id = "lobbyBtn"; LOBBY.btn.textContent = "LOBBY";
+  LOBBY.box = document.createElement("div"); LOBBY.box.id = "lobbyBox";
+  document.body.append(LOBBY.btn, LOBBY.box);
+  LOBBY.btn.addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); LOBBY.open = !LOBBY.open; lobbyDraw(); });
+  LOBBY.box.addEventListener("pointerdown", e => {
+    e.stopPropagation();
+    const b = e.target.closest("button[data-go]"); if (!b || !koda) return;
+    const o = coop.others.get(b.dataset.go); if (!o || o.tx === undefined) { toast("They haven't moved yet, so there's no spot to go to.", 2.5); return; }
+    koda.pos.set(o.tx + 2, groundAt(o.tx + 2, o.tz + 2), o.tz + 2); if (typeof air !== "undefined") air = null; updateCamera(0, true);
+    toast("You're with " + b.dataset.name + ".", 2);
+  });
+}
+function lobbyDraw() {
+  if (!LOBBY.box) return;
+  LOBBY.box.style.display = LOBBY.open ? "block" : "none"; if (!LOBBY.open || !coop.ch) return;
+  let st = {}; try { st = coop.ch.presenceState(); } catch (e) { }
+  const all = Object.entries(st).map(([k, v]) => ({ k, m: v[0] || {} })).sort((a, b) => (a.m.at || 0) - (b.m.at || 0) || (a.k < b.k ? -1 : 1));
+  const host = all.length > 1 ? all[0].k : null;
+  const ago = at => { const s = Math.max(0, (Date.now() - (at || Date.now())) / 1000); return s < 60 ? Math.round(s) + "s" : s < 3600 ? Math.round(s / 60) + " min" : Math.round(s / 3600) + " h"; };
+  const esc = t => String(t || "").replace(/[<>&"]/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" })[c]);
+  const rows = all.map(({ k, m }) => {
+    const me = k === coop.id, o = coop.others.get(k);
+    const d = me || !o || o.tx === undefined || !koda ? null : Math.round(Math.hypot(o.tx - koda.pos.x, o.tz - koda.pos.z));
+    const name = (m.name || "Player") + (me ? " (you)" : "");
+    return `<div class="row"><span class="dot" style="background:${hexCol(COOP_COLOURS[m.colour || 0])}"></span><span class="who"><b>${esc(name)}${k === host ? '<span class="tag">HOST</span>' : ""}</b><small>in for ${ago(m.at)}${d !== null ? " · " + d + " m away" : ""}${m.uid ? "" : " · not signed in"}</small></span>${me ? "" : `<button data-go="${esc(k)}" data-name="${esc(m.name || "them")}">GO TO</button>`}</div>`;
+  }).join("");
+  LOBBY.box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><b style="font-size:13px">Room ${esc(coop.code)}${coop.shard > 1 ? " " + coop.shard : ""}</b><small>${all.length} of ${ROOM_MAX}</small></div>${rows || "<small>Nobody else yet.</small>"}<small style="display:block;margin-top:8px">A room holds ${ROOM_MAX}. More players than that spill into the room's next copy.</small>`;
+}
+function lobbyTick(dt) {
+  const admin = typeof canBuild !== "undefined" && canBuild;
+  if (!admin && !LOBBY.btn) return;
+  lobbyMake();
+  LOBBY.btn.style.display = admin && coop.ch ? "block" : "none";
+  if (!coop.ch) LOBBY.open = false;
+  LOBBY.t -= dt; if (LOBBY.t <= 0) { LOBBY.t = 1; lobbyDraw(); }
+}
+{ const _f0 = frame; let last = 0; frame = function (now) { _f0(now); try { const dt = Math.min(0.2, (now - (last || now)) / 1000); last = now; lobbyTick(dt); } catch (e) { } }; }
+/* ---------- keeping it smooth ----------
+   Watches how long frames take while you play. If the game is struggling (slower than about 22 frames a second
+   for a few seconds), it lightens the load a step at a time: fewer grass layers, fewer far-off traffic copies,
+   then the far forest. The step it settles on is remembered on this device, so the next visit starts there.
+   Rules (tweak here): QUALITY.SLOW frame time (ms) that counts as struggling; QUALITY.HOLD seconds of it. */
+const QUALITY = { SLOW: 45, HOLD: 3, level: 0, acc: 0, n: 0, t: 0, applied: -1 };
+try { QUALITY.level = Math.min(2, +(localStorage.getItem("gill.quality") || 0)); } catch (e) { }
+function qualityApply() {
+  if (QUALITY.applied === QUALITY.level) return; QUALITY.applied = QUALITY.level;
+  const L = QUALITY.level;
+  if (typeof GRASS !== "undefined" && GRASS.meshes.length) GRASS.meshes.forEach((m, i) => { m.userData.qHide = L >= 2 ? i % 4 !== 0 : L >= 1 ? i % 2 === 1 : false; });
+  if (typeof FWY !== "undefined") FWY.cap = L >= 2 ? 120 : L >= 1 ? 320 : Infinity;
+  if (typeof FOREST !== "undefined" && FOREST.far) for (const f of FOREST.far) if (f) f.qHide = L >= 2;
+  try { localStorage.setItem("gill.quality", String(L)); } catch (e) { }
+}
+function qualityTick(dt) {
+  if (state !== "play") { QUALITY.acc = QUALITY.n = 0; return; }
+  QUALITY.applied = QUALITY.applied === QUALITY.level ? QUALITY.applied : -1; qualityApply();
+  // hidden parts stay hidden whatever the other systems set each frame
+  if (typeof GRASS !== "undefined") for (const m of GRASS.meshes) if (m.userData.qHide) m.visible = false;
+  if (typeof FOREST !== "undefined" && FOREST.far) for (const f of FOREST.far) if (f && f.qHide && f.im) f.im.visible = false;
+  if (typeof FWY !== "undefined" && FWY.body && FWY.cap < FWY.body.count) FWY.body.count = FWY.cab.count = FWY.cap;
+  QUALITY.acc += dt; QUALITY.n++; QUALITY.t += dt;
+  if (QUALITY.t >= QUALITY.HOLD) {
+    const avg = QUALITY.acc / QUALITY.n * 1000;
+    if (avg > QUALITY.SLOW && QUALITY.level < 2) { QUALITY.level++; qualityApply(); }
+    QUALITY.acc = QUALITY.n = QUALITY.t = 0;
+  }
+}
+// after every other system's tick (so what it hides stays hidden for this frame's drawing), timed by the clock
+{ let last = 0; const _ttQ = townTick; townTick = function (dt) { _ttQ(dt); try { const now = performance.now(); const d = now - (last || now); if (d > 2 || !last) { qualityTick(Math.min(0.5, d / 1000)); last = now; } } catch (e) { } }; }
 // boot log: the first 40 frames, split into the game's own work and the drawing
 {
   let n = 0; const f0 = frame;
@@ -15914,7 +16208,7 @@ if (GG) { const _ttC = townTick; townTick = function (dt) { _ttC(dt); try { city
   };
   const r0 = renderer.render.bind(renderer); let rn = 0;
   renderer.render = function (s, c) {
-    if (rn >= 60) return r0(s, c);
+    if (rn >= 60) { const t = performance.now(), p0 = renderer.info.programs.length; r0(s, c); const d = performance.now() - t; if (d > 150 && performance.now() < 240000) BOOTLOG("slow draw " + Math.round(d) + " ms, programs " + p0 + " to " + renderer.info.programs.length + " (" + state + ")"); return; }
     const t = performance.now(); r0(s, c); BOOTLOG("draw " + rn++ + " took " + Math.round(performance.now() - t) + " ms, programs " + renderer.info.programs.length + ", calls " + renderer.info.render.calls); };
   BOOTLOG("all code loaded");
 }
