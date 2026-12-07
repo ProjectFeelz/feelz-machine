@@ -1,3 +1,21 @@
+/* public/gill/junctions.js: what every junction gets. One rule, used by the game (built into game.js) and the map
+   maker (loaded by mapmaker.html), so the two can never disagree.
+   legs: one entry per way into the junction, { cls: "street" | "main" | "highway" | "lane" | "gravel" | "driveway",
+   through: true when the same road carries on out the other side }.
+   Returns { kind: "lights" | "stop" | "none", stops: [indices of the legs that must stop] }.
+     - a main road or highway meeting another main road or highway: traffic lights;
+     - a side road ending on a road that carries on (a T): a stop sign on the side road; the through road flows;
+     - small streets crossing, or every road ending at one spot: a stop sign on every way in;
+     - driveways and gravel lanes just join (they're left out). */
+window.GILL_JUNCTION = function (legs) {
+  const BIG = c => c === "main" || c === "highway";
+  const L = legs.map((l, i) => ({ ...l, i })).filter(l => l.cls !== "driveway" && l.cls !== "gravel");
+  if (L.length < 3) return { kind: "none", stops: [] };
+  const through = L.filter(l => l.through), side = L.filter(l => !l.through), big = L.filter(l => BIG(l.cls)).length;
+  if (big >= 2 && (L.length >= 4 || side.some(l => BIG(l.cls)))) return { kind: "lights", stops: [] };
+  if (through.length >= 2 && side.length) return { kind: "stop", stops: side.map(l => l.i) };
+  return { kind: "stop", stops: L.filter(l => !BIG(l.cls) || big < 2).map(l => l.i) };
+};
 /* ---------------------------------------------------------------------------
    G.I.L.L. (Good Intentions Last Longest)
 
@@ -1682,8 +1700,10 @@ async function ggSwap(h, hi) {
   const blk = await placeBuilding(model, h.x, h.z, h.yaw, ht, Math.max(foot, Math.max(h.w, h.d)), true, false, hi);
   h.busy = false; if (!blk) { h.hi = hi; return; }
   const old = h.made;
-  if (old) { if (old.mesh && old.mesh.parent) old.mesh.parent.remove(old.mesh); const i = blockers.indexOf(old); if (i >= 0) blockers.splice(i, 1); const f = FAR_CULL.indexOf(old.mesh); if (f >= 0) FAR_CULL.splice(f, 1);
-    if (old.mesh) old.mesh.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) m.dispose && m.dispose(); }); }
+  // the new copy fades in over the old one, which goes once the new one is fully there (no jump between them)
+  if (old) { const i = blockers.indexOf(old); if (i >= 0) blockers.splice(i, 1);
+    const drop = () => { if (old.mesh && old.mesh.parent) old.mesh.parent.remove(old.mesh); const f = FAR_CULL.indexOf(old.mesh); if (f >= 0) FAR_CULL.splice(f, 1); if (old.mesh) old.mesh.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) m.dispose && m.dispose(); }); };
+    if (typeof cityFadeIn === "function") cityFadeIn(blk, drop); else drop(); }
   blk.ggId = h.id; blk.address = h.address; h.made = blk; h.hi = hi;
   if (h.type !== "trafficlight" && !ggPiece(h, blk)) return;
   if (!ggNear(h, GG_R + 50)) ggUnmake(h);
@@ -8978,12 +8998,15 @@ async function updateWalkers(dt) {
     walkersBusy = false;
   }
   const cap = walkerCap(), pace = routineNow().pace;
+  const dt0 = dt;
   for (let wi = 0; wi < WALKERS.length; wi++) {
     const w = WALKERS[wi];
     if (wi >= cap) { w.a.root.visible = false; continue; }
     const a = w.a, d = Math.hypot(a.pos.x - koda.pos.x, a.pos.z - koda.pos.z);
     if (d > 95) { const s = pavementNear(koda.pos.x, koda.pos.z, 30, 70); if (s) seatWalker(w, s); continue; }
     a.root.visible = d < 80;
+    // further than 60 m: moved every third frame (with the time that passed), which frees time for busier streets
+    w.dtAcc = (w.dtAcc || 0) + dt0; if (d > 60 && ((FAR_FRAME + wi) % 3)) continue; const dt = w.dtAcc; w.dtAcc = 0;
     if (w.wait > 0) { w.wait -= dt; a.play("idle"); a.update(dt); continue; }
     // Along the pavement beside the road, round its bends; at the end of the road, turn back.
     w.s += w.dir * w.speed * pace * dt;
@@ -10131,19 +10154,20 @@ function buildTrafficNet() {
     n.axis = ang[0]; n.phase = (n.id * 7.3) % 40;
   }
 }
-const BIG_ROAD = c => c === "main" || c === "highway";
+// The rule is public/gill/junctions.js (shared with the map maker). A junction the map maker saved with the map
+// (GG.junctions: where it is, what it gets, which ways in stop) is used as it was saved.
 function junctionControl(n) {
-  const legs = n.ends.filter(en => en.e.road && en.e.road.cls !== "driveway" && en.e.road.cls !== "gravel" && !en.e.tunR);
+  const legs = n.ends.filter(en => en.e.road && !en.e.tunR);
   if (legs.length < 3) return { kind: "none", stopLegs: [] };
-  const byRoad = new Map(); for (const en of legs) { const k = en.e.road; byRoad.set(k, (byRoad.get(k) || 0) + 1); }
-  const through = legs.filter(en => byRoad.get(en.e.road) >= 2), side = legs.filter(en => byRoad.get(en.e.road) < 2);
-  const big = legs.filter(en => BIG_ROAD(en.e.road.cls)).length;
-  // a big road crossing or meeting another big road: lights
-  if (big >= 2 && (legs.length >= 4 || side.some(en => BIG_ROAD(en.e.road.cls)))) return { kind: "lights", stopLegs: [] };
-  // a side road ending on a road that carries on: stop on the side road only
-  if (through.length >= 2 && side.length >= 1) return { kind: "stop", stopLegs: side };
-  // every way in ends here, or two small roads cross: stop on every way in
-  return { kind: "stop", stopLegs: legs.filter(en => !BIG_ROAD(en.e.road.cls) || big < 2) };
+  const ang = en => { const [px, pz] = en.at === 0 ? en.e.pts[1] : en.e.pts[en.e.pts.length - 2]; return Math.atan2(px - n.x, pz - n.z); };
+  const saved = GG && GG.junctions && GG.junctions.find(j => Math.abs(j.x - n.x) < 8 && Math.abs(j.z - n.z) < 8);
+  if (saved) {
+    const near = a => (saved.stops || []).some(b => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) < 0.5);
+    return { kind: saved.kind, stopLegs: saved.kind === "stop" ? legs.filter(en => near(ang(en))) : [] };
+  }
+  const count = new Map(); for (const en of legs) count.set(en.e.road, (count.get(en.e.road) || 0) + 1);
+  const r = window.GILL_JUNCTION(legs.map(en => ({ cls: en.e.road.cls, through: count.get(en.e.road) >= 2 })));
+  return { kind: r.kind, stopLegs: r.stops.map(i => legs[i]) };
 }
 // Where on a stretch: position and heading at distance s, driving in direction dir.
 function edgeAt(e, s) {
@@ -10238,12 +10262,18 @@ function updateLights() {
 const TRAFFIC = [], TRAFFIC_N = phone ? 3 : BUSY ? 8 : 5;   // kept low until faraway cars become flat pictures (Corridor Key)
 let trafficBusy = false;
 const _spV = new THREE.Vector3();
+// Traffic follows the size of the road: a highway carries about six times the cars of a side street, a main road
+// about three times. New cars are spread that way, and at a junction a car keeps to the bigger road far more often
+// than it turns off into a street. (Weights per kind of road, to tweak:)
+const ROAD_FLOW = { highway: 6, main: 3, street: 1, lane: 0.6, gravel: 0.4, driveway: 0 };
+const roadFlow = e => ROAD_FLOW[(e.road && e.road.cls) || "main"] ?? 1;
+function roadPick(list) { let tot = 0; for (const e of list) tot += roadFlow(e) * e.len; let r = Math.random() * tot; for (const e of list) { r -= roadFlow(e) * e.len; if (r <= 0) return e; } return list[list.length - 1]; }
 function spotOnNet(x, z, rMin, rMax) {
   // only the stretches that come within reach: across a whole city, a random pick would almost never land near him
   const near = NET.edges.filter(e => e.len >= 20 && Math.hypot((e.n0.x + e.n1.x) / 2 - x, (e.n0.z + e.n1.z) / 2 - z) < rMax + e.len / 2);
   if (!near.length) return null;
   for (let t = 0; t < 50; t++) {
-    const e = near[Math.floor(Math.random() * near.length)];
+    const e = roadPick(near);
     const s = 8 + Math.random() * (e.len - 16), p = edgeAt(e, s), d = Math.hypot(p.x - x, p.z - z);
     if (d < rMin || d > rMax) continue;
     // never popping up in plain sight: a new car turns up behind you or off to the side, out of the picture
@@ -10261,14 +10291,18 @@ function nextEdge(c) { c.stopDone = null; c.stopT = 0;
   const opts = node.ends.filter(en => en.e !== c.e).map(en => {
     const dir = en.at === 0 ? 1 : -1, p = edgeAt(en.e, en.at === 0 ? 0.5 : en.e.len - 0.5), a = Math.atan2(p.ux * dir, p.uz * dir);
     const turn = Math.abs(Math.atan2(Math.sin(a - inA), Math.cos(a - inA)));
-    return { en, dir, w: turn < 0.5 ? 3 : turn < 2.2 ? 1.2 : 0.2 };
+    const flow = roadFlow(en.e), here = roadFlow(c.e);
+    // straight on is likeliest; turning off a big road into a smaller one is rare
+    return { en, dir, w: (turn < 0.5 ? 3 : turn < 2.2 ? 1.2 : 0.2) * flow * (flow < here ? 0.35 : 1) };
   });
   if (!opts.length) { c.dir = -c.dir; return; }   // a dead end: turn round
   let r = Math.random() * opts.reduce((n, o) => n + o.w, 0), pick = opts[0];
   for (const o of opts) { r -= o.w; if (r <= 0) { pick = o; break; } }
   c.e = pick.en.e; c.dir = pick.dir; c.s = pick.dir > 0 ? 0 : c.e.len;
 }
+let FAR_FRAME = 0;   // counts frames, so far-off cars and people take turns
 async function updateTraffic(dt) {
+  FAR_FRAME++;
   if (!koda || !(state === "play" && mission && mission.def.free)) { for (const c of TRAFFIC) c.g.visible = false; return; }
   buildTrafficNet();
   if (!NET.edges.length) return;
@@ -10281,6 +10315,10 @@ async function updateTraffic(dt) {
   for (const c of TRAFFIC) {
     if (!c.e) continue;
     c.g.visible = true;
+    // further than 60 m: driven every third frame (with the time that passed)
+    c.dtAcc = (c.dtAcc || 0) + dt; if (c.slot === undefined) c.slot = (Math.random() * 3) | 0;
+    if (Math.abs(c.g.position.x - koda.pos.x) + Math.abs(c.g.position.z - koda.pos.z) > 75 && ((FAR_FRAME + c.slot) % 3)) continue;
+    const dtc = c.dtAcc; c.dtAcc = 0;
     const p = edgeAt(c.e, c.s), fx = p.ux * c.dir, fz = p.uz * c.dir;
     // keep left: the left of the way it's going; a taxi stopping for someone pulls right in to the kerb
     c.kerb = c.kerb || 0;
@@ -10299,7 +10337,7 @@ async function updateTraffic(dt) {
       const ahead = (q.pos.x - cx) * fx + (q.pos.z - cz) * fz, side = Math.abs((q.pos.x - cx) * fz - (q.pos.z - cz) * fx);
       if (ahead > 0 && ahead < 8 && side < 1.8) { want = 0; walker = q; break; }
     }
-    if (walker && walker !== koda) c.waitW += dt; else if (!walker) c.waitW = Math.max(0, c.waitW - dt * 0.5);
+    if (walker && walker !== koda) c.waitW += dtc; else if (!walker) c.waitW = Math.max(0, c.waitW - dtc * 0.5);
     // A gap to the car in front in the same lane: ease off from 24 m, stop at 8 m.
     let gap = Infinity, frontV = 0;
     for (const o of TRAFFIC) {
@@ -10313,13 +10351,13 @@ async function updateTraffic(dt) {
     for (const o of PARKED_CARS) { const ox = o.x - cx, oz = o.z - cz, a = ox * fx + oz * fz; if (a > 0 && a < 12 && Math.abs(ox * fz - oz * fx) < 1.8 && a < gap) { gap = a; frontV = 0; } }
     // Two cars nose to nose at a junction would wait for each other forever: after a few seconds the
     // one that has waited goes first.
-    c.jam = (c.v || 0) < 0.3 && gap < 10 ? (c.jam || 0) + dt : 0;
-    if (c.jam > 4) { c.goT = 3; c.jam = 0; } if (c.goT > 0) c.goT -= dt;
+    c.jam = (c.v || 0) < 0.3 && gap < 10 ? (c.jam || 0) + dtc : 0;
+    if (c.jam > 4) { c.goT = 3; c.jam = 0; } if (c.goT > 0) c.goT -= dtc;
     if (gap < 8) want = 0; else if (gap < 24) want = Math.min(want, frontV + (gap - 8) * 0.6);
     // A minibus taxi pulls in for anyone waiting at the kerb ahead, waits while they get in, then goes.
     let pulling = false;
     if (c.kind.m === "v-quantum" && typeof HAILERS !== "undefined") {
-      if (c.dwell > 0) { c.dwell -= dt; want = 0; pulling = true; }
+      if (c.dwell > 0) { c.dwell -= dtc; want = 0; pulling = true; }
       else for (const hp of HAILERS) {
         const ox = hp.a.pos.x - cx, oz = hp.a.pos.z - cz, a = ox * fx + oz * fz, sd = Math.abs(ox * fz - oz * fx);
         if (a > -1 && a < 22 && sd < c.e.width / 2 + 3) {
@@ -10329,13 +10367,13 @@ async function updateTraffic(dt) {
         }
       }
     }
-    c.kerb += ((pulling ? 1 : 0) - c.kerb) * Math.min(1, dt * 1.5);
+    c.kerb += ((pulling ? 1 : 0) - c.kerb) * Math.min(1, dtc * 1.5);
     // The lights at the junction ahead.
     const node = c.dir > 0 ? c.e.n1 : c.e.n0, left = c.dir > 0 ? c.e.len - c.s : c.s;
     // A stop sign ahead: come to a stop at the line, wait a moment, then go (left or right at a T).
     if (node.stops && node.stops.has(c.e) && c.stopDone !== c.e && left < 30) {
       const stopAt = left - 7;
-      if (stopAt > -1) { want = Math.min(want, stopAt <= 0.4 ? 0 : Math.sqrt(2 * 3.5 * stopAt)); if ((c.v || 0) < 0.4 && stopAt < 1.5) { c.stopT = (c.stopT || 0) + dt; if (c.stopT > 1.3) { c.stopDone = c.e; c.stopT = 0; } } }
+      if (stopAt > -1) { want = Math.min(want, stopAt <= 0.4 ? 0 : Math.sqrt(2 * 3.5 * stopAt)); if ((c.v || 0) < 0.4 && stopAt < 1.5) { c.stopT = (c.stopT || 0) + dtc; if (c.stopT > 1.3) { c.stopDone = c.e; c.stopT = 0; } } }
       else c.stopDone = c.e;
     }
     if (node.lit && left < 40) {
@@ -10343,10 +10381,10 @@ async function updateTraffic(dt) {
       if ((col === "r" || (col === "a" && stopAt > 3)) && stopAt > -1) want = Math.min(want, stopAt <= 0.4 ? 0 : Math.sqrt(2 * 3.5 * stopAt));
       else if (left < 14) want = Math.min(want, 7);   // slow for the turn
     }
-    const v = c.v + (want - c.v) * Math.min(1, dt * (want < c.v ? 3.5 : 0.9));
-    c.s += v * dt * c.dir;
+    const v = c.v + (want - c.v) * Math.min(1, dtc * (want < c.v ? 3.5 : 0.9));
+    c.s += v * dtc * c.dir;
     if (c.s > c.e.len || c.s < 0) { const over = c.s > c.e.len ? c.s - c.e.len : -c.s; nextEdge(c); c.s += over * c.dir; }
-    hoverPose(c, dt, cx, cz, Math.atan2(fx, fz), v);
+    hoverPose(c, dtc, cx, cz, Math.atan2(fx, fz), v);
   }
   updateLights();
 }
@@ -14395,7 +14433,7 @@ function ckFill(p) {
   for (const k of CK.keys.values()) if (k && k.im) k.n = 0;
   const want = new Map();
   for (const h of GG_HOUSES) {
-    if (h.made || h.gone || h.type === "trafficlight") continue;
+    if ((h.made && h.shown !== false) || h.gone || h.type === "trafficlight") continue;   // a house still fading in keeps its picture till it is fully there
     const d = Math.hypot(h.x - p.x, h.z - p.z); if (d > CK.far) continue;
     const key = h.ck || (h.ck = ckKey(h)), k = CK.keys.get(key);
     if (!k) { want.set(key, (want.get(key) || 0) + 1); continue; }
@@ -15703,3 +15741,77 @@ function grassTick(dt) {
   if (!GRASS.at || Math.hypot(cx - GRASS.at.x, cz - GRASS.at.z) > step * 0.5) grassPlace(cx, cz);
 }
 if (GG) { const _ttG = townTick; townTick = function (dt) { _ttG(dt); try { grassTick(dt); } catch (e) { console.warn(e); } }; }
+/* ---------- the city: a street at a time, fading in, and solid from the first moment ----------
+   Buildings come up a whole street at a time (every house on that street, built over a few frames so nothing stalls),
+   then the street fades in together over its pictures, and only then do the pictures go: no popping, no gaps.
+   Every building you can reach is solid even while it's still a picture, so nobody walks or drives through one.
+   Rules (tweak here): CITY2.FADE seconds to fade in; CITY2.BATCH the most houses in one street batch; CITY2.SOLID how far
+   round you pictures are made solid (m). */
+const CITY2 = { FADE: 0.7, BATCH: 40, SOLID: 170, fades: [], ghosts: new Map(), t: 0 };
+function cityFadeIn(blk, then) {
+  if (!blk || !blk.mats) { then && then(); return; }
+  for (const m of blk.mats) { if (m.userData.fadeKeep === undefined) m.userData.fadeKeep = [m.transparent, m.opacity, m.depthWrite]; m.transparent = true; m.opacity = 0; m.needsUpdate = true; }
+  CITY2.fades.push({ blk, t: 0, then });
+}
+function cityFadeTick(dt) {
+  for (let i = CITY2.fades.length - 1; i >= 0; i--) {
+    const f = CITY2.fades[i]; f.t += dt / CITY2.FADE; const k = Math.min(1, f.t), e = k * k * (3 - 2 * k);
+    for (const m of f.blk.mats) m.opacity = (m.userData.fadeKeep ? m.userData.fadeKeep[1] : 1) * e;
+    if (k >= 1) { for (const m of f.blk.mats) { const keep = m.userData.fadeKeep; if (keep) { m.transparent = keep[0]; m.opacity = keep[1]; m.userData.fadeKeep = undefined; m.needsUpdate = true; } } CITY2.fades.splice(i, 1); try { f.then && f.then(); } catch (e2) { } }
+  }
+}
+const streetOf = h => h.town + "|" + String(h.address || "").replace(/^\d+[a-z]?\s+/i, "").replace(/,.*$/, "");
+// a house built as part of a street waits, hidden, for the rest of its street
+{
+  const _mk = ggMake;
+  ggMake = async function (h) {
+    const batch = h.batch;
+    try { await _mk(h); } finally {
+      if (batch) { if (h.made) { h.made.mesh.visible = false; batch.ready.push(h); } if (--batch.left <= 0) cityReveal(batch); }
+      else if (h.made && h.shown === false) h.shown = true;
+    }
+  };
+  const _um = ggUnmake;
+  ggUnmake = function (h) { h.shown = undefined; h.batch = null; return _um.apply(this, arguments); };
+}
+function cityReveal(batch) {
+  for (const h of batch.ready) { h.batch = null; if (!h.made) continue; h.made.mesh.visible = true; const blk = h.made; cityFadeIn(blk, () => { if (h.made === blk) { h.shown = true; if (typeof CK !== "undefined") CK.dirty = true; } }); }
+}
+// the next street: the nearest house still to build, and every other one on its street close enough to need building
+ggStreamTick = function (dt) {
+  if (!GG || (ggT -= dt) > 0) return; ggT = 0.4;
+  const p = koda.pos;
+  for (const h of GG_HOUSES) if (h.made && !h.batch && Math.hypot(h.x - p.x, h.z - p.z) > GG_R + 50) ggUnmake(h);
+  if (!phone) { let swaps = 0; for (const h of GG_HOUSES) { if (swaps >= 2) break; if (!h.made || h.busy || h.batch || h.type === "trafficlight" || !CK_HI_SET.has((GG_MODEL[h.type] || [])[0])) continue;
+    const want = h.hi ? ggWantHi(h, 30) : ggWantHi(h); if (want !== !!h.hi) { swaps++; ggSwap(h, want); } } }
+  if (ggQueue > 0) return;
+  const todo = GG_HOUSES.filter(h => !h.made && !h.busy && !h.gone && !h.batch && Math.hypot(h.x - p.x, h.z - p.z) < GG_R);
+  if (!todo.length) return;
+  todo.sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
+  const streets = []; const take = [];
+  for (const h of todo) { const k = streetOf(h); if (!streets.includes(k)) streets.push(k); if (streets.length > 2 || take.length >= CITY2.BATCH) break; }
+  for (const h of todo) if (streets.includes(streetOf(h)) && take.length < CITY2.BATCH) take.push(h);
+  const batch = { left: take.length, ready: [] };
+  for (const h of take) { h.batch = batch; h.shown = false; }
+  ggQueue = take.length;
+  // built a few a frame, so the frame rate holds while a street goes up
+  const q = take.slice(), worker = async () => { while (q.length) { const h = q.shift(); try { await ggMake(h); } finally { ggQueue--; } await new Promise(r => requestAnimationFrame(r)); } };
+  for (let i = 0; i < (phone ? 2 : 4); i++) worker();
+};
+// pictures you can reach are solid: a box the size of the building, until the real one stands there
+function citySolidTick() {
+  if (!koda) return;
+  const p = koda.pos, R = CITY2.SOLID;
+  for (const h of GG_HOUSES) {
+    if (h.type === "trafficlight") continue;
+    const near = Math.abs(h.x - p.x) < R && Math.abs(h.z - p.z) < R, need = near && !h.gone && !(h.made && h.shown !== false && h.made.mesh.visible);
+    const g = CITY2.ghosts.get(h);
+    if (need && !g) {
+      const [, ht, foot] = GG_MODEL[h.type] || ["matchbox", 5, 9], yaw = Math.round((h.yaw = h.yaw ?? ggFacing(h)) / (Math.PI / 2)) % 2 !== 0;
+      const w = Math.min(Math.max(h.w || foot, 3), foot * 1.2) / 2, d = Math.min(Math.max(h.d || foot, 3), foot * 1.2) / 2, hw = yaw ? d : w, hd = yaw ? w : d, base = terrainAt(h.x, h.z);
+      const b = { minX: h.x - hw, maxX: h.x + hw, minZ: h.z - hd, maxZ: h.z + hd, top: base + ht, base, mats: [], ghost: true };
+      blockers.push(b); CITY2.ghosts.set(h, b);
+    } else if (!need && g) { const i = blockers.indexOf(g); if (i >= 0) blockers.splice(i, 1); CITY2.ghosts.delete(h); }
+  }
+}
+if (GG) { const _ttC = townTick; townTick = function (dt) { _ttC(dt); try { cityFadeTick(dt); if ((CITY2.t -= dt) <= 0) { CITY2.t = 0.5; citySolidTick(); } } catch (e) { console.warn(e); } }; }

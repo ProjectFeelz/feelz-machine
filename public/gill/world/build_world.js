@@ -20,7 +20,7 @@ const NAMES = {
 const KIND_BASE = { city: 2400, town: 1600, village: 1000 };   // in game credits; jobs pay 30 to 45
 const STORY = { q01: "Vilakazi Street", q02: "Maboneng", q03: "Park Station", q04: "Randburg", q05: "Hatfield", q06: "Union Buildings", q07: "City centre@Monte Sole", q08: "The Twin Stacks", q09: "Cosmos City", q10: "Fifty Tower", q11: "Old Ridge Tower", q12: "Mall of the Sun" };
 const near = (pts, x, z) => { let b = 1e9, at = null; for (let i = 0; i + 1 < pts.length; i++) { const [ax, az] = pts[i], [bx, bz] = pts[i + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)), px = ax + vx * t, pz = az + vz * t, d = Math.hypot(x - px, z - pz); if (d < b) { b = d; at = { i, t, px, pz, vx, vz, side: Math.sign(vx * (z - az) - vz * (x - ax)) }; } } return { d: b, at }; };
-const out = { v: 1, made: new Date().toISOString(), size: [W.w, W.h], cell: W.cell, ground: W.ground, hub: W.hub, towns: [], roads: [], rails: [], marks: [], plots: [], spawns: {}, speed: [], crowd: [], safe: [], missions: {}, tunnels: [], water: [] };
+const out = { v: 1, made: new Date().toISOString(), size: [W.w, W.h], cell: W.cell, ground: W.ground, hub: W.hub, towns: [], roads: [], rails: [], marks: [], plots: [], spawns: {}, speed: [], crowd: [], safe: [], missions: {}, tunnels: [], water: [], junctions: [] };
 const groundGrid = (m) => { const c = Math.ceil(m.w / m.cell), g = []; const s = m.ground; let i = 0; const re = /(\d*)([a-z.])/g; let k; while ((k = re.exec(s))) { const n = k[1] ? +k[1] : 1; for (let j = 0; j < n; j++) g.push(k[2]); } return { c, g }; };
 // world roads and rails first
 for (const r of W.roads) out.roads.push({ id: r.id, name: r.name || "", cls: r.cls, width: ROADW[r.cls] || 10, level: r.level || "ground", points: r.pts, tunnels: r.tunnels || [], town: null, limit: r.cls === "highway" ? 120 : 80 });
@@ -40,6 +40,8 @@ for (const t of W.towns) {
     const o = { id: `${code}-${r.id}`, name, cls, width, level: r.level || "ground", points: r.pts.map(P), tunnels: r.tunnels || [], town: t.id, limit: r.cls === "highway" ? 80 : slow ? 40 : 60 };
     out.roads.push(o); return o; });
   for (const r of m.rails || []) out.rails.push({ id: `${code}-${r.id}`, level: r.level || "ground", points: r.pts.map(P), town: t.id });
+  // the junctions as the map maker worked them out (lights, or which ways in stop): the game uses them as saved
+  for (const j of m.junctions || []) { const [x, z] = P([j.x, j.z]); out.junctions.push({ x, z, kind: j.kind, stops: j.stops || [] }); }
   for (const k of m.marks) { const [x, z] = P([k.x, k.z]); out.marks.push({ ...k, x, z, town: t.id }); if (k.type === "tunnel") out.tunnels.push({ x, z, rot: k.rot, road: k.road ? `${code}-${k.road}` : null, town: t.id }); }
   for (const b of m.blocks) { const [x, z] = P([b.x, b.z]); town.blocks.push({ id: `${code}-${b.id}`, name: b.name, type: b.type, x, z, w: b.w, d: b.d }); }
   // every house: its look, its street address and its plot
