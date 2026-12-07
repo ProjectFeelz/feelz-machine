@@ -713,7 +713,8 @@ function buildGround() {
   const geo = new THREE.PlaneGeometry(W, H, sx, sz); geo.rotateX(-Math.PI / 2);
   const p = geo.attributes.position, col = [], sandy = [], rocky = [], grassy = [];
   // Open land is dry grass; ridges are grey rock, pale at the top; sand dunes out east.
-  const cGrass = new THREE.Color(0x8a9455), cDry = new THREE.Color(0xa99a6a), cSand = new THREE.Color(0xe2c58a), cRock = new THREE.Color(0x8f8a83), cPeak = new THREE.Color(0xc9c4bb), cDune = new THREE.Color(0xe8cc90), tmp = new THREE.Color();
+  const cGrass = new THREE.Color(GG ? 0x6f8c45 : 0x8a9455), cDry = new THREE.Color(GG ? 0x8d8f55 : 0xa99a6a),   // greener under the grass tufts in the city
+        cSand = new THREE.Color(0xe2c58a), cRock = new THREE.Color(0x8f8a83), cPeak = new THREE.Color(0xc9c4bb), cDune = new THREE.Color(0xe8cc90), tmp = new THREE.Color();
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i) + WORLD_W / 2, z = p.getZ(i) + WORLD_H / 2;
     p.setY(i, terrainAt(clamp(x, 0, WORLD_W), clamp(z, 0, WORLD_H)) - 0.05);
@@ -825,6 +826,10 @@ function buildGround() {
     CAM_ROCKS.push({ x, z, y: terrainAt(x, z) - k * 0.25, r: k * 1.05 });   // the camera keeps out of them
   });
   rocks.castShadow = true; rocks.receiveShadow = true; scene.add(rocks);
+  // the mountains' boulders wear the real boulder model (Meshy) once it loads, in place of the plain stones
+  if (GG) staticModel("w-boulders").then(src => { if (!src) return; let best = null; src.traverse(o => { if (o.isMesh && (!best || o.geometry.attributes.position.count > best.geometry.attributes.position.count)) best = o; }); if (!best) return;
+    const g = best.geometry.clone(); g.computeBoundingBox(); const bb = g.boundingBox, c = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3()), k = 2 / Math.max(sz.x, sz.y, sz.z, 0.01);
+    g.translate(-c.x, -bb.min.y - sz.y * 0.3, -c.z); g.scale(k, k, k); rocks.geometry.dispose(); rocks.geometry = g; rocks.material = [].concat(best.material)[0]; }).catch(() => { });
   // Lamps along every road, lit at night.
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1f, metalness: 0.6, roughness: 0.4 });
   const poleGeo = new THREE.CylinderGeometry(0.08, 0.12, 4.2, 8), bulbGeo = new THREE.SphereGeometry(0.24, 10, 8);
@@ -834,7 +839,7 @@ function buildGround() {
     if (GG && !r.town || r.cls === "driveway" || r.cls === "gravel") break;   // no lamps along driveways and gravel roads
     for (let s = 14, side = 1; s < L - 4; s += GG ? 28 : 30, side = -side) {   // a lamp every 28 m, sides taking turns
       const px = ax + (bx - ax) * s / L + nx * (r.width / 2 + 1.2) * side, pz = az + (bz - az) * s / L + nz * (r.width / 2 + 1.2) * side;
-      if (onRiver(px, pz, 1) || ridgeAt(px, pz) > 0.3) continue;
+      if (onRiver(px, pz, 1) || ridgeAt(px, pz) > 0.3 || (GG && onRoad(px, pz, 0.4))) continue;   // never standing in another road (a side street joining here)
       const y = terrainAt(px, pz);
       // each lamp stands on its own, so the builder can move or remove it
       const g = streetLampTemplate(poleGeo, poleMat, bulbGeo).clone(true); g.position.set(px, y, pz);
@@ -2887,6 +2892,17 @@ async function roamRadio() {
 
 /* ---------- cards: mission intros, placeholder cutscenes ---------- */
 let cardDone = null;
+// The first time you play: the city, the story and the challenge, in four short cards, one idea each.
+async function welcomeCards() {
+  const W = [
+    { kicker: "WELCOME", title: "This is the city", goal: "You are Koda. This is Jozi: Soweto, Pitori, the townships and the towers, all one city. Walk it, drive it, fly over it." },
+    { kicker: "THE STORY", title: "The music fell apart", goal: "When the Veil broke, every song in the city broke into pieces, and Zora, the singer, was taken. Bring the songs back and you bring her back." },
+    { kicker: "THE CHALLENGE", title: "Find every piece", goal: "Each mission is one song in four pieces, hidden in the lit places on your map. Follow the sound: the music gets louder as you get close. Grab a piece and it plays in your mix." },
+    { kicker: "GOOD INTENTIONS LAST LONGEST", title: "The city is yours", goal: "Talk to people, help your neighbours, light the prayer points, fill up at the pumps, save at the ATM. Every song you play opens more of the city." }
+  ];
+  for (let i = 0; i < W.length; i++) await showCard({ ...W[i], button: i < W.length - 1 ? "Next" : "Let's go" });
+  save.welcomed = true; writeSave();
+}
 function showCard({ kicker, title, lines, goal, button }) {
   return new Promise(resolve => {
     state = "card";
@@ -3153,7 +3169,8 @@ async function startMission(i, { showIntro = true } = {}) {
   if (showIntro) {
     const ck = CINE_FOR[def.cutscene] || CINE_FOR[def.song];
     if (ck) await playCine(ck);
-    const cs = def.cutscene && S.cutscenes[def.cutscene];
+    const cs = CINE_FILMS && def.cutscene && S.cutscenes[def.cutscene];   // the story scenes are off with the films, for now
+    if (!save.welcomed) await welcomeCards();
     await showCard({ kicker: def.extra ? `FEELZ RUN SONG ${i - STORY_N + 1} OF ${S.missions.length - STORY_N}` : `MISSION ${i + 1} OF ${STORY_N}`, title: def.song, lines: cs,
       goal: def.goal + " Each lit place on the map holds one part of the song. Unlock them in any order to build your own mix. Take your time: the song plays until it's complete.", button: "Start the mission" });
   }
@@ -3680,7 +3697,8 @@ const FOCUS = {
       qd.piles = [];
       for (let i = 0; i < 3; i++) {
         const a = qd.r() * Math.PI * 2, rad = 6 + qd.r() * 8;
-        const x = c.x + Math.cos(a) * rad, z = c.y + Math.sin(a) * rad;
+        let x = c.x + Math.cos(a) * rad, z = c.y + Math.sin(a) * rad;
+        if (inBuilding(x, z, 2) || onRoad(x, z, 1.5)) { const o = outsideSpot(x, z, qd.r); x = o.x; z = o.z; }   // out in the open, a pile you can walk round, never against a house
         if (blocked(x, z, 2.2)) continue;
         const group = new THREE.Group();
         for (let k = 0; k < 7; k++) {
@@ -4591,6 +4609,22 @@ function driveCar(dt) {
   CAR.lx = bx; CAR.lz = bz;
   moveWithCollision(koda.pos, Math.sin(CAR.yaw) * CAR.v * dt, Math.cos(CAR.yaw) * CAR.v * dt, 0.9, true);
   STEP_UP = 0.5;
+  // The kerb holds the car on the road: on a road, the car's side can reach the kerb and no further; it slides along
+  // it (scraping off a little speed) instead of running off onto the grass. Driveways, gravel roads and trails are
+  // roads too, so you leave the tar by turning into one of those. A car that's already off the road drives freely.
+  if (GG && RD.d <= RD.half - 0.8) {
+    const EDGE = 0.9, r1 = roadDist(koda.pos.x, koda.pos.z);
+    const px = koda.pos.x, pz = koda.pos.z, onTrail = (typeof onTrailCell === "function" && onTrailCell(Math.floor(px / 16), Math.floor(pz / 16))) ||
+      (typeof TRAIL_ROADS !== "undefined" && TRAIL_ROADS.some(r => { for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [qx, qz] = r.points[k + 1], vx = qx - ax, vz = qz - az, L = vx * vx + vz * vz || 1, t = clamp(((px - ax) * vx + (pz - az) * vz) / L, 0, 1); if (Math.hypot(ax + vx * t - px, az + vz * t - pz) < (r.width || 4.5) / 2 + 2) return true; } return false; }));
+    if (r1.d > r1.half - EDGE && !onTrail && !(typeof onBridge === "function" && onBridge(koda.pos.x, koda.pos.z))) {
+      const mx = koda.pos.x - bx, mz = koda.pos.z - bz; koda.pos.x = bx; koda.pos.z = bz;
+      const ry = roadDirAt(bx, bz);
+      if (ry !== null) { const tx = Math.sin(ry), tz = Math.cos(ry), along = mx * tx + mz * tz, nx = bx + tx * along, nz = bz + tz * along, r2 = roadDist(nx, nz);
+        if (r2.d <= r2.half - EDGE + 0.05) { koda.pos.x = nx; koda.pos.z = nz; }
+        const a = Math.abs(angleLerp(0, ry - CAR.yaw, 1)) < Math.PI / 2 ? ry : ry + Math.PI; CAR.yaw = angleLerp(CAR.yaw, a, Math.min(1, dt * 4)); }
+      CAR.v *= 1 - Math.min(0.5, dt * 1.6); CAR.kerbT = performance.now();
+    }
+  }
   // other cars are solid: it stops against them instead of driving through
   const me = GILL_CARS.driving, ml = me ? me.kind.len : 4.3;
   for (const o of GILL_CARS.TRAFFIC.concat(GILL_CARS.PARKED_CARS)) {
@@ -7162,6 +7196,13 @@ function addWashPoles(m) {
   }
 }
 async function placeThing(name, x, z, yaw, size, { h = null, solid = true, walk = false, low = false, pad = 0.6 } = {}) {
+  // In the city the houses load as you come near, so a spot that's open now may be inside a house or its yard later:
+  // look round for open ground within 14 m (off the road, outside every plot); none, and it isn't put up at all.
+  if (GG && typeof inBuilding === "function" && (inBuilding(x, z, size * 0.5 + 0.5) || onRoad(x, z, size * 0.45))) {
+    let ok = null; for (let ring = 1; ring <= 7 && !ok; ring++) for (let t = 0; t < 10 && !ok; t++) { const a = t / 10 * Math.PI * 2 + ring, px = x + Math.cos(a) * ring * 2, pz = z + Math.sin(a) * ring * 2;
+      if (!inBuilding(px, pz, size * 0.5 + 0.5) && !onRoad(px, pz, size * 0.45 + 0.5)) ok = [px, pz]; }
+    if (!ok) return null; [x, z] = ok;
+  }
   if (onRoad(x, z, size * 0.45) || onRiver(x, z, size * 0.6) || ridgeAt(x, z) > 0.3 || blocked(x, z, size * 0.5 + pad)) return null;
   const src = await staticModel(name);
   if (!src) return null;
@@ -10399,7 +10440,9 @@ async function ggSignalHeads(n) {
   for (const en of n.ends) {
     // 7 m back along the road itself (round its bend, if it has one), not along a line to its next point
     const pts = en.at === 0 ? en.e.pts : en.e.pts.slice().reverse();
-    let left = 7, sx = pts[0][0], sz = pts[0][1], a = 0;
+    // back past the edge of the widest road crossing here (the stop line), so the light stands at the corner, not in the crossing
+    const cross = Math.max(...n.ends.filter(o => o !== en).map(o => o.e.width / 2), 4);
+    let left = Math.max(7, cross + 2.5), sx = pts[0][0], sz = pts[0][1], a = 0;
     for (let k = 0; k + 1 < pts.length; k++) { const dx = pts[k + 1][0] - pts[k][0], dz = pts[k + 1][1] - pts[k][1], L = Math.hypot(dx, dz) || 1; a = Math.atan2(dx, dz);
       if (L >= left) { sx = pts[k][0] + dx * left / L; sz = pts[k][1] + dz * left / L; left = 0; break; } left -= L; sx = pts[k + 1][0]; sz = pts[k + 1][1]; }
     // on the kerb beside it: past the edge of the widest road there, and further out if that's still on a road
@@ -10408,11 +10451,13 @@ async function ggSignalHeads(n) {
     if (onRoad(ix, iz, 0.4)) continue;   // nowhere off the road to stand it: better no light than one in the traffic
     const id = "prop:signal:" + Math.round(ix) + "," + Math.round(iz);
     if (placed.some(p => !p.city && p.rec && p.rec.label === id)) continue;   // moved or removed in the builder
+    // already standing (the road network was worked out again, so this is a new junction object for the same place): reuse it
+    const was = STREET_PROPS.find(sp => sp.id === id && sp.lens && sp.m.parent); if (was) { n.heads.push({ h: was.m, a: a + Math.PI, lens: was.lens }); continue; }
     const m = src.clone(true); m.scale.setScalar(k); m.rotation.y = a; m.position.set(ix, terrainAt(ix, iz) - bx0.min.y * k, iz);
     const lens = {}; for (const [c, y] of [["r", 0.698], ["a", 0.413], ["g", 0.127]]) { const l = new THREE.Mesh(SIGNAL.geo, SIGNAL.off[c]); l.position.set(0, y, 0.235); m.add(l); lens[c] = l; }
     scene.add(m); FAR_CULL.push(m);
     n.heads.push({ h: m, a: a + Math.PI, lens });
-    STREET_PROPS.push({ id, name: "trafficlight", m, blk: null, x: ix, z: iz, yaw: a, w: 0.8, d: 0.8, h: 4.2 });
+    STREET_PROPS.push({ id, name: "trafficlight", m, blk: null, x: ix, z: iz, yaw: a, w: 0.8, d: 0.8, h: 4.2, lens });
   }
   if (typeof cityProps === "function") cityProps();
 }
@@ -10421,7 +10466,7 @@ function updateLights() {
   for (const n of NET.nodes) {
     if (!n.lit) continue;
     const near = Math.hypot(n.x - koda.pos.x, n.z - koda.pos.z) < 130;
-    if (near && !n.heads && GG) { n.heads = []; ggSignalHeads(n); }
+    if (near && !n.heads && GG) { n.heads = []; ggSignalHeads(n).then(() => { if (!n.heads.length) n.heads = null; }, e => { console.warn("traffic lights", e); n.heads = null; }); }   // none came up (the model still loading): try again
     else if (near && !n.heads) {
       n.heads = n.ends.map(en => {
         const [px, pz] = en.at === 0 ? en.e.pts[1] : en.e.pts[en.e.pts.length - 2];
@@ -11745,7 +11790,10 @@ const CINES = {
 };
 // Which scene a story moment plays, by its cutscene name or the song.
 const CINE_FOR = { opening: "opening", emitters: "emitters", neighbours: "neighbours", ending: "ending", "Free ride": "skyway" };
+// The films are off for now: they're being remade so the story reads clearly. true puts them back.
+const CINE_FILMS = false;
 async function playCine(key) {
+  if (!CINE_FILMS) return;
   const make = CINES[key]; if (!make || !koda || CINE.on) return;
   CINE.on = true; CINE.prev = state; state = "cine"; CINE.hour = DAY.hour; window.GILL_NOCAM = true;
   const A = koda.pos.clone(), yaw = koda.yaw;
@@ -15963,23 +16011,25 @@ function phoneHome() {
   };
 }
 BOOTLOG("game_grass.js");
-/* ---------- grass like fur ----------
-   Every patch of grass round you is a carpet, not scattered clumps: the ground is drawn again a few centimetres up,
-   layer on layer (shells), each layer keeping only the blade tips that reach that high, so the grass stands as a
-   thick, even pile. Parks, suburb gardens and the HQ lawns are cut short and neat; open veld, hills and the forest
-   floor grow longer and ragged. Never on roads, pavements, paved squares, water, rock, sand, or under a building.
-   Rules (tweak here): GRASS.LAWN and GRASS.WILD are the blade heights in metres; GRASS.SHELLS the number of layers;
-   GRASS.R how far round you the carpet reaches. */
-const GRASS = { LAWN: 0.09, WILD: 0.32, SHELLS: phone ? 7 : 16, R: phone ? 55 : 85, SEG: phone ? 44 : 84, at: null, meshes: [], geo: null, tiles: new Map(), mats: [] };
+/* ---------- grass: little tufts, thousands of them ----------
+   The grass is real blades: one small tuft (three blades curving up and out, like the grass tuft model, shrunk
+   down) copied thousands of times over the ground round you, each turned, sized and tinted a little differently.
+   Parks, suburb gardens and the HQ lawns are short and neat; open veld, hills and the forest floor longer and
+   wilder; dusty township yards only sparse. Never on roads, pavements, paved squares, water, rock, sand, or under a
+   building. Far off, the tufts sink gently into the ground (it's the same green), so nothing pops in or sparkles.
+   It's laid in squares of GRASS.CH metres, built a square at a time as you move.
+   Rules (tweak here): GRASS.LAWN / GRASS.WILD blade heights (m); GRASS.DENS tufts per square metre (lawn, wild,
+   sparse); GRASS.R how far round you it grows. */
+const GRASS = { LAWN: 0.12, WILD: 0.27, DENS: phone ? [6, 5, 1.6] : [12, 10, 3], R: phone ? 22 : 36, CH: 16, at: null, meshes: [], chunks: new Map(), tiles: new Map(), geo: null, mat: null, thin: 1, busy: 0 };
 const GRASS_T = 2.5;   // the grass map's cell, in metres
 // what grows in each 100 m tile: 0 nothing, 1 lawn (short, cut), 2 wild (long), 3 sparse (dusty yards)
 function grassTile(tx, tz) {
   const key = tx + "," + tz; if (GRASS.tiles.has(key)) return GRASS.tiles.get(key);
   const N = 40, x0 = tx * 100, z0 = tz * 100, g = new Uint8Array(N * N);
-  const LAWN = { park: 1, suburb: 1, base: 1 }, PAVED = { cbd: 1, market: 1, flats: 1, services: 1, industrial: 1, school: 1, farm: 1, farmland: 1 };
+  const LAWN = { park: 1, suburb: 1, base: 1 }, PAVED = { cbd: 1, market: 1, flats: 1, services: 1, industrial: 1, school: 1, farm: 1, farmland: 1 };   // paved blocks (see ggGroundExtras) and crops: no grass
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const x = x0 + (i + 0.5) * GRASS_T, z = z0 + (j + 0.5) * GRASS_T, k = GGR.at(x, z);
-    g[j * N + i] = k === "w" || k === "m" || k === "d" ? 0 : 2;
+    g[j * N + i] = k === "w" || k === "d" ? 0 : k === "m" ? (terrainAt(x, z) < 40 ? 2 : 3) : 2;   // mountains: grass up the lower slopes, tufts between the rocks higher up
   }
   // town blocks: lawns, dusty yards, paving
   for (const t of GG.towns) for (const b of t.blocks) {
@@ -16009,68 +16059,93 @@ function grassTile(tx, tz) {
 }
 function grassKind(x, z) { const tx = Math.floor(x / 100), tz = Math.floor(z / 100), g = grassTile(tx, tz); return g[Math.floor((z - tz * 100) / GRASS_T) * 40 + Math.floor((x - tx * 100) / GRASS_T)] || 0; }
 
+// one tuft: three blades, each a tapering ribbon in three steps, leaning out and curling over at the tip.
+// Every vertex knows how far up the blade it is (aUp, 0 at the root, 1 at the tip) for the colour and the wind.
+function grassTuftGeo() {
+  const pos = [], up = [], idx = [];
+  for (let b = 0; b < 3; b++) {
+    const a = b / 3 * Math.PI * 2 + 0.4, dx = Math.cos(a), dz = Math.sin(a), lean = 0.32 + 0.12 * b, w0 = b === 1 ? 0.034 : 0.028;
+    const base = pos.length / 3;
+    for (let k = 0; k <= 3; k++) {
+      const t = k / 3, h = t * (b === 1 ? 1 : 0.82), out = lean * t * t, w = w0 * (1 - t * 0.9);
+      const cx = dx * out * 0.45, cz = dz * out * 0.45, px = -dz * w, pz = dx * w;
+      pos.push(cx - px, h, cz - pz, cx + px, h, cz + pz); up.push(t, t);
+    }
+    for (let k = 0; k < 3; k++) { const i = base + k * 2; idx.push(i, i + 1, i + 2, i + 1, i + 3, i + 2); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("aUp", new THREE.Float32BufferAttribute(up, 1));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(new Array(pos.length).fill(0).map((v, i) => i % 3 === 1 ? 1 : 0), 3));   // lit like the ground it grows from: no dark sides
+  g.setIndex(idx); return g;
+}
 function grassInit() {
-  const S = GRASS.R * 2, geo = new THREE.PlaneGeometry(S, S, GRASS.SEG, GRASS.SEG); geo.rotateX(-Math.PI / 2);
-  const n = geo.attributes.position.count; geo.setAttribute("aLen", new THREE.Float32BufferAttribute(new Float32Array(n), 1)); geo.setAttribute("aKind", new THREE.Float32BufferAttribute(new Float32Array(n), 1));
-  GRASS.geo = geo;
-  // blade tips: a random height for each few millimetres of ground, tiled
-  const W = 256, data = new Uint8Array(W * W * 4);
-  for (let i = 0; i < W * W; i++) { const v = Math.random(), c = Math.random(); data[i * 4] = Math.pow(v, 0.7) * 255; data[i * 4 + 1] = c * 255; data[i * 4 + 2] = 0; data[i * 4 + 3] = 255; }
-  const tips = new THREE.DataTexture(data, W, W, THREE.RGBAFormat); tips.wrapS = tips.wrapT = THREE.RepeatWrapping; tips.magFilter = THREE.NearestFilter; tips.minFilter = THREE.LinearMipmapLinearFilter; tips.generateMipmaps = true; tips.needsUpdate = true;   // mipmaps: far blades blend into an even carpet instead of sparkling
-  const time = { value: 0 };
-  for (let i = 1; i <= GRASS.SHELLS; i++) {
-    const f = i / GRASS.SHELLS;
-    const m = new THREE.MeshLambertMaterial({ color: 0xffffff });
-    m.onBeforeCompile = sh => {
-      sh.uniforms.uShell = { value: f }; sh.uniforms.uTips = { value: tips }; sh.uniforms.uTime = time; sh.uniforms.uCam = { value: camera.position };
-      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute float aLen; attribute float aKind; uniform float uShell; uniform float uTime; varying vec2 vW; varying float vKind; varying float vLen;")
-        .replace("#include <begin_vertex>", `#include <begin_vertex>
-          vKind = aKind; vLen = aLen;
-          transformed.y += aLen * uShell;
-          vec4 wp0 = modelMatrix * vec4(transformed, 1.0); vW = wp0.xz;
-          float sway = sin(uTime * 1.6 + wp0.x * 0.35 + wp0.z * 0.27) * 0.5 + sin(uTime * 2.7 + wp0.x * 0.9) * 0.25;
-          transformed.x += sway * aLen * uShell * uShell * 0.35; transformed.z += sway * aLen * uShell * uShell * 0.2;`);
-      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uShell; uniform sampler2D uTips; uniform vec3 uCam; varying vec2 vW; varying float vKind; varying float vLen;")
-        .replace("#include <color_fragment>", `#include <color_fragment>
-          if (vLen < 0.01) discard;
-          float dist = length(vW - uCam.xz);
-          // far off, the upper layers thin out to nothing so the carpet never shimmers
-          if (uShell > 1.0 - smoothstep(18.0, 55.0, dist) * 0.9) discard;
-          vec4 tp = texture2D(uTips, vW * (vKind > 1.5 ? 0.11 : 0.16));   // one blade every 2.5 to 3.5 cm; any finer and a phone shows it as sparkling noise
-          float need = uShell * (vKind > 2.5 ? 1.25 : 1.0);
-          if (tp.r < need) discard;
-          if (vKind > 2.5 && tp.g < 0.45) discard;
-          vec3 lawnLo = vec3(0.21, 0.34, 0.08), lawnHi = vec3(0.29, 0.44, 0.11), wildLo = vec3(0.27, 0.33, 0.09), wildHi = vec3(0.36, 0.42, 0.13);   // close together and near the ground's own green: an even carpet, no specks, no dark patches
-          vec3 lo = vKind < 1.5 ? lawnLo : wildLo, hi = vKind < 1.5 ? lawnHi : wildHi;
-          diffuseColor.rgb = mix(lo, hi, uShell) * (0.96 + tp.g * 0.06);
-          if (vKind < 1.5) diffuseColor.rgb *= 0.9 + 0.14 * step(0.5, fract(vW.x / 5.0));   // mowing stripes on the lawns`);
-    };
-    m.customProgramCacheKey = () => "gill-grass-" + i;
-    GRASS.mats.push(m);
-    const me = new THREE.Mesh(geo, m); me.frustumCulled = false; me.receiveShadow = true; me.renderOrder = 1; scene.add(me); GRASS.meshes.push(me);
-  }
-  GRASS.time = time;
+  GRASS.geo = grassTuftGeo();
+  const m = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+  GRASS.time = { value: 0 }; GRASS.fade = { value: new THREE.Vector2(GRASS.R * 0.62, GRASS.R) };
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uTime = GRASS.time; sh.uniforms.uFade = GRASS.fade; sh.uniforms.uCam = { value: camera.position };
+    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute float aUp; uniform float uTime; uniform vec2 uFade; uniform vec3 uCam; varying float vUp;")
+      .replace("#include <begin_vertex>", `#include <begin_vertex>
+        vUp = aUp;
+        vec4 ip = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        float d = length(ip.xz - uCam.xz);
+        float keep = 1.0 - smoothstep(uFade.x, uFade.y, d);      // far off they sink into the ground, never pop
+        transformed.y *= keep;
+        float sway = sin(uTime * 1.7 + ip.x * 0.31 + ip.z * 0.23) * 0.6 + sin(uTime * 2.9 + ip.x * 0.8) * 0.25;
+        transformed.x += sway * aUp * aUp * 0.06 * keep; transformed.z += sway * aUp * aUp * 0.035 * keep;`);
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vUp;")
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        diffuseColor.rgb *= mix(0.62, 1.12, vUp);   // darker at the root, sunlit at the tip`)
+      // both faces of a blade lit as the ground is (straight up): a blade never turns black from behind
+      .replace("#include <normal_fragment_begin>", "float faceDirection = 1.0; vec3 normal = normalize( vNormal ); vec3 nonPerturbedNormal = normal;");
+  };
+  m.customProgramCacheKey = () => "gill-tufts";
+  GRASS.mat = m;
 }
-// the carpet follows you, laid over the ground under you
-function grassPlace(cx, cz) {
-  const p = GRASS.geo.attributes.position, L = GRASS.geo.attributes.aLen, K = GRASS.geo.attributes.aKind;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i) + cx, z = p.getZ(i) + cz, k = grassKind(x, z);
-    p.setY(i, terrainAt(x, z) + 0.02);
-    K.setX(i, k); L.setX(i, k === 1 ? GRASS.LAWN : k === 2 ? GRASS.WILD * (0.7 + 0.6 * ((Math.sin(x * 0.13) * Math.cos(z * 0.11) + 1) / 2)) : k === 3 ? GRASS.WILD * 0.5 : 0);
+const GRASS_COL = [null, [0.20, 0.42, 0.07], [0.27, 0.40, 0.08], [0.30, 0.36, 0.10]];   // lawn, wild, sparse (linear)
+function grassChunk(ci, cj) {
+  const S = GRASS.CH, x0 = ci * S, z0 = cj * S;
+  let seed = (ci * 73856093) ^ (cj * 19349663); const r = () => { seed = (seed * 1664525 + 1013904223) | 0; return ((seed >>> 0) % 100000) / 100000; };
+  const list = [];
+  // a grid of cells, a few tufts in each, jittered: even cover with no clumps or bare stripes
+  const cell = 0.5;
+  for (let z = z0; z < z0 + S; z += cell) for (let x = x0; x < x0 + S; x += cell) {
+    const k = grassKind(x + cell / 2, z + cell / 2); if (!k) continue;
+    const n = GRASS.DENS[k - 1] * cell * cell; let c = Math.floor(n) + (r() < n % 1 ? 1 : 0);
+    while (c--) list.push([x + r() * cell, z + r() * cell, k, r(), r(), r()]);
   }
-  p.needsUpdate = true; L.needsUpdate = true; K.needsUpdate = true; GRASS.geo.computeVertexNormals();
-  for (const m of GRASS.meshes) m.position.set(cx, 0, cz);
-  GRASS.at = { x: cx, z: cz };
+  if (!list.length) return { mesh: null, ci, cj };
+  const me = new THREE.InstancedMesh(GRASS.geo, GRASS.mat, list.length); me.frustumCulled = true; me.receiveShadow = true; me.castShadow = false;
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), P = new THREE.Vector3(), Sc = new THREE.Vector3(), C = new THREE.Color();
+  list.forEach(([x, z, k, a, b, c], i) => {
+    const h = (k === 1 ? GRASS.LAWN : k === 2 ? GRASS.WILD : GRASS.WILD * 0.6) * (0.7 + b * 0.6), w = h * (k === 1 ? 1.6 : 1.1) * (0.8 + c * 0.4);
+    P.set(x, terrainAt(x, z) - 0.01, z); E.set((c - 0.5) * 0.25, a * Math.PI * 2, (b - 0.5) * 0.25); Q.setFromEuler(E); Sc.set(w * 2.4, h * (1 / 0.82) , w * 2.4);
+    M.compose(P, Q, Sc); me.setMatrixAt(i, M);
+    const col = GRASS_COL[k], v = 0.85 + b * 0.3; C.setRGB(col[0] * v, col[1] * (0.9 + c * 0.2), col[2] * v); me.setColorAt(i, C);
+  });
+  me.instanceMatrix.needsUpdate = true; if (me.instanceColor) me.instanceColor.needsUpdate = true;
+  me.computeBoundingSphere(); me.userData.full = list.length; me.count = Math.ceil(list.length * GRASS.thin);
+  scene.add(me); GRASS.meshes.push(me);
+  return { mesh: me, ci, cj };
 }
+function grassDrop(key) { const c = GRASS.chunks.get(key); if (c && c.mesh) { scene.remove(c.mesh); c.mesh.dispose(); const i = GRASS.meshes.indexOf(c.mesh); if (i >= 0) GRASS.meshes.splice(i, 1); } GRASS.chunks.delete(key); }
+// quality: on a struggling device, fewer tufts per square (not fewer squares)
+function grassThin(f) { GRASS.thin = f; for (const m of GRASS.meshes) m.count = Math.ceil(m.userData.full * f); }
 function grassTick(dt) {
   if (!GG || !koda) return;
   if (!GRASS.geo) grassInit();
-  const inside = typeof INSIDE !== "undefined" && INSIDE.in, under = typeof TUN !== "undefined" && TUN.inside;
-  for (const m of GRASS.meshes) m.visible = !inside && !under && state !== "title";
+  const inside = typeof INSIDE !== "undefined" && INSIDE.in, under = typeof TUN !== "undefined" && TUN.inside, show = !inside && !under && state !== "title";
+  for (const m of GRASS.meshes) m.visible = show;
   GRASS.time.value += dt;
-  const step = (GRASS.R * 2) / GRASS.SEG * 4, cx = Math.round(koda.pos.x / step) * step, cz = Math.round(koda.pos.z / step) * step;
-  if (!GRASS.at || Math.hypot(cx - GRASS.at.x, cz - GRASS.at.z) > step * 0.5) grassPlace(cx, cz);
+  const S = GRASS.CH, R = GRASS.R + S, kx = koda.pos.x, kz = koda.pos.z;
+  // squares too far off go; the nearest missing square is built (one a frame, so the frame rate holds)
+  for (const [key, c] of GRASS.chunks) if (Math.hypot((c.ci + 0.5) * S - kx, (c.cj + 0.5) * S - kz) > R + S) grassDrop(key);
+  let best = null, bd = Infinity;
+  const i0 = Math.floor((kx - R) / S), i1 = Math.floor((kx + R) / S), j0 = Math.floor((kz - R) / S), j1 = Math.floor((kz + R) / S);
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const key = i + "," + j; if (GRASS.chunks.has(key)) continue;
+    const d = Math.hypot((i + 0.5) * S - kx, (j + 0.5) * S - kz); if (d < R && d < bd) { bd = d; best = [i, j, key]; } }
+  if (best) GRASS.chunks.set(best[2], grassChunk(best[0], best[1]));
+  if (!phone && best) { let b2 = null, d2 = Infinity; for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const key = i + "," + j; if (GRASS.chunks.has(key)) continue; const d = Math.hypot((i + 0.5) * S - kx, (j + 0.5) * S - kz); if (d < R && d < d2) { d2 = d; b2 = [i, j, key]; } } if (b2) GRASS.chunks.set(b2[2], grassChunk(b2[0], b2[1])); }   // two a frame on a computer
 }
 if (GG) { const _ttG = townTick; townTick = function (dt) { _ttG(dt); try { grassTick(dt); } catch (e) { console.warn(e); } }; }
 BOOTLOG("game_city2.js");
@@ -16198,6 +16273,21 @@ function fwyMake() {
   for (let i = 0; i < FWY.N; i++) FWY.body.setColorAt(i, col.setHex(paints[Math.floor(rnd() * paints.length)]));
   for (const m of [FWY.body, FWY.cab]) { m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); }
 }
+// A real car for a copy: the real car furthest from Koda (out of sight, 220 m or more away) is moved onto the stretch
+// of road under the copy, at the same spot, going the same way. No spare car, no hand-off (the copy just goes).
+function fwyHandOff(x, z, hx, hz) {
+  if (typeof TRAFFIC === "undefined" || !TRAFFIC.length || typeof NET === "undefined" || !NET.edges.length) return false;
+  let spare = null, sd = 220; for (const c of TRAFFIC) { if (!c.e || c === (GILL_CARS && GILL_CARS.driving)) continue; const d = Math.hypot(c.g.position.x - koda.pos.x, c.g.position.z - koda.pos.z); if (d > sd) { sd = d; spare = c; } }
+  if (!spare) return false;
+  let best = null;
+  for (const e of NET.edges) { if (Math.abs(e.n0.x - x) > e.len + 20 && Math.abs(e.n1.x - x) > e.len + 20) continue;
+    for (let i = 1; i < e.pts.length; i++) { const [ax, az] = e.pts[i - 1], [bx, bz] = e.pts[i], vx = bx - ax, vz = bz - az, L2 = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L2)), dd = Math.hypot(ax + vx * t - x, az + vz * t - z);
+      if (dd < e.width / 2 + 3 && (!best || dd < best.d)) { const L = Math.sqrt(L2); best = { d: dd, e, s: e.cum[i - 1] + t * L, dir: (vx * hx + vz * hz) >= 0 ? 1 : -1 }; } } }
+  if (!best) return false;
+  spare.e = best.e; spare.s = best.s; spare.dir = best.dir; spare.v = spare.speed = (FWY.SPEED[(best.e.road && best.e.road.cls)] || 15) * 0.9; spare.wait = 0;
+  const p = edgeAt(best.e, best.s); spare.g.position.set(p.x, terrainAt(p.x, p.z), p.z);
+  return true;
+}
 const _fm = new THREE.Matrix4(), _fq = new THREE.Quaternion(), _fp = new THREE.Vector3(), _fs = new THREE.Vector3(1, 1, 1), _fy = new THREE.Vector3(0, 1, 0);
 function fwyTick(dt) {
   if (!GG || !koda) return;
@@ -16217,6 +16307,10 @@ function fwyTick(dt) {
     const ux = (b[0] - a[0]) / segL, uz = (b[1] - a[1]) / segL;
     const x = a[0] + (b[0] - a[0]) * t - uz * c.lane * c.dir, z = a[1] + (b[1] - a[1]) * t + ux * c.lane * c.dir;   // keep left
     const d = Math.hypot(x - px, z - pz);
+    // coming into the real traffic's range: a real car takes its place, right there, going the same way, so a car
+    // you saw on the horizon is still there when you reach it (and you can stop it or take it)
+    if (d < FWY.NEAR && !c.real && d > FWY.NEAR - 30) c.real = fwyHandOff(x, z, ux * c.dir, uz * c.dir);
+    if (c.real && d > FWY.NEAR + 60) c.real = false;
     if (d < FWY.NEAR || d > FWY.FAR) continue;
     if ((i + FWY.k) % 12 === 0 || !c.yt) { c.y = terrainAt(x, z); c.yt = 1; }
     _fq.setFromAxisAngle(_fy, Math.atan2(ux * c.dir, uz * c.dir)); _fp.set(x, c.y, z);
@@ -16404,7 +16498,7 @@ function lobbyTick(dt) {
 { const _f0 = frame; let last = 0; frame = function (now) { _f0(now); try { const dt = Math.min(0.2, (now - (last || now)) / 1000); last = now; lobbyTick(dt); } catch (e) { } }; }
 /* ---------- keeping it smooth ----------
    Watches how long frames take while you play. If the game is struggling (slower than about 22 frames a second
-   for a few seconds), it lightens the load a step at a time: fewer grass layers, fewer far-off traffic copies,
+   for a few seconds), it lightens the load a step at a time: fewer grass tufts, fewer far-off traffic copies,
    then the far forest. The step it settles on is remembered on this device, so the next visit starts there.
    Rules (tweak here): QUALITY.SLOW frame time (ms) that counts as struggling; QUALITY.HOLD seconds of it. */
 const QUALITY = { SLOW: 45, HOLD: 3, level: 0, acc: 0, n: 0, t: 0, applied: -1 };
@@ -16412,7 +16506,7 @@ try { QUALITY.level = Math.min(2, +(localStorage.getItem("gill.quality") || 0));
 function qualityApply() {
   if (QUALITY.applied === QUALITY.level) return; QUALITY.applied = QUALITY.level;
   const L = QUALITY.level;
-  if (typeof GRASS !== "undefined" && GRASS.meshes.length) GRASS.meshes.forEach((m, i) => { m.userData.qHide = L >= 2 ? i % 4 !== 0 : L >= 1 ? i % 2 === 1 : false; });
+  if (typeof grassThin === "function") grassThin(L >= 2 ? 0.35 : L >= 1 ? 0.6 : 1);   // fewer tufts in every square, never bare squares
   if (typeof FWY !== "undefined") FWY.cap = L >= 2 ? 120 : L >= 1 ? 320 : Infinity;
   if (typeof FOREST !== "undefined" && FOREST.far) for (const f of FOREST.far) if (f) f.qHide = L >= 2;
   try { localStorage.setItem("gill.quality", String(L)); } catch (e) { }
@@ -16421,7 +16515,6 @@ function qualityTick(dt) {
   if (state !== "play") { QUALITY.acc = QUALITY.n = 0; return; }
   QUALITY.applied = QUALITY.applied === QUALITY.level ? QUALITY.applied : -1; qualityApply();
   // hidden parts stay hidden whatever the other systems set each frame
-  if (typeof GRASS !== "undefined") for (const m of GRASS.meshes) if (m.userData.qHide) m.visible = false;
   if (typeof FOREST !== "undefined" && FOREST.far) for (const f of FOREST.far) if (f && f.qHide && f.im) f.im.visible = false;
   if (typeof FWY !== "undefined" && FWY.body && FWY.cap < FWY.body.count) FWY.body.count = FWY.cab.count = FWY.cap;
   QUALITY.acc += dt; QUALITY.n++; QUALITY.t += dt;
@@ -16946,6 +17039,153 @@ function drawBank() { if (BANK.el) BANK.el.innerHTML = bankHTML(BANK.state, BANK
 function closeBank() { if (BANK.el) BANK.el.classList.add("hidden"); if (BANK.paused) { BANK.paused = false; state = "play"; lastT = performance.now(); } }
 { const _actB = action; action = function () { const walk = !(typeof carDriving === "function" && carDriving()); if (walk && atmNear()) { openBank(); return; } return _actB.apply(this, arguments); }; }
 { const _ttB = townTick; townTick = function (dt) { _ttB(dt); try { const a = atmNear(); if (a && a !== BANK.hint) { BANK.hint = a; popText("ACTION: ATM"); } if (!a) BANK.hint = null; } catch (e) { } }; }
+/* ---------- industry: stacks that smoke, valves and vents that steam ----------
+   Every industrial block in the city gets its works: a tall plain stack (the towers, in bare concrete, no names on
+   them) with smoke drifting off the top into the sky, pipe valves and steam vents hissing white steam, a generator.
+   Anything in the world that is a chimney, a vent, a valve or a stack (put there by the game or by you in the
+   builder) steams the same way. All the puffs are one drawing for the whole city, and only the works within
+   SMOKE.R of Koda puff at all.
+   Rules (tweak here): SMOKE.N most puffs at once; SMOKE.R how far off they still puff; INDUSTRY.PER square metres
+   of industrial block per stack. */
+const SMOKE = { N: phone ? 360 : 1100, R: phone ? 260 : 420, puffs: [], emit: [], pts: null, i: 0 };
+const INDUSTRY = { PER: 6000, made: false };
+const SMOKE_KIND = {   // what comes out, by model: where (fraction up its height), how big, how fast, how dark, how often
+  towers: { at: 1.0, size: 16, rise: 3.6, life: 11, grey: 0.78, every: 0.18 },
+  chimney: { at: 1.0, size: 5, rise: 2.6, life: 6, grey: 0.86, every: 0.25 },
+  vent: { at: 0.9, size: 3.4, rise: 1.9, life: 3.4, grey: 0.97, every: 0.15 },
+  valve: { at: 0.75, size: 2.2, rise: 1.3, life: 2.4, grey: 0.98, every: 0.18, side: true },
+  filter: { at: 1.0, size: 1.6, rise: 1.4, life: 2.6, grey: 0.95, every: 0.5 }
+};
+function smokeInit() {
+  const g = new THREE.BufferGeometry(), N = SMOKE.N;
+  g.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(N * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute("aSize", new THREE.Float32BufferAttribute(new Float32Array(N), 1).setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute("aA", new THREE.Float32BufferAttribute(new Float32Array(N), 1).setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute("aGrey", new THREE.Float32BufferAttribute(new Float32Array(N), 1).setUsage(THREE.DynamicDrawUsage));
+  const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uScale: { value: innerHeight * 0.5 }, uLight: { value: 1 } },
+    vertexShader: `attribute float aSize; attribute float aA; attribute float aGrey; uniform float uScale; varying float vA; varying float vG;
+      void main() { vA = aA; vG = aGrey; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; gl_PointSize = aA > 0.0 ? aSize * uScale / -mv.z : 0.0; }`,
+    fragmentShader: `uniform float uLight; varying float vA; varying float vG;
+      void main() { vec2 p = gl_PointCoord - 0.5; float d = length(p); if (d > 0.5) discard;
+        float soft = smoothstep(0.5, 0.0, d); float lump = 0.85 + 0.15 * sin(p.x * 17.0 + p.y * 11.0);
+        gl_FragColor = vec4(vec3(vG) * uLight, vA * soft * soft * lump); }` });
+  SMOKE.pts = new THREE.Points(g, m); SMOKE.pts.frustumCulled = false; SMOKE.pts.renderOrder = 5; scene.add(SMOKE.pts);
+  for (let i = 0; i < N; i++) SMOKE.puffs.push({ t: 0, life: 0 });
+}
+// an emitter on a model: its top (or its side, for a valve), from the model's own size
+function smokeOn(obj, kind) {
+  const K = SMOKE_KIND[kind]; if (!K || !obj || obj.userData.smoke) return; obj.userData.smoke = true;
+  const b = new THREE.Box3().setFromObject(obj), c = b.getCenter(new THREE.Vector3()), H = b.max.y - b.min.y, w = Math.max(b.max.x - b.min.x, b.max.z - b.min.z);
+  // a model with several stacks (the towers): one emitter on top of each, found from the highest points of the mesh
+  const tops = [];
+  if (kind === "towers" || kind === "chimney") {
+    obj.updateMatrixWorld(true); const v = new THREE.Vector3(), cells = new Map(), C = Math.max(1.5, w / 12);
+    obj.traverse(o => { if (!o.isMesh || !o.geometry.attributes.position) return; const P = o.geometry.attributes.position, step = Math.max(1, Math.floor(P.count / 4000));
+      for (let i = 0; i < P.count; i += step) { v.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld); if (v.y < b.min.y + H * 0.86) continue; const k = Math.floor(v.x / C) + "," + Math.floor(v.z / C), e = cells.get(k) || { x: 0, z: 0, y: 0, n: 0 }; e.x += v.x; e.z += v.z; e.y = Math.max(e.y, v.y); e.n++; cells.set(k, e); } });
+    const pts = [...cells.values()].map(e => ({ x: e.x / e.n, z: e.z / e.n, y: e.y }));
+    // join neighbouring cells into one stack each
+    for (const p of pts) { const t = tops.find(t => Math.hypot(t.x - p.x, t.z - p.z) < w * 0.22); if (t) { t.n++; t.x += (p.x - t.x) / t.n; t.z += (p.z - t.z) / t.n; t.y = Math.max(t.y, p.y); } else tops.push({ ...p, n: 1 }); }
+  }
+  if (!tops.length) tops.push({ x: K.side ? b.max.x : c.x, y: b.min.y + H * K.at, z: c.z });
+  for (const t of tops.slice(0, 5)) SMOKE.emit.push({ obj, K, x: t.x, y: t.y, z: t.z, acc: Math.random() * K.every, w: tops.length > 1 ? w / tops.length : w });
+}
+// the towers, stripped to plain concrete: no signs or names on them
+const PLAIN_CONCRETE = new THREE.MeshStandardMaterial({ color: 0x8f8a82, roughness: 0.95 });
+function plainTower(obj) { obj.traverse(o => { if (o.isMesh) o.material = PLAIN_CONCRETE; }); }
+async function industryBuild() {
+  if (INDUSTRY.made || !GG) return; INDUSTRY.made = true;
+  const jobs = [];
+  for (const t of GG.towns) for (const b of t.blocks.filter(b => b.type === "industrial")) {
+    const r = rng(Math.round(b.x * 7 + b.z * 13)), n = Math.max(1, Math.min(2, Math.round(b.w * b.d / INDUSTRY.PER)));
+    for (let i = 0; i < n; i++) {
+      const x = b.x + 8 + r() * (b.w - 16), z = b.z + 8 + r() * (b.d - 16);
+      jobs.push(placeThing("towers", x, z, r() * 6.28, 9, { h: 26 + r() * 10, pad: 1 }).then(o => { const m = o && (o.mesh || o.m || o); if (m && m.isObject3D) { plainTower(m); smokeOn(m, "towers"); } }));
+    }
+    for (let i = 0; i < n * 2; i++) {
+      const x = b.x + 5 + r() * (b.w - 10), z = b.z + 5 + r() * (b.d - 10), k = ["valve", "vent", "chimney", "valve", "generator"][i % 5];
+      jobs.push(placeThing(k, x, z, r() * 6.28, k === "chimney" ? 1.2 : 2.2, k === "chimney" ? { h: 7 } : { walk: true, low: k === "vent" }).then(o => { const m = o && (o.mesh || o.m || o); if (m && m.isObject3D) smokeOn(m, k); }));
+    }
+  }
+  await Promise.all(jobs);
+}
+// anything else with steam in it (the places' own works, pieces put in the builder): found by its model name
+function smokeFind() {
+  if (typeof STREET_PROPS !== "undefined") for (const sp of STREET_PROPS) if (SMOKE_KIND[sp.name] && sp.m && !sp.m.userData.smoke) smokeOn(sp.m, sp.name);
+  if (typeof placed !== "undefined") for (const p of placed) { const n = p.rec && p.rec.model; if (SMOKE_KIND[n] && p.meshes && p.meshes[0]) smokeOn(p.meshes[0], n); }
+}
+function smokeTick(dt) {
+  if (!koda) return;
+  if (!SMOKE.pts) smokeInit();
+  const inside = (typeof INSIDE !== "undefined" && INSIDE.in) || (typeof TUN !== "undefined" && TUN.inside);
+  SMOKE.pts.visible = !inside && state !== "title";
+  if ((SMOKE.findT = (SMOKE.findT || 0) - dt) <= 0) { SMOKE.findT = 4; smokeFind(); }
+  const wx = 0.9, wz = 0.4, P = SMOKE.pts.geometry.attributes.position, Sz = SMOKE.pts.geometry.attributes.aSize, A = SMOKE.pts.geometry.attributes.aA, G = SMOKE.pts.geometry.attributes.aGrey;
+  // new puffs from the works near you
+  for (const e of SMOKE.emit) {
+    if (!e.obj.parent || !e.obj.visible) continue;
+    if (Math.abs(e.x - koda.pos.x) > SMOKE.R || Math.abs(e.z - koda.pos.z) > SMOKE.R) continue;
+    e.acc += dt; while (e.acc > e.K.every) { e.acc -= e.K.every;
+      const p = SMOKE.puffs[SMOKE.i = (SMOKE.i + 1) % SMOKE.N]; const j = e.w * 0.12;
+      Object.assign(p, { x: e.x + (Math.random() - 0.5) * j, y: e.y, z: e.z + (Math.random() - 0.5) * j, t: 0, life: e.K.life * (0.8 + Math.random() * 0.4), size: e.K.size, rise: e.K.rise, grey: e.K.grey, side: e.K.side ? 1 : 0 }); }
+  }
+  const lit = typeof DAY !== "undefined" ? 0.35 + 0.65 * DAY.light : 1; SMOKE.pts.material.uniforms.uLight.value = lit; SMOKE.pts.material.uniforms.uScale.value = innerHeight * 0.5 / Math.tan((camera.fov || 50) * Math.PI / 360);
+  for (let i = 0; i < SMOKE.N; i++) { const p = SMOKE.puffs[i];
+    if (p.t >= p.life) { A.array[i] = 0; continue; }
+    p.t += dt; const u = p.t / p.life;
+    p.x += (wx * u + (p.side ? 1.6 * (1 - u) : 0)) * dt; p.z += wz * u * dt; p.y += p.rise * (1 - u * 0.5) * dt;
+    P.array[i * 3] = p.x; P.array[i * 3 + 1] = p.y; P.array[i * 3 + 2] = p.z;
+    Sz.array[i] = p.size * (0.5 + u * 1.6); A.array[i] = Math.min(1, u * 6) * (1 - u) * 0.85; G.array[i] = p.grey; }
+  P.needsUpdate = Sz.needsUpdate = A.needsUpdate = G.needsUpdate = true;
+}
+if (GG) { setTimeout(() => industryBuild().catch(() => { }), 6000); const _ttS = townTick; townTick = function (dt) { _ttS(dt); try { smokeTick(dt); } catch (e) { } }; }
+/* ---------- traffic in the sky ----------
+   Flying minibus taxis (the Quantum, as a hover-taxi) loop over each town at rooftop-and-up heights, a helicopter
+   or two patrols higher, and now and then a plane crosses far overhead. They're scenery: you see them over the
+   rooftops and on the horizon, from the street or the car. Each one is a single model; out of sight it's not drawn.
+   Rules (tweak here): SKYT.TAXIS per town; SKYT.ALT height range (m) for taxis; SKYT.SPEED metres a second. */
+const SKYT = { TAXIS: phone ? 2 : 4, HELIS: phone ? 1 : 2, ALT: [38, 75], SPEED: { taxi: 22, heli: 30, plane: 70 }, list: [], made: false, glow: null };
+async function skyTrafficMake() {
+  if (SKYT.made || !GG) return; SKYT.made = true;
+  const load = async (name, len) => { const src = await staticModel(name); if (!src) return null;
+    const m = src.clone(true), b = new THREE.Box3().setFromObject(m), sz = b.getSize(new THREE.Vector3());
+    m.scale.setScalar(len / Math.max(sz.x, sz.z, 0.01)); if (sz.x > sz.z) m.rotation.y = Math.PI / 2;   // Meshy vehicles: nose along x, turned to +z
+    const g = new THREE.Group(); g.add(m); const b2 = new THREE.Box3().setFromObject(g), c = b2.getCenter(new THREE.Vector3()); m.position.sub(c);
+    m.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } }); return g; };
+  // the hover glow under a taxi
+  const glowTex = (() => { const c = document.createElement("canvas"); c.width = c.height = 64; const x = c.getContext("2d"), gr = x.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, "rgba(120,220,255,1)"); gr.addColorStop(1, "rgba(120,220,255,0)"); x.fillStyle = gr; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+  const glowMat = new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  const rnd = rng(4471);
+  for (const t of GG.towns) {
+    const cx = t.x + t.w / 2, cz = t.z + t.h / 2, R = Math.max(t.w, t.h) * 0.42;
+    for (let i = 0; i < SKYT.TAXIS; i++) { const g = await load("v-quantum", 5.2); if (!g) break;
+      const glow = new THREE.Mesh(new THREE.PlaneGeometry(4.5, 4.5), glowMat); glow.rotation.x = -Math.PI / 2; glow.position.y = -1.3; g.add(glow);
+      scene.add(g); SKYT.list.push({ g, kind: "taxi", cx, cz, R: R * (0.45 + rnd() * 0.7), a: rnd() * 6.28, alt: SKYT.ALT[0] + rnd() * (SKYT.ALT[1] - SKYT.ALT[0]), dir: rnd() < 0.5 ? 1 : -1, wob: rnd() * 6 }); }
+    for (let i = 0; i < (t.kind === "city" ? SKYT.HELIS : 0); i++) { const g = await load("v-heli", 10); if (!g) break; scene.add(g);
+      SKYT.list.push({ g, kind: "heli", cx, cz, R: R * (0.8 + rnd() * 0.5), a: rnd() * 6.28, alt: 95 + rnd() * 40, dir: rnd() < 0.5 ? 1 : -1, wob: rnd() * 6 }); }
+  }
+  // one plane on a long straight line across the whole map, coming back the other way
+  const pl = await load("v-plane", 16); if (pl) { scene.add(pl); SKYT.list.push({ g: pl, kind: "plane", s: 0, alt: 260 }); }
+}
+function skyTrafficTick(dt) {
+  if (!GG || !koda) return;
+  if (!SKYT.made) { skyTrafficMake(); return; }
+  const T = performance.now() / 1000, hide = (typeof INSIDE !== "undefined" && INSIDE.in) || (typeof TUN !== "undefined" && TUN.inside) || state === "title";
+  for (const f of SKYT.list) {
+    if (f.kind === "plane") {
+      const W = WORLD_W, H = WORLD_H; f.s = (f.s + SKYT.SPEED.plane * dt) % (W * 2.6); const u = f.s / (W * 1.3), back = u > 1, k = back ? 2 - u : u;
+      const x = -0.15 * W + k * 1.3 * W, z = H * (back ? 0.35 : 0.62); f.g.position.set(x, f.alt, z); f.g.rotation.set(0, back ? -Math.PI / 2 : Math.PI / 2, 0);
+    } else {
+      const v = SKYT.SPEED[f.kind] / f.R; f.a += v * dt * f.dir;
+      const x = f.cx + Math.cos(f.a) * f.R, z = f.cz + Math.sin(f.a) * f.R, y = f.alt + Math.sin(T * 0.6 + f.wob) * 2.5;
+      f.g.position.set(x, Math.max(y, terrainAt(x, z) + 25), z);
+      // facing along the circle, banked into the turn
+      f.g.rotation.set(0, Math.atan2(-Math.sin(f.a) * f.dir, Math.cos(f.a) * f.dir), 0); f.g.rotateZ(-0.18 * f.dir);
+    }
+    const d = Math.hypot(f.g.position.x - koda.pos.x, f.g.position.z - koda.pos.z);
+    f.g.visible = !hide && d < 2600;
+  }
+}
+if (GG) { const _ttK = townTick; townTick = function (dt) { _ttK(dt); try { skyTrafficTick(dt); } catch (e) { } }; }
 // boot log: the first 40 frames, split into the game's own work and the drawing
 {
   let n = 0; const f0 = frame;
