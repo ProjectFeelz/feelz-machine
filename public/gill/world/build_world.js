@@ -32,7 +32,7 @@ for (const t of W.towns) {
   // streets: named ones keep their names; the rest get one from the town's list
   let ni = 0; const used = new Set();
   const streets = m.roads.map(r => { let name = r.name && !/^(Link street|Street|Lane)$/i.test(r.name) ? r.name : null;
-    if (!name) { const base = NAMES[code][ni++ % NAMES[code].length]; const suf = r.cls === "highway" ? "Drive" : r.cls === "main" ? "Avenue" : ni > NAMES[code].length ? "Close" : "Street"; name = `${base} ${suf}`; while (used.has(name)) name = `${base} ${["Lane", "Way", "Crescent", "Road"][ni++ % 4]}`; }
+    if (!name) { const base = NAMES[code][ni++ % NAMES[code].length]; const suf = r.cls === "highway" ? "Drive" : r.cls === "main" ? "Avenue" : ni > NAMES[code].length ? "Close" : "Street"; name = `${base} ${suf}`; for (let n = 0; used.has(name); n++) name = n < 4 ? `${base} ${["Lane", "Way", "Crescent", "Road"][n]}` : `${base} ${["Lane", "Way", "Crescent", "Road"][n % 4]} ${2 + Math.floor((n - 4) / 4)}`; }   // once a name's four endings are taken, numbered ones
     used.add(name);
     const cls = r.inner ? "lane" : r.cls, width = ROADW[cls] || 8;
     // speed: N roads 120, town streets 60, township streets and past schools 40
