@@ -9,7 +9,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <title>G.I.L.L.</title>
   <meta name="description" content="Koda goes after Zora across a city that plays Big Feelz' Good Intentions Last Longest. A Feelz Machine game.">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=78">
 </head>
 <body>
   <div id="stage"></div>
@@ -146,30 +146,39 @@
   <!-- Title -->
   <div id="title" class="screen">
     <div class="title-show" id="titleShow" aria-hidden="true"></div>
-    <div class="title-card">
-      <p class="kicker">A FEELZ MACHINE GAME · BIG FEELZ</p>
-      <h1>G.I.L.L.</h1>
-      <p class="sub">Good Intentions Last Longest. Set to the album by Big Feelz</p>
-      <p class="blurb">Zora was taken when the Veil fell. Every mission is a song. Each lit place in the city holds one part of it: unlock them in the order you choose and you mix the track, at your own pace. Finish the album and bring her home.</p>
-      <div class="title-buttons">
-        <button class="primary" id="playBtn">Play</button>
-        <button class="ghost hidden" id="buildBtn">Build the city</button>
-        <button class="ghost" id="roamBtn">Free roam</button>
-        <button class="ghost" id="worldsBtn">My worlds</button>
-        <button class="ghost" id="coopBtn">Play together</button>
-        <button class="ghost" id="styleBtn">Koda's style</button>
-        <a class="ghost exit-link" href="/games">All games</a>
+    <div class="title-card t2">
+      <div class="t2-left">
+        <p class="kicker">A FEELZ MACHINE GAME · BIG FEELZ</p>
+        <h1>G.I.L.L.</h1>
+        <p class="sub">Good Intentions Last Longest. Set to the album by Big Feelz</p>
+        <div class="holo" id="holo"><canvas id="holoCv" aria-label="A hologram of the city"></canvas><p class="holo-tip" id="holoTip">Gauteng · drag or use the right stick to turn it</p></div>
+        <p class="loading" id="loading">Loading the city…</p>
+        <p class="padhint" id="padHint">Using a controller? Press any button on it to wake it up.</p>
       </div>
-      <p class="loading" id="loading">Loading the city…</p>
-      <p class="padhint" id="padHint">Using a controller? Press any button on it to wake it up.</p>
-      <div class="missions" id="missionList"></div>
-      <details class="how">
-        <summary>How to play</summary>
-        <p><b>Phone:</b> left thumb moves (push far to sprint). JUMP, HIT (jump then HIT for a flying kick), SNEAK to crouch, ACTION to talk and to take a guard down from behind.</p>
-        <p><b>Keyboard:</b> WASD or arrows to move, Shift to sprint, Space to jump, J to hit, E for action (hold to clear rubble), C to sneak, Q to boost once you've earned it, Esc to pause.</p>
-        <p><b>Controller:</b> left stick or d-pad to move, right stick to look, LB and RB to zoom out and in, RT to sprint, A to jump, X to hit, Y for action, B to sneak, LT to boost, Start to pause. In menus the d-pad moves and A picks.</p>
-        <p><b>The beat:</b> the dot by the clock pulses with the song. Hits on the beat do double damage, and the guards change shift every 8 bars.</p>
-      </details>
+      <div class="t2-right">
+        <div class="title-buttons">
+          <button class="primary" id="playBtn">Play</button>
+          <button class="ghost hidden" id="buildBtn">Build the city</button>
+          <button class="ghost" id="roamBtn">Free roam</button>
+          <button class="ghost" id="worldsBtn">My worlds</button>
+          <button class="ghost" id="coopBtn">Play together</button>
+          <button class="ghost" id="styleBtn">Koda's style</button>
+          <a class="ghost exit-link" href="/games">All games</a>
+        </div>
+        <div class="t2-stacks">
+          <section class="stack" id="stackMain" aria-label="Main missions"></section>
+          <section class="stack" id="stackMore" aria-label="More missions"></section>
+        </div>
+        <div class="missions hidden" id="missionList"></div>
+        <details class="how">
+          <summary>How to play</summary>
+          <p class="blurb">Zora was taken when the Veil fell. Every mission is a song. Each lit place in the city holds one part of it: unlock them in the order you choose and you mix the track, at your own pace. Finish the album and bring her home.</p>
+          <p><b>Phone:</b> left thumb moves (push far to sprint). JUMP, HIT (jump then HIT for a flying kick), SNEAK to crouch, ACTION to talk and to take a guard down from behind.</p>
+          <p><b>Keyboard:</b> WASD or arrows to move, Shift to sprint, Space to jump, J to hit, E for action (hold to clear rubble), C to sneak, Q to boost once you've earned it, Esc to pause.</p>
+          <p><b>Controller:</b> left stick or d-pad to move, right stick to look, LB and RB to zoom out and in, RT to sprint, A to jump, X to hit, Y for action, B to sneak, LT to boost, Start to pause. In menus the d-pad moves and A picks.</p>
+          <p><b>The beat:</b> the dot by the clock pulses with the song. Hits on the beat do double damage, and the guards change shift every 8 bars.</p>
+        </details>
+      </div>
     </div>
   </div>
 
@@ -185,6 +194,7 @@
         <a class="ghost exit-link" href="/games">Exit to games</a>
       </div>
       <div class="pause-travel pause-btns" id="pauseTravel"></div>
+      <p class="pause-pad">With a controller: LB and RB move between the buttons, A picks.</p>
       <button class="pause-toggle" id="pauseToggle" aria-label="Show or hide the buttons">&#9664; Hide menu</button>
     </div>
     <div class="map-zoom">
@@ -235,6 +245,6 @@
     if (!/[?&]world=classic/.test(location.search)) document.write('<script src="world/build_world.js?v=9"><\/script><script src="world/live.js?v=9"><\/script><script src="world/gauteng.js?v=1"><\/script>');
   </script>
   <script src="story.js"></script>
-  <script type="module" src="game.js?v=77"></script>
+  <script type="module" src="game.js?v=78"></script>
 </body>
 </html>
