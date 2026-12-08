@@ -4,7 +4,7 @@
 window.GILL_BUILD_WORLD = function (maps, OLD, CL) {
   const read = id => { const m = maps[id]; if (!m) throw new Error("missing map " + id); return typeof m === "string" ? JSON.parse(m) : m; };
 const W = read("world");
-const HOUSES = { rdp: [7, 7], rdp2: [9, 7], matchbox: [8, 8], wendy: [5, 4], townhouse: [12, 8], tuscan: [16, 14], apartments: [14, 14], flats: [13, 13], hostelblock: [22, 10], office: [16, 16], warehouse: [24, 16], shopstrip: [20, 8], spaza: [6, 6], tuckshop: [6, 4], shebeen: [11, 8], church: [12, 18], clinic: [15, 10], school: [20, 12], library: [16, 12], hospital: [22, 18], firestation: [16, 12], studio: [12, 10], gym: [14, 10], mall: [30, 24], ghosthouse: [18, 14], taxirank: [24, 16], filling: [18, 14], trainstation: [34, 14] };
+const HOUSES = { rdp: [7, 7], rdp2: [9, 7], matchbox: [8, 8], wendy: [5, 4], townhouse: [12, 8], tuscan: [16, 14], apartments: [14, 14], flats: [13, 13], hostelblock: [22, 10], office: [16, 16], warehouse: [24, 16], shopstrip: [20, 8], spaza: [6, 6], tuckshop: [6, 4], shebeen: [11, 8], church: [12, 18], clinic: [15, 10], school: [20, 12], library: [16, 12], hospital: [22, 18], firestation: [16, 12], studio: [12, 10], gym: [14, 10], mall: [30, 24], ghosthouse: [18, 14], taxirank: [24, 16], filling: [18, 14], trainstation: [34, 14], shisanyama: [14, 10] };
 const HOME = ["rdp", "rdp2", "matchbox", "wendy", "townhouse", "tuscan", "apartments", "flats", "hostelblock"];
 const ROADW = { highway: 14, main: 10, street: 8, lane: 6, driveway: 6, gravel: 7 };
 const CODES = { main: "MS", tmx7qdp1m: "SW", tmx7rh0gp: "JZ", tpretoria: "PT", tfourways: "FW", tmidrand: "MD" };
@@ -58,6 +58,51 @@ for (const t of W.towns) {
     const id = `${code}-${String(++pn).padStart(4, "0")}`, a = addr(x, z), blk = m.blocks.find(b => hx >= b.x && hx <= b.x + b.w && hz >= b.z && hz <= b.z + b.d);
     const home = HOME.includes(type);
     town.houses.push({ id, type, x, z, rot: rot || 0, look: look || 0, w: sz[0], d: sz[1], block: blk ? `${code}-${blk.id}` : null, address: a ? `${a.no} ${a.street}, ${m.name}` : m.name, forSale: home, price: home ? price(x, z, KIND_BASE[kind] || 1600) : null }); }
+  // ZONING: homes in a township or a suburb stand in a tidy grid, each on its own plot of the same size (a township
+  // RDP plot is about 13 m, a suburb plot 22 m), rows set back from the streets round the block. Each house keeps its
+  // own type, number and address; only where it stands is evened out. A block with more homes than plots is left as drawn.
+  {
+    const PLOT = { township: 13, suburb: 22, flats: 18 }, EDGE = 5;
+    for (const b of town.blocks) { const S = PLOT[b.type]; if (!S) continue;
+      const list = town.houses.filter(h => HOME.includes(h.type) && h.x >= b.x && h.x <= b.x + b.w && h.z >= b.z && h.z <= b.z + b.d);
+      if (list.length < 2) continue;
+      const cols = Math.floor((b.w - EDGE * 2) / S), rows = Math.floor((b.d - EDGE * 2) / S); if (cols < 1 || rows < 1 || cols * rows < list.length) continue;
+      const gx = b.x + (b.w - cols * S) / 2 + S / 2, gz = b.z + (b.d - rows * S) / 2 + S / 2, free = [];
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) free.push([gx + c * S, gz + r * S]);
+      // each house takes the free plot nearest where it was drawn (the outer plots, on the streets, first)
+      const edge = ([x, z]) => Math.min(x - b.x, b.x + b.w - x, z - b.z, b.z + b.d - z);
+      list.sort((p, q) => edge([p.x, p.z]) - edge([q.x, q.z]));
+      for (const h of list) { let bi = 0, bd = Infinity; free.forEach(([x, z], i) => { const d = Math.hypot(x - h.x, z - h.z) + edge([x, z]) * 0.15; if (d < bd) { bd = d; bi = i; } }); const [x, z] = free.splice(bi, 1)[0]; h.x = +x.toFixed(1); h.z = +z.toFixed(1); h.gridded = true; }
+    }
+  }
+  // SERVICES: every neighbourhood gets what a well-run town gives it, within a walk or a short drive of every home.
+  // Where a block of homes is too far from one, a home on the block's corner becomes it (the way a township spaza
+  // starts in a front room), keeping its number and address:
+  //   a shop (spaza)              within SERVE.shop m      a place to eat (shisanyama)   within SERVE.food m
+  //   a clinic                    within SERVE.clinic m    a filling station             within SERVE.fuel m (needs a big plot)
+  {
+    const SERVE = { shop: 260, food: 520, clinic: 1100, fuel: 1600 };
+    const KINDS = { shop: ["spaza", "tuckshop", "shopstrip", "mall"], food: ["shisanyama", "shebeen", "shopstrip", "mall", "taxirank"], clinic: ["clinic", "hospital"], fuel: ["filling"] };
+    const MAKE = { shop: "spaza", food: "shisanyama", clinic: "clinic", fuel: "filling" };
+    const homeBlocks = town.blocks.filter(b => ["township", "suburb", "flats"].includes(b.type));
+    const inBlock = (h, b) => h.x >= b.x && h.x <= b.x + b.w && h.z >= b.z && h.z <= b.z + b.d;
+    for (const need of ["clinic", "fuel", "shop", "food"]) {
+      for (const b of homeBlocks) {
+        const cx = b.x + b.w / 2, cz = b.z + b.d / 2;
+        if (town.houses.some(h => KINDS[need].includes(h.type) && Math.hypot(h.x - cx, h.z - cz) < SERVE[need])) continue;
+        const make = MAKE[need], [mw, md] = HOUSES[make];
+        // the home nearest a corner of the block (on the street), on a plot big enough for what it becomes
+        const plot = b.type === "suburb" ? 22 : b.type === "flats" ? 18 : 13;
+        if (Math.max(mw, md) > plot + 3) continue;
+        const corners = [[b.x, b.z], [b.x + b.w, b.z], [b.x, b.z + b.d], [b.x + b.w, b.z + b.d]];
+        const homes = town.houses.filter(h => HOME.includes(h.type) && inBlock(h, b));
+        if (homes.length < 4) continue;   // a block this small stays homes
+        let pick = null, pd = Infinity; for (const h of homes) { const d = Math.min(...corners.map(([x, z]) => Math.hypot(h.x - x, h.z - z))); if (d < pd) { pd = d; pick = h; } }
+        if (!pick) continue;
+        Object.assign(pick, { type: make, w: mw, d: md, forSale: false, price: null, zoned: need });
+      }
+    }
+  }
   // free land and farmland: every square is a plot with its own number and price
   for (const b of m.blocks.filter(b => b.type === "land" || b.type === "farmland")) { const S = b.type === "farmland" ? 50 : 20; let n = 0;
     for (let z = b.z; z + S <= b.z + b.d + 0.1; z += S) for (let x = b.x; x + S <= b.x + b.w + 0.1; x += S) { n++; const [wx, wz] = P([x, z]), a = addr(wx + S / 2, wz + S / 2);

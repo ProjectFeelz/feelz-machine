@@ -90,7 +90,7 @@ window.GILL_STORY = {
       focus: ["sneak", "sneak", "sneak", "sneak"], theme: "wobble", cutscene: "broadcast",
       bpm: null, offset: null, sections: null,
       goal: "The Circle's Veil Emitters bend the streets. You keep seeing her everywhere. Get through without being seen." },
-    { song: "Put It On Me",    trackId: "476e10c7-8465-4c14-9345-81be91aafa8a", quadrants: ["q09", "q10", "q11", "q12"],
+    { song: "Put It On Me",    trackId: "476e10c7-8465-4c14-9345-81be91aafa8a", quadrants: ["q09", "q10", "q08", "q12"],
       focus: ["rubble", "rubble", "rubble", "rubble"], grants: "superspeed", noBoost: true, cutscene: "emitters",
       bpm: null, offset: null, sections: null,
       goal: "The Veil came down in pieces. Clear the way to her trail and help the people stuck behind the rubble." },

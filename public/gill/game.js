@@ -1721,7 +1721,7 @@ const GG_MODEL = { rdp: ["rdp", 4.2, 9], rdp2: ["rdp2", 4.6, 10], matchbox: ["ma
   apartments: ["apartments", 16, 15], flats: ["flats", 14, 14], hostelblock: ["hostelblock", 10, 22], office: ["office", 40, 17], warehouse: ["warehouse", 9, 24], shopstrip: ["shopstrip", 5, 20],
   spaza: ["spaza", 3.4, 7], tuckshop: ["tuckshop", 3.5, 6], shebeen: ["shebeen", 4.6, 11], church: ["church", 11, 18], clinic: ["clinic", 5.2, 15], school: ["school", 5.6, 20], library: ["library", 8, 16],
   hospital: ["hospital", 12, 22], firestation: ["firestation", 8, 16], studio: ["studio", 6, 12], gym: ["gym", 7, 14], mall: ["mall", 12, 30], ghosthouse: ["ghosthouse", 12, 18],
-  taxirank: ["taxirank", 6, 24], filling: ["filling", 6, 18], trainstation: ["trainstation", 9, 34] };
+  taxirank: ["taxirank", 6, 24], filling: ["filling", 6, 18], trainstation: ["trainstation", 9, 34], shisanyama: ["shisanyama", 5, 14] };
 const GG_HOUSES = GG ? GG.towns.flatMap(t => t.houses.map(h => ({ ...h, town: t.id, made: null, busy: false }))) : [];
 // Corridor Key: the real houses stand close round you (the closest in full detail on a computer); past them, out to
 // the haze, each house is a picture of itself on a box (see game_corridor.js), so the city reaches the horizon
@@ -11392,10 +11392,10 @@ function gearPlace(kind, R, M) {
   let s = 1, rx = 0, ry = 0, x = c.x, y = c.y, z = c.z;
   if (kind === "cap") { s = r.x * 1.07 / m.x; y = R.max.y - m.y * s * 0.4; z = c.z + r.z * 0.1; }
   if (kind === "headphones") { s = r.x * 1.24 / m.x; y = R.max.y - m.y * s * 0.47; z = c.z - r.z * 0.04; }
-  if (kind === "shades") { s = r.x * 1.06 / m.x; y = R.min.y + r.y * 0.5; z = R.max.z - m.z * s * 0.46; }
+  if (kind === "shades") { s = r.x * 1.06 / m.x; y = R.min.y + r.y * 0.52; z = R.max.z - m.z * s * 0.1; }   // on the front of his face, over the mask, not inside his head
   if (kind === "scarf") { s = r.x * 0.62 / m.x; y = R.max.y - m.y * s * 0.42; z = c.z + r.z * 0.12; }
   if (kind === "chain") { s = r.x * 0.55 / m.x; rx = 0.95; y = R.max.y - r.y * 0.1; z = c.z + r.z * 0.12; }
-  if (kind === "backpack") { s = r.x * 0.78 / m.x; ry = Math.PI; y = c.y - r.y * 0.04; z = R.min.z - m.z * s * 0.3; }
+  if (kind === "backpack") { s = r.x * 0.7 / m.x; ry = Math.PI; y = c.y - r.y * 0.2; z = R.min.z + r.z * 0.32 - m.z * s * 0.3; }   // snug on his back, between the shoulder blades (his back region takes in the hood behind it)
   if (kind === "jetpack") { s = r.x * 1.22 / m.x; y = c.y - r.y * 0.02; z = R.min.z - m.z * s * 0.32; }
   if (kind === "beanie") { s = r.x * 1.16 / m.x; y = R.min.y + r.y * 0.52 + m.y * s * 0.5; z = c.z + r.z * 0.02; }
   if (kind === "bucket") { s = r.x * 1.12 / (m.x * 0.64); y = R.max.y + r.y * 0.02 - m.y * s * 0.5; z = c.z - r.z * 0.02; }
@@ -11452,8 +11452,8 @@ function gearPair(actor, kind, src, g) {
     } else {
       // on the front of the knee, at the top of the shin
       inner.scale.setScalar(thick * 1.05 / m.x);
-      inner.position.copy(c).addScaledVector(dir, -along * 0.36);
-      inner.position.z += thick * 0.32;
+      inner.position.copy(c).addScaledVector(dir, -along * 0.44);   // up on the knee itself
+      inner.position.z += thick * 0.24;
     }
     const hold = new THREE.Group(); hold.matrixAutoUpdate = false; hold.matrix.copy(bb.inv); hold.add(inner);
     hold.userData.kind = kind;
@@ -14133,9 +14133,27 @@ const forestHash = (i, j, s) => { let h = (i * 73856093) ^ (j * 19349663) ^ (s *
 // how many trees a 16 m patch holds, by the ground under it
 function forestSpots(i, j) {
   const x0 = i * FOREST_CELL, z0 = j * FOREST_CELL, k = Math.floor(z0 / GGH.C) * GGH.w + Math.floor(x0 / GGH.C);
-  const g = GGH.kind[k]; if (!g || GGH.flat[k]) return 0;
+  const g = GGH.kind[k];
+  // in town: trees round the houses, by the kind of block (leafy suburbs, a few in the townships, none on paving)
+  if (GGH.flat[k] || !g) { const t = forestBlockAt(i, j); return t === "suburb" ? (forestHash(i, j, 7) < 0.55 ? 2 : 1) : t === "township" ? (forestHash(i, j, 7) < 0.12 ? 1 : 0) : t === "base" ? (forestHash(i, j, 7) < 0.3 ? 1 : 0) : 0; }
   if (g === "f" && typeof onTrailCell === "function" && onTrailCell(i, j)) return 0;   // the trails stay open
-  return g === "f" ? (phone ? 4 : 7) : g === "h" ? (forestHash(i, j, 7) < 0.5 ? 1 : 0) : g === "m" ? (forestHash(i, j, 7) < 0.3 ? 1 : 0) : g === "v" ? (forestHash(i, j, 7) < 0.06 ? 1 : 0) : 0;
+  return g === "f" ? (phone ? 5 : 9) : g === "h" ? (forestHash(i, j, 7) < 0.5 ? 1 : 0) : g === "m" ? (forestHash(i, j, 7) < 0.3 ? 1 : 0) : g === "v" ? (forestHash(i, j, 7) < 0.06 ? 1 : 0) : 0;
+}
+// which kind of town block each forest cell falls in (worked out once)
+let FOREST_BLOCKS = null;
+function forestBlockAt(i, j) {
+  if (!FOREST_BLOCKS) { FOREST_BLOCKS = new Map(); for (const t of GG.towns) for (const b of t.blocks) for (let z = Math.floor(b.z / FOREST_CELL); z <= Math.floor((b.z + b.d) / FOREST_CELL); z++) for (let x = Math.floor(b.x / FOREST_CELL); x <= Math.floor((b.x + b.w) / FOREST_CELL); x++) FOREST_BLOCKS.set(x * 100003 + z, b.type); }
+  return FOREST_BLOCKS.get(i * 100003 + j);
+}
+// a town tree stands in a yard or by the pavement: never in a road or through a house
+const FOREST_CLEAR = new Map();
+function forestTownClear(x, z) {
+  const key = Math.round(x * 4) * 1e6 + Math.round(z * 4); let v = FOREST_CLEAR.get(key); if (v === undefined) { v = forestTownClear0(x, z); FOREST_CLEAR.set(key, v); } return v;   // each spot worked out once
+}
+function forestTownClear0(x, z) {
+  if (onRoad(x, z, 2.5)) return false;
+  for (const h of GG_HOUSES) { if (Math.abs(h.x - x) > 14 || Math.abs(h.z - z) > 14) continue; const r = Math.max(h.w || 8, h.d || 8) * 0.38 + 1.5; if (Math.abs(h.x - x) < r && Math.abs(h.z - z) < r) return false; }
+  return true;
 }
 function forestEach(cx, cz, R, fn) {
   const i0 = Math.max(0, Math.floor((cx - R) / FOREST_CELL)), i1 = Math.min(Math.floor(WORLD_W / FOREST_CELL) - 1, Math.floor((cx + R) / FOREST_CELL));
@@ -14146,6 +14164,7 @@ function forestEach(cx, cz, R, fn) {
       const x = (i + 0.1 + 0.8 * forestHash(i, j, s * 3 + 1)) * FOREST_CELL, z = (j + 0.1 + 0.8 * forestHash(i, j, s * 3 + 2)) * FOREST_CELL, d = Math.hypot(x - cx, z - cz);
       if (d > R) continue;
       const y = terrainAt(x, z); if (y > 72) continue;   // bare rock up at the peaks
+      { const k = Math.floor(z / GGH.C) * GGH.w + Math.floor(x / GGH.C); if ((GGH.flat[k] || !GGH.kind[k]) && !forestTownClear(x, z)) continue; }
       fn(x, z, y, forestHash(i, j, s * 3 + 3), d);
     }
   }
@@ -14230,17 +14249,17 @@ function forestFill(cx, cz) {
   FOREST.gone = new Set((typeof placed !== "undefined" ? placed : []).filter(p => p.rec && p.rec.label && p.rec.label.startsWith("forest:")).map(p => p.rec.label.slice(7)));
   forestEach(cx, cz, FOREST_FAR, (x, z, y, r, d) => {
     if (FOREST.gone.size && FOREST.gone.has(Math.round(x) + "," + Math.round(z))) return;
-    const h = 7 + r * 7, yaw = r * 40;
+    const h = 7 + r * 7, yaw = r * 40, wide = 1.05 + r * 0.55;   // full, spreading canopies: a forest reads as a mass of green
     if (d < FOREST_NEAR) {
       const t = FOREST.near[Math.floor(r * 997) % FOREST.near.length]; if (!t || t.n >= t.parts[0].instanceMatrix.count) return;
-      _fQ.setFromAxisAngle(_fUp, yaw); _fS.set(h * (0.9 + r * 0.3), h, h * (0.9 + r * 0.3)); _fP.set(x, y - 0.15, z); _fM.compose(_fP, _fQ, _fS);
+      _fQ.setFromAxisAngle(_fUp, yaw); _fS.set(h * wide, h, h * wide); _fP.set(x, y - 0.15, z); _fM.compose(_fP, _fQ, _fS);
       for (const im of t.parts) im.setMatrixAt(t.n, _fM2.multiplyMatrices(_fM, im.userData.base));
       t.n++;
       const key = Math.floor(x / 8) + "," + Math.floor(z / 8); let l = FOREST.trunks.get(key); if (!l) FOREST.trunks.set(key, l = []); l.push(x, z, Math.max(0.3, h * t.trunk));
     } else {
       const gi = Math.floor(r * 997) % FOREST.near.length, f = FOREST.far[gi]; if (!f || f.n >= f.im.instanceMatrix.count) return;
       // the same tree, the same size and turn as it will have up close (the cards face every way, so its turn barely shows)
-      _fQ.setFromAxisAngle(_fUp, yaw); _fS.set(h * (0.9 + r * 0.3), h, h * (0.9 + r * 0.3)); _fP.set(x, y - 0.15, z); _fM.compose(_fP, _fQ, _fS);
+      _fQ.setFromAxisAngle(_fUp, yaw); _fS.set(h * wide, h, h * wide); _fP.set(x, y - 0.15, z); _fM.compose(_fP, _fQ, _fS);
       f.im.setMatrixAt(f.n++, _fM);
     }
   });
@@ -14255,7 +14274,7 @@ function forestFill(cx, cz) {
     const d = Math.hypot(x - cx, z - cz), r = forestHash(i, j, 13), y = terrainAt(x, z);
     if (d >= GR && d < GRF && (g === "f" || g === "h" || g === "v")) {
       // out past the real grass: fewer, a little bigger, pictures of the same kinds
-      const n = g === "f" ? 3 : 1;
+      const n = g === "f" ? 5 : 1;   // a thick forest floor
       for (let q = 0; q < n; q++) { const rq = forestHash(i, j, 20 + q), gx = x + (rq - 0.5) * 7, gz = z + (forestHash(i, j, 30 + q) - 0.5) * 7, pick = rq < 0.55 ? 0 : rq < 0.75 ? 1 : rq < 0.85 ? 2 : rq < 0.93 ? 3 : rq < 0.97 ? 4 : 5, f = FOREST.grassFar[pick];
         if (!f || f.n >= f.im.instanceMatrix.count) continue; const h = (pick < 3 ? 0.35 + forestHash(i, j, 40 + q) * 1.1 : 0.6 + forestHash(i, j, 40 + q) * 0.8) * 1.3;
         _fQ.setFromAxisAngle(_fUp, rq * 40); _fS.set(h * 1.3, h, h * 1.3); _fP.set(gx, terrainAt(gx, gz) - 0.03, gz); f.im.setMatrixAt(f.n++, _fM.compose(_fP, _fQ, _fS)); }
@@ -14423,6 +14442,9 @@ function mapPlaces() {
     for (const h of H("taxirank")) MAP_PLACES.push({ x: h.x, z: h.z, col: "#c9a2ff", label: "TAXI RANK", glyph: "\ud83d\ude90", small: true });
     for (const s of transitStops()) MAP_PLACES.push({ x: s.x, z: s.z, col: "#e8e2f5", label: "BUS", small: true });
     for (const h of H("mall")) MAP_PLACES.push({ x: h.x, z: h.z, col: "#7fe39a", label: "MALL", glyph: "\ud83d\udecd", small: true });
+    // the everyday places: corner shops and places to eat (pictures first, so it reads without reading)
+    for (const h of H("spaza").concat(H("tuckshop"), H("shopstrip"))) MAP_PLACES.push({ x: h.x, z: h.z, col: "#ffd27a", label: "SHOP", glyph: "\ud83d\uded2", small: true });
+    for (const h of H("shisanyama")) MAP_PLACES.push({ x: h.x, z: h.z, col: "#ff9f1c", label: "FOOD", glyph: "\ud83c\udf56", small: true });
   }
   return MAP_PLACES;
 }
@@ -17186,6 +17208,78 @@ function skyTrafficTick(dt) {
   }
 }
 if (GG) { const _ttK = townTick; townTick = function (dt) { _ttK(dt); try { skyTrafficTick(dt); } catch (e) { } }; }
+/* ---------- the big map, close up ----------
+   Zoomed in on the pause map, the city shows the way the map builder does: every house on its plot, the street lamps,
+   the traffic lights, the ATMs and the fuel lanes, each in its own colour. Zoomed out, just the streets and places. */
+{ const _dbmD = drawBigMap; drawBigMap = function () { _dbmD(); try {
+  if (!GG || !MAPV.k || MAPV.zoom < 2.5) return;
+  const cv = $("bigmap"), g = cv.getContext("2d"), dpr = cv.width / (cv.clientWidth || innerWidth), k = MAPV.k * dpr;
+  const X = x => cv.width / 2 + (x - MAPV.cx) * k, Z = z => cv.height / 2 + (z - MAPV.cz) * k;
+  const W = cv.width / k / 2 + 20, H = cv.height / k / 2 + 20, inView = (x, z) => Math.abs(x - MAPV.cx) < W && Math.abs(z - MAPV.cz) < H;
+  // houses: their footprints, homes warm, everything else grey
+  for (const h of GG_HOUSES) { if (!inView(h.x, h.z) || h.type === "atm" || h.type === "trafficlight") continue;
+    const t = Math.round((h.yaw ?? 0) / (Math.PI / 2)) % 2 !== 0, w = ((t ? h.d : h.w) || 8) * 0.8, d = ((t ? h.w : h.d) || 8) * 0.8;
+    g.fillStyle = h.forSale ? "rgba(214,160,110,.85)" : "rgba(170,170,180,.8)"; g.fillRect(X(h.x - w / 2), Z(h.z - d / 2), w * k, d * k); }
+  const dot = (x, z, r, c) => { if (!inView(x, z)) return; g.fillStyle = c; g.beginPath(); g.arc(X(x), Z(z), Math.max(1.5 * dpr, r * k), 0, 6.283); g.fill(); };
+  if (typeof lamps !== "undefined") for (const l of lamps) dot(l.x, l.z, 0.9, "#ffe7a3");
+  if (typeof STREET_PROPS !== "undefined") for (const sp of STREET_PROPS) if (sp.name === "trafficlight" && sp.m && sp.m.parent) dot(sp.x, sp.z, 1.1, "#ff5a46");
+  if (typeof BANK !== "undefined" && BANK.atms) for (const a of BANK.atms) dot(a.x, a.z, 1.4, "#3fbf7f");
+  if (typeof PUMPS !== "undefined") for (const p of PUMPS) dot(p.x, p.z, 1.4, "#f2b544");
+} catch (e) { } }; }
+/* ---------- the metro: the trains run underground ----------
+   Every station is a way down to the metro: a lit "M" sign on a tall post you can see from down the street, and
+   the platform you step onto. Press ACTION there to pick a station; the screen goes dark as you go down the stairs,
+   you hear the train, and you come up at the other station. Trains never run on the streets.
+   Rules (tweak here): METRO.RIDE seconds the trip takes underground. */
+const METRO = { RIDE: 2.4, signs: [], made: false, el: null };
+function metroSigns() {
+  if (METRO.made || !GG) return; METRO.made = true;
+  const c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d");
+  g.fillStyle = "#c1121f"; g.beginPath(); g.arc(64, 64, 60, 0, 6.283); g.fill(); g.fillStyle = "#fff"; g.font = "900 84px Arial Black, Impact, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("M", 64, 70);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const disc = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, toneMapped: false }), pole = new THREE.MeshStandardMaterial({ color: 0x23252b, metalness: 0.6, roughness: 0.4 });
+  for (const k of GG.marks.filter(k => k.type === "station")) {
+    const at = { x: k.x + 6, z: k.z + 4 }; if (typeof clearOfRoads === "function") clearOfRoads(at, 1, 20, false);
+    const y = terrainAt(at.x, at.z), grp = new THREE.Group();
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 5.2, 8), pole); p.position.y = 2.6; grp.add(p);
+    const s = new THREE.Mesh(new THREE.CircleGeometry(0.75, 32), disc); s.position.y = 5.6; grp.add(s);
+    grp.position.set(at.x, y, at.z); scene.add(grp); METRO.signs.push({ grp, s });
+  }
+}
+// down the stairs, the train, up at the other end
+function metroRide(go) {
+  if (!METRO.el) { METRO.el = document.createElement("div"); METRO.el.style.cssText = "position:fixed;inset:0;z-index:85;background:#000;opacity:0;pointer-events:none;transition:opacity .45s;display:flex;align-items:center;justify-content:center;color:#fff;font:900 46px Arial Black,Impact,sans-serif"; METRO.el.innerHTML = '<span style="display:inline-flex;width:86px;height:86px;border-radius:50%;background:#c1121f;align-items:center;justify-content:center">M</span>'; document.body.appendChild(METRO.el); }
+  METRO.el.style.opacity = "1";
+  try { if (typeof sfxUnlock === "function") sfxUnlock(); } catch (e) { }
+  setTimeout(() => { go(); setTimeout(() => { METRO.el.style.opacity = "0"; }, 350); }, METRO.RIDE * 1000);
+}
+if (GG) {
+  const _rideM = rideTo;
+  rideTo = function (x, z, how, place) { if (how !== "train") return _rideM(x, z, how, place); metroRide(() => _rideM(x, z, how, place)); };
+  const _ttM = townTick; townTick = function (dt) { _ttM(dt); try { if (!METRO.made && koda) metroSigns(); for (const s of METRO.signs) s.s.rotation.y = Math.atan2(camera.position.x - s.grp.position.x, camera.position.z - s.grp.position.z); } catch (e) { } };   // the sign turns to face you, kept upright
+}
+/* ---------- food stalls where people are ----------
+   Hawkers set up where the people pass: outside every taxi rank and school, at the clinic gate, and along the
+   edges of the market blocks. Each is a stall, a fruit cart or a mielie stand on the pavement in front, facing the
+   street, put up once the city is standing (placeThing keeps them out of houses, yards and roads).
+   Rules (tweak here): STALLS.AT which buildings get stalls outside and how many; STALLS.MARKET stalls per market block. */
+const STALLS = { AT: { taxirank: 3, school: 2, clinic: 1, hospital: 2, mall: 2 }, MARKET: 6, KINDS: ["hawker", "fruitcart", "mieliestand", "stall"], made: false };
+async function stallsBuild() {
+  if (STALLS.made || !GG) return; STALLS.made = true;
+  const jobs = [], r = rng(8821);
+  for (const h of GG_HOUSES) { const n = STALLS.AT[h.type]; if (!n) continue;
+    const yaw = h.yaw ?? ggFacing(h), fx = Math.sin(yaw), fz = Math.cos(yaw), sx = fz, sz = -fx, turned = Math.round(yaw / (Math.PI / 2)) % 2 !== 0;
+    const hd = ((turned ? h.w : h.d) || 10) / 2, hw = ((turned ? h.d : h.w) || 10) / 2;
+    for (let i = 0; i < n; i++) { const side = (i - (n - 1) / 2) * 4.5 + (hw * 0.3) * (i % 2 ? 1 : -1), x = h.x + fx * (hd + 2.8) + sx * side, z = h.z + fz * (hd + 2.8) + sz * side, k = STALLS.KINDS[Math.floor(r() * STALLS.KINDS.length)];
+      jobs.push(placeThing(k, x, z, yaw + Math.PI, k === "stall" ? 3.2 : 2.2, { walk: true, pad: 0.3 })); }
+  }
+  for (const t of GG.towns) for (const b of t.blocks.filter(b => b.type === "market")) for (let i = 0; i < STALLS.MARKET; i++) {
+    const e = i % 4, u = 0.15 + r() * 0.7, x = e < 2 ? b.x + b.w * u : e === 2 ? b.x + 3 : b.x + b.w - 3, z = e === 0 ? b.z + 3 : e === 1 ? b.z + b.d - 3 : b.z + b.d * u, k = STALLS.KINDS[Math.floor(r() * STALLS.KINDS.length)];
+    jobs.push(placeThing(k, x, z, [Math.PI, 0, -Math.PI / 2, Math.PI / 2][e], k === "stall" ? 3.2 : 2.2, { walk: true, pad: 0.3 }));
+  }
+  await Promise.all(jobs);
+}
+if (GG) setTimeout(() => stallsBuild().catch(() => { }), 9000);
 // boot log: the first 40 frames, split into the game's own work and the drawing
 {
   let n = 0; const f0 = frame;

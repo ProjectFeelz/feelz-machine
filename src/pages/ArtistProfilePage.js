@@ -1759,7 +1759,10 @@ export default function ArtistProfilePage() {
 
       {/* 📅 SCHEDULED STREAM BANNER */}
       {!liveSession && scheduledSession?.scheduled_at && (
-        <div className="mx-6 mb-4 w-[calc(100%-3rem)] flex items-center justify-between px-4 py-3 rounded-2xl border border-purple-500/25 bg-purple-500/8">
+        // a tap opens the stream's page (the waiting room until it starts); Sessions streams open the live show
+        <button type="button"
+          onClick={() => navigate(/sessions/i.test(scheduledSession.title || '') ? '/sessions/live' : `/session/${scheduledSession.id}`)}
+          className="mx-6 mt-5 mb-4 w-[calc(100%-3rem)] flex items-center justify-between px-4 py-3 rounded-2xl border border-purple-500/25 bg-purple-500/8 hover:bg-purple-500/15 active:scale-[0.99] transition text-left">
           <div className="flex items-center space-x-2.5">
             <Calendar className="w-4 h-4 text-purple-400 flex-shrink-0" />
             <div>
@@ -1773,7 +1776,8 @@ export default function ArtistProfilePage() {
               </p>
             </div>
           </div>
-        </div>
+          <ChevronRight className="w-4 h-4 text-purple-300/60 flex-shrink-0" />
+        </button>
       )}
 
 
