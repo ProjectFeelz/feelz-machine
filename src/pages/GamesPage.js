@@ -3,8 +3,8 @@
 // Feelz Games, at /games: every game on Feelz Machine in one place.
 //
 // Phones get a stack of big game cards, each one a poster with its own Play
-// button. Bigger screens get a moving hero for Feelz Run with G.I.L.L. straight
-// after it, then the games still to come. Missions, leaderboards and artist
+// button. G.I.L.L. comes first, then Feelz Run (a moving hero on bigger
+// screens), then the games still to come. Missions, leaderboards and artist
 // levels live inside each game.
 //
 // Each game is one entry in GAMES below. A game that lives outside the React
@@ -17,7 +17,7 @@ import { Helmet } from 'react-helmet-async';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 import {
-  Gamepad2, Play, Users, Music, Sparkles, Ticket, Radio, Lock, ChevronRight, Hammer, Map as MapIcon, Swords,
+  Gamepad2, Play, Users, Music, Sparkles, Ticket, Radio, Lock, ChevronRight, Map as MapIcon, Swords,
 } from 'lucide-react';
 
 const RUN = '/run/';
@@ -62,7 +62,7 @@ const GAMES = [
     image: `${GILL}cover-action.webp`,
     href: GILL,
     external: true,
-    status: 'Under development',
+    status: 'Live · Updated often',
     tags: [
       { icon: MapIcon, text: 'Open city' },
       { icon: Swords, text: 'Ride, fight, work' },
@@ -72,7 +72,7 @@ const GAMES = [
 ];
 
 // G.I.L.L.'s own scenes, shot in the game: they take turns behind its banner with a slow zoom.
-const GILL_SCENES = ['s1', 's2', 's3', 's4', 's5', 's6'].map(n => `${GILL}scenes/${n}.webp`);
+const GILL_SCENES = ['p1', 'p2'].map(n => `${GILL}posters/${n}.webp`);
 
 function GillScenes({ className = '' }) {
   const [shown, setShown] = useState(0);
@@ -203,6 +203,41 @@ function DesktopGames() {
 
   return (
     <div className="hidden md:block">
+      <div className="max-w-6xl mx-auto px-8 pt-8 pb-10">
+        {/* ── G.I.L.L. ───────────────────────────────────────────────────── */}
+        {GAMES.filter(g => g.status).map(g => (
+          <section key={g.id} className="relative h-[460px] rounded-3xl overflow-hidden border border-amber-300/25 group cursor-pointer" onClick={() => go(g.href)}>
+            {g.id === 'gill'
+              ? <GillScenes className="absolute inset-y-0 right-0 w-[78%] h-full" />
+              : <img src={g.image} alt="" loading="lazy" className="absolute inset-y-0 right-0 w-[78%] h-full object-cover fg-drift" />}
+            <div className="absolute inset-0 bg-gradient-to-r from-black via-black/60 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+            <div className="relative h-full p-10 flex flex-col justify-center max-w-lg">
+              <span className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-400 text-black text-[10px] font-black tracking-[0.25em] uppercase">
+                <Radio className="w-3.5 h-3.5" /> {g.status}
+              </span>
+              <h2 className="mt-4 text-[72px] leading-[0.85] font-black italic tracking-tight uppercase fg-title">{g.title}</h2>
+              <p className="mt-3 text-[12px] font-bold tracking-[0.3em] text-amber-200/90 uppercase">{g.tagline}</p>
+              <p className="mt-3 text-sm text-white/75 leading-relaxed">{g.description}</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {g.tags.map(({ icon: Icon, text }) => (
+                  <span key={text} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 backdrop-blur border border-white/[0.12] text-[11px] text-white/85">
+                    <Icon className="w-3.5 h-3.5 text-amber-300" /> {text}
+                  </span>
+                ))}
+              </div>
+              <button type="button" onClick={(e) => { e.stopPropagation(); go(g.href); }}
+                className="fg-play mt-6 self-start inline-flex items-center gap-2 px-8 py-4 rounded-full bg-gradient-to-b from-amber-300 to-amber-500 text-black text-base font-black tracking-wide">
+                <Play className="w-5 h-5 fill-black" /> PLAY {g.title}
+              </button>
+              {g.id === 'gill' && <MapBuilderButton className="mt-3 self-start" />}
+              {g.id === 'gill' && <PlayingNow className="mt-3" />}
+              <p className="mt-3 text-[11px] text-white/45">Free for everyone. New things land every week.{g.id === 'gill' && ` ${PLAY_NOTE}`}</p>
+            </div>
+          </section>
+        ))}
+
+      </div>
       {/* ── Hero ─────────────────────────────────────────────────────────── */}
       <section className="relative h-[560px] overflow-hidden">
         {MISSIONS.map((m, i) => (
@@ -272,39 +307,6 @@ function DesktopGames() {
           ))}
         </section>
 
-        {/* ── G.I.L.L. ───────────────────────────────────────────────────── */}
-        {GAMES.filter(g => g.status).map(g => (
-          <section key={g.id} className="mt-12 relative h-[460px] rounded-3xl overflow-hidden border border-amber-300/25 group cursor-pointer" onClick={() => go(g.href)}>
-            {g.id === 'gill'
-              ? <GillScenes className="absolute inset-y-0 right-0 w-[78%] h-full" />
-              : <img src={g.image} alt="" loading="lazy" className="absolute inset-y-0 right-0 w-[78%] h-full object-cover fg-drift" />}
-            <div className="absolute inset-0 bg-gradient-to-r from-black via-black/60 to-transparent" />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-            <div className="relative h-full p-10 flex flex-col justify-center max-w-lg">
-              <span className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-400 text-black text-[10px] font-black tracking-[0.25em] uppercase">
-                <Hammer className="w-3.5 h-3.5" /> Early access
-              </span>
-              <h2 className="mt-4 text-[72px] leading-[0.85] font-black italic tracking-tight uppercase fg-title">{g.title}</h2>
-              <p className="mt-3 text-[12px] font-bold tracking-[0.3em] text-amber-200/90 uppercase">{g.tagline}</p>
-              <p className="mt-3 text-sm text-white/75 leading-relaxed">{g.description}</p>
-              <div className="mt-4 flex flex-wrap gap-2">
-                {g.tags.map(({ icon: Icon, text }) => (
-                  <span key={text} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 backdrop-blur border border-white/[0.12] text-[11px] text-white/85">
-                    <Icon className="w-3.5 h-3.5 text-amber-300" /> {text}
-                  </span>
-                ))}
-              </div>
-              <button type="button" onClick={(e) => { e.stopPropagation(); go(g.href); }}
-                className="fg-play mt-6 self-start inline-flex items-center gap-2 px-8 py-4 rounded-full bg-gradient-to-b from-amber-300 to-amber-500 text-black text-base font-black tracking-wide">
-                <Play className="w-5 h-5 fill-black" /> PLAY {g.title}
-              </button>
-              {g.id === 'gill' && <MapBuilderButton className="mt-3 self-start" />}
-              {g.id === 'gill' && <PlayingNow className="mt-3" />}
-              <p className="mt-3 text-[11px] text-white/45">Free for everyone. New things land every week.{g.id === 'gill' && ` ${PLAY_NOTE}`}</p>
-            </div>
-          </section>
-        ))}
-
         {/* ── What is coming ─────────────────────────────────────────────── */}
         <section className="mt-14 rounded-3xl border border-white/[0.08] overflow-hidden relative">
           <div className="absolute inset-0 bg-gradient-to-r from-amber-500/10 via-fuchsia-500/10 to-sky-500/10" />
@@ -350,6 +352,40 @@ function PhoneGames({ open }) {
   const run = GAMES[0];
   return (
     <div className="md:hidden">
+      <div className="px-5 pt-5 pb-6">
+        {/* The other games, as posters */}
+        {GAMES.slice(1).map(g => (
+          <button key={g.id} type="button" onClick={() => open(g)}
+            className="block w-full text-left relative aspect-[4/5] rounded-3xl overflow-hidden border border-amber-300/25">
+            {g.id === 'gill'
+              ? <GillScenes className="absolute inset-0 w-full h-full" />
+              : <img src={g.image} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover fg-drift" />}
+            <div className="absolute inset-0 bg-gradient-to-t from-black via-black/35 to-transparent" />
+            {g.status && (
+              <span className="absolute top-4 left-4 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400 text-black text-[10px] font-black tracking-[0.2em] uppercase">
+                <Radio className="w-3 h-3" /> {g.status}
+              </span>
+            )}
+            <div className="absolute left-5 right-5 bottom-5">
+              <p className="text-[10px] uppercase tracking-[0.25em] text-amber-200/90 font-bold">{g.tagline}</p>
+              <p className="mt-1 text-[44px] leading-[0.9] font-black italic uppercase fg-title">{g.title}</p>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {g.tags.map(({ icon: Icon, text }) => (
+                  <span key={text} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur border border-white/[0.1] text-[10px] text-white/85">
+                    <Icon className="w-3 h-3 text-amber-300" /> {text}
+                  </span>
+                ))}
+              </div>
+              <span className="mt-4 w-full inline-flex items-center justify-center gap-2 py-3.5 rounded-full bg-white text-black text-sm font-black tracking-wide">
+                <Play className="w-4 h-4 fill-black" /> PLAY {g.title}
+              </span>
+              {g.id === 'gill' && <p className="mt-2 text-center text-[10px] text-white/55">{PLAY_NOTE} <PlayingNow className="ml-1" /></p>}
+            </div>
+          </button>
+        ))}
+        {GAMES.slice(1).some(g => g.id === 'gill') && <MapBuilderButton className="mt-3 w-full" />}
+
+      </div>
       {/* Feelz Run */}
       <section className="relative h-[78svh] min-h-[520px] overflow-hidden" onClick={() => open(run)}>
         {MISSIONS.map((m, i) => (
@@ -385,38 +421,6 @@ function PhoneGames({ open }) {
       </section>
 
       <div className="px-5">
-        {/* The other games, as posters */}
-        {GAMES.slice(1).map(g => (
-          <button key={g.id} type="button" onClick={() => open(g)}
-            className="mt-6 block w-full text-left relative aspect-[4/5] rounded-3xl overflow-hidden border border-amber-300/25">
-            {g.id === 'gill'
-              ? <GillScenes className="absolute inset-0 w-full h-full" />
-              : <img src={g.image} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover fg-drift" />}
-            <div className="absolute inset-0 bg-gradient-to-t from-black via-black/35 to-transparent" />
-            {g.status && (
-              <span className="absolute top-4 left-4 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400 text-black text-[10px] font-black tracking-[0.2em] uppercase">
-                <Hammer className="w-3 h-3" /> Early access
-              </span>
-            )}
-            <div className="absolute left-5 right-5 bottom-5">
-              <p className="text-[10px] uppercase tracking-[0.25em] text-amber-200/90 font-bold">{g.tagline}</p>
-              <p className="mt-1 text-[44px] leading-[0.9] font-black italic uppercase fg-title">{g.title}</p>
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {g.tags.map(({ icon: Icon, text }) => (
-                  <span key={text} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur border border-white/[0.1] text-[10px] text-white/85">
-                    <Icon className="w-3 h-3 text-amber-300" /> {text}
-                  </span>
-                ))}
-              </div>
-              <span className="mt-4 w-full inline-flex items-center justify-center gap-2 py-3.5 rounded-full bg-white text-black text-sm font-black tracking-wide">
-                <Play className="w-4 h-4 fill-black" /> PLAY {g.title}
-              </span>
-              {g.id === 'gill' && <p className="mt-2 text-center text-[10px] text-white/55">{PLAY_NOTE} <PlayingNow className="ml-1" /></p>}
-            </div>
-          </button>
-        ))}
-        {GAMES.slice(1).some(g => g.id === 'gill') && <MapBuilderButton className="mt-3 w-full" />}
-
         {/* What's coming */}
         <p className="mt-8 text-[10px] font-bold tracking-[0.3em] text-white/45 uppercase">Next on Feelz Games</p>
         <div className="mt-3 grid grid-cols-2 gap-3">
