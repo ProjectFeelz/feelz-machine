@@ -11425,6 +11425,11 @@ const GEAR = {
   earrings:   { name: "Earrings",   bone: "Head",    region: ["Head"], proc: true, metal: true }
 };
 GEAR.shades.slot = "eyes";
+// No headphones: on his head they never sat right at his size.
+delete GEAR.headphones;
+// Glasses in ten styles, worn like shades (one pair at a time, on the eye line)
+for (const [k, name] of [["aviators", "Aviators"], ["roundshades", "Round shades"], ["lennons", "Lennon rounds"], ["classicshades", "Classic shades"], ["squareframes", "Square frames"], ["cateye", "Cat-eye shades"], ["wraparounds", "Wraparounds"], ["sportvisor", "Sport visor"], ["shuttershades", "Shutter shades"], ["pixelshades", "Pixel shades"]])
+  GEAR["g-" + k] = { name, bone: "Head", region: ["Head"], slot: "eyes", shades: true };
 const GEAR_COLOURS = [
   "#ffffff", "#e9e4da", "#b9bcc2", "#6b6f78", "#2b2d33", "#111111",
   "#f2b544", "#ffd84d", "#ff9f1c", "#ff6b35", "#ff3b30", "#c1121f",
@@ -11608,6 +11613,7 @@ function gearPlace(kind, R, M, F) {
   let s = 1, rx = 0, ry = 0, x = c.x, y = c.y, z = c.z;
   if (kind === "cap") { s = r.x * 1.07 / m.x; y = R.max.y - m.y * s * 0.4; z = c.z + r.z * 0.1; }
   if (kind === "headphones") { s = r.x * 1.24 / m.x; y = R.max.y - m.y * s * 0.47; z = c.z - r.z * 0.04; }
+  if (GEAR[kind] && GEAR[kind].shades) { s = r.x * 0.86 / m.x; y = R.min.y + r.y * 0.52; z = R.max.z - m.z * s * 0.3; }
   if (kind === "shades") { s = r.x * 1.06 / m.x; y = R.min.y + r.y * 0.52; z = R.max.z - m.z * s * 0.1; }   // on the front of his face, over the mask, not inside his head
   if (kind === "scarf") { s = r.x * 0.62 / m.x; y = R.max.y - m.y * s * 0.42; z = c.z + r.z * 0.12; }
   if (kind === "chain") { s = r.x * 0.55 / m.x; rx = 0.95; y = R.max.y - r.y * 0.1; z = c.z + r.z * 0.12; }
@@ -11619,6 +11625,7 @@ function gearPlace(kind, R, M, F) {
   if (kind === "specs") { s = r.x * 0.68 / m.x; y = R.min.y + r.y * 0.52; z = R.max.z - m.z * s * 0.5; }
   if (kind === "earrings") { s = r.x * 1.08 / m.x; y = R.min.y + r.y * 0.42; z = c.z + r.z * 0.02; }
   // shades and specs: lenses on the eye line, resting on the front of his face; headphones: the cups over his ears
+  if (F && GEAR[kind] && GEAR[kind].shades) { s = F.width * 1.12 / m.x; x = F.cx; y = F.eyeY; z = F.front - m.z * s * 0.18; return { s, rx, ry, x, y, z }; }   // the new glasses: lenses at the front of the model, arms running back over his ears
   if (F && (kind === "shades" || kind === "specs")) { s = F.width * (kind === "shades" ? 1.18 : 1.08) / m.x; x = F.cx; y = F.eyeY; z = F.front - m.z * s * 0.5; return { s, rx, ry, x, y, z }; }
   if (F && kind === "headphones") { s = F.width * 1.55 / m.x; x = F.cx; y = F.earY + m.y * s * 0.28; z = F.earZ; return { s, rx, ry, x, y, z }; }
   // His head's region takes in the hood round it, so head pieces measured off it came out a size
@@ -15138,6 +15145,7 @@ function intLayout(h) {
 }
 // the two beam pads outside a building: at its front (toward its street) and at its back
 function intPads(h) {
+  if (h.pads) return h.pads;   // a bunker: the ring sits on its hatch
   const b = h.made; if (!b) return null;
   // square to the walls (the house is set down square to the street), on its own ground: never on the road or
   // the pavement, never in another building. Close to the wall if the yard is small, slid along the wall if need be.
@@ -15164,7 +15172,7 @@ function intPadsTick() {
     if (!h.made || h.type === "trafficlight" || !INT_OF[h.type] || Math.abs(h.x - koda.pos.x) > 16 || Math.abs(h.z - koda.pos.z) > 16) continue;   // only the doors next to you glow
     if (!enterable(h)) continue;
     let p = INSIDE.pads.find(q => q.h === h && q.blk === h.made);
-    if (!p) { const P = intPads(h); if (!P) continue; p = { h, blk: h.made, P, front: padMesh(P.front.x, groundAt(P.front.x, P.front.z), P.front.z), back: padMesh(P.back.x, groundAt(P.back.x, P.back.z), P.back.z) }; INSIDE.pads.push(p); }
+    if (!p) { const P = intPads(h); if (!P) continue; p = { h, blk: h.made, P, front: padMesh(P.front.x, groundAt(P.front.x, P.front.z) + (h.padLift || 0), P.front.z), back: padMesh(P.back.x, groundAt(P.back.x, P.back.z) + (h.padLift || 0), P.back.z) }; INSIDE.pads.push(p); }
     p.keep = true;
   }
   for (let i = INSIDE.pads.length - 1; i >= 0; i--) { const p = INSIDE.pads[i]; if (p.keep) continue; scene.remove(p.front); scene.remove(p.back); INSIDE.pads.splice(i, 1); }
@@ -17734,24 +17742,47 @@ if (GG) {
   };
 }
 
-/* ---------- ?perf=1 on screen ----------
-   With ?perf=1 on the address, a small panel in the corner shows how smooth the game is running, so a phone can be
-   checked without a computer: frames a second, the average and the slowest frame of the last few seconds, how long
-   drawing takes, and which jobs took the most time. A screenshot of it says where a stutter comes from. */
+/* ---------- how smooth it runs, on screen and reported ----------
+   On a phone (or with ?perf=1 anywhere) the game keeps count of how smoothly it runs: frames a second, the slowest
+   frames and which jobs took the time. With ?perf=1 a small panel in the corner shows it. Either way, every 45
+   seconds of play a short report goes to Feelz Machine (the game's activity log), so a stutter on a phone can be
+   traced afterwards without anything on screen. */
+const PERF_SEND = phone || GILL_PERF.on;
+if (PERF_SEND) GILL_PERF.on = true;
 if (GILL_PERF.on) {
+  const show = /[?&]perf=1/.test(location.search);
   const el = document.createElement("div");
   el.style.cssText = "position:fixed;left:6px;top:calc(46px + env(safe-area-inset-top));z-index:99;pointer-events:none;background:rgba(0,0,0,.72);color:#9f9;font:600 10px/1.35 ui-monospace,Menlo,monospace;padding:6px 8px;border-radius:8px;white-space:pre;max-width:62vw";
-  document.body.appendChild(el);
-  const P = { last: performance.now(), dts: [], render: 0, renderN: 0, jobs: {} };
-  try { const _r = renderer.render.bind(renderer); renderer.render = function (a, b) { const t = performance.now(); _r(a, b); P.render += performance.now() - t; P.renderN++; }; } catch (e) { }
-  const loop = now => { const dt = now - P.last; P.last = now; P.dts.push(dt); if (P.dts.length > 180) P.dts.shift(); for (const [k, v] of Object.entries(GILL_PERF.frame || {})) P.jobs[k] = (P.jobs[k] || 0) + v; requestAnimationFrame(loop); };
+  if (show) document.body.appendChild(el);
+  const P = { last: performance.now(), dts: [], render: 0, renderN: 0, jobs: {}, win: { dts: [], render: 0, renderN: 0, jobs: {}, worst: [] }, sent: 0 };
+  try { const _r = renderer.render.bind(renderer); renderer.render = function (a, b) { const t = performance.now(); _r(a, b); const d = performance.now() - t; P.render += d; P.renderN++; P.win.render += d; P.win.renderN++; }; } catch (e) { }
+  const loop = now => { const dt = now - P.last; P.last = now; P.dts.push(dt); if (P.dts.length > 180) P.dts.shift();
+    if (state === "play" && !document.hidden) { P.win.dts.push(dt); for (const [k, v] of Object.entries(GILL_PERF.frame || {})) { P.jobs[k] = (P.jobs[k] || 0) + v; P.win.jobs[k] = (P.win.jobs[k] || 0) + v; }
+      if (dt > 50) { P.win.worst.push([Math.round(dt), Object.entries(GILL_PERF.frame || {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => k + ":" + v.toFixed(0)).join(" ")]); if (P.win.worst.length > 40) P.win.worst.shift(); } }
+    requestAnimationFrame(loop); };
   requestAnimationFrame(loop);
-  setInterval(() => {
+  if (show) setInterval(() => {
     const d = P.dts, n = d.length || 1, avg = d.reduce((a, b) => a + b, 0) / n, worst = Math.max(0, ...d), slow = d.filter(x => x > 50).length;
     const ri = renderer.info.render, top = Object.entries(P.jobs).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => `  ${k} ${v.toFixed(0)}ms/s`).join("\n");
     el.textContent = `${(1000 / avg).toFixed(0)} fps  avg ${avg.toFixed(1)}ms  worst ${worst.toFixed(0)}ms  hitches ${slow}\ndraw ${(P.render / Math.max(1, P.renderN)).toFixed(1)}ms  calls ${ri.calls}  tris ${(ri.triangles / 1000).toFixed(0)}k  px ${renderer.getPixelRatio().toFixed(2)}\nmem geo ${renderer.info.memory.geometries} tex ${renderer.info.memory.textures}${performance.memory ? "  heap " + (performance.memory.usedJSHeapSize / 1048576).toFixed(0) + "MB" : ""}\njobs:\n${top}\nworst frames:\n${GILL_PERF.worst.slice(0, 3).map(w => "  " + w.ms + "ms " + w.top.join(", ")).join("\n")}`;
     P.render = 0; P.renderN = 0; P.jobs = {};
   }, 1000);
+  // the report: the last 45 seconds of play, in numbers
+  const send = () => {
+    const W = P.win, d = W.dts; if (d.length < 60 || P.sent >= 40 || typeof gillLog !== "function") return;
+    const s2 = d.slice().sort((a, b) => a - b), q = p => +s2[Math.min(s2.length - 1, Math.floor(s2.length * p))].toFixed(1), avg = d.reduce((a, b) => a + b, 0) / d.length, secs = d.reduce((a, b) => a + b, 0) / 1000;
+    const ri = renderer.info.render;
+    const data = { v: 1, fps: +(1000 / avg).toFixed(1), p50: q(0.5), p95: q(0.95), p99: q(0.99), max: Math.round(s2[s2.length - 1]), hitches: d.filter(x => x > 50).length, big: d.filter(x => x > 150).length, secs: Math.round(secs),
+      draw: +(W.render / Math.max(1, W.renderN)).toFixed(1), calls: ri.calls, tris: ri.triangles, px: +renderer.getPixelRatio().toFixed(2), w: innerWidth, h: innerHeight,
+      geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
+      jobs: Object.fromEntries(Object.entries(W.jobs).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, v]) => [k, Math.round(v / Math.max(1, secs))])),
+      worst: W.worst.slice().sort((a, b) => b[0] - a[0]).slice(0, 8), driving: !!(typeof GILL_CARS !== "undefined" && GILL_CARS.driving), where: koda ? [Math.round(koda.pos.x), Math.round(koda.pos.z)] : null,
+      phone, ua: navigator.userAgent.slice(0, 160), mem: navigator.deviceMemory || null, cores: navigator.hardwareConcurrency || null };
+    P.sent++; P.win = { dts: [], render: 0, renderN: 0, jobs: {}, worst: [] };
+    try { gillLog("session", "perf", data); } catch (e) { }
+  };
+  setInterval(send, 45000);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) send(); });
 }
 /* ---------- weather you can see: the sky's clouds, by kind ----------
    Five kinds of sky, each built from its own clouds over the whole city, every kind one drawing (like the far
@@ -18302,15 +18333,16 @@ function landSignDrop(id) { const s = LANDS.signs.get(id); if (!s) return; scene
 const HATCH_MAT = new THREE.MeshStandardMaterial({ color: 0x7c7f83, roughness: 0.95 }), HATCH_LID = new THREE.MeshStandardMaterial({ color: 0x55606a, metalness: 0.6, roughness: 0.45 });
 function landHatch(q) {
   if (LANDS.hatches.has(q.id)) return; const x = q.x + q.w / 2, z = q.z + q.d / 2, y = groundAt(x, z), g = new THREE.Group();
-  const slab = new THREE.Mesh(new THREE.BoxGeometry(5, 0.9, 5), HATCH_MAT); slab.position.y = 0.45; g.add(slab);
-  const lid = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 0.18, 24), HATCH_LID); lid.position.y = 0.98; g.add(lid);
-  const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.06, 8, 20), HATCH_LID); wheel.rotation.x = Math.PI / 2; wheel.position.y = 1.12; g.add(wheel);
+  // a low concrete pad, flush with the ground so Koda stands right on it, the round steel hatch in the middle
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(5, 0.3, 5), HATCH_MAT); slab.position.y = 0.0; g.add(slab);
+  const lid = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 0.08, 24), HATCH_LID); lid.position.y = 0.17; g.add(lid);
+  const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.05, 8, 20), HATCH_LID); wheel.rotation.x = Math.PI / 2; wheel.position.y = 0.23; g.add(wheel);
   const vent = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 1.6, 10), HATCH_MAT); vent.position.set(1.9, 0.8, -1.9); g.add(vent);
   g.position.set(x, y, z); scene.add(g);
-  // a solid block to stand on, and the way in: the beam pad beside it, as at any front door
-  const blk = { minX: x - 2.5, maxX: x + 2.5, minZ: z - 2.5, maxZ: z + 2.5, base: y, top: y + 0.9, walk: true };
-  if (typeof blockers !== "undefined") blockers.push(blk);
-  const door = { id: q.id, type: "bunker", x, z, w: 5, d: 5, yaw: 0, made: blk, address: q.address, town: q.town };
+  // the way in: stand on the hatch and the beam ring there takes you down, as at any front door
+  const blk = { minX: x - 2.5, maxX: x + 2.5, minZ: z - 2.5, maxZ: z + 2.5, base: y, top: y + 0.15, walk: true };
+  const door = { id: q.id, type: "bunker", x, z, w: 5, d: 5, yaw: 0, made: blk, address: q.address, town: q.town, padLift: 0.22,
+    pads: { front: { x, z }, back: { x: x + 1.9, z: z + 1.9 } } };
   LANDS.doors.push(door); LANDS.hatches.set(q.id, { g, blk, door });
 }
 
