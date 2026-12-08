@@ -719,6 +719,9 @@ function roadJoins(r) {
   return { pts, tapers, ends };
 }
 // a strip that narrows from w0 (at the join) to w1 (len metres back along the road), laid over the land
+// Ground strips (roads, kerbs, corners) are lit as flat ground facing up: where a strip folds over at a sharp bend or
+// a road's end, the averaged normals pointed down and drew black slivers that shimmered as you moved
+function upNormals(g) { const n = g.attributes.normal; if (!n) return g; for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0); n.needsUpdate = true; return g; }
 function taperStrip(t, extra, y, mat) {
   const pos = [], idx = [], uv = [], N = Math.max(4, Math.round(t.len / 1.5));
   for (let i = 0; i <= N; i++) { const u = i / N, s = u * u * (3 - 2 * u), w = (t.w0 + (t.w1 - t.w0) * s + extra) / 2, cx = t.x - t.dx * t.len * u, cz = t.z - t.dz * t.len * u;
@@ -726,14 +729,14 @@ function taperStrip(t, extra, y, mat) {
     if (i) { const a = (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } }
   // wound to face up, whichever way the road runs
   const ny = (pos[5] - pos[2]) * (pos[6] - pos[0]) - (pos[3] - pos[0]) * (pos[8] - pos[2]); if (ny < 0) for (let i = 0; i < idx.length; i += 3) { const t2 = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t2; }
-  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); upNormals(g);
   const m = new THREE.Mesh(g, mat); m.receiveShadow = true; scene.add(m); return m;
 }
 // a round patch of road laid over the land (a road's end)
 function roadCap(x, z, R, y, mat) {
   const N = 20, pos = [x, terrainAt(x, z) + y, z], uv = [0.5, 0], idx = [];
   for (let i = 0; i <= N; i++) { const a = i / N * Math.PI * 2, px = x + Math.cos(a) * R, pz = z + Math.sin(a) * R; pos.push(px, terrainAt(px, pz) + y, pz); uv.push(0.5 + Math.cos(a) * 0.5, Math.sin(a) * R / (R * 2)); if (i) idx.push(0, i + 1, i); }
-  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); upNormals(g);
   const m = new THREE.Mesh(g, mat); m.receiveShadow = true; scene.add(m); return m;
 }
 function ribbon(points, width, y, mat, step = 3) {
@@ -772,7 +775,7 @@ function ribbon(points, width, y, mat, step = 3) {
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx); g.computeVertexNormals();
+  g.setIndex(idx); g.computeVertexNormals(); upNormals(g); upNormals(g);
   const m = new THREE.Mesh(g, mat); m.receiveShadow = true; scene.add(m);
   return m;
 }
@@ -913,7 +916,7 @@ function buildGround() {
       for (let i = 0; i < N; i++) idx.push(base, base + 2 + i, base + 1 + i); }
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
     if (g.attributes.normal.getY(1) < 0) { for (let i = 0; i < idx.length; i += 3) { const t2 = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t2; } g.setIndex(idx); g.computeVertexNormals(); }
-    const m = new THREE.Mesh(g, mat); m.receiveShadow = true; scene.add(m);
+    upNormals(g); const m = new THREE.Mesh(g, mat); m.receiveShadow = true; scene.add(m);
   }
   // Boulders along the rocky ridges, so the borders read as mountains.
   const rockGeo = new THREE.DodecahedronGeometry(1, 0), rockMat = new THREE.MeshStandardMaterial({ color: GG ? 0x77706a : 0xc09a6c, roughness: 1, flatShading: true });   // sandstone
@@ -2954,6 +2957,12 @@ function startMusic(m) {
   music.sources.push(hs); music.hint = hg;
   setHint();
 }
+// the reward: the finished song in full, every part in, played from the start while the score shows
+function playFullSong() {
+  const ac = audioCtx(); if (!ac || (!music.buffer && !music.stems)) return;
+  const t0 = ac.currentTime + 0.15; music.t0 = t0; music.started = true;
+  for (const b of music.stems ? music.stems : [music.buffer]) { const src = ac.createBufferSource(); src.buffer = b; const g = ac.createGain(); g.gain.value = 0.95; src.connect(g); g.connect(music.master); src.start(t0); music.sources.push(src); }
+}
 function songLength() {
   if (music.stems) return Math.max(...music.stems.map(b => b.duration));
   return music.buffer ? music.buffer.duration : 0;
@@ -3002,20 +3011,29 @@ function sfxHit(strong) {
   s.connect(f); f.connect(g); g.connect(sfxOut()); s.start();
 }
 
-// Free roam radio: the album plays song after song, with a low city hum under it.
+// The world's sound: soft filtered noise, like distant traffic and wind. Its own channel and its own dial (World in
+// the pause menu), apart from the music: pausing or changing a song never stops it. It plays in free roam and building.
+const worldLevel = () => save.vol && save.vol.world != null ? save.vol.world : 0.8;
+function worldHum(on) {
+  const ac = music.ac; if (!ac) return;
+  if (on && !music.hum) {
+    const len = 4, nb = ac.createBuffer(1, ac.sampleRate * len, ac.sampleRate), nd = nb.getChannelData(0);
+    let last = 0; for (let i = 0; i < nd.length; i++) { last = last * 0.985 + (Math.random() * 2 - 1) * 0.015; nd[i] = last * 6; }
+    const hum = ac.createBufferSource(); hum.buffer = nb; hum.loop = true;
+    const hf = ac.createBiquadFilter(); hf.type = "lowpass"; hf.frequency.value = 500;
+    const hg = ac.createGain(); hg.gain.value = 0.0001; hum.connect(hf); hf.connect(hg); hg.connect(ac.destination); hum.start();
+    music.hum = { src: hum, g: hg };
+  }
+  if (music.hum) music.hum.g.gain.setTargetAtTime(on ? 0.18 * worldLevel() * worldLevel() / 0.64 : 0, ac.currentTime, 0.4);
+}
+setInterval(() => { try { if (music.ac) worldHum(((state === "play" && mission && mission.def.free) || state === "build") && !document.hidden); } catch (e) { } }, 600);
+// Free roam radio: the album plays song after song, with the city's hum under it.
 async function roamRadio() {
   const ac = audioCtx(); if (!ac) return;
   stopMusic();
   const token = music.radioToken = {};
   const live = () => music.radioToken === token && ((mission && mission.def.free) || state === "build");   // the radio plays on in the builder too
-  // City hum: soft filtered noise, like distant traffic and wind.
-  const len = 4, nb = ac.createBuffer(1, ac.sampleRate * len, ac.sampleRate), nd = nb.getChannelData(0);
-  let last = 0; for (let i = 0; i < nd.length; i++) { last = last * 0.985 + (Math.random() * 2 - 1) * 0.015; nd[i] = last * 6; }
-  const hum = ac.createBufferSource(); hum.buffer = nb; hum.loop = true;
-  const hf = ac.createBiquadFilter(); hf.type = "lowpass"; hf.frequency.value = 500;
-  const hg = ac.createGain(); hg.gain.value = 0.18;
-  hum.connect(hf); hf.connect(hg); hg.connect(music.master); hum.start();
-  music.sources.push(hum);
+  worldHum(true);   // the city's own sound, on its own channel: it carries on when the music stops
   // A playlist from Feelz Machine (chosen on the Walkman or the phone), or the album.
   // the first time: pick up where you left off last time (the same list, the same song)
   if (typeof RADIO !== "undefined" && !RADIO.restored) { RADIO.restored = true;
@@ -4277,6 +4295,9 @@ function updateQuads(dt, now) {
   for (const qd of mission.quads) {
     if (!qd.done) { const q = qd.q, ex = Math.max(0, q.x0 - koda.pos.x, koda.pos.x - q.x0 - q.w), ez = Math.max(0, q.z0 - koda.pos.z, koda.pos.z - q.z0 - q.d); if (Math.hypot(ex, ez) < 35) spawnQuad(qd); }
     if (!qd.spawned) continue;
+    // in the city the houses come in as you get near: a part (or anything you must reach) that ends up inside a house
+    // or its yard is moved out to the nearest open ground you can walk to
+    if (GG && qd.orb && !qd.done && (qd.reachT = (qd.reachT || 0) - dt) <= 0) { qd.reachT = 1; const P = qd.orb.position, R = reachSpot(P.x, P.z); if (R && (R[0] !== P.x || R[1] !== P.z)) { qd.orb.position.x = R[0]; qd.orb.position.z = R[1]; qd.orb.position.y = groundAt(R[0], R[1]); } }
     const F = FOCUS[qd.focus];
     if (F && F.update) F.update(qd, dt, now);
     if (qd.orb) {
@@ -4307,6 +4328,13 @@ function updateQuads(dt, now) {
   }
 }
 
+// the nearest spot to (x, z) that you can stand on and walk to: not inside a house, its yard or anything solid
+function reachSpot(x, z) {
+  const open = (px, pz) => !(typeof inBuilding === "function" && inBuilding(px, pz, 1)) && !blocked(px, pz, 0.6);
+  if (open(x, z)) return [x, z];
+  for (let ring = 2; ring <= 60; ring += 2) { let best = null; for (let t = 0; t < 16; t++) { const a = t / 16 * Math.PI * 2, px = x + Math.cos(a) * ring, pz = z + Math.sin(a) * ring; if (!open(px, pz)) continue; if (onRoad(px, pz, 0)) return [px, pz]; if (!best) best = [px, pz]; } if (best) return best; }
+  return null;
+}
 /* ---------- where to go next ---------- */
 function currentTarget() {
   { const lt = lifeTarget(); if (lt) return lt; }
@@ -4318,7 +4346,7 @@ function currentTarget() {
   let best = null, bd = Infinity;
   for (const qd of mission.quads) {
     if (qd.done) continue;
-    const c = zoneCenter(qd.q), d = Math.hypot(c.x - koda.pos.x, c.y - koda.pos.z);
+    const c0 = zoneCenter(qd.q), R = GG ? reachSpot(c0.x, c0.y) : null, c = R ? { x: R[0], y: R[1] } : c0, d = Math.hypot(c.x - koda.pos.x, c.y - koda.pos.z);   // a spot you can walk to, never the middle of a house
     if (d < bd) { bd = d; best = { x: c.x, z: c.y, label: "GO TO " + qd.q.name.toUpperCase() }; }
   }
   return best;
@@ -4458,6 +4486,7 @@ function failMission() {
   $("touch").classList.add("hidden");
 }
 function finishMission() {
+  try { if (typeof carDriving === "function" && carDriving() && !(mission && mission.def.free)) leaveCar(); } catch (e) { }   // out of the car for the score
   const m = mission;
   if (!m || m.finished) return;
   m.finished = true;
@@ -4471,7 +4500,7 @@ function finishMission() {
   const earned = m.def.grants === "superspeed" && !save.superspeed;
   if (m.def.grants === "superspeed") save.superspeed = true;
   writeSave();
-  stopMusic();
+  stopMusic(); playFullSong();   // every part collected: the whole song, all of it together, from the top
   $("scoreKicker").textContent = "MISSION COMPLETE";
   $("nextBtn").className = "primary";
   $("replayBtn").textContent = "Play it again";
@@ -4665,7 +4694,12 @@ function updateKoda(dt) {
   else koda.play(sneaking ? "crouch_idle" : koda.has("fight_idle") && fightFoe() ? "fight_idle" : "idle");
   // In the water his body floats up to the surface, head above it.
   // on the Gauteng map the water lies at -0.55: he sits in it to the shoulders, head and arms out, whatever its depth under him
-  const lift = swimming() ? (GG ? -0.55 - (speed > 0 ? 1.25 : 1.5) - koda.pos.y : speed > 0 ? WATER_Y - 0.8 : WATER_Y - 1.45) : 0;
+  // diving: CROUCH (C, or the crouch button) takes him down under the water, as deep as it goes less a little;
+  // JUMP, or crouch again, brings him back up to the surface
+  { const sw = swimming(), floor = GG ? Math.max(0, (-0.55 - 1.4) - terrainAt(koda.pos.x, koda.pos.z) - 0.4) : 2.5, want = sw && input.sneak ? Math.min(3.2, floor) : 0;
+    koda.dive = (koda.dive || 0) + (want - (koda.dive || 0)) * Math.min(1, dt * 1.8); if (!sw) koda.dive = 0;
+    if (sw && !save.diveTold) { save.diveTold = true; writeSave(); toast("Swimming. CROUCH to dive under, JUMP to come back up.", 4); } }
+  const lift = swimming() ? (GG ? -0.55 - (speed > 0 ? 1.25 : 1.5) - koda.pos.y : speed > 0 ? WATER_Y - 0.8 : WATER_Y - 1.45) - koda.dive : 0;
   koda.model.position.y += (koda.baseY + lift - koda.model.position.y) * Math.min(1, dt * 6);
   koda.moving = speed > 0; koda.sprinting = sprint || boost.on; koda.sneaking = sneaking;
   koda.reach += ((koda.pushing ? 1 : 0) - (koda.reach || 0)) * Math.min(1, dt * 8);
@@ -4849,6 +4883,7 @@ function jump() {
   if (!koda || attackLock > 0 || koda.sinking) return;
   if (typeof carDriving === "function" && carDriving()) return;   // no jumping in cars
   if (koda.riding) { dismount(); return; }
+  if (swimming() && (koda.dive || 0) > 0.2) { input.sneak = false; $("btnSneak").classList.remove("on"); return; }   // under water: JUMP swims back up to the surface
   koda.pushing = null;
   // Just walked off an edge: a moment's grace to still jump.
   if (air && !(air.fall && air.t < 0.16)) return;
@@ -4979,6 +5014,7 @@ function action() {
   if (typeof carDriving === "function" && carDriving()) { if (mission && mission.def.free && lifeAction()) return; leaveCar(); return; }
   if (typeof interiorAction === "function" && interiorAction()) return;   // beam pads into buildings, and moving furniture at home
   if (mission && mission.def.free && typeof carDriving === "function" && carNear() && lifeAction()) return;
+  if (GG && mission && !mission.def.free && typeof carAction === "function" && carNear() && carAction()) return;   // in a story mission: get in a car and drive
   if (mission) for (const qd of mission.quads) if (qd.focus === "rubble" && FOCUS.rubble.tap(qd)) return;
   if (prayNear()) return;
   { const st = storeNear(); if (st) { openShop(st); return; } }
@@ -9140,12 +9176,13 @@ function updateAnimals(dt) {
       sp = d > 7 ? 7 : 3;
     } else {
       const kd = koda ? Math.hypot(koda.pos.x - p.x, koda.pos.z - p.z) : 99;
-      if (a.shy && kd < 7) { a.tx = p.x - (koda.pos.x - p.x) / kd * 14; a.tz = p.z - (koda.pos.z - p.z) / kd * 14; a.run = 3; }
+      if (a.shy && kd < 7 && !(a.fled > 0)) { a.tx = p.x - (koda.pos.x - p.x) / kd * 14; a.tz = p.z - (koda.pos.z - p.z) / kd * 14; a.run = 3; a.fled = 1.2; }   // it picks where to run, then runs there (not a new spot every frame)
+      a.fled = (a.fled || 0) - dt;
       const d0 = Math.hypot(a.tx - p.x, a.tz - p.z);
       if (d0 < 0.5) {
         a.wait -= dt;
         playA(a, a.wait > 2 && a.clips.Eating ? "Eating" : "Idle");
-        if (a.wait < 0) { const ang = Math.random() * 6.28, r = Math.random() * 12; a.tx = a.home.x + Math.cos(ang) * r; a.tz = a.home.z + Math.sin(ang) * r; a.run = 1; a.wait = 3 + Math.random() * 6; }
+        if (a.wait < 0) { for (let t = 0; t < 6; t++) { const ang = Math.random() * 6.28, r = Math.random() * 12; a.tx = a.home.x + Math.cos(ang) * r; a.tz = a.home.z + Math.sin(ang) * r; if (!onRoad(a.tx, a.tz, 1)) break; } a.run = 1; a.wait = 3 + Math.random() * 6; }
         continue;
       }
       tx = a.tx; tz = a.tz; sp = a.speed * a.run;
@@ -9153,7 +9190,13 @@ function updateAnimals(dt) {
     const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz), step = Math.min(d, sp * dt);
     let nx = p.x + dx / d * step, nz = p.z + dz / d * step;
     if (a.pet || a.follow) { if (d < 0.25) { playA(a, "Idle"); continue; } const ps = petStep(a, p, dx / d, dz / d, step); if (!ps) { playA(a, "Idle"); continue; } nx = ps[0]; nz = ps[1]; }
-    else if (onRoad(nx, nz, 0.5) || blocked(nx, nz, 0.4)) { a.tx = a.home.x; a.tz = a.home.z; continue; }
+    else {
+      // animals cross a road the way they cross any ground (over the kerb and on), but never stop on it: a spot on the
+      // road is never where they're going. Against a wall or a fence they slide round it instead of pressing on.
+      if (onRoad(a.tx, a.tz, 0.5)) { const ux = dx / d, uz = dz / d; let t2 = null; for (const far of [10, 18, 26]) { const qx = a.tx + ux * far, qz = a.tz + uz * far; if (!onRoad(qx, qz, 1) && !blocked(qx, qz, 0.6)) { t2 = [qx, qz]; break; } } if (t2) { a.tx = t2[0]; a.tz = t2[1]; } else { a.tx = a.home.x; a.tz = a.home.z; } }
+      if (blocked(nx, nz, 0.4)) { let ok = false; for (const turn of [0.8, -0.8, 1.6, -1.6, 2.4, -2.4]) { const c = Math.cos(turn), s2 = Math.sin(turn), vx = (dx * c - dz * s2) / d, vz = (dx * s2 + dz * c) / d, qx = p.x + vx * step, qz = p.z + vz * step; if (!blocked(qx, qz, 0.4)) { nx = qx; nz = qz; ok = true; break; } }
+        if (!ok) { const ang = Math.random() * 6.28; a.tx = p.x + Math.cos(ang) * 8; a.tz = p.z + Math.sin(ang) * 8; continue; } }
+    }
     const mvx = nx - p.x, mvz = nz - p.z;
     p.x = nx; p.z = nz; p.y = groundAt(nx, nz) === MUD ? terrainAt(nx, nz) : groundAt(nx, nz);
     if (Math.abs(mvx) + Math.abs(mvz) > 1e-4) a.root.rotation.y = angleLerp(a.root.rotation.y, Math.atan2(mvx, mvz), Math.min(1, dt * 6));
@@ -9456,7 +9499,7 @@ function seatWalker(w, s) {
   const host = $("pauseBtns"); if (!host) return;
   const box = document.createElement("div");
   box.className = "vol";
-  box.innerHTML = `<label>Music <input type="range" min="0" max="100" id="volMusic"></label><label>Sounds <input type="range" min="0" max="100" id="volSfx"></label><label title="How fast the right stick turns the camera">Camera speed <input type="range" min="20" max="250" id="camSpeed"></label><label title="How quickly the car turns when you steer">Steering <input type="range" min="25" max="160" id="steerSpeed"></label>`;
+  box.innerHTML = `<label>Music <input type="range" min="0" max="100" id="volMusic"></label><label>Sounds <input type="range" min="0" max="100" id="volSfx"></label><label title="The city around you: traffic and wind">World <input type="range" min="0" max="100" id="volWorld"></label><label title="How fast the right stick turns the camera">Camera speed <input type="range" min="20" max="250" id="camSpeed"></label><label title="How quickly the car turns when you steer">Steering <input type="range" min="25" max="160" id="steerSpeed"></label>`;
   host.parentNode.insertBefore(box, host.nextSibling);
   const css = document.createElement("style");
   css.textContent = `.vol { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; margin: 8px 0; font-size: 12px; font-weight: 700; color: #ece8f4; pointer-events: auto; }
@@ -9466,10 +9509,12 @@ function seatWalker(w, s) {
   const vm = $("volMusic"), vs = $("volSfx");
   vm.value = Math.round(musicLevel() * 100); vs.value = Math.round((save.vol && save.vol.sfx != null ? save.vol.sfx : 1) * 100);
   const apply = () => {
-    save.vol = { music: vm.value / 100, sfx: vs.value / 100 }; writeSave();
+    save.vol = { music: vm.value / 100, sfx: vs.value / 100, world: $("volWorld").value / 100 }; writeSave();
+    if (typeof worldHum === "function" && music.hum) worldHum(true);
     if (music.master && !music.muted) music.master.gain.value = musicGain();
     if (music.sfx) music.sfx.gain.value = save.vol.sfx;
   };
+  $("volWorld").value = Math.round((typeof worldLevel === "function" ? worldLevel() : 0.8) * 100); $("volWorld").addEventListener("input", apply);
   vm.addEventListener("input", apply); vs.addEventListener("input", () => { apply(); if (music.ac) sfxHit(false); });
   // The right stick's turning speed, dialled to taste: 20% to 250% of the standard.
   const cs = $("camSpeed"); cs.value = Math.round((save.camSpeed || 1) * 100);
@@ -9826,6 +9871,21 @@ function farmFromFriend(q) {
   for (const f of FRIEND_PLOTS.values()) if (f.g && f.crop && cropStage(f) !== f.shown) _drawPlotOwn(f);
   if ((t += dt) < 20 || typeof coop === "undefined" || !coop.ch || !life.plots.length) return; t = 0;
   try { coop.ch.send({ type: "broadcast", event: "farm", payload: life.plots.slice(-120).map(p => ({ x: p.x, z: p.z, crop: p.crop || null, at: p.at || 0 })) }); } catch (e) { } }; }
+
+// The horses out on the farms and the veld can be ridden too: walk up to one and press ACTION. Up close it becomes a
+// riding horse (the same horse, saddle and all, wherever it stood), the same as the ones hitched in town.
+{ const _nh = nearHorse; nearHorse = function (r = 2.6) {
+    const h = _nh.apply(this, arguments); if (h || !koda || typeof makeHorse !== "function") return h;
+    let a = null, bd = r + 0.6;
+    for (const q of LIFE.animals) { if (q.pet || q.follow || !/^horse/.test(q.kind) || !q.root.visible) continue; const d = Math.hypot(q.root.position.x - koda.pos.x, q.root.position.z - koda.pos.z); if (d < bd) { bd = d; a = q; } }
+    if (!a) return null;
+    const p = a.root.position, yaw = a.root.rotation.y;
+    LIFE.animals.splice(LIFE.animals.indexOf(a), 1); const fi = FAR_CULL.indexOf(a.root); if (fi >= 0) FAR_CULL.splice(fi, 1); scene.remove(a.root);
+    const nh = makeHorse(p.x, p.z, yaw, { owner: "town" });
+    a.root.position.set(0, 0, 0); a.root.rotation.y = 0; nh.root.add(a.root); nh.mesh.visible = false; nh.q = a;
+    if (!seatMeasured) { seatMeasured = true; measureSeat(a); }
+    return nh;
+  }; }
 BOOTLOG("game_sky.js");
 
 /* ---------- sky, clouds, weather, grass, water and air traffic ----------
@@ -10796,7 +10856,7 @@ function nextEdge(c) { c.stopDone = null; c.stopT = 0;
 let FAR_FRAME = 0;   // counts frames, so far-off cars and people take turns
 async function updateTraffic(dt) {
   FAR_FRAME++;
-  if (!koda || !(state === "play" && mission && mission.def.free)) { for (const c of TRAFFIC) c.g.visible = false; return; }
+  if (!koda || !(state === "play" && mission && (mission.def.free || GG))) { for (const c of TRAFFIC) c.g.visible = false; return; }   // the city's traffic runs in the story missions too
   buildTrafficNet();
   if (!NET.edges.length) return;
   if (TRAFFIC.length < (GG ? ggCars() : TRAFFIC_N) && !trafficBusy) {
@@ -10838,21 +10898,25 @@ async function updateTraffic(dt) {
       const ox = o.g.position.x - cx, oz = o.g.position.z - cz, a = ox * fx + oz * fz, sd = Math.abs(ox * fz - oz * fx);
       const same = Math.sin(o.yaw) * fx + Math.cos(o.yaw) * fz > 0.3;   // going the same way
       // anything in its lane ahead, whichever way it's going (crossing a junction too): never drive into it
-      if (a > 0 && a < 24 && sd < 2.2 && (same || (a < 10 && !(c.goT > 0))) && a < gap) { gap = a; frontV = same ? (o.v || 0) : 0; }
+      const ext = (o.kind.len - 4.3) / 2 + (c.kind.len - 4.3) / 2, ae = a - Math.max(0, ext);   // long ones (a bus, a fire engine) need the room their length takes
+      if (a > 0 && ae < 24 && sd < 2.2 && (same || (ae < 10 && !(c.goT > 0))) && ae < gap) { gap = ae; frontV = same ? (o.v || 0) : 0; }
     }
     if (driving) { const ox = koda.pos.x - cx, oz = koda.pos.z - cz, a = ox * fx + oz * fz; if (a > 0 && a < 24 && Math.abs(ox * fz - oz * fx) < 2.2 && a < gap) { gap = a; frontV = 0; } }
-    for (const o of PARKED_CARS) { const ox = o.x - cx, oz = o.z - cz, a = ox * fx + oz * fz; if (a > 0 && a < 12 && Math.abs(ox * fz - oz * fx) < 1.8 && a < gap) { gap = a; frontV = 0; } }
+    for (const o of PARKED_CARS) { const px = o.g ? o.g.position.x : o.x, pz = o.g ? o.g.position.z : o.z, ox = px - cx, oz = pz - cz, a = ox * fx + oz * fz, ae = a - Math.max(0, ((o.kind ? o.kind.len : 4.3) - 4.3) / 2 + (c.kind.len - 4.3) / 2), oy = o.g ? o.g.rotation.y : (o.yaw || 0), wide = 1.2 + Math.abs(Math.sin(oy - Math.atan2(fx, fz))) * ((o.kind ? o.kind.len : 4.3) / 2);   // a car parked across the lane is as wide as it is long
+      if (a > 0 && ae < 12 && Math.abs(ox * fz - oz * fx) < Math.max(1.8, wide) && ae < gap) { gap = ae; frontV = 0; } }
     // Two cars nose to nose at a junction would wait for each other forever: after a few seconds the
     // one that has waited goes first.
     c.jam = (c.v || 0) < 0.3 && gap < 10 ? (c.jam || 0) + dtc : 0;
     if (c.jam > 4) { c.goT = 3; c.jam = 0; } if (c.goT > 0) c.goT -= dtc;
-    if (gap < 8) want = 0; else if (gap < 24) want = Math.min(want, frontV + (gap - 8) * 0.6);
+    if (gap < 9.5) want = 0; else if (gap < 26) want = Math.min(want, frontV + (gap - 9.5) * 0.55);   // a car's length and a bit between bumpers when it stops
     // never through another car at speed: anything right in front (going any way) stops it; a car let through a jam
     // creeps past, and only after a long wait does it edge round a car it touches
-    { let near = Infinity; for (const o of TRAFFIC) { if (o === c || !o.g.visible) continue; const ox = o.g.position.x - cx, oz = o.g.position.z - cz, a = ox * fx + oz * fz;
-        const same = Math.sin(o.yaw) * fx + Math.cos(o.yaw) * fz > 0.3; if (a > 0 && a < (same ? 4.8 : 12) && Math.abs(ox * fz - oz * fx) < 2.4) near = Math.min(near, a); }
-      c.touchT = near < 4.8 && (c.v || 0) < 0.5 ? (c.touchT || 0) + dtc : 0;
-      if (near < 4.8) want = c.touchT > 8 ? Math.min(want, 1.2) : 0;
+    { let near = Infinity, body = false; for (const o of TRAFFIC.concat(PARKED_CARS)) { if (o === c || (o.g && !o.g.visible)) continue; const px = o.g ? o.g.position.x : o.x, pz = o.g ? o.g.position.z : o.z, ox = px - cx, oz = pz - cz, a = ox * fx + oz * fz;
+        const oy = o.g ? o.g.rotation.y : (o.yaw || 0), same = Math.sin(oy) * fx + Math.cos(oy) * fz > 0.3, ext = Math.max(0, ((o.kind ? o.kind.len : 4.3) - 4.3) / 2 + (c.kind.len - 4.3) / 2), ae = a - ext;
+        if (a > 0 && ae < (same ? 6.2 : 12) && Math.abs(ox * fz - oz * fx) < 2.4 + Math.abs(Math.sin(oy - Math.atan2(fx, fz))) * ext) { near = Math.min(near, ae); if (ae < 3.2) body = true; } }
+      c.touchT = near < 6.2 && (c.v || 0) < 0.5 ? (c.touchT || 0) + dtc : 0;
+      if (near < 6.2) want = c.touchT > 8 && !body ? Math.min(want, 1.2) : 0;   // after a long wait it may edge round, but never into another body
+      if (body && c.touchT > 15) { const sp2 = spotOnNet(koda.pos.x, koda.pos.z, 120, 190); if (sp2) { placeOnNet(c, sp2); c.touchT = 0; continue; } }   // locked nose to body for good: it drives on elsewhere
       else if (near < 12) want = Math.min(want, 3); }
     // you, in your car or on foot: in front of it, or right beside it on a turn, it stops and waits (never drives through you)
     if (koda) { const ox = koda.pos.x - cx, oz = koda.pos.z - cz, a = ox * fx + oz * fz, sd = Math.abs(ox * fz - oz * fx), d = Math.hypot(ox, oz);
@@ -10888,7 +10952,7 @@ async function updateTraffic(dt) {
       if ((col === "r" || (col === "a" && stopAt > 3)) && stopAt > -1) want = Math.min(want, stopAt <= 0.4 ? 0 : Math.sqrt(2 * 3.5 * stopAt));
       else if (left < 14) want = Math.min(want, 7);   // slow for the turn
     }
-    const v = c.v + (want - c.v) * Math.min(1, dtc * (want < c.v ? 3.5 : 0.9));
+    const v = c.v + (want - c.v) * Math.min(1, dtc * (want < c.v ? (gap < 14 ? 6 : 3.5) : 0.9));   // close behind something it brakes harder
     c.s += v * dtc * c.dir;
     if (c.s > c.e.len || c.s < 0) { const over = c.s > c.e.len ? c.s - c.e.len : -c.s; nextEdge(c); c.s += over * c.dir; }
     hoverPose(c, dtc, cx, cz, Math.atan2(fx, fz), v);
@@ -11105,7 +11169,7 @@ function carsTick(dt) {
   if (!koda) return; if (!carWarm.done) carWarm();
   if (Math.hypot(koda.pos.x - KSTILL.x, koda.pos.z - KSTILL.z) > 0.25) { KSTILL.t = 0; KSTILL.x = koda.pos.x; KSTILL.z = koda.pos.z; } else KSTILL.t += dt;
   carFade();
-  if (state === "play" && mission && mission.def.free) makeParked();
+  if (state === "play" && mission && (mission.def.free || GG)) makeParked();   // and cars to take, so nobody has to run everywhere
   updateTraffic(dt); updateDriving(dt); carsSolid(); try { kodaAtWheel(); } catch (e) { } try { swimCrawl(dt); } catch (e) { } try { lampsTick(); } catch (e) { }
   // parked ones idle on their thrusters
   for (const c of PARKED_CARS) if (Math.hypot(c.x - koda.pos.x, c.z - koda.pos.z) < 90) hoverPose(c, dt, c.x, c.z, c.yaw, 0);
@@ -14831,7 +14895,7 @@ function mapPlaces() {
     const H = t => GG_HOUSES.filter(h => h.type === t);
     for (const h of H("filling")) MAP_PLACES.push({ x: h.x, z: h.z, col: "#f2b544", label: "FUEL", glyph: "\u26fd", radar: true, kind: "fuel" });
     for (const h of H("clinic").concat(H("hospital"))) MAP_PLACES.push({ x: h.x, z: h.z, col: "#ff6b7d", label: h.type === "hospital" ? "HOSPITAL" : "CLINIC", glyph: "+", radar: true });
-    for (const k of GG.marks.filter(k => k.type === "station")) MAP_PLACES.push({ x: k.x, z: k.z, col: "#7fd3ff", label: (k.name || "STATION").toUpperCase(), glyph: "\ud83d\ude86" });
+    for (const k of GG.marks.filter(k => k.type === "station")) MAP_PLACES.push({ get x() { return k.ring ? k.ring.x : k.x; }, get z() { return k.ring ? k.ring.z : k.z; }, col: "#7fd3ff", label: (k.name || "STATION").toUpperCase(), glyph: "\ud83d\ude86", radar: true, kind: "station" });   // on the radar too, at the platform once it's built
     for (const h of H("taxirank")) MAP_PLACES.push({ x: h.x, z: h.z, col: "#c9a2ff", label: "TAXI RANK", glyph: "\ud83d\ude90", small: true });
     for (const s of transitStops()) MAP_PLACES.push({ x: s.x, z: s.z, col: "#e8e2f5", label: "BUS", small: true });
     for (const h of H("mall")) MAP_PLACES.push({ x: h.x, z: h.z, col: "#7fe39a", label: "MALL", glyph: "\ud83d\udecd", small: true });
@@ -15927,7 +15991,8 @@ if (GG) {
     if (ownsHouse(h.id)) layoutLoad(h).then(L => { if (L && L.items && INSIDE.in && INSIDE.in.room === R) { for (const e of R.items) { if (e.mesh) R.g.remove(e.mesh); if (e.blk) { const i = blockers.indexOf(e.blk); if (i >= 0) blockers.splice(i, 1); } } R.items.length = 0; for (const it of L.items) placeItem(R, it).then(() => { const e = R.items.find(x => x.it === it); if (e && it[5]) e.bought = true; }); } setTimeout(() => { if (INSIDE.in && INSIDE.in.room === R) deliver(R); }, 2500); }); };
   const _dc = dropCarry; dropCarry = function () { const R = INSIDE.in && INSIDE.in.room; _dc(); if (R && ownsHouse(R.h.id)) layoutSave(R.h, R.items.map(e => { const it = e.it.slice(); if (e.bought) it[5] = 1; return it; })); };
   // the builder: the town's own song
-  const _sb = startBuild; startBuild = function () { _sb.apply(this, arguments); if (state === "build" && typeof music !== "undefined") { music.radio = townSongIndex(); setTimeout(() => { if (state === "build") roamRadio(); }, 1400); } };
+  const _sb = startBuild; startBuild = function () { const playing = typeof RADIO !== "undefined" && RADIO.now && music.started && !RADIO.paused; _sb.apply(this, arguments); if (playing) return;   // a song already on carries on as you build
+    if (state === "build" && typeof music !== "undefined") { music.radio = townSongIndex(); setTimeout(() => { if (state === "build" && !(RADIO.now && music.started)) roamRadio(); }, 1400); } };
 }
 
 
@@ -17714,6 +17779,8 @@ async function skyTrafficMake() {
   for (const t of GG.towns) {
     const cx = t.x + t.w / 2, cz = t.z + t.h / 2, R = Math.max(t.w, t.h) * 0.42;
     for (let i = 0; i < SKYT.TAXIS; i++) { const g = await load("v-quantum", 5.2); if (!g) break;
+      // the sky taxi: its own premium livery, gold and black, so it never reads as a street minibus
+      g.traverse(o => { if (!o.isMesh) return; o.material = [].concat(o.material).map(m => { const c = m.clone(); const l = c.color ? (c.color.r + c.color.g + c.color.b) / 3 : 0; if (c.color) c.color.set(l > 0.45 ? 0xd9b25a : 0x16161c); if ("metalness" in c) { c.metalness = 0.75; c.roughness = 0.3; } return c; }); if (o.material.length === 1) o.material = o.material[0]; });
       const glow = new THREE.Mesh(new THREE.PlaneGeometry(4.5, 4.5), glowMat); glow.rotation.x = -Math.PI / 2; glow.position.y = -1.3; g.add(glow);
       scene.add(g); SKYT.list.push({ g, kind: "taxi", cx, cz, R: R * (0.45 + rnd() * 0.7), a: rnd() * 6.28, alt: SKYT.ALT[0] + rnd() * (SKYT.ALT[1] - SKYT.ALT[0]), dir: rnd() < 0.5 ? 1 : -1, wob: rnd() * 6 }); }
     for (let i = 0; i < (t.kind === "city" ? SKYT.HELIS : 0); i++) { const g = await load("v-heli", 10); if (!g) break; scene.add(g);
@@ -19881,7 +19948,7 @@ function cornersBuild() {
     // every triangle facing up, whichever way round its corner went
     const idx = Q.idx, p = Q.pos; for (let i = 0; i < idx.length; i += 3) { const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3;
       const ny = (p[b + 2] - p[a + 2]) * (p[c] - p[a]) - (p[b] - p[a]) * (p[c + 2] - p[a + 2]); if (ny < 0) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; } }
-    g.setIndex(idx); g.computeVertexNormals();
+    g.setIndex(idx); g.computeVertexNormals(); if (typeof upNormals === "function") upNormals(g);
     const m = new THREE.Mesh(g, mat); m.receiveShadow = true; scene.add(m); CORNER.meshes.push(m);
   }
 }
@@ -19935,11 +20002,13 @@ function stationSide() {   // which side of the model the building stands on (th
 }
 // a spot with room for the station, its track and the two covered approaches: off the roads, the river and the houses
 function stationSite(k) {
-  const L = STATION.LEN, D = L * 0.85 / 1.9, TL = L + 56;
+  const L = STATION.LEN, D = L * 0.85 / 1.9, TL = L + 100;   // the track, out to the far side of each tunnel's hill
   if (!STATION.hg) { STATION.hg = new Map(); for (const h of GG_HOUSES) { const key = Math.floor(h.x / 25) + ":" + Math.floor(h.z / 25); let l = STATION.hg.get(key); if (!l) STATION.hg.set(key, l = []); l.push(h); } }
   const house = (x, z) => { const i = Math.floor(x / 25), j = Math.floor(z / 25); for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) for (const h of STATION.hg.get(a + ":" + b) || []) if (Math.abs(h.x - x) < (h.w || 10) / 2 + 2 && Math.abs(h.z - z) < (h.d || 10) / 2 + 2) return true; return false; };
   const bad = (x, z) => x < 20 || z < 20 || x > WORLD_W - 20 || z > WORLD_H - 20 || onRoad(x, z, 1.5) || onRiver(x, z, 2) || ridgeAt(x, z) > 0.3 || house(x, z);
-  for (let d = 0; d <= 240; d += 8) for (let a = 0; a < (d ? 16 : 1); a++) {
+  let best = null, firstD = null;
+  for (let d = 0; d <= 240; d += 8) { if (firstD !== null && (d > firstD + 48 || (best && best.f < -15))) break;   // the first good fit with its open side on the street for (let a = 0; a < (d ? 16 : 1); a++) {
+    for (let a = 0; a < (d ? 16 : 1); a++) {
     const cx = k.x + Math.cos(a / 16 * 6.283) * d, cz = k.z + Math.sin(a / 16 * 6.283) * d;
     for (let r = 0; r < 4; r++) {
       const yaw = ((k.rot || 0) + r) * Math.PI / 2, ux = Math.cos(yaw), uz = -Math.sin(yaw), vx = Math.sin(yaw), vz = Math.cos(yaw);   // u: along the platform, v: across it
@@ -19947,11 +20016,14 @@ function stationSite(k) {
       const tv = -STATION.side * (D / 2 + 2.6);   // the track's line
       let ok = true;
       for (let u = -L / 2 - 1; u <= L / 2 + 1 && ok; u += 3) for (let v = -D / 2 - 1; v <= D / 2 + 1; v += 3) { const [x, z] = P(u, v); if (bad(x, z)) { ok = false; break; } }
-      for (let u = -TL / 2; u <= TL / 2 && ok; u += 3) for (const dv of [-2.5, 0, 2.5]) { const [x, z] = P(u, tv + dv); if (bad(x, z)) { ok = false; break; } }
-      if (ok) return { x: cx, z: cz, yaw, ux, uz, vx, vz, P, D, tv, TL };
+      for (let u = -TL / 2; u <= TL / 2 && ok; u += 3) for (const dv of (Math.abs(u) > L / 2 + 6 ? [-12, -6, 0, 6, 12] : [-2.5, 0, 2.5])) { const [x, z] = P(u, tv + dv); if (bad(x, z)) { ok = false; break; } }
+      // the station faces the street: its open side (the canopy, the platform and the trains) toward the nearest road, the brick back away from it
+      if (ok) { const [fx, fz] = P(0, tv + Math.sign(tv) * 12), [bx, bz] = P(0, STATION.side * (D / 2 + 12)), f = roadDist(fx, fz).d - roadDist(bx, bz).d + d * 0.15;
+        if (firstD === null) firstD = d;
+        if (!best || f < best.f) best = { f, S: { x: cx, z: cz, yaw, ux, uz, vx, vz, P, D, tv, TL } }; }
     }
-  }
-  return null;
+  } }
+  return best ? best.S : null;
 }
 // what stands at body height above the platform (walls, posts, the stairs), as boxes on a 0.6 m grid: light work
 function stationCells(root, floor, box) {
@@ -19990,21 +20062,28 @@ async function stationBuild(k) {
   const conc = new THREE.MeshStandardMaterial({ color: 0xb9b4aa, roughness: 0.95 }), dark = new THREE.MeshBasicMaterial({ color: 0x050506 });
   const [tx, tz] = S.P(0, S.tv), ty = terrainAt(tx, tz);
   const put = (geo, mat, u, y, v) => { const o = new THREE.Mesh(geo, mat), [x, z] = S.P(u, S.tv + v); o.position.set(x, y, z); o.rotation.y = S.yaw; o.receiveShadow = true; g.add(o); return o; };
-  put(new THREE.BoxGeometry(S.TL, 0.25, 4.2), ballast, 0, ty + 0.1, 0);
-  for (const s of [-0.75, 0.75]) put(new THREE.BoxGeometry(S.TL, 0.14, 0.12), steel, 0, ty + 0.3, s);
-  const shedL = 24, sh = 5.6;
+  { const TLm = (STATION.LEN / 2 + 8) * 2; put(new THREE.BoxGeometry(TLm, 0.25, 4.2), ballast, 0, ty + 0.1, 0);
+    for (const s of [-0.75, 0.75]) put(new THREE.BoxGeometry(TLm, 0.14, 0.12), steel, 0, ty + 0.3, s); }
+  // at each end the track runs into a tunnel: a concrete portal set into a grassy rise, the line dipping down into
+  // the dark, so the train comes up out of the ground and goes back down into it
+  const MOUTH = STATION.LEN / 2 + 8, grassM = new THREE.MeshStandardMaterial({ color: 0x9cb85a, roughness: 1 }), arch = new THREE.MeshBasicMaterial({ color: 0x030304 });
+  S.mouth = MOUTH;
   for (const end of [-1, 1]) {
-    const u = end * (S.TL / 2 - shedL / 2);
-    put(new THREE.BoxGeometry(shedL, 0.35, 6.4), conc, u, ty + sh, 0);   // roof
-    for (const s of [-1, 1]) put(new THREE.BoxGeometry(shedL, sh, 0.35), conc, u, ty + sh / 2, s * 3.1);   // walls
-    put(new THREE.BoxGeometry(0.3, sh, 6), conc, end * (S.TL / 2 - 0.15), ty + sh / 2, 0);   // the far end
-    put(new THREE.BoxGeometry(shedL - 0.4, sh - 0.4, 5.6), dark, u, ty + sh / 2, 0).material = new THREE.MeshBasicMaterial({ color: 0x050506, side: THREE.BackSide });   // dark inside
-    const [x0, z0] = S.P(u - shedL / 2, S.tv - 3.4), [x1, z1] = S.P(u + shedL / 2, S.tv + 3.4);
-    blockers.push({ minX: Math.min(x0, x1), maxX: Math.max(x0, x1), minZ: Math.min(z0, z1), maxZ: Math.max(z0, z1), top: ty + sh, base: ty, mats: [] });
+    // the rise over the tunnel, its face flush with the portal
+    const hill = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2), grassM); hill.scale.set(22, 7.5, 15);
+    { const [x, z] = S.P(end * (MOUTH + 20), S.tv); hill.position.set(x, ty - 0.4, z); hill.rotation.y = S.yaw; hill.receiveShadow = true; g.add(hill); }
+    // the portal: a concrete face with the dark opening, and wing walls holding the earth back
+    put(new THREE.BoxGeometry(0.8, 7.2, 12), conc, end * MOUTH, ty + 3.6, 0);
+    { const o = put(new THREE.PlaneGeometry(5.6, 5.4), arch, end * (MOUTH - 0.45), ty + 2.7, 0); o.rotation.y = S.yaw + (end > 0 ? -Math.PI / 2 : Math.PI / 2); }
+    { const o = new THREE.Mesh(new THREE.CircleGeometry(2.8, 24, 0, Math.PI), arch), [x, z] = S.P(end * (MOUTH - 0.45), S.tv); o.position.set(x, ty + 5.4, z); o.rotation.y = S.yaw + (end > 0 ? -Math.PI / 2 : Math.PI / 2); g.add(o); }
+    for (const sd of [-1, 1]) { const o = put(new THREE.BoxGeometry(10, 3.2, 0.6), conc, end * (MOUTH - 5), ty + 1.6, sd * 5.4); o.rotation.y = S.yaw; }
+    // you can't walk into the hill or the tunnel
+    const [x0, z0] = S.P(end * MOUTH, S.tv - 12), [x1, z1] = S.P(end * (MOUTH + 40), S.tv + 12);
+    blockers.push({ minX: Math.min(x0, x1), maxX: Math.max(x0, x1), minZ: Math.min(z0, z1), maxZ: Math.max(z0, z1), top: ty + 7, base: ty, mats: [] });
   }
   // the edge of the platform keeps you off the track (except in the train)
   { const [x0, z0] = S.P(-STATION.LEN / 2, S.tv - 2.2), [x1, z1] = S.P(STATION.LEN / 2, S.tv + 2.2); blockers.push({ minX: Math.min(x0, x1), maxX: Math.max(x0, x1), minZ: Math.min(z0, z1), maxZ: Math.max(z0, z1), top: ty + 2.4, base: ty, mats: [], prop: "barrier" }); }
-  scene.add(g); FAR_CULL.push(g);
+  scene.add(g);   // shown and hidden with the station (the far-off culling goes by a group's own spot, and this one's is the map's corner)
   { const pts = [S.P(-S.TL / 2, S.tv - 3.5), S.P(S.TL / 2, S.tv - 3.5), S.P(-S.TL / 2, S.tv + 3.5), S.P(S.TL / 2, S.tv + 3.5)];   // no grass on the platform or the track
     if (typeof grassHole === "function") { grassHole(box.min.x, box.min.z, box.max.x, box.max.z); grassHole(Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))); } }
   // the train: two cars
@@ -20018,9 +20097,13 @@ async function stationBuild(k) {
   r1.rotation.x = -Math.PI / 2; r2.position.y = 0.6; r2.material.opacity = 0.18; ring.add(r1, r2); ring.position.set(rx, ry + 0.04, rz); scene.add(ring);
   k.ring = { x: rx, z: rz };
   // the M sign at the station's way in (the building's side)
-  const [sx, sz] = S.P(-STATION.LEN / 2 + 4, -S.tv * 0.2 + STATION.side * (S.D / 2 + 3)); k.signAt = { x: sx, z: sz };
+  // on the street side (past the track, where you come from), on the pavement, never in the street
+  const sv = t => S.tv - STATION.side * (6 - t * 0.8);
+  let [sx, sz] = S.P(-STATION.LEN / 2 + 4, sv(0));
+  for (let t = 1; t < 8 && (onRoad(sx, sz, 1.2) || blocked(sx, sz, 0.5)); t++) [sx, sz] = S.P(-STATION.LEN / 2 + 4, sv(t));
+  k.signAt = { x: sx, z: sz };
   if (typeof METRO !== "undefined") for (const s of METRO.signs) if (s.k === k) s.grp.position.set(sx, terrainAt(sx, sz), sz);
-  STATION.list.push({ k, S, cars, ring, ty, t: Math.random() * STATION.GAP, phase: "away" });
+  STATION.list.push({ k, S, g, cars, ring, ty, t: Math.random() * STATION.GAP, phase: "away" });
 }
 function stationTick(dt) {
   if (!GG || !koda) return;
@@ -20028,7 +20111,7 @@ function stationTick(dt) {
   const T = performance.now() / 1000;
   for (const st of STATION.list) {
     const S = st.S, far = Math.hypot(S.x - koda.pos.x, S.z - koda.pos.z) > 900;
-    st.ring.visible = !far; st.ring.children[0].material.opacity = 0.6 + Math.sin(T * 3) * 0.25; st.ring.children[1].scale.y = 1 + Math.sin(T * 2) * 0.15;
+    st.ring.visible = !far; if (st.g) st.g.visible = !far; st.ring.children[0].material.opacity = 0.6 + Math.sin(T * 3) * 0.25; st.ring.children[1].scale.y = 1 + Math.sin(T * 2) * 0.15;
     // the train: in from one end, waits, out the other end, then a while before the next
     const IN = S.TL / 2 - 2, L2 = 18;   // where it's out of sight, inside a covered end
     st.t += dt; let u = null;
@@ -20036,7 +20119,9 @@ function stationTick(dt) {
     else if (st.phase === "in") { const d = 6 + 0.5 * 9 * Math.max(0, 1 - st.t / 6); const D = IN * Math.max(0, 1 - st.t / 6); u = -D * D / IN; if (st.t >= 6) { st.phase = "wait"; st.t = 0; } }
     else if (st.phase === "wait") { u = 0; if (st.t > STATION.WAIT) { st.phase = "out"; st.t = 0; } }
     else if (st.phase === "out") { const D = IN * Math.min(1, st.t / 6); u = D * D / IN; if (st.t >= 6) { st.phase = "away"; st.t = 0; } }
-    st.cars.forEach((c, i) => { if (u === null || far) { c.visible = false; return; } const cu = u + (i - 0.5) * (L2 + 0.6), [x, z] = S.P(cu, S.tv); c.visible = Math.abs(cu) < IN + 4; c.position.set(x, st.ty + 0.55, z); });
+    st.cars.forEach((c, i) => { if (u === null || far) { c.visible = false; return; } const cu = u + (i - 0.5) * (L2 + 0.6), [x, z] = S.P(cu, S.tv), M = S.mouth || IN, past = Math.max(0, Math.abs(cu) - M + 1);
+      c.visible = past < 24; c.position.set(x, st.ty + 0.55 - past * 0.32, z); c.rotation.z = 0; c.children[0] && (c.children[0].rotation.x = 0);   // into the portal it runs down under the hill, out of sight
+    });
   }
 }
 { const _tt = townTick; townTick = function (dt) { _tt(dt); try { stationTick(dt); } catch (e) { } }; }
@@ -20613,6 +20698,15 @@ async function djPlay(m) {
       if (djGuest()) DJ.wasGuest = true; }, 600); });
     return r; }; }
 { const _cl = coopLeave; coopLeave = async function () { const was = djGuest(); const r = await _cl.apply(this, arguments); DJ.now = null; DJ.asked = false; DJ.wasGuest = false; if (was && state === "play" && mission && mission.def.free) roamRadio(); return r; }; }
+
+/* ---------- building: the music plays on, its controls step aside ----------
+   In build mode the keys, buttons and taps you use to place and turn pieces never reach the music: the song you
+   were on keeps playing, the player and its mini card stay put away, and it all comes back when you're done. */
+const buildQuiet = () => state === "build";
+{ const _pc2 = playerCmd; playerCmd = function (p) { if (buildQuiet() && p !== "close") return; return _pc2.apply(this, arguments); };
+  const _tp = togglePlayer; togglePlayer = function (on = !RADIO.open) { if (buildQuiet() && on) return; return _tp.call(this, on); };
+  const _md = miniDraw; miniDraw = function () { const r = _md.apply(this, arguments); if (buildQuiet() && RADIO.mini) RADIO.mini.classList.remove("show"); return r; };
+  const _cs2 = crateShow; crateShow = function (on) { if (buildQuiet() && on) return; return _cs2.apply(this, arguments); }; }
 
 /* ---------- places nearby on the radar's edge, and the GPS reading ----------
    On foot or driving, the places worth knowing about (the supermarket, clothing stores, fuel, clinics, malls,
