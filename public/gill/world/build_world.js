@@ -334,6 +334,54 @@ clues.rooms = (CL.rooms || []).map(r => { const id = r.id.replace("room-", ""), 
   };
   for (const r of G.roads) if ((r.level || "ground") === "ground") r.points = roundPts(r.points, RAD[r.cls] || 12);
 }
+// THE LAST LOOSE ENDS. After the doubles, jogs and corners are done, any road end still left hanging is dealt with:
+// one that has run on past the road it meets (a stub sticking out the far side) is cut back to that road; one that
+// stops short of another is carried on to it (small homes in the way make room); a ring of streets standing on its
+// own gets a short link to the nearest road, so every street can be driven to.
+{
+  const gw = r => (r.width || 8) * (r.town ? 1.5 : 2);
+  const ground = G.roads.filter(r => (r.level || "ground") === "ground" && r.points.length >= 2 && r.cls !== "driveway" && r.cls !== "gravel");
+  const nearOn = (o, x, z) => { let b = null; const P = o.points; for (let i = 0; i + 1 < P.length; i++) { const [ax, az] = P[i], [bx, bz] = P[i + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)), qx = ax + vx * t, qz = az + vz * t, d = Math.hypot(qx - x, qz - z); if (!b || d < b.d) b = { d, x: qx, z: qz }; } return b; };
+  const touching = (r, x, z) => ground.some(o => { if (o === r) return false; const n = nearOn(o, x, z); return n && n.d < 4 + gw(o) / 2; });
+  const nearest = (r, x, z) => { let best = null; for (const o of ground) { if (o === r) continue; const n = nearOn(o, x, z); if (n && (!best || n.d < best.d)) best = Object.assign(n, { o }); } return best; };
+  const SMALL = new Set(["rdp", "rdp2", "matchbox", "wendy", "townhouse", "tuscan", "spaza", "tuckshop"]);
+  // the houses on a straight stretch: small ones make way, anything bigger and the stretch can't go there
+  const makeWay = (ax, az, bx, bz) => { const L = Math.hypot(bx - ax, bz - az), moves = [];
+    for (let u = 1; u < L; u += 1.5) { const x = ax + (bx - ax) * u / L, z = az + (bz - az) * u / L;
+      for (const t of G.towns) for (const h of t.houses || []) if (Math.abs(h.x - x) < (h.w || 8) / 2 + 1 && Math.abs(h.z - z) < (h.d || 8) / 2 + 1) { if (!SMALL.has(h.type)) return null; if (!moves.some(m => m.h === h)) moves.push({ t, h }); } }
+    return moves.length > 4 ? null : moves; };
+  const clearOut = moves => { for (const { t, h } of moves) { const i = t.houses.indexOf(h); if (i >= 0) t.houses.splice(i, 1); } };
+  const links = []; let fixed = 0;
+  for (const r of ground) {
+    const P = r.points, ring = Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) < 1;
+    if (ring) {
+      // a ring on its own: the point of it nearest another road, linked across
+      if (P.some(q => touching(r, q[0], q[1]))) continue;
+      let best = null; for (const q of P) { const n = nearest(r, q[0], q[1]); if (n && n.d < 45 && (!best || n.d < best.n.d)) best = { q, n }; }
+      if (!best) continue; const mv = makeWay(best.q[0], best.q[1], best.n.x, best.n.z); if (!mv) continue; clearOut(mv);
+      links.push(Object.assign({}, r, { id: r.id + "-link", name: r.name, points: [best.q.slice(), [+best.n.x.toFixed(1), +best.n.z.toFixed(1)]] })); fixed++; continue;
+    }
+    for (const e of [0, 1]) {
+      const end = e ? P[P.length - 1] : P[0], prev = e ? P[P.length - 2] : P[1];
+      if (touching(r, end[0], end[1])) continue;
+      const n = nearest(r, end[0], end[1]); if (!n || n.d > 45) continue;
+      const hx = end[0] - prev[0], hz = end[1] - prev[1], hl = Math.hypot(hx, hz) || 1, cos = ((n.x - end[0]) * hx + (n.z - end[1]) * hz) / (hl * (n.d || 1));
+      if (cos < -0.5) {
+        // run on past it: cut back to where it crosses that road
+        const o = n.o, pts = e ? P.slice().reverse() : P.slice(); let cut = null;
+        for (let k = 0; k + 1 < pts.length && !cut; k++) { const [ax, az] = pts[k], [bx, bz] = pts[k + 1], L = Math.hypot(bx - ax, bz - az);
+          for (let u = 0; u <= L; u += 1) { const x = ax + (bx - ax) * u / L, z = az + (bz - az) * u / L, q = nearOn(o, x, z); if (q && q.d < gw(o) / 2) { cut = { k, x: q.x, z: q.z }; break; } } }
+        if (!cut) continue;
+        const kept = [[+cut.x.toFixed(1), +cut.z.toFixed(1)]].concat(pts.slice(cut.k + 1)); if (kept.length < 2) continue;
+        r.points = e ? kept.reverse() : kept; fixed++;
+      } else {
+        const mv = makeWay(end[0], end[1], n.x, n.z); if (!mv) continue; clearOut(mv);
+        const pt = [+n.x.toFixed(1), +n.z.toFixed(1)]; if (e) P.push(pt); else P.unshift(pt); fixed++;
+      }
+    }
+  }
+  G.roads.push(...links); G.lastEnds = fixed;
+}
 // NOTHING ON THE ROAD. With every road in its final place, a home whose plot still reaches onto one (a road that
 // was carried on or joined up after the homes were laid out, or one drawn hard against a house) steps back off it
 // a few metres, or, where there's no room to, is fitted to the room it has (h.plot, which the game keeps to).

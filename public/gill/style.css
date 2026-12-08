@@ -612,3 +612,5 @@ body.no-build #buildBtn, body.no-build #worldsBtn, body.no-build #btnBuildHud { 
   .stack { height: min(58vh, 300px); } .scard .sc-t { font-size: 18px; } .t2-right { gap: 8px; } #title .t2 .how { display: none; }
 }
 .pause-pad { margin: 0; font: 600 11px Inter, Arial, sans-serif; color: rgba(255, 255, 255, .6); line-height: 1.4; }
+.stack-head span { background: linear-gradient(180deg, #7c4ddb, #5b2a86); color: #fff; padding: 5px 10px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0, 0, 0, .35); }
+.stack-head em { align-self: center; }

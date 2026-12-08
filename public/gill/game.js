@@ -1482,7 +1482,7 @@ const SEARCHABLE = { bin: "the bin", dumpster: "the dumpster", stack: "the stack
 const propGeo = new THREE.BoxGeometry(1, 1, 1);
 function addProp(type, x, z, rot) {
   const w = rot ? type.d : type.w, d = rot ? type.w : type.d;
-  if (blocked(x, z, Math.max(w, d) / 2 + 1.2) || onRoad(x, z, 0.5) || onRiver(x, z, 1) || ridgeAt(x, z) > 0.2) return null;
+  if (blocked(x, z, Math.max(w, d) / 2 + 1.2) || onRoad(x, z, Math.max(w, d) / 2 + 0.6) || onRiver(x, z, 1) || ridgeAt(x, z) > 0.2) return null;   // all of it off the road, kerb included
   const base = terrainAt(x, z);
   const m = new THREE.Mesh(propGeo, type.mat);
   m.scale.set(w, type.h, d); m.position.set(x, base + type.h / 2, z);
@@ -1490,6 +1490,7 @@ function addProp(type, x, z, rot) {
   scene.add(m);
   const b = { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, top: base + type.h, base, low: type.low, walk: true, mesh: m, mats: [], faded: false, prop: type.kind };
   blockers.push(b);
+  if (typeof sceneProp === "function") try { sceneProp(type.kind, m, x, z, b); } catch (e) { }   // the builder can move it or take it away
   return b;
 }
 function buildProps() {
@@ -1522,8 +1523,10 @@ function buildProps() {
     const [ax, az] = road.points[k], [bx, bz] = road.points[k + 1], L = Math.hypot(bx - ax, bz - az);
     const nx = -(bz - az) / L, nz = (bx - ax) / L;
     for (let s = 30; s < L - 10; s += 90 + r() * 40) {
-      const side = r() < 0.5 ? -1 : 1, off = road.width / 2 + 0.9;   // right up against the kerb
+      const side = r() < 0.5 ? -1 : 1, off = road.width / 2 + 2.6;   // on the pavement beside the kerb
       const x = ax + (bx - ax) * s / L + nx * off * side, z = az + (bz - az) * s / L + nz * off * side;
+      // never at a junction (the corners are rounded and the lights and signs stand there)
+      if (WD.roads.some(o => o !== road && (o._pb || (o._pb = (() => { let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (const [px, pz] of o.points) { a = Math.min(a, px); b = Math.min(b, pz); c = Math.max(c, px); d = Math.max(d, pz); } return [a, b, c, d]; })())) && x > o._pb[0] - 30 && x < o._pb[2] + 30 && z > o._pb[1] - 30 && z < o._pb[3] + 30 && (() => { for (let j = 0; j + 1 < o.points.length; j++) { const [px, pz] = o.points[j], [qx, qz] = o.points[j + 1], vx = qx - px, vz = qz - pz, L2 = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - px) * vx + (z - pz) * vz) / L2)); if (Math.hypot(px + vx * t - x, pz + vz * t - z) < o.width / 2 + 14) return true; } return false; })())) continue;
       if (!inZone(x, z, 2)) addProp(PROPS[Math.floor(r() * PROPS.length)], x, z, Math.abs(nx) > Math.abs(nz));
     }
   }
@@ -1846,6 +1849,7 @@ if (GG) for (const h of GG_HOUSES.filter(h => h.type === "filling")) {
   WD.roads.push({ id: "drive-" + h.id, name: "", cls: "driveway", width: 9, level: "ground", points: [[best.px, best.pz], [h.x, h.z]], tunnels: [], town: h.town, widened: true });
 }
 const GG_R = phone ? 120 : 190;   // how far away the real houses stand
+const GG_BOOT_R = phone ? 55 : 75;   // built before the title opens: just what's round the start (the rest comes in while you play)
 const CK_HI = 95;                 // closer than this, on a computer, a house is its full-detail copy
 const CK_HI_SET = new Set(["rdp", "rdp2", "matchbox", "wendy", "townhouse", "apartments", "hostelblock", "office", "shopstrip", "tuckshop", "shebeen", "church", "clinic", "school", "library", "studio", "gym", "taxirank", "filling", "trainstation"]);
 // Each house's look: 0 as built, 1 to 5 one of the house colours, so no two neighbours match.
@@ -1862,6 +1866,11 @@ function ggFacing(h) {
   return Math.atan2(best.px - h.x, best.pz - h.z);
 }
 const ggWantHi = (h, slack = 0) => !phone && CK_HI_SET.has((GG_MODEL[h.type] || [])[0]) && ggNear(h, CK_HI + slack);
+// a bigger building than its kind (a Feelz Supermarket): the same model, grown round its middle
+function ggGrow(h, blk) {
+  if (!h.big || !blk || !blk.mesh) return; const m = blk.mesh, k = h.big; m.scale.multiplyScalar(k); m.position.x = h.x + (m.position.x - h.x) * k; m.position.z = h.z + (m.position.z - h.z) * k; m.position.y = blk.base + (m.position.y - blk.base) * k;
+  const i = blockers.indexOf(blk); if (i >= 0) blockers.splice(i, 1); const b = new THREE.Box3().setFromObject(m); Object.assign(blk, { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, cells: null }); blockers.push(blk);
+}
 async function ggMake(h) {
   if (h.made || h.busy) return; h.busy = true;
   const [model, ht, foot] = GG_MODEL[h.type] || ["matchbox", 5, 9];
@@ -1873,6 +1882,7 @@ async function ggMake(h) {
   if (typeof CK !== "undefined") CK.dirty = true;
   // traffic lights are thin poles at the kerb: nothing to bump into, so they never stop a car
   if (h.type === "trafficlight") { const i = blockers.indexOf(blk); if (i >= 0) blockers.splice(i, 1); }
+  ggGrow(h, blk);
   blk.ggId = h.id; blk.address = h.address; h.made = blk;
   // an admin in the builder can pick a traffic light up and move it, or remove it, for everyone (saved under its name)
   if (h.type === "trafficlight") ggSignalLenses(h, blk);
@@ -1926,6 +1936,7 @@ async function ggSwap(h, hi) {
   const [model, ht, foot] = GG_MODEL[h.type];
   const blk = await placeBuilding(model, h.x, h.z, h.yaw, ht, ggFoot(foot, h), true, false, hi);
   h.busy = false; if (!blk) { h.hi = hi; return; }
+  ggGrow(h, blk);
   const old = h.made;
   // the new copy fades in over the old one, which goes once the new one is fully there (no jump between them)
   if (old) { const i = blockers.indexOf(old); if (i >= 0) blockers.splice(i, 1);
@@ -1980,7 +1991,7 @@ function ggGroundExtras() {
 }
 async function ggBuildCity(onProgress) {
   ggGroundExtras(); ggRails();
-  const p = GG.spawns.start, near = GG_HOUSES.filter(h => Math.hypot(h.x - p.x, h.z - p.z) < GG_R).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
+  const p = GG.spawns.start, near = GG_HOUSES.filter(h => Math.hypot(h.x - p.x, h.z - p.z) < GG_BOOT_R).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
   let done = 0; const q = near.slice();
   const worker = async () => { while (q.length) { await ggMake(q.shift()); done++; onProgress && onProgress(done / near.length); } };
   await Promise.all([worker(), worker(), worker(), worker()]);
@@ -2362,11 +2373,13 @@ class Actor {
       if (!/^(punch|kick|takedown|hit|ko|alert|flykick|jump|spinkick)$/.test(name)) armClear(this.model, /^crouch/.test(name));
     }
     if (this.seated) {
+      // seated, the legs never walk or run, whatever was playing as he sat down
+      if (/^(walk|run|sprint|crouch_walk|crouch_idle|swim|tread|turn180)$/.test(name)) { const k = this.has("idle") ? "idle" : "fight_idle"; if (this.clips[k]) { this.held = 1; this.play(k, { fade: 0.1 }); } }
       seatPose(this.model, MOUNT_POSE[this.seated.kind] || MOUNT_POSE.horse);
       // Riding: he rises and falls with the horse's stride, leans in when it gallops, and sways a little.
       const v = this.seated.v || 0, t = performance.now() / 1000, gal = v > 6;
       const bob = v > 0.3 ? Math.abs(Math.sin(t * (gal ? 8.5 : 5.5))) * Math.min(gal ? 0.11 : 0.06, 0.012 + v * 0.006) : Math.sin(t * 1.3) * 0.006;
-      this.model.position.y = this.baseY + this.seated.lift + bob; this.model.position.z = -0.12;
+      this.model.position.y = this.baseY + this.seated.lift + bob; if (this.seated.kind === "horse") this.model.position.z = -0.12;   // in a car or on a bike the seat sets where he sits
       const lean = (MOUNT_POSE[this.seated.kind] || {}).lean || 0;
       this.model.rotation.x = (this.model.rotation.x || 0) + (lean + (gal ? 0.22 : v > 0.3 ? 0.08 : 0) + (v > 0.3 ? Math.sin(t * (gal ? 8.5 : 5.5)) * 0.03 : 0) - (this.model.rotation.x || 0)) * 0.2;
       this.model.rotation.z = v > 0.3 ? Math.sin(t * (gal ? 4.25 : 2.75)) * 0.03 : 0;
@@ -3004,8 +3017,12 @@ async function roamRadio() {
   hum.connect(hf); hf.connect(hg); hg.connect(music.master); hum.start();
   music.sources.push(hum);
   // A playlist from Feelz Machine (chosen on the Walkman or the phone), or the album.
+  // the first time: pick up where you left off last time (the same list, the same song)
+  if (typeof RADIO !== "undefined" && !RADIO.restored) { RADIO.restored = true;
+    try { const L = JSON.parse(localStorage.getItem("gill.radio") || "null"); if (L && (L.queue === null || (L.queue && L.queue.length))) { RADIO.queue = L.queue; RADIO.listName = L.name || RADIO.listName; RADIO.crateKey = L.key || (L.queue ? "" : "gill"); RADIO.resume = L.i || 0; } } catch (e) { } }
   const list = (typeof RADIO !== "undefined" && RADIO.queue && RADIO.queue.length) ? RADIO.queue : S.missions.filter(d => d.trackId);
-  music.radio = music.radio || Math.floor(Math.random() * list.length);
+  if (typeof RADIO !== "undefined" && RADIO.resume != null) { music.radio = RADIO.resume % list.length; RADIO.resume = null; }
+  else music.radio = music.radio || Math.floor(Math.random() * list.length);
   for (let tries = 0; tries < list.length * 50 && live(); tries++) {
     const d = list[music.radio++ % list.length];
     let buf; try { buf = await decode(await songUrl(d.trackId)); } catch (e) { await new Promise(r => setTimeout(r, 1500)); continue; }
@@ -3015,6 +3032,9 @@ async function roamRadio() {
     music.buffer = buf; music.t0 = ac.currentTime + 0.05; music.started = true;
     src.start(music.t0); music.sources.push(src);
     if (typeof RADIO !== "undefined") { RADIO.now = d; RADIO.len = buf.duration; RADIO.draw && RADIO.draw();
+      if (typeof djSend === "function") try { djSend(); } catch (e) { }   // playing together: the host's song goes to the room (game_dj.js)
+      try { localStorage.setItem("gill.radio", JSON.stringify({ key: RADIO.crateKey || "", name: RADIO.listName || "", i: (music.radio - 1 + list.length) % list.length,
+        queue: RADIO.queue ? RADIO.queue.slice(0, 200).map(q => ({ trackId: q.trackId, song: q.song, cover: q.cover || null })) : null })); } catch (e) { }   // remembered for next time
       // no artwork on hand for this one yet: ask Feelz Machine for the song's own cover
       if (!d.cover && d.trackId && ONLINE) ONLINE.from("tracks").select("cover_artwork_url").eq("id", d.trackId).maybeSingle().then(({ data }) => { if (data && data.cover_artwork_url) { d.cover = data.cover_artwork_url; RADIO.draw && RADIO.draw(); if (typeof miniDraw === "function") miniDraw(); } }).catch(() => null); }
     toast("Now playing: " + d.song, 2.5);
@@ -3172,7 +3192,7 @@ function onBeat(n) {
   // Every 8 bars the guards change shift: for 2 bars they stop and look away.
   if (n > 0 && n % 32 === 0 && mission && !mission.def.calm) {
     let near = false;
-    for (const e of enemies) if (e.state === "patrol" || e.state === "suspicious") { e.shiftT = beat.spb * 8; e.state = "patrol"; e.meter = 0; if (dist2(koda.pos, e.a.pos) < 30) near = true; }
+    for (const e of enemies) if (!e.roam && (e.state === "patrol" || e.state === "suspicious")) { e.shiftT = beat.spb * 8; e.state = "patrol"; e.meter = 0; if (dist2(koda.pos, e.a.pos) < 30) near = true; }
     if (near && !enemies.some(e => e.state === "alert")) { toast("Shift change. Move now!", beat.spb * 6); tip("shift"); }
   }
   // Pads and puzzles play their notes on the beat.
@@ -4701,7 +4721,7 @@ function driveCar(dt) {
   // a racing wheel (Logitech G920 / G29, Moza and the like): the wheel steers, the pedals go and stop (game_extras.js)
   if (typeof wheelDrive === "function") { const W = wheelDrive(dt); if (W) { ahead = W.ahead; right = W.right; } }
   // off the road it's hard going: slower, slower to pick up, and it bumps about
-  const RD = roadDist(koda.pos.x, koda.pos.z), offRoad = !(RD.d < RD.half + 1.5) && !(typeof onBridge === "function" && onBridge(koda.pos.x, koda.pos.z));
+  const RD = roadDist(koda.pos.x, koda.pos.z), offRoad = !(RD.d < RD.half + 1.5) && !(typeof onBridge === "function" && onBridge(koda.pos.x, koda.pos.z)) && !(typeof cornerAt === "function" && cornerAt(koda.pos.x, koda.pos.z));
   // the road sets the pace: 120 km/h on the freeway, 80 on main roads and streets, 58 in the lanes
   const roadTop = !GG ? 16 : RD.half >= 10 ? 33.5 : RD.half >= 5.5 ? 22.5 : 16;
   const top = roadTop * (boost.on ? 1.35 : 1) * fuelPower() * (offRoad ? 0.55 : 1);
@@ -4754,7 +4774,7 @@ function driveCar(dt) {
   // it (scraping off a little speed) instead of running off onto the grass. Driveways, gravel roads and trails are
   // roads too, so you leave the tar by turning into one of those. A car that's already off the road drives freely.
   // At a crawl (under about 12 km/h) the kerb lets you over, so you can pull off into a yard, a driveway or a bay to park.
-  if (GG && RD.d <= RD.half - 0.8 && Math.abs(CAR.v) > 3.4) {
+  if (GG && RD.d <= RD.half - 0.8 && Math.abs(CAR.v) > 3.4 && !(typeof cornerAt === "function" && cornerAt(koda.pos.x, koda.pos.z))) {   // in a junction the kerb lets the car turn freely round the curve
     const EDGE = 0.9, r1 = roadDist(koda.pos.x, koda.pos.z);
     const px = koda.pos.x, pz = koda.pos.z, onTrail = (typeof onTrailCell === "function" && onTrailCell(Math.floor(px / 16), Math.floor(pz / 16))) ||
       (typeof TRAIL_ROADS !== "undefined" && TRAIL_ROADS.some(r => { for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [qx, qz] = r.points[k + 1], vx = qx - ax, vz = qz - az, L = vx * vx + vz * vz || 1, t = clamp(((px - ax) * vx + (pz - az) * vz) / L, 0, 1); if (Math.hypot(ax + vx * t - px, az + vz * t - pz) < (r.width || 4.5) / 2 + 2) return true; } return false; }));
@@ -5479,11 +5499,15 @@ function steer(e, tx, tz, speed, dt, turn = 5) {
   const a = e.a;
   if (Math.hypot(tx - a.pos.x, tz - a.pos.z) < 0.6) return false;
   if ((e.wpT = (e.wpT || 0) - dt) <= 0 || !e.wp || Math.hypot(e.wp.x - a.pos.x, e.wp.z - a.pos.z) < 0.5) {
-    e.wp = pathNext(a.pos.x, a.pos.z, tx, tz); e.wpT = 0.5;
+    e.wp = e.roam && e.state === "patrol" ? { x: tx, z: tz } : pathNext(a.pos.x, a.pos.z, tx, tz); e.wpT = 0.5;   // a street patrol walks its pavement straight (game_patrol.js)
   }
   const wx = e.wp.x - a.pos.x, wz = e.wp.z - a.pos.z, wd = Math.hypot(wx, wz) || 1;
+  const ox = a.pos.x, oz = a.pos.z;
   moveWithCollision(a.pos, wx / wd * speed * dt, wz / wd * speed * dt, 0.45);
   a.face(Math.atan2(wx, wz), Math.min(1, dt * turn));
+  // walking into something and getting nowhere: give up on that point after a moment (the next one is tried)
+  e.stuckT = Math.hypot(a.pos.x - ox, a.pos.z - oz) < speed * dt * 0.2 ? (e.stuckT || 0) + dt : 0;
+  if (e.stuckT > 1.5) { e.stuckT = 0; e.wp = null; return false; }
   return true;
 }
 let guidePath = null;
@@ -7342,7 +7366,13 @@ function addWashPoles(m) {
 }
 // Sizes measured in the world against Koda (1.9 m) and the cars, corrected where they were off: [longest side, height]
 const REAL_SIZE = { "d-lizard": [0.35, 0.1], "d-snake": [1.4, 0.15], "d-scorpion": [0.14, 0.05], "d-tortoise": [0.45, 0.25], "d-vulture": [0.8, 0.75],
-  firepit: [1.4, 0.6], washline: [5, 2.1], turnstile: [1.4, 1.1], wheeliebin: [0.75, 1.07], atm: [0.95, 1.9], flowers: [1.1, 0.6], bush: [2.6, 1.4], planter: [1.6, 0.8] };
+  firepit: [1.4, 0.6], washline: [5, 2.1], turnstile: [1.4, 1.1], wheeliebin: [0.75, 1.07], atm: [0.95, 1.9], flowers: [1.1, 0.6], bush: [2.6, 1.4], planter: [1.6, 0.8],
+  // the size sweep: every street piece at its real height, measured against Koda (about 1.8 m) and the cars
+  stall: [4.4, 3.0], booth: [2.4, 2.75], hawker: [2.5, 2.5], fruitcart: [2.2, 2.3], mieliestand: [3.4, 2.4], produce: [1.8, 1.4], handcart: [2.4, 1.1],
+  trolley: [1.0, 1.05], phonebox: [1.05, 2.4], parkbench: [1.9, 0.9], tap: [0.8, 1.05], signpost: [2.4, 3.0], busstop: [4.4, 2.8], shelter: [5.4, 2.8],
+  braai: [1.2, 1.05], barrels: [2.0, 1.0], cage: [2.2, 2.2], container: [6.1, 2.6], generator: [1.8, 1.7], watertank: [3.2, 5.0], junglegym: [4.2, 3.0],
+  bleacher: [6, 2.5], goal: [7.3, 2.44], hedge: [2.8, 1.5], aloe: [1.1, 1.6], substation: [3.4, 3.6], dish: [2.2, 3.4], "w-berrybush": [1.5, 1.3],
+  "w-log": [2.6, 0.6], "w-boulders": [2.4, 1.3], pump: [0.9, 1.8], dumpster: [3.4, 1.6], crate: [1.1, 0.95], cratestack: [1.4, 2.0], canopy: [6, 3.2] };
 async function placeThing(name, x, z, yaw, size, { h = null, solid = true, walk = false, low = false, pad = 0.6 } = {}) {
   // real-world sizes win (metres: longest side, height), so everything stands true to Koda and the cars wherever it's put
   { const R = REAL_SIZE[name]; if (R) { size = R[0]; h = R[1] ?? h; } }
@@ -7361,6 +7391,17 @@ async function placeThing(name, x, z, yaw, size, { h = null, solid = true, walk 
   const box = new THREE.Box3().setFromObject(m), sz = box.getSize(new THREE.Vector3());
   m.scale.setScalar(h ? h / Math.max(0.01, sz.y) : size / Math.max(0.01, sz.x, sz.z));
   const b2 = new THREE.Box3().setFromObject(m), c = b2.getCenter(new THREE.Vector3());
+  { // the whole footprint, corners and edges, stays off the road and kerb: step it back onto the pavement, or don't put it up
+    const hx = (b2.max.x - b2.min.x) / 2, hz = (b2.max.z - b2.min.z) / 2;
+    const atmNearBy = (px, pz) => { if (name === "atm") return false; try { return !!(BANK.atms && BANK.atms.some(a => Math.hypot(a.x - px, a.z - pz) < Math.max(hx, hz) + 2.2)); } catch (e) { return false; } };   // an ATM keeps its own space on the pavement
+    const clear = (px, pz) => { if (atmNearBy(px, pz)) return false; for (const [fx, fz] of [[-1,-1],[1,-1],[-1,1],[1,1],[0,-1],[0,1],[-1,0],[1,0],[0,0]]) if (onRoad(px + fx * hx, pz + fz * hz, 0.4)) return false; return true; };
+    if (!clear(x, z)) {
+      let ok = null;
+      for (let ring = 1; ring <= 8 && !ok; ring++) for (let t = 0; t < 12 && !ok; t++) { const a = t / 12 * Math.PI * 2, px = x + Math.cos(a) * ring, pz = z + Math.sin(a) * ring;
+        if (clear(px, pz) && !blocked(px, pz, Math.max(hx, hz) * 0.8) && !(typeof inBuilding === "function" && inBuilding(px, pz, Math.max(hx, hz)))) ok = [px, pz]; }
+      if (!ok) return null; [x, z] = ok;
+    }
+  }
   const base = terrainAt(x, z);
   m.position.set(x - c.x, base - b2.min.y, z - c.z);
   m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
@@ -10140,7 +10181,12 @@ function paintCar(m, kind, paint) {
             + vec3(1.0, 0.08, 0.05) * cRear * step(0.25, cSat) * step(diffuseColor.g * 1.8, diffuseColor.r) * (uOn * 1.2 + uBrake * 2.5);
           float cEnd = max(smoothstep(uHalf - 0.32, uHalf - 0.08, vBody.z), smoothstep(-uHalf + 0.32, -uHalf + 0.08, vBody.z)), cSide = smoothstep(0.72, 0.88, abs(vBody.x) / uW);
           lampGlow += vec3(1.0, 0.55, 0.05) * cEnd * cSide * cBand * (vBody.x > 0.0 ? uBlL : uBlR) * 2.6;`)
-        .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += lampGlow;");
+        .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += lampGlow;")
+        // light bodies (white, cream, silver) get their shape drawn in: where the panel turns away from you it darkens,
+        // so the edges, the wheel arches, the window frames and the creases read as lines, as on a real car
+        .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+          { float cRim = 1.0 - abs(dot(normal, normalize(vViewPosition))), cPale = smoothstep(0.55, 0.8, cL) * (1.0 - smoothstep(0.12, 0.3, cSat));
+            diffuseColor.rgb *= 1.0 - cPale * (0.55 * smoothstep(0.45, 0.95, cRim)); }`);
     };
     t.customProgramCacheKey = () => "carlamps"; return t; };
   if (OPEN_CARS.has(kind.m)) { m.traverse(o => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(natural) : natural(o.material); }); return; }
@@ -10645,14 +10691,15 @@ async function ggSignalHeads(n) {
     const pts = en.at === 0 ? en.e.pts : en.e.pts.slice().reverse();
     // back past the edge of the widest road crossing here (the stop line), so the light stands at the corner, not in the crossing
     const cross = Math.max(...n.ends.filter(o => o !== en).map(o => o.e.width / 2), 4);
-    let left = Math.max(7, cross + 2.5), sx = pts[0][0], sz = pts[0][1], a = 0;
+    let left = junctionBack(n, en.e), sx = pts[0][0], sz = pts[0][1], a = 0;
     for (let k = 0; k + 1 < pts.length; k++) { const dx = pts[k + 1][0] - pts[k][0], dz = pts[k + 1][1] - pts[k][1], L = Math.hypot(dx, dz) || 1; a = Math.atan2(dx, dz);
       if (L >= left) { sx = pts[k][0] + dx * left / L; sz = pts[k][1] + dz * left / L; left = 0; break; } left -= L; sx = pts[k + 1][0]; sz = pts[k + 1][1]; }
     // on the kerb beside it: past the edge of the widest road there, and further out if that's still on a road
     // every way in gets its own light: on the driver's left, or on the right if the left corner is taken by
     // another way's light or there's no ground there
-    const taken = (x, z) => n.heads.some(o => Math.hypot(o.h.position.x - x, o.h.position.z - z) < 3) || STREET_PROPS.some(sp => sp.lens && sp.m.parent && !n.heads.some(o => o.h === sp.m) && Math.hypot(sp.x - x, sp.z - z) < 3 && !(Math.abs(sp.yaw - a) < 0.3));
+    const taken = (x, z) => n.heads.some(o => Math.hypot(o.h.position.x - x, o.h.position.z - z) < 3) || blocked(x, z, 0.5) || STREET_PROPS.some(sp => !sp.lens && sp.name !== "parkbay" && Math.hypot(sp.x - x, sp.z - z) < Math.max(1.3, (sp.w || 1) / 2 + 0.8)) || STREET_PROPS.some(sp => sp.lens && sp.m.parent && !n.heads.some(o => o.h === sp.m) && Math.hypot(sp.x - x, sp.z - z) < 3 && !(Math.abs(sp.yaw - a) < 0.3));
     let ix, iz, ok = false;
+    for (let back = 0; back < 3 && !ok; back++, sx += Math.sin(a) * 2.5, sz += Math.cos(a) * 2.5)   // the corner taken: a little further back
     for (const side of [1, -1]) {
       let w = Math.max(en.e.width / 2, roadDist(sx, sz).half) + 1.0; ix = sx - side * Math.cos(a) * w; iz = sz + side * Math.sin(a) * w;
       for (let t = 0; t < 12 && onRoad(ix, iz, 0.4); t++) { w += 0.5; ix = sx - side * Math.cos(a) * w; iz = sz + side * Math.sin(a) * w; }
@@ -10683,7 +10730,10 @@ function updateLights() {
         const [px, pz] = en.at === 0 ? en.e.pts[1] : en.e.pts[en.e.pts.length - 2];
         const a = Math.atan2(px - n.x, pz - n.z), w = en.e.width / 2 + 2, bk = junctionBack(n, en.e);
         // On the driver's left as they arrive (cars keep left), just back from the junction, past the rounded corner.
-        const ix = n.x + Math.sin(a) * bk - Math.cos(a) * w, iz = n.z + Math.cos(a) * bk + Math.sin(a) * w;
+        // a clear spot: not on the road and not in anything already standing there (a bin, a skip, a sign)
+        let ix = n.x + Math.sin(a) * bk - Math.cos(a) * w, iz = n.z + Math.cos(a) * bk + Math.sin(a) * w;
+        for (const d of [0, 1.5, 3, 4.5, 6, -1]) { const x = n.x + Math.sin(a) * (bk + d) - Math.cos(a) * w, z = n.z + Math.cos(a) * (bk + d) + Math.sin(a) * w;
+          if (!onRoad(x, z, 0.3) && !blocked(x, z, 0.5) && !(typeof STREET_PROPS !== "undefined" && STREET_PROPS.some(p => Math.hypot(p.x - x, p.z - z) < Math.max(1.2, (p.w || 1) / 2 + 0.8)))) { ix = x; iz = z; break; } }
         const h = makeLightHead(); h.position.set(ix, terrainAt(ix, iz), iz); h.rotation.y = a;
         scene.add(h); LIGHTS.push(h);
         return { h, a: a + Math.PI };   // drivers come towards the junction, against a
@@ -10915,7 +10965,7 @@ function parkingBays(max) {
       if (r() < 0.45) continue;
       const p = edgeAt(e, s), side = r() < 0.5 ? 1 : -1, off = Math.max(e.width / 2, roadDist(p.x, p.z).half) + 1.7;   // beside the road as it's drawn now, however wide
       const x = p.x - p.uz * off * side, z = p.z + p.ux * off * side;
-      if (onRoad(x, z, 1.0) || onRiver(x, z, 3) || blocked(x, z, 2.3) || NET.nodes.some(n => n.ends.length >= 3 && Math.hypot(n.x - x, n.z - z) < 16) || out.some(b => Math.hypot(b.x - x, b.z - z) < 7)) continue;
+      if (onRoad(x, z, 1.0) || onRiver(x, z, 3) || blocked(x, z, 2.3) || NET.nodes.some(n => n.ends.length >= 3 && Math.hypot(n.x - x, n.z - z) < 16) || out.some(b => Math.hypot(b.x - x, b.z - z) < 7) || (typeof transitStops === "function" && transitStops().some(t => Math.hypot(t.x - x, t.z - z) < 16))) continue;   // never across a bus stop
       out.push({ x, z, yaw: Math.atan2(p.ux, p.uz) + (side > 0 ? 0 : Math.PI) });
     }
   }
@@ -14668,11 +14718,11 @@ function transitStops() {
       let run = 120;
       for (let k = 0; k + 1 < r.points.length; k++) {
         const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az); if (L < 1) continue;
-        const ux = (bx - ax) / L, uz = (bz - az) / L, off = r.width / 2 + 2.4;
+        const ux = (bx - ax) / L, uz = (bz - az) / L, off = Math.max(r.width / 2, roadDist(ax, az).half) + 4.2;   // back on the pavement, clear of the kerb
         for (let s = 0; s < L; s += 10) { run += 10; if (run < 260) continue;
           const x = ax + ux * s + uz * off, z = az + uz * s - ux * off;
-          if (mine.some(p => Math.hypot(p.x - x, p.z - z) < 220) || onRoad(x, z, 0.5) || blocked(x, z, 1.5)) continue;
-          mine.push({ x, z, yaw: Math.atan2(-uz, ux) + Math.PI / 2, town: t.id, name: t.name }); run = 0;
+          if (mine.some(p => Math.hypot(p.x - x, p.z - z) < 220) || onRoad(x, z, 1.8) || blocked(x, z, 1.5)) continue;
+          mine.push({ x, z, yaw: Math.atan2(-uz, ux) - Math.PI / 2, town: t.id, name: t.name }); run = 0;   // its open side to the road
         }
       }
     }
@@ -14886,9 +14936,10 @@ function ggStopSigns() {
     // on the driver's left (cars keep left, as in game_cars.js), back past the rounded corner, on the pavement
     const ux = (n.x - q[0]) / L, uz = (n.z - q[1]) / L, back = junctionBack(n, en.e), off = en.e.width / 2 + 2;
     if (L < back + 2) continue;
-    const x = n.x - ux * back + uz * off, z = n.z - uz * back - ux * off;
-    if (onRoad(x, z, 0.3)) continue;
-    if (spots.some(s => Math.hypot(s.x - x, s.z - z) < 4) || blocked(x, z, 0.4)) continue;
+    let x = null, z = null;
+    for (const d of [0, 1.5, 3, 4.5, -1]) { const tx = n.x - ux * (back + d) + uz * off, tz = n.z - uz * (back + d) - ux * off;
+      if (onRoad(tx, tz, 0.3) || blocked(tx, tz, 0.4) || STREET_PROPS.some(p => Math.hypot(p.x - tx, p.z - tz) < Math.max(1.2, (p.w || 1) / 2 + 0.8))) continue; x = tx; z = tz; break; }
+    if (x === null || spots.some(s => Math.hypot(s.x - x, s.z - z) < 4)) continue;
     spots.push({ x, z, yaw: Math.atan2(-ux, -uz) });
   }
   if (!spots.length) return;
@@ -14910,7 +14961,7 @@ function legendCats() {
   if (LEGEND.cats) return LEGEND.cats;
   const cats = new Map();
   for (const o of mapPlaces()) { const key = o.kind === "fuel" ? "FUEL" : /STATION/.test(o.label) || o.glyph === "🚆" ? "STATION" : o.label;
-    if (!cats.has(key)) cats.set(key, { key, col: o.col, glyph: o.glyph || "●", title: { FUEL: "Fuel", STATION: "Train stations", BUS: "Bus stops", "TAXI RANK": "Taxi ranks", MALL: "Malls", CLINIC: "Clinics", HOSPITAL: "Hospitals", PLANE: "Bush plane", HELICOPTER: "Helicopter" }[key] || key, spots: [] });
+    if (!cats.has(key)) cats.set(key, { key, col: o.col, glyph: o.glyph || "●", title: { FUEL: "Fuel", STATION: "Train stations", BUS: "Bus stops", "TAXI RANK": "Taxi ranks", MALL: "Malls", CLINIC: "Clinics", HOSPITAL: "Hospitals", PLANE: "Bush plane", HELICOPTER: "Helicopter", CLOTHES: "Clothing stores", SUPERMARKET: "Feelz Supermarket" }[key] || key, spots: [] });
     cats.get(key).spots.push(o); }
   return (LEGEND.cats = [...cats.values()]);
 }
@@ -15192,6 +15243,9 @@ BOOTLOG("game_interiors.js");
    picks it up, carry it, ACTION puts it down where you stand (Q / E or LB / RB turn it while you hold it). The
    back pad is the delivery door: furniture you buy comes in there. Where your furniture stands is kept. */
 const INSIDE = { in: null, pads: [], t: 0, carry: null, rooms: new Map() };
+// the room light is in the scene from the start (dark until you go in): a light added later makes every material in the
+// world rebuild its shader at once, and that was the freeze on walking into a shop for the first time
+if (GG) { INSIDE.lamp = new THREE.PointLight(0xffffff, 0, 18, 1.4); INSIDE.lamp.position.set(0, -500, 0); scene.add(INSIDE.lamp); }
 const INT_Y = 400;   // how high above the city the rooms are
 // what each kind of building is inside, and how big
 const INT_KIND = {
@@ -15383,7 +15437,7 @@ function carryTick() {
   e.mesh.position.x += clamp(c2.x, R.cx - hw, R.cx + hw) - c2.x; e.mesh.position.z += clamp(c2.z, R.cz - hd, R.cz + hd) - c2.z;
 }
 function turnCarry(d) { const e = INSIDE.carry; if (e && e.mesh) e.mesh.rotation.y += d * Math.PI / 4; }
-addEventListener("keydown", e => { if (!INSIDE.carry) return; if (e.code === "KeyQ") turnCarry(1); if (e.code === "KeyE") turnCarry(-1); });
+addEventListener("keydown", e => { if (!INSIDE.carry) return; if (e.code === "KeyQ") turnCarry(1); if (e.code === "KeyE" || e.code === "KeyR") turnCarry(-1); });   // R turns it too, as in the builder
 /* ---------- the ACTION button ---------- */
 function interiorAction() {
   if (!(GG && mission && mission.def.free) || (typeof carDriving === "function" && carDriving())) return false;
@@ -15419,7 +15473,7 @@ if (GG) {
   const _al = actionLabel; actionLabel = function () { const l = interiorLabel(); return l || _al.apply(this, arguments); };
   const _tti = townTick; townTick = function (dt) { _tti(dt); try { if (typeof landTick === "function") landTick(); if ((INSIDE.t += dt) > 0.4) { INSIDE.t = 0; intPadsTick(); } carryTick();
     // inside, the pad at your feet pulses too; and LB / RB turn what you carry
-    const g = typeof getPad === "function" && getPad(); if (g && INSIDE.carry) { const lb = !!(g.buttons[4] && g.buttons[4].pressed), rb = !!(g.buttons[5] && g.buttons[5].pressed); if (lb && !INSIDE.lb) turnCarry(1); if (rb && !INSIDE.rb) turnCarry(-1); INSIDE.lb = lb; INSIDE.rb = rb; }
+    const g = typeof getPad === "function" && getPad(); if (g && INSIDE.carry) { const lb = !!(g.buttons[4] && g.buttons[4].pressed), rb = !!(g.buttons[5] && g.buttons[5].pressed); const r3 = !!(g.buttons[11] && g.buttons[11].pressed); if (lb && !INSIDE.lb) turnCarry(1); if ((rb && !INSIDE.rb) || (r3 && !INSIDE.r3)) turnCarry(-1); INSIDE.lb = lb; INSIDE.rb = rb; INSIDE.r3 = r3; }   // pressing the right stick in turns it too
   } catch (e) { console.warn(e); } };
 }
 BOOTLOG("game_extras.js");
@@ -15558,7 +15612,7 @@ function dentCar(c, end, amount) {
 // a hard knock on anything (a wall, a car): the drop in speed says how hard
 { let lastV = 0, lastT = 0; setInterval(() => { const c = GILL_CARS.driving, now = performance.now(), gap = now - lastT; lastT = now; if (!c || c.kind.ride) { lastV = 0; return; } const v = CAR.v || 0;
   // a crash is a sudden stop against something, in a tenth of a second; a slow frame (the phone catching up) or braking is not one
-  if (gap < 160 && Math.abs(lastV) - Math.abs(v) > 7) { dentCar(c, Math.sign(lastV) || 1, Math.min(1, (Math.abs(lastV) - Math.abs(v)) / 30)); popText("CRASH");
+  if (false && gap < 160 && Math.abs(lastV) - Math.abs(v) > 7) {   // off: braking hard read as a crash (the dent still comes from hitting someone) dentCar(c, Math.sign(lastV) || 1, Math.min(1, (Math.abs(lastV) - Math.abs(v)) / 30)); popText("CRASH");
     // what was it? sent with the smoothness reports, so a crash with nothing there can be traced
     try { const px = koda.pos.x, pz = koda.pos.z, near = blockers.filter(b => px > b.minX - 4 && px < b.maxX + 4 && pz > b.minZ - 4 && pz < b.maxZ + 4).slice(0, 4).map(b => ({ w: +(b.maxX - b.minX).toFixed(1), d: +(b.maxZ - b.minZ).toFixed(1), h: +((b.top || 0) - (b.base || 0)).toFixed(1), k: Object.keys(b).filter(k => b[k] === true).join(","), vis: b.mesh ? !!b.mesh.visible : null }));
       const cars = GILL_CARS.TRAFFIC.concat(GILL_CARS.PARKED_CARS).filter(o => o !== c).map(o => { const p = o.g ? o.g.position : o; return { d: +Math.hypot(p.x - px, p.z - pz).toFixed(1), vis: o.g ? o.g.visible : null, kind: o.kind && o.kind.m }; }).filter(o => o.d < 7);
@@ -15702,7 +15756,8 @@ function deliver(room) {
 // Shops and taverns have someone behind the counter, who sells you the furniture and parts on the phone's shop.
 async function addKeeper(room) {
   const kind = INT_OF[room.h.type]; if (kind !== "shop" && kind !== "tavern") return;
-  const a = await makeActor("townsfolk/" + TOWNSFOLK[Math.floor(Math.abs(Math.sin(room.h.x * 7.1 + room.h.z)) * TOWNSFOLK.length)] + ".glb", 1.65).catch(() => null);
+  const staff = TOWNSFOLK.filter(n => !/musician|crew/.test(n));   // behind a counter: someone who works there, not a busker
+  const a = await makeActor("townsfolk/" + staff[Math.floor(Math.abs(Math.sin(room.h.x * 7.1 + room.h.z)) * staff.length)] + ".glb", 1.65).catch(() => null);
   if (!a || !INSIDE.in || INSIDE.in.room !== room) return;
   a.pos.set(room.cx, INT_Y, room.cz - (kind === "tavern" ? 4.0 : 3.5)); a.face(0, 1); a.play("idle"); room.g.add(a.root); room.keeper = a;
 }
@@ -19477,11 +19532,11 @@ function crowdTick(dt) {
    The map grew far past where the enforcers were first placed, so out in free roam they now walk the towns round
    you the same way the animals and the traffic do: a few patrols, each on its beat along the streets near you, come
    and go as you travel, and never appear where you're looking. Rules (tweak here): PATROL.N how many near you. */
-const PATROL = { N: phone ? 3 : 6, at: 0, busy: false };
+const PATROL = { N: phone ? 6 : 12, at: 0, busy: false };
 const PATROL_KINDS = ["sentinel", "guard", "street-warden", "hunter", "handler"];
 function patrolTick() {
   if (!GG || !koda || !(state === "play" && mission && mission.def.free) || (typeof myWorld !== "undefined" && myWorld)) return;
-  const now = performance.now(); if (now - PATROL.at < 3000) return; PATROL.at = now;
+  const now = performance.now(); if (now - PATROL.at < 1500) return; PATROL.at = now;
   const px = koda.pos.x, pz = koda.pos.z;
   // too far, and not after you: gone
   for (let i = enemies.length - 1; i >= 0; i--) { const e = enemies[i]; if (!e.roam) continue; const d = Math.hypot(e.a.pos.x - px, e.a.pos.z - pz);
@@ -19495,8 +19550,10 @@ function patrolTick() {
     if (d < 70 || d > 160) continue;
     camera.getWorldDirection(_spV); const vx = x - camera.position.x, vz = z - camera.position.z; if ((vx * _spV.x + vz * _spV.z) / (Math.hypot(vx, vz) || 1) / (Math.hypot(_spV.x, _spV.z) || 1) > 0.2) continue;
     if (onRoad(x, z, 0.5) || blocked(x, z, 0.6)) continue;
+    if (enemies.some(e => e.roam && Math.hypot(e.a.pos.x - x, e.a.pos.z - z) < 45)) continue;   // spread out: one patrol to a street
     // the beat: up and down this stretch of pavement and round the corner
     const route = []; for (const s of [0, 0.5, 1, 0.5]) { const sx = ax + ux * L * s - uz * off, sz = az + uz * L * s + ux * off, f = freeSpot(sx, sz, 0.6); route.push(new THREE.Vector3(f.x, floorAt(f.x, f.z), f.z)); }
+    if (route[0].distanceTo(route[2]) < 8) continue;   // a beat to walk, not a spot to stand on
     const kind = PATROL_KINDS[Math.floor(Math.random() * PATROL_KINDS.length)]; PATROL.busy = true;
     makeActor(kind + ".glb", ENEMIES[kind] || 1.9).then(a => {
       if (!a || !(mission && mission.def.free)) return;
@@ -19531,7 +19588,9 @@ function storeBranches() {
     const cx = t.x + t.w / 2, cz = t.z + t.h / 2;
     const h = GG_HOUSES.filter(h => (h.type === "mall" || h.type === "shopstrip") && h.x > t.x && h.x < t.x + t.w && h.z > t.z && h.z < t.z + t.h).sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz))[0];
     if (!h) continue;
-    const yaw = h.yaw ?? ggFacing(h), out = (h.d || 12) / 2 + 2.5;
+    // the branch stands nearly twice the size of the shops round it
+    h.big = 1.8; if (h.made && typeof ggUnmake === "function") ggUnmake(h);
+    const yaw = h.yaw ?? ggFacing(h), out = (h.d || 12) * h.big / 2 + 2.5;
     STORE.branches.push({ h, town: t.name, x: h.x + Math.sin(yaw) * out, z: h.z + Math.cos(yaw) * out, yaw });
   }
 }
@@ -19543,15 +19602,15 @@ function storeSign(b) {
   g.fillStyle = "#fff"; g.textAlign = "left"; g.font = "900 104px Inter, Arial, sans-serif"; g.fillText("FEELZ", 236, 92); g.font = "800 52px Inter, Arial, sans-serif"; g.fillText("SUPERMARKET", 240, 172);
   g.fillStyle = "#14733a"; g.font = "800 26px Inter, Arial, sans-serif"; g.fillText("FRESH FROM OUR FARMERS · " + (b.town || "").toUpperCase(), 240, 236);
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(8, 2), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.15 }));
-  const ht = (GG_MODEL[b.h.type] || [0, 6])[1] || 6, fy = b.h.yaw ?? ggFacing(b.h), front = (b.h.d || 12) / 2 + 0.15;
-  m.position.set(b.h.x + Math.sin(fy) * front, groundAt(b.h.x, b.h.z) + Math.min(ht * 0.8, 7), b.h.z + Math.cos(fy) * front); m.rotation.y = fy; scene.add(m); return m;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(13, 3.25), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.15 }));
+  const B = b.h.made, fy = b.h.yaw ?? ggFacing(b.h), ht = B ? B.top - B.base : 8, front = B ? (Math.abs(Math.sin(fy)) > 0.5 ? (B.maxX - B.minX) : (B.maxZ - B.minZ)) / 2 + 0.15 : (b.h.d || 12) * 0.9 + 0.15;
+  m.position.set(b.h.x + Math.sin(fy) * front, groundAt(b.h.x, b.h.z) + Math.min(ht * 0.78, 11), b.h.z + Math.cos(fy) * front); m.rotation.y = fy; scene.add(m); return m;
 }
 const storeNearBranch = () => koda && STORE.branches.find(b => Math.hypot(b.x - koda.pos.x, b.z - koda.pos.z) < 5);
 function storeTick() {
   if (!GG || !koda) return; storeBranches();
   // signs on the branches near you
-  for (const b of STORE.branches) { const d = Math.hypot(b.x - koda.pos.x, b.z - koda.pos.z); if (d < 400 && !b.sign && b.h.made) b.sign = storeSign(b); else if (d > 500 && b.sign) { scene.remove(b.sign); b.sign.material.map.dispose(); b.sign.material.dispose(); b.sign = null; } }
+  for (const b of STORE.branches) { const d = Math.hypot(b.x - koda.pos.x, b.z - koda.pos.z); if (d < 400 && !b.sign && b.h.made && b.h.made.mesh && b.h.made.mesh.scale.x > 0) b.sign = storeSign(b); else if (d > 500 && b.sign) { scene.remove(b.sign); b.sign.material.map.dispose(); b.sign.material.dispose(); b.sign = null; } }
   yardTick();
 }
 
@@ -19708,6 +19767,14 @@ const storeDelivery = () => { if (!koda) return null; const b = STORE.branches.f
 // on foot, one animal in your arms at a time
 { const _gi = giveItem; giveItem = function (k, n) { if (CATCHABLE[k] && koda && Object.keys(CATCHABLE).reduce((s, q) => s + (life.items[q] || 0), 0) >= 1 && !farmVanNear(koda.pos.x, koda.pos.z, 25)) { toast("You can carry one animal at a time. Bring the farm van to move more.", 3); return false; } return _gi.apply(this, arguments); }; }
 
+/* ---------- shops you walk into: the shelves and the till sell Feelz Supermarket's goods ----------
+   Inside a shop, walk up to any shelf, fridge or the counter and press ACTION: the store's goods are there to buy
+   (and eat), at the same prices as every Feelz Supermarket. No circle to stand in: the shelf itself. */
+const shelfNear = () => { if (typeof INSIDE === "undefined" || !INSIDE.in || !INSIDE.in.room || !koda) return null;
+  return INSIDE.in.room.items.find(e => e.blk && /grocershelf|fridge|shopcounter/.test(e.it[0]) && koda.pos.x > e.blk.minX - 1.4 && koda.pos.x < e.blk.maxX + 1.4 && koda.pos.z > e.blk.minZ - 1.4 && koda.pos.z < e.blk.maxZ + 1.4) || null; };
+{ const _act = action; action = function () { if (koda && state === "play" && shelfNear()) { WEB.shopTab = "buy"; webShow(true, "shop"); storeLoad().then(() => WEB.open && webDraw()); return true; } return _act.apply(this, arguments); };
+  const _al = actionLabel; actionLabel = function () { if (koda && state === "play" && shelfNear()) return /shopcounter/.test(shelfNear().it[0]) ? "PAY" : "SHOP"; return _al.apply(this, arguments); }; }
+
 /* ---------- round corners, and a car that swings round them ----------
    Where two roads meet, the corner between them is rounded off: the tar and its kerb sweep round in a curve
    (radius CORNER.R) instead of meeting at a sharp right angle, the way real street corners are built.
@@ -19733,7 +19800,7 @@ function cornerLegs(n) {
 // the rounded corner between two neighbouring ways out: the sharp corner P where their edges meet, and the arc
 function cornerFillet(A, B, n, R, out) {
   let gap = B.a - A.a; if (gap <= 0) gap += Math.PI * 2;
-  if (gap < 0.5 || gap > 2.75) return null;   // too tight a V, or near enough straight on: no corner to round
+  if (gap < 1.05 || gap > 2.1) return null;   // only true corners, 60 to 120 degrees: a sharp V or a shallow fork keeps its plain edge
   const side = (d, toward) => { const nx = -d.dz, nz = d.dx; return nx * toward.dx + nz * toward.dz > 0 ? [nx, nz] : [-nx, -nz]; };
   const nA = side(A, B), nB = side(B, A);
   const meet = (oa, ob) => {   // where line A (pushed out oa) crosses line B (pushed out ob)
@@ -20031,7 +20098,7 @@ function stackDraw(which) {
     return `<button class="scard ${cls}${open ? "" : " locked"}" data-i="${i}" style="background-image:url('${stackArt(i, m.extra)}');z-index:${50 - Math.abs(d)}" ${d === 0 && open ? "" : "disabled"}>
       <span class="sc-in"><span class="sc-n">${num}</span><span class="sc-t" style="display:block">${m.song}</span><span class="sc-g">${b ? "Best: " + b.grade : open ? "Press to play" : which === "more" && !save.best[0] ? "Play Mission 1 to open" : "Locked"}</span></span></button>`;
   }).reverse().join("");
-  el.innerHTML = `<p class="stack-head">${which === "main" ? "Main missions" : "More missions"}<em>${which === "main" ? "G.I.L.L." : "Feelz Run songs"}</em></p>
+  el.innerHTML = `<p class="stack-head"><span>${which === "main" ? "Main missions" : "More missions"}</span><em>${which === "main" ? "G.I.L.L." : "Feelz Run songs"}</em></p>
     <div class="stack-deck">${cards}</div>
     <div class="stack-nav"><button data-s="-1" aria-label="Back">‹</button><span>${at + 1} / ${list.length}</span><button data-s="1" aria-label="Next">›</button></div>`;
   el.querySelectorAll(".stack-nav button").forEach(b => b.onclick = () => { STACKS[which] += +b.dataset.s; if (STACKS[which] >= list.length) STACKS[which] = 0; if (STACKS[which] < 0) STACKS[which] = list.length - 1; stackDraw(which); if (typeof sfxUnlock === "function") try { sfxUnlock(); } catch (e) { } });
@@ -20042,10 +20109,13 @@ function stacksDraw() {
   const nextMain = Math.min(save.unlocked, STORY_N - 1); if (!STACKS.set) { STACKS.main = nextMain; STACKS.set = true; }
   stackDraw("main"); stackDraw("more");
 }
-{ const _tt = toTitle; toTitle = function () { _tt.apply(this, arguments); try { stacksDraw(); holoStart(); } catch (e) { console.warn(e); } }; }
+{ const _tt = toTitle; toTitle = function () { _tt.apply(this, arguments); try { stacksDraw(); holoStart(); } catch (e) { console.warn(e); }
+    // while you're on the title, the graphics card learns every material in the city (in the background where it can),
+    // so the first moments of play don't stop to do it
+    if (!toTitle.warmed && renderer.compileAsync) { toTitle.warmed = true; setTimeout(() => { try { renderer.compileAsync(scene, camera).catch(() => { }); } catch (e) { } }, 1500); } }; }
 
 /* ---------- the hologram ---------- */
-const HOLO = { SPIN: 0.08, FPS: phone ? 24 : 40, r: null, scene: null, cam: null, yaw: 0.6, tilt: 0.9, zoom: 1, drag: null, last: 0, raf: 0, made: false, idle: 0 };
+const HOLO = { SPIN: 0.08, FPS: phone ? 24 : 40, r: null, scene: null, cam: null, yaw: 0.6, tilt: 0.62, UP: 5, zoom: 1, drag: null, last: 0, raf: 0, made: false, idle: 0 };
 function holoMake() {
   if (HOLO.made || !GG) return; const cv = $("holoCv"); if (!cv) return; HOLO.made = true;
   const r = new THREE.WebGLRenderer({ canvas: cv, antialias: !phone, alpha: true, powerPreference: "low-power" });
@@ -20055,15 +20125,19 @@ function holoMake() {
   const glow = (c, o) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
   // the land: a fine wire sheet that rises with the hills
   { const N = phone ? 70 : 110, M = Math.round(N * H / W), g = new THREE.PlaneGeometry(W, H, N, M); g.rotateX(-Math.PI / 2); g.translate(W / 2, 0, H / 2);
-    const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); p.setY(i, Math.max(-2, terrainAt(x, z)) * 1.6); }
+    const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); p.setY(i, Math.max(-2, terrainAt(x, z)) * HOLO.UP); }
     root.add(new THREE.Mesh(g, Object.assign(glow(0x2a7fb0, 0.07), { wireframe: true }))); }
+  // a slab under it all, glowing at its edges, so it reads as a model standing on a table
+  { const slab = new THREE.BoxGeometry(W, 60, H); slab.translate(W / 2, -32, H / 2);
+    root.add(new THREE.Mesh(slab, new THREE.MeshBasicMaterial({ color: 0x06121e, transparent: true, opacity: 0.85 })));
+    root.add(new THREE.LineSegments(new THREE.EdgesGeometry(slab), new THREE.LineBasicMaterial({ color: 0x7fd3ff, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending }))); }
   // the water
   { const pos = []; const C = 24; for (let z = 0; z < H; z += C) for (let x = 0; x < W; x += C) if (GGR.at(x + C / 2, z + C / 2) === "w") pos.push(x, 0.5, z, x + C, 0.5, z, x + C, 0.5, z + C, x, 0.5, z, x + C, 0.5, z + C, x, 0.5, z + C);
     if (pos.length) { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); root.add(new THREE.Mesh(g, glow(0x1d4fff, 0.35))); } }
   // the roads, brighter the bigger they are
   for (const [cls, col, op] of [["highway", 0xbff6ff, 0.95], ["main", 0x7fe3ff, 0.75], ["street", 0x48b8e8, 0.5]]) {
     const pos = []; for (const r2 of WD.roads) { const c = r2.cls === "highway" || r2.cls === "main" ? r2.cls : "street"; if (c !== cls || r2.cls === "driveway") continue;
-      for (let k = 0; k + 1 < r2.points.length; k++) { const [ax, az] = r2.points[k], [bx, bz] = r2.points[k + 1]; pos.push(ax, terrainAt(ax, az) * 1.6 + 1, az, bx, terrainAt(bx, bz) * 1.6 + 1, bz); } }
+      for (let k = 0; k + 1 < r2.points.length; k++) { const [ax, az] = r2.points[k], [bx, bz] = r2.points[k + 1]; pos.push(ax, terrainAt(ax, az) * HOLO.UP + 1, az, bx, terrainAt(bx, bz) * HOLO.UP + 1, bz); } }
     if (!pos.length) continue; const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     root.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false }))); }
   // every building: a glowing box its own height, edges brighter than the faces
@@ -20072,8 +20146,8 @@ function holoMake() {
       vertexShader: "varying vec2 vUv; varying float vH; void main(){ vUv = uv; vec4 w = instanceMatrix * vec4(position,1.0); vH = position.y; gl_Position = projectionMatrix * modelViewMatrix * w; }",
       fragmentShader: "uniform vec3 uC; varying vec2 vUv; varying float vH; void main(){ float e = max(max(smoothstep(0.86,1.0,vUv.x), smoothstep(0.14,0.0,vUv.x)), max(smoothstep(0.86,1.0,vUv.y), smoothstep(0.14,0.0,vUv.y))); gl_FragColor = vec4(uC * (0.18 + 0.9*e) * (0.6 + 0.6*vH), 0.22 + 0.7*e); }" });
     const list = GG_HOUSES.filter(h => h.type !== "trafficlight"), im = new THREE.InstancedMesh(box, mat, list.length), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), Sv = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
-    list.forEach((h, i) => { const spec = (typeof GG_MODEL !== "undefined" && GG_MODEL[h.type]) || [0, 6, 10], ht = Math.max(3, spec[1]) * 2.2, w = Math.max(4, h.w || spec[2] * 0.7), d = Math.max(4, h.d || spec[2] * 0.7);
-      Q.setFromAxisAngle(Y, h.yaw || 0); P.set(h.x, terrainAt(h.x, h.z) * 1.6, h.z); Sv.set(w, ht, d); M.compose(P, Q, Sv); im.setMatrixAt(i, M); });
+    list.forEach((h, i) => { const spec = (typeof GG_MODEL !== "undefined" && GG_MODEL[h.type]) || [0, 6, 10], ht = Math.max(3, spec[1]) * 4.5, w = Math.max(4, h.w || spec[2] * 0.7), d = Math.max(4, h.d || spec[2] * 0.7);
+      Q.setFromAxisAngle(Y, h.yaw || 0); P.set(h.x, terrainAt(h.x, h.z) * HOLO.UP, h.z); Sv.set(w, ht, d); M.compose(P, Q, Sv); im.setMatrixAt(i, M); });
     root.add(im); }
   // the stations and the town names
   for (const k of GG.marks.filter(k => k.type === "station")) { const m = new THREE.Mesh(new THREE.CylinderGeometry(10, 10, 90, 10, 1, true), glow(0xff5fd2, 0.55)); m.position.set(k.x, 45, k.z); root.add(m); }
@@ -20093,7 +20167,8 @@ function holoStart() { if (!GG) return; holoMake(); if (!HOLO.r || HOLO.raf) ret
 function holoFrame(now) {
   HOLO.raf = 0; if ($("title").classList.contains("hidden")) { holoFree(); return; }
   HOLO.raf = requestAnimationFrame(holoFrame);
-  if (now - HOLO.last < 1000 / HOLO.FPS) return; const dt = HOLO.last ? Math.min(0.1, (now - HOLO.last) / 1000) : 0; HOLO.last = now;
+  const fps = $("playBtn") && $("playBtn").disabled ? 6 : HOLO.FPS;   // while the city is still loading it turns slowly, so the loading isn't held up
+  if (now - HOLO.last < 1000 / fps) return; const dt = HOLO.last ? Math.min(0.1, (now - HOLO.last) / 1000) : 0; HOLO.last = now;
   // the right stick turns and tilts it (in the menus it has no other job)
   try { const g = getPad(); if (g) { const ax = g.axes[2] || 0, ay = g.axes[3] || 0; if (Math.abs(ax) > 0.15) { HOLO.yaw -= ax * dt * 2.2; HOLO.idle = 0; } if (Math.abs(ay) > 0.15) { HOLO.tilt = clamp(HOLO.tilt + ay * dt * 1.4, 0.35, 1.45); HOLO.idle = 0; } } } catch (e) { }
   HOLO.idle += dt; if (HOLO.idle > 3 && !HOLO.drag) HOLO.yaw += HOLO.SPIN * dt;
@@ -20116,6 +20191,422 @@ function holoFree() {
   HOLO.r.dispose(); try { HOLO.r.forceContextLoss(); } catch (e) { }
   const old = $("holoCv"), cv = old.cloneNode(false); old.replaceWith(cv);   // a fresh canvas for next time
   HOLO.r = null; HOLO.scene = null; HOLO.made = false;
+}
+
+/* the stacks on a controller: with a card (or a stack's arrow) picked, left and right on the stick or d-pad flip
+   through that stack, and A plays the card on top; up and down move off it as usual */
+function stackFocus(which) {
+  const el = $(which === "main" ? "stackMain" : "stackMore"); if (!el) return;
+  const front = el.querySelector(".scard:not(.gone):not(.back1):not(.back2):not([disabled])") || el.querySelector('.stack-nav button[data-s="1"]');
+  if (front) padFocus(front);
+}
+{ const _pm = padMenu; padMenu = function (id, x, z, mag, pressA) {
+    const el = id === "title" && padNav.el && padNav.el.closest && padNav.el.closest(".stack");
+    if (el && mag > 0.5 && Math.abs(x) > Math.abs(z)) {
+      const now = performance.now(), d = x > 0 ? "r" : "l";
+      if (d !== padNav.dir || now - padNav.t > (padNav.rep ? 220 : 380)) {
+        padNav.rep = d === padNav.dir; padNav.t = now; padNav.dir = d;
+        const which = el.id === "stackMain" ? "main" : "more", n = S.missions.filter((m, i) => which === "main" ? i < STORY_N : i >= STORY_N).length;
+        STACKS[which] = (STACKS[which] + (d === "r" ? 1 : -1) + n) % n; stackDraw(which); stackFocus(which);
+        if (typeof sfxUnlock === "function") try { sfxUnlock(); } catch (e) { }
+      }
+      if (pressA && padNav.el && !padNav.el.disabled) padNav.el.click();
+      return;
+    }
+    return _pm.apply(this, arguments);
+  }; }
+// a click on an arrow redraws the stack: the controller's pick stays on that stack
+{ const _sd = stackDraw; stackDraw = function (which) {
+    const had = padNav.el && padNav.el.closest && padNav.el.closest(which === "main" ? "#stackMain" : "#stackMore"), arrow = had && padNav.el.dataset && padNav.el.dataset.s;
+    _sd.apply(this, arguments);
+    if (!had) return;
+    // the arrow you pressed stays picked, so you can press it again; otherwise the card on top
+    const el = $(which === "main" ? "stackMain" : "stackMore"), a = arrow && el.querySelector(`.stack-nav button[data-s="${arrow}"]`);
+    if (a) padFocus(a); else stackFocus(which); }; }
+
+/* ---------- clothes: what Koda wears, in any colour ----------
+   Everyone plays Koda, so what makes him yours is how he looks. Every piece he already wears takes any colour: the
+   beanie, the mask, the jacket, the gloves, the pants and the boots. Each piece is found on his own rig (which bone
+   moves that part of him, and how high it sits), so the colour goes exactly on that piece and his skin is never
+   touched. You change at a clothing store: there's one in every town, on the map. Koda stands in front of you and
+   changes as you pick. Kept with the save, and friends see your colours too.
+   Rules (tweak here): WARD.PRICE what a change costs (0: free). */
+const WARD = { PRICE: 0, PARTS: [["beanie", "Beanie"], ["mask", "Mask"], ["jacket", "Jacket"], ["gloves", "Wristbands"], ["pants", "Pants"], ["boots", "Boots"]], stores: [], open: false, part: "beanie" };
+// as many colours as fit: every hue in light, mid and deep shades, the greys, then the earth tones
+const WARD_COLOURS = (() => {
+  const out = ["#ffffff", "#e6e6e6", "#c8c8c8", "#a0a0a0", "#787878", "#505050", "#2e2e2e", "#151515"];
+  const hsl = (h, s, l) => { const a = s * Math.min(l, 1 - l), f = n => { const k = (n + h / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); }; return "#" + [f(0), f(8), f(4)].map(v => Math.round(v * 255).toString(16).padStart(2, "0")).join(""); };
+  for (let h = 0; h < 360; h += 15) for (const [s, l] of [[0.95, 0.78], [0.9, 0.6], [0.85, 0.45], [0.8, 0.3]]) out.push(hsl(h, s, l));
+  out.push("#f5e6c8", "#e0c9a6", "#c8a27a", "#a47551", "#7b5236", "#5a3a24", "#3e2a1c", "#c2b280", "#8a8d5b", "#556b2f", "#6b7b8c", "#2f4f6f", "#7d1d2c", "#d4af37", "#b87333", "#e8a08a");
+  return out;
+})();
+const WARD_IDX = { beanie: 0, mask: 1, jacket: 2, gloves: 3, pants: 4, boots: 5 };
+// Which piece each part of his body is: the bone that moves it most, and how high it sits (in his own height, 0 to 1)
+function wardRegions(geo, bones) {
+  if (geo.userData.ward) return; const pos = geo.attributes.position, si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight; if (!si || !sw) return;
+  let y0 = Infinity, y1 = -Infinity; for (let i = 0; i < pos.count; i++) { const y = pos.getY(i); if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  const H = Math.max(1e-6, y1 - y0), a1 = new Float32Array(pos.count * 3), a2 = new Float32Array(pos.count * 3);
+  const top = i => { let best = 0, bw = -1; for (let k = 0; k < 4; k++) { const w = sw.getComponent(i, k); if (w > bw) { bw = w; best = si.getComponent(i, k); } } return (bones[best] && bones[best].name || "").replace(/^mixamorig:?/i, ""); };
+  // the middle of his head, front to back: the mask is on the front of his face, the hood is behind
+  let hz = 0, hn = 0; for (let i = 0; i < pos.count; i++) if (/Head/i.test(top(i))) { hz += pos.getZ(i); hn++; } hz = hn ? hz / hn : 0;
+  for (let i = 0; i < pos.count; i++) {
+    let best = 0, bw = -1; for (let k = 0; k < 4; k++) { const w = sw.getComponent(i, k); if (w > bw) { bw = w; best = si.getComponent(i, k); } }
+    const name = (bones[best] && bones[best].name || "").replace(/^mixamorig:?/i, ""), y = (pos.getY(i) - y0) / H;
+    let r;
+    if (/Head/i.test(name)) r = y > WARD.CUT.beanie ? "beanie" : pos.getZ(i) > hz ? "mask" : "jacket";   // the back of his head below the beanie is the hood
+    else if (/Neck/i.test(name)) r = "jacket";
+    else if (/Hand|Thumb|Index|Middle|Ring|Pinky/i.test(name)) r = "gloves";
+    else if (/Foot|Toe/i.test(name)) r = "boots";
+    else if (/Leg/i.test(name)) r = y < WARD.CUT.boots ? "boots" : "pants";
+    else if (/Hips/i.test(name)) r = y > WARD.CUT.waist ? "jacket" : "pants";
+    else r = "jacket";   // spine, shoulders, arms
+    const j = WARD_IDX[r]; (j < 3 ? a1 : a2)[i * 3 + (j % 3)] = 1;
+  }
+  geo.setAttribute("aWard1", new THREE.BufferAttribute(a1, 3)); geo.setAttribute("aWard2", new THREE.BufferAttribute(a2, 3)); geo.userData.ward = true;
+}
+// where the pieces meet, as a share of his height (worked out on his model: the beanie's rim at the forehead, the
+// jacket's hem below the belt, the boots' tops above the ankle)
+WARD.CUT = { beanie: 0.915, neck: 0.83, waist: 0.53, boots: 0.1 };
+// his own materials, taught to colour each piece: a darker piece takes the colour and keeps its folds and shading;
+// skin (warm and bright) and anything already coloured stays as it is
+function wardMaterial(mat, U) {
+  const m = mat.clone(), prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey ? mat.customProgramCacheKey.bind(mat) : () => "";
+  m.onBeforeCompile = (sh, r) => { try { if (prev) prev.call(m, sh, r); } catch (e) { } Object.assign(sh.uniforms, U);
+    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute vec3 aWard1; attribute vec3 aWard2; varying vec3 vW1; varying vec3 vW2;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvW1 = aWard1; vW2 = aWard2;");
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec3 uWC[6]; uniform float uWOn[6]; varying vec3 vW1; varying vec3 vW2;")
+      .replace("#include <map_fragment>", `#include <map_fragment>
+        { float mx = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), mn = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)), sat = (mx - mn) / max(mx, 0.001), lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          float cloth = 1.0 - smoothstep(0.22, 0.4, sat);   // fabric is grey or black; skin is warm
+          float w[6]; w[0] = vW1.x; w[1] = vW1.y; w[2] = vW1.z; w[3] = vW2.x; w[4] = vW2.y; w[5] = vW2.z;
+          vec3 c = vec3(0.0); float on = 0.0;
+          for (int k = 0; k < 6; k++) { c += uWC[k] * w[k] * uWOn[k]; on += w[k] * uWOn[k]; }
+          if (on > 0.001) { c /= on; diffuseColor.rgb = mix(diffuseColor.rgb, c * (0.42 + 1.7 * lum), clamp(on, 0.0, 1.0) * cloth); } }`);
+  };
+  m.customProgramCacheKey = () => "ward|" + prevKey(); return m;
+}
+function wardApply(actor, ward) {
+  const root = actor && (actor.model || actor.root); if (!root) return;
+  if (!actor.wardU) {
+    actor.wardU = { uWC: { value: [0, 1, 2, 3, 4, 5].map(() => new THREE.Color()) }, uWOn: { value: [0, 0, 0, 0, 0, 0] } };
+    root.traverse(o => { if (!o.isSkinnedMesh || !o.skeleton) return; wardRegions(o.geometry, o.skeleton.bones); if (!o.geometry.userData.ward) return;
+      o.material = Array.isArray(o.material) ? o.material.map(mt => wardMaterial(mt, actor.wardU)) : wardMaterial(o.material, actor.wardU); });
+  }
+  const U = actor.wardU;
+  for (const [k] of WARD.PARTS) { const i = WARD_IDX[k], c = ward && ward[k]; U.uWOn.value[i] = c ? 1 : 0; if (c) U.uWC.value[i].set(c); }
+}
+{ const _ag = applyGear; applyGear = function (actor, gear) { try { wardApply(actor, gear && gear._ward); } catch (e) { console.warn(e); } return _ag.apply(this, arguments); }; }
+
+/* ---------- the clothing stores: one in every town ---------- */
+function wardStores() {
+  if (!GG || WARD.made) return; WARD.made = true; if (typeof storeBranches === "function") storeBranches();
+  const used = new Set((typeof STORE !== "undefined" ? STORE.branches : []).map(b => b.h));
+  for (const t of GG.towns) {
+    const cx = t.x + t.w / 2, cz = t.z + t.h / 2;
+    const h = GG_HOUSES.filter(h => /shopstrip|mall|barbershop|phoneshop/.test(h.type) && !used.has(h) && h.x > t.x && h.x < t.x + t.w && h.z > t.z && h.z < t.z + t.h).sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz))[0];
+    if (!h) continue; used.add(h);
+    const yaw = h.yaw ?? ggFacing(h), out = (h.d || 10) / 2 + 2.2;
+    WARD.stores.push({ h, town: t.name, x: h.x + Math.sin(yaw) * out, z: h.z + Math.cos(yaw) * out, yaw });
+  }
+  if (typeof LEGEND !== "undefined" && !LEGEND.el) LEGEND.cats = null;   // the legend picks them up
+}
+function wardSign(s) {
+  const c = document.createElement("canvas"); c.width = 1024; c.height = 256; const g = c.getContext("2d");
+  const gr = g.createLinearGradient(0, 0, 1024, 0); gr.addColorStop(0, "#1b1230"); gr.addColorStop(1, "#3a1d5c"); g.fillStyle = gr; g.fillRect(0, 0, 1024, 256);
+  g.fillStyle = "#c9a0ff"; g.fillRect(0, 222, 1024, 34);
+  g.font = "900 110px Inter, Arial, sans-serif"; g.fillStyle = "#fff"; g.textBaseline = "middle"; g.fillText("KODA'S", 40, 92); g.fillStyle = "#c9a0ff"; g.fillText("THREADS", 470, 92);
+  g.font = "800 40px Inter, Arial, sans-serif"; g.fillStyle = "rgba(255,255,255,.85)"; g.fillText("CLOTHES IN EVERY COLOUR · " + (s.town || "").toUpperCase(), 44, 178);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(7, 1.75), new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.2, roughness: 0.6 }));
+  const ht = (GG_MODEL[s.h.type] || [0, 5])[1] || 5, fy = s.h.yaw ?? ggFacing(s.h), front = (s.h.d || 10) / 2 + 0.2;
+  m.position.set(s.h.x + Math.sin(fy) * front, groundAt(s.h.x, s.h.z) + Math.min(ht * 0.82, 6.5), s.h.z + Math.cos(fy) * front); m.rotation.y = fy; scene.add(m); return m;
+}
+const wardNear = () => koda && WARD.stores.find(s => Math.hypot(s.x - koda.pos.x, s.z - koda.pos.z) < 4.5);
+function wardTick() {
+  if (!GG || !koda) return; wardStores();
+  for (const s of WARD.stores) { const d = Math.hypot(s.x - koda.pos.x, s.z - koda.pos.z); if (d < 400 && !s.sign && s.h.made) s.sign = wardSign(s); else if (d > 500 && s.sign) { scene.remove(s.sign); s.sign.material.map.dispose(); s.sign.material.dispose(); s.sign = null; } }
+}
+{ const _tt = townTick; townTick = function (dt) { _tt(dt); try { if ((wardTick.n = (wardTick.n || 0) + 1) % 25 === 0) wardTick(); } catch (e) { } }; }
+{ const _om = ownedMarks; ownedMarks = function () { const out = _om(); for (const s of WARD.stores) out.push({ x: s.x, z: s.z, col: "#c9a0ff", label: "CLOTHES", r: 4 }); return out; }; }
+// on the big map and in its legend: the clothing stores, and the Feelz Supermarkets
+if (typeof mapPlaces === "function") { const _mp = mapPlaces; mapPlaces = function () { const out = _mp.apply(this, arguments);
+  if (WARD.stores.length && !out.some(o => o.label === "CLOTHES")) for (const s of WARD.stores) out.push({ x: s.x, z: s.z, col: "#c9a0ff", label: "CLOTHES", glyph: "👕" });
+  if (typeof STORE !== "undefined" && STORE.branches.length && !out.some(o => o.label === "SUPERMARKET")) for (const b of STORE.branches) out.push({ x: b.x, z: b.z, col: "#22a04f", label: "SUPERMARKET", glyph: "🛒" });
+  return out; }; }
+
+/* ---------- the changing room ---------- */
+function wardShow(on) {
+  if (!WARD.el) {
+    const st = document.createElement("style"); st.textContent = `
+      #ward{position:fixed;right:max(16px,env(safe-area-inset-right));top:50%;transform:translateY(-50%);width:min(380px,46vw);max-height:92vh;overflow:auto;z-index:60;background:rgba(14,11,26,.92);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:16px;color:#fff;font-family:Inter,Arial,sans-serif;box-shadow:0 18px 50px rgba(0,0,0,.5);display:none}
+      #ward.show{display:block} #ward h2{margin:0;font:900 22px Inter,Arial,sans-serif} #ward p{margin:4px 0 12px;font-size:12px;color:rgba(255,255,255,.65)}
+      #ward .parts{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:12px}
+      #ward .parts button{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#fff;border-radius:10px;padding:9px 6px;font:800 12px Inter,Arial,sans-serif;cursor:pointer;display:flex;align-items:center;gap:6px;justify-content:center}
+      #ward .parts button.on{border-color:#c9a0ff;background:rgba(201,160,255,.18)} #ward .parts i{width:14px;height:14px;border-radius:4px;border:1px solid rgba(255,255,255,.4);display:inline-block}
+      #ward .sw{display:grid;grid-template-columns:repeat(12,1fr);gap:4px} #ward .sw button{aspect-ratio:1;border-radius:5px;border:1px solid rgba(255,255,255,.18);cursor:pointer;padding:0}
+      #ward .sw button.on{outline:2px solid #fff;outline-offset:1px} #ward .row{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+      #ward .row button,#ward .row label{flex:1;min-width:100px;border:0;border-radius:10px;padding:11px;font:800 13px Inter,Arial,sans-serif;cursor:pointer;text-align:center}
+      #ward .done{background:#c9a0ff;color:#14091f} #ward .ghost{background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.16)!important}
+      #ward input[type=color]{width:0;height:0;opacity:0;position:absolute}
+      @media (max-width:700px),(max-height:520px){#ward{width:min(330px,52vw);padding:10px}#ward .sw{grid-template-columns:repeat(10,1fr)}}`;
+    document.head.appendChild(st);
+    const el = document.createElement("div"); el.id = "ward"; document.body.appendChild(el); WARD.el = el;
+    el.addEventListener("click", e => { e.stopPropagation(); const b = e.target.closest("button"); if (!b) return;
+      if (b.dataset.part) { WARD.part = b.dataset.part; return wardDraw(); }
+      if (b.dataset.c !== undefined) return wardSet(WARD.part, b.dataset.c || null);
+      if (b.dataset.do === "done") return wardShow(false);
+      if (b.dataset.do === "all") return wardSet("*", null);
+      if (b.dataset.do === "acc") { wardShow(false); const sb = $("styleBtn"); if (sb) sb.click(); } });
+    el.addEventListener("input", e => { if (e.target.id === "wardPick") wardSet(WARD.part, e.target.value, true); });
+    for (const ev of ["pointerdown", "wheel", "touchstart"]) el.addEventListener(ev, e => e.stopPropagation());
+  }
+  WARD.open = on; WARD.el.classList.toggle("show", on);
+  if (on) {
+    // he turns to face you and stands still while you choose
+    if (koda) { input.sneak = false; koda.play("idle", { fade: 0.25 }); const f = forward(koda); window.GILL_NOCAM = true;
+      camera.position.set(koda.pos.x + f.x * 2.8 - f.y * 0.9, koda.pos.y + 1.35, koda.pos.z + f.y * 2.8 + f.x * 0.9); camera.lookAt(koda.pos.x - f.y * 0.55, koda.pos.y + 1.0, koda.pos.z + f.x * 0.55); }
+    wardDraw();
+  } else { window.GILL_NOCAM = false; if (koda) updateCamera(0, true); }
+}
+function wardDraw() {
+  const W = (save.gear && save.gear._ward) || {}, cur = W[WARD.part] || null;
+  WARD.el.innerHTML = `<h2>Koda's Threads</h2><p>Pick a piece, then a colour. He changes as you choose.${WARD.PRICE ? " Each change is " + WARD.PRICE + " cr." : ""}</p>
+    <div class="parts">${WARD.PARTS.map(([k, n]) => `<button data-part="${k}" class="${k === WARD.part ? "on" : ""}"><i style="background:${W[k] || "transparent"}"></i>${n}</button>`).join("")}</div>
+    <div class="sw">${WARD_COLOURS.map(c => `<button data-c="${c}" style="background:${c}" class="${cur === c ? "on" : ""}" aria-label="colour ${c}"></button>`).join("")}</div>
+    <div class="row"><label class="ghost">Any colour<input type="color" id="wardPick" value="${cur || "#c9a0ff"}"></label><button data-c="" class="ghost">Original ${WARD.PARTS.find(p => p[0] === WARD.part)[1].toLowerCase()}</button></div>
+    <div class="row"><button data-do="acc" class="ghost">Caps, glasses and more</button><button data-do="all" class="ghost">All original</button><button data-do="done" class="done">Done</button></div>`;
+}
+function wardSet(part, colour, live) {
+  const W = Object.assign({}, (save.gear && save.gear._ward) || {});
+  if (part === "*") for (const [k] of WARD.PARTS) delete W[k]; else if (colour) W[part] = colour; else delete W[part];
+  if (WARD.PRICE && colour && !live) { if ((life.coins || 0) < WARD.PRICE) { toast("Not enough credits.", 2); return; } life.coins -= WARD.PRICE; }
+  save.gear = Object.assign({}, save.gear || {}, { _ward: W }); writeSave(); wardApply(koda, W);
+  if (!live) wardDraw(); else { const i = WARD.el.querySelector(`.parts button[data-part="${part}"] i`); if (i) i.style.background = colour; }
+}
+// the store's door: ACTION goes in
+{ const _act = action; action = function () { if (koda && state === "play" && mission && mission.def.free && !(typeof carDriving === "function" && carDriving()) && wardNear()) { wardShow(true); return true; } return _act.apply(this, arguments); };
+  const _al = actionLabel; actionLabel = function () { if (koda && state === "play" && mission && mission.def.free && !(typeof carDriving === "function" && carDriving()) && wardNear()) return "CLOTHES"; return _al.apply(this, arguments); }; }
+// Esc closes it; walking off closes it
+addEventListener("keydown", e => { if (WARD.open && e.key === "Escape") wardShow(false); });
+// the title no longer dresses him: that happens in the stores now
+{ const sb = document.getElementById("styleBtn"); if (sb) sb.classList.add("hidden"); }
+
+/* ---------- your organisation: one name for all your businesses ----------
+   Register a name once, with a colour, at the Company Registry (in the Web app on your phone). Every business you
+   run carries it: your farm van says "<NAME> FARMS", your taxi "<NAME> TAXIS", in your colour. The name is yours
+   alone across the game and can't be changed; the colour can, any time. Kept on your account (or in this browser
+   when you're not signed in). Rules (tweak here): ORG.WORDS what each kind of vehicle's business is called. */
+const ORG = { me: null, loaded: false, pickCol: "#c9a0ff", msg: "", WORDS: { "v-kombi": "FARMS", "v-quantum": "TAXIS", "v-bakkie": "DELIVERIES", "v-truck": "HAULAGE", "v-bus": "BUSES" } };
+const ORG_COLOURS = ["#c9a0ff", "#8b5cf6", "#3a0ca3", "#1d4ed8", "#38bdf8", "#14b8a6", "#22a04f", "#4d7c0f", "#ffd23f", "#f2b544", "#ff7a1a", "#e0452b", "#b3121c", "#ff5d8f", "#5c3d2e", "#141518", "#6b6f78", "#e6e6e6"];
+try { ORG.me = JSON.parse(localStorage.getItem("gill.org") || "null"); } catch (e) { }
+async function orgLoad() {
+  if (ORG.loaded) return ORG.me; ORG.loaded = true;
+  if (ONLINE && typeof myUid !== "undefined" && myUid) { try { const { data, error } = await ONLINE.rpc("gill_org_mine"); if (!error) { ORG.me = data || null; orgKeep(); } } catch (e) { } }
+  return ORG.me;
+}
+function orgKeep() { try { localStorage.setItem("gill.org", JSON.stringify(ORG.me)); } catch (e) { } for (const c of orgCars()) c.livery = null; }
+const orgCars = () => typeof GILL_CARS === "undefined" ? [] : GILL_CARS.PARKED_CARS.concat(GILL_CARS.driving ? [GILL_CARS.driving] : []).filter(c => c.livery || c.farm);
+const orgOnline = () => !!(ONLINE && typeof myUid !== "undefined" && myUid);
+async function orgRegister(name, colour) {
+  name = String(name || "").trim().replace(/\s+/g, " ");
+  if (!/^[A-Za-z0-9][A-Za-z0-9 '&-]{1,16}[A-Za-z0-9]$/.test(name)) { ORG.msg = "Use 3 to 18 letters and numbers (spaces, & and - are fine)."; return false; }
+  if (orgOnline()) { try { const { data, error } = await ONLINE.rpc("gill_org_register", { p_name: name, p_colour: colour }); if (error) { ORG.msg = error.message; return false; } ORG.me = data; } catch (e) { ORG.msg = "The registry isn't answering. Try again."; return false; } }
+  else ORG.me = { name, colour, local: true };
+  ORG.msg = ""; orgKeep(); popText(name.toUpperCase() + " IS REGISTERED"); if (typeof sfxUnlock === "function") sfxUnlock(); return true;
+}
+async function orgColour(colour) {
+  if (!ORG.me) return; if (orgOnline() && !ORG.me.local) { try { const { data, error } = await ONLINE.rpc("gill_org_colour", { p_colour: colour }); if (error) { ORG.msg = error.message; return; } ORG.me = data; } catch (e) { return; } } else ORG.me.colour = colour;
+  orgKeep();
+}
+// readable text on the colour: dark on light colours, white on dark ones
+const orgInk = hex => { const n = parseInt(hex.slice(1), 16), l = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; return l > 0.6 ? "#14091f" : "#ffffff"; };
+
+/* the vehicles: your name and the business on the sides, in your colour (the farm van in Feelz Farms colours until you register) */
+farmLivery = function (c, word) {
+  if (c.livery || !c.body) return; const town = farmTown(), O = ORG.me, w = word || ORG.WORDS[c.kind.m] || "FARMS";
+  c.livery = (O ? O.name : "FEELZ") + w; if (c.liveryMeshes) for (const m of c.liveryMeshes) { m.parent && m.parent.remove(m); }
+  const bg = O ? O.colour : "#14733a", ink = O ? orgInk(bg) : "#ffffff", acc = O ? ink : "#ffd23f";
+  const cv = document.createElement("canvas"); cv.width = 1024; cv.height = 320; const g = cv.getContext("2d");
+  g.fillStyle = bg; g.fillRect(0, 70, 1024, 180); g.fillStyle = acc; g.globalAlpha = O ? 0.35 : 1; g.fillRect(0, 238, 1024, 14); g.globalAlpha = 1;
+  const mono = O ? O.name.split(/\s+/).map(p => p[0]).join("").slice(0, 2).toUpperCase() : "Z";
+  g.fillStyle = acc; g.beginPath(); g.arc(120, 160, 70, 0, 7); g.fill(); g.fillStyle = bg; g.font = "900 " + (mono.length > 1 ? 64 : 86) + "px Inter, Arial, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(mono, 120, 165);
+  const title = ((O ? O.name : "FEELZ") + " " + w).toUpperCase(); let fs = 78; g.font = `900 ${fs}px Inter, Arial, sans-serif`; while (g.measureText(title).width > 780 && fs > 30) { fs -= 2; g.font = `900 ${fs}px Inter, Arial, sans-serif`; }
+  g.fillStyle = ink; g.textAlign = "left"; g.fillText(title, 215, 132); g.fillStyle = acc; g.font = "800 46px Inter, Arial, sans-serif"; g.fillText(town.toUpperCase(), 218, 200);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.1, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -4 });
+  c.g.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert(), bx = new THREE.Box3().setFromObject(c.body.children[0]).applyMatrix4(inv);
+  const L = (bx.max.z - bx.min.z) * 0.62, H = L * 320 / 1024, y = bx.min.y + (bx.max.y - bx.min.y) * 0.42, zc = (bx.max.z + bx.min.z) / 2 - 0.15;
+  c.liveryMeshes = []; for (const s of [-1, 1]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(L, H), mat); p.position.set(s * (bx.max.x + 0.015), y, zc); p.rotation.y = s * Math.PI / 2; c.body.add(p); c.liveryMeshes.push(p); }
+};
+// your own taxi (and bakkie, truck, bus) carries your name too, once you've registered
+{ const _st = storeTick; storeTick = function () { _st(); if (!ORG.loaded) orgLoad();
+    const d = typeof GILL_CARS !== "undefined" && GILL_CARS.driving; if (d && ORG.me && ORG.WORDS[d.kind.m] && d.kind.m !== "v-kombi") { d.own = true; farmLivery(d); }
+    if (typeof GILL_CARS !== "undefined") for (const c of GILL_CARS.PARKED_CARS) if ((c.farm || c.own) && !c.livery) farmLivery(c); }; }
+
+/* ---------- the Company Registry, in the browser ---------- */
+function webReg() {
+  const O = ORG.me, prev = n => ["FARMS", "TAXIS", "DELIVERIES"].map(w => `<span class="pv" style="background:${ORG.pickCol};color:${orgInk(ORG.pickCol)}">${wesc(n || "YOUR NAME").toUpperCase()} ${w}</span>`).join("");
+  const sw = (cur, act) => ORG_COLOURS.map(c => `<button data-w="${act}" data-v="${c}" style="background:${c}" class="sw ${c === cur ? "on" : ""}" aria-label="colour ${c}"></button>`).join("");
+  const css = `<style>.rg{min-height:100%;background:#f3f1ea;color:#1c1a16;font-family:Inter,Arial,sans-serif}.rg .hd{background:#1c1a16;color:#f3f1ea;padding:22px clamp(14px,4vw,40px);border-bottom:6px solid #c9a0ff}.rg h1{margin:0;font:900 clamp(24px,3.6vw,36px)/1 Inter,Arial,sans-serif}.rg .hd p{margin:6px 0 0;opacity:.8;font-size:13px}
+    .rg .bd{padding:18px clamp(14px,4vw,40px) 30px;max-width:640px}.rg label{display:block;font:800 12px Inter,Arial,sans-serif;letter-spacing:.1em;text-transform:uppercase;margin:14px 0 6px}.rg input{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #cfc9bb;font:700 16px Inter,Arial,sans-serif}
+    .rg .sws{display:flex;flex-wrap:wrap;gap:6px}.rg .sw{width:30px;height:30px;border-radius:8px;border:1px solid rgba(0,0,0,.2);cursor:pointer;padding:0}.rg .sw.on{outline:3px solid #1c1a16;outline-offset:2px}
+    .rg .pvs{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}.rg .pv{padding:8px 12px;border-radius:8px;font:900 13px Inter,Arial,sans-serif;letter-spacing:.04em}.rg .go{margin-top:18px;border:0;border-radius:10px;padding:13px 20px;background:#1c1a16;color:#fff;font:900 14px Inter,Arial,sans-serif;cursor:pointer}
+    .rg .msg{margin-top:10px;color:#b3121c;font-weight:700;font-size:13px}.rg .note{font-size:12px;color:#5b564c;margin-top:10px}</style>`;
+  if (O) return css + `<div class="rg"><div class="hd"><h1>Company Registry</h1><p>Registered: ${wesc(O.name)}</p></div><div class="bd">
+    <p style="margin:0">Every business you run carries your name.</p><div class="pvs">${["FARMS", "TAXIS", "DELIVERIES", "HAULAGE"].map(w => `<span class="pv" style="background:${O.colour};color:${orgInk(O.colour)}">${wesc(O.name).toUpperCase()} ${w}</span>`).join("")}</div>
+    <label>Your colour</label><div class="sws">${sw(O.colour, "orgcol")}</div><p class="note">The name is yours for good. The colour can change whenever you like.</p></div></div>`;
+  return css + `<div class="rg"><div class="hd"><h1>Company Registry</h1><p>One name for everything you run, in your colour.</p></div><div class="bd">
+    <label for="orgName">Your organisation's name</label><input id="orgName" maxlength="18" placeholder="Kasi Kings" value="${wesc(ORG.draft || "")}" autocomplete="off">
+    <label>Your colour</label><div class="sws">${sw(ORG.pickCol, "orgpick")}</div>
+    <div class="pvs" id="orgPrev">${prev(ORG.draft)}</div>
+    ${ORG.msg ? `<p class="msg">${wesc(ORG.msg)}</p>` : ""}
+    <button class="go" data-w="orgreg">Register</button><p class="note">You register once, and the name is yours alone: nobody else in the game can use it. Choose carefully, it can't be changed.</p></div></div>`;
+}
+{
+  SITES.reg = { name: "Company Registry", host: "registry.gill", bg: "#1c1a16", fg: "#c9a0ff" };
+  const _wd = webDraw; webDraw = function () { if (WEB.open && WEB.site === "reg") { const S0 = SITES.reg; WEB.el.querySelector(".addr").innerHTML = `<b>${S0.host}</b>`; const tabs = WEB.el.querySelector(".tabs"); tabs.style.setProperty("--tabbg", S0.bg); tabs.style.setProperty("--tabfg", S0.fg);
+      tabs.innerHTML = Object.entries(SITES).map(([k, s]) => `<button data-w="site" data-v="${k}" class="${WEB.site === k ? "on" : ""}">${s.name}</button>`).join(""); WEB.el.querySelector(".page").innerHTML = webReg();
+      const inp = WEB.el.querySelector("#orgName"); if (inp) inp.addEventListener("input", () => { ORG.draft = inp.value; const p = WEB.el.querySelector("#orgPrev"); if (p) p.innerHTML = ["FARMS", "TAXIS", "DELIVERIES"].map(w => `<span class="pv" style="background:${ORG.pickCol};color:${orgInk(ORG.pickCol)}">${wesc(inp.value || "YOUR NAME").toUpperCase()} ${w}</span>`).join(""); });
+      return; } return _wd.apply(this, arguments); };
+  const _wc = webCmd; webCmd = async function (w, v, b) {
+    if (w === "site" && v === "reg") { WEB.site = "reg"; orgLoad().then(webDraw); return webDraw(); }
+    if (w === "orgpick") { ORG.pickCol = v; return webDraw(); }
+    if (w === "orgcol") { await orgColour(v); return webDraw(); }
+    if (w === "orgreg") { const inp = WEB.el.querySelector("#orgName"); b.disabled = true; await orgRegister(inp ? inp.value : "", ORG.pickCol); return webDraw(); }
+    return _wc.apply(this, arguments);
+  };
+}
+// the phone's Web app: a tile for the registry
+{ const _pa = phoneApp; phoneApp = function () { const h = _pa.apply(this, arguments); if (RADIO.app !== "web") return h; const i = h.lastIndexOf("</div>");
+  return h.slice(0, i) + `<button data-p="web" data-i="reg" style="border:0;border-radius:16px;padding:16px 14px;text-align:left;background:#1c1a16;color:#c9a0ff;cursor:pointer;font:900 17px Inter,Arial,sans-serif;margin-top:10px">Company Registry<small style="display:block;font:600 11px Inter,Arial,sans-serif;opacity:.8;margin-top:3px;color:#fff">${ORG.me ? wesc(ORG.me.name) : "Name your organisation"}</small></button>` + h.slice(i); }; }
+
+/* ---------- trading needs a registered organisation ----------
+   As in real life: to sell to the stores (produce, eggs, wool, milk, fish) you trade under your organisation's name,
+   so you register it first. Anything you'd sell asks for it, and a note on your first walk round the city says so. */
+function orgGate(what) {
+  if (ORG.me) return true;
+  const go = () => { if (typeof streetClose === "function") streetClose(); webShow(true, "reg"); return false; };
+  if (WEB.open) { WEB.site = "reg"; webDraw(); }
+  else if (typeof streetPanel === "function") streetPanel("REGISTER YOUR ORGANISATION", `To ${what || "trade"}, you need a registered organisation: one name, in your colour, for everything you run. It takes a minute.`, [{ label: "Open the Company Registry", go }]);
+  toast("Register your organisation first: Web app, Company Registry.", 4);
+  return false;
+}
+{ const _ss = storeSell; storeSell = function () { if (!orgGate("sell to Feelz Supermarket")) return Promise.resolve(false); return _ss.apply(this, arguments); }; }
+{ const _fs = webFishSell; webFishSell = function () { if (!orgGate("sell your catch")) return Promise.resolve(false); return _fs.apply(this, arguments); }; }
+// the sell pages say so up front
+{ const _ws = webShop; webShop = function () { let h = _ws.apply(this, arguments); if ((WEB.shopTab || "buy") === "sell" && !ORG.me)
+    h = h.replace('<div class="gr">', `<p class="nt" style="margin:10px 0 0;padding:10px 12px;background:#efe6ff;border-radius:10px;color:#3a1d5c;font-weight:700">Farmers sell under their organisation's name. <button data-w="site" data-v="reg" style="border:0;border-radius:8px;padding:6px 10px;background:#1c1a16;color:#fff;font:800 12px Inter,Arial,sans-serif;cursor:pointer;margin-left:6px">Register yours</button></p><div class="gr">`);
+  return h; }; }
+// on your first walk round the city without one: a note, once
+{ const _tt = townTick; townTick = function (dt) { _tt(dt);
+    if (!ORG.told && ORG.loaded && !ORG.me && state === "play" && mission && mission.def.free && (ORG.wait = (ORG.wait || 0) + dt) > 20) {
+      ORG.told = true; try { if (localStorage.getItem("gill.orgTold")) return; localStorage.setItem("gill.orgTold", "1"); } catch (e) { }
+      pushMsg("note", "Want to earn? Register your organisation at the Company Registry (Web app on your phone). Then sell your produce, eggs, wool, milk and fish, all under your own name.", 10); } }; }
+
+/* ---------- the minibus taxis wear the flag ----------
+   Every Quantum taxi in the traffic carries a band of the South African flag along both sides, the way the taxis do.
+   One picture shared by all of them, put on as they come near. */
+const TAXI_FLAG = { mat: null };
+function taxiFlagMat() {
+  if (TAXI_FLAG.mat) return TAXI_FLAG.mat;
+  const c = document.createElement("canvas"); c.width = 1024; c.height = 256; const g = c.getContext("2d"), W = 1024, H = 256;
+  g.fillStyle = "#e03c31"; g.fillRect(0, 0, W, H / 2); g.fillStyle = "#001489"; g.fillRect(0, H / 2, W, H / 2);
+  // the white-edged green Y lying on its side, and the gold-edged black triangle at the hoist
+  const band = (w, col) => { g.strokeStyle = col; g.lineWidth = w; g.lineJoin = "miter"; g.beginPath(); g.moveTo(0, 0); g.lineTo(W * 0.3, H / 2); g.lineTo(0, H); g.moveTo(W * 0.3, H / 2); g.lineTo(W, H / 2); g.stroke(); };
+  band(H * 0.34, "#ffffff"); band(H * 0.2, "#007749");
+  g.fillStyle = "#ffb81c"; g.beginPath(); g.moveTo(0, H * 0.06); g.lineTo(W * 0.22, H / 2); g.lineTo(0, H * 0.94); g.fill();
+  g.fillStyle = "#000000"; g.beginPath(); g.moveTo(0, H * 0.16); g.lineTo(W * 0.17, H / 2); g.lineTo(0, H * 0.84); g.fill();
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  return (TAXI_FLAG.mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, polygonOffset: true, polygonOffsetFactor: -4 }));
+}
+function taxiFlag(c) {
+  if (c.flag || !c.body || !c.body.children[0]) return; c.flag = true;
+  c.g.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert(), bx = new THREE.Box3().setFromObject(c.body.children[0]).applyMatrix4(inv);
+  const L = (bx.max.z - bx.min.z) * 0.78, H = (bx.max.y - bx.min.y) * 0.12, y = bx.min.y + (bx.max.y - bx.min.y) * 0.3, zc = (bx.max.z + bx.min.z) / 2 - 0.1;
+  for (const s of [-1, 1]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(L, H), taxiFlagMat()); p.position.set(s * (bx.max.x + 0.012), y, zc); p.rotation.y = s * Math.PI / 2; if (s < 0) p.scale.x = -1; c.body.add(p); }
+}
+{ const _st = storeTick; storeTick = function () { _st(); if (typeof GILL_CARS === "undefined" || !koda) return;
+    for (const c of GILL_CARS.TRAFFIC.concat(GILL_CARS.PARKED_CARS)) if (c.kind && c.kind.m === "v-quantum" && !c.flag && !c.livery && c.g && Math.abs(c.g.position.x - koda.pos.x) < 120 && Math.abs(c.g.position.z - koda.pos.z) < 120) taxiFlag(c); }; }
+
+/* ---------- in a room together, the host is the DJ ----------
+   Playing together, everyone hears the same music: the host's. The host (whoever has been in the room longest)
+   picks it on their Walkman or phone as usual; everyone else hears the same song from the same moment, and their
+   crate and skip buttons say the host is the DJ. If the host leaves, the next longest in the room takes over. */
+const DJ = { now: null, token: null };
+function djHostId() {
+  if (!coop.ch) return null; let st = {}; try { st = coop.ch.presenceState(); } catch (e) { return null; }
+  let best = null; for (const [key, metas] of Object.entries(st)) { const m = metas && metas[0]; if (!m) continue; const at = m.at || Infinity; if (!best || at < best.at || (at === best.at && key < best.key)) best = { key, at }; }
+  return best ? best.key : null;
+}
+const djGuest = () => !!(coop.ch && coop.present > 0 && djHostId() && djHostId() !== coop.id);
+const djIsHost = () => !!(coop.ch && djHostId() === coop.id);
+function djSay() { toast("The host is the DJ in this room: you're hearing their music.", 3); }
+// the host: what's playing, sent to the room as each song starts (and to anyone who walks in)
+function djSend(to) {
+  if (!djIsHost() || !RADIO.now || !music.ac) return;
+  const startedAt = Date.now() - Math.max(0, (music.ac.currentTime - (music.t0 || 0))) * 1000;
+  coop.ch.send({ type: "broadcast", event: "dj", payload: { to: to || null, trackId: RADIO.now.trackId, song: RADIO.now.song, cover: RADIO.now.cover || null, startedAt, list: RADIO.listName || "" } });
+}
+// a guest: play the host's song from where the host is in it
+async function djPlay(m) {
+  if (!djGuest() || !m || !m.trackId || (m.to && m.to !== coop.id)) return;
+  if (DJ.now && DJ.now.trackId === m.trackId && Math.abs(DJ.now.startedAt - m.startedAt) < 3000) return;
+  DJ.now = m; const ac = audioCtx(); if (!ac) return;
+  stopMusic(); const token = music.radioToken = {};
+  let buf; try { buf = await decode(await songUrl(m.trackId)); } catch (e) { return; }
+  if (music.radioToken !== token || !djGuest()) return;
+  const off = Math.max(0, Math.min(buf.duration - 0.5, (Date.now() - m.startedAt) / 1000));
+  const src = ac.createBufferSource(); src.buffer = buf; const g = ac.createGain(); g.gain.value = 0.85; src.connect(g); g.connect(music.master);
+  music.buffer = buf; music.t0 = ac.currentTime + 0.05 - off; music.started = true; src.start(ac.currentTime + 0.05, off); music.sources.push(src);
+  RADIO.now = { trackId: m.trackId, song: m.song, cover: m.cover }; RADIO.len = buf.duration; RADIO.listName = "Host's music" + (m.list ? " · " + m.list : ""); RADIO.draw && RADIO.draw();
+  toast("Now playing (the host's pick): " + m.song, 2.5);
+}
+{
+  // guests can't change the music
+  const _pc = playerCmd; playerCmd = function (p) { if (djGuest() && ["crate", "next", "prev", "list", "artist"].includes(p)) { djSay(); return; } return _pc.apply(this, arguments); };
+  const _cs = crateShow; crateShow = function (on) { if (on && djGuest()) { djSay(); return; } return _cs.apply(this, arguments); };
+  // a guest's own radio stays off; the host's plays instead
+  const _rr = roamRadio; roamRadio = async function () { if (djGuest()) { if (DJ.now) { const m = DJ.now; DJ.now = null; djPlay(m); } return; } const r = _rr.apply(this, arguments); return r; };
+}
+// hooked into the room as it's joined
+{ const _cj = coopJoin; coopJoin = async function () { const r = await _cj.apply(this, arguments); const ch = coop.ch; if (!ch) return r;
+    ch.on("broadcast", { event: "dj" }, ({ payload: m }) => djPlay(m));
+    ch.on("broadcast", { event: "djwho" }, ({ payload: m }) => { if (djIsHost()) djSend(m.from); });
+    ch.on("presence", { event: "sync" }, () => { setTimeout(() => {
+      if (djGuest() && !DJ.asked) { DJ.asked = true; ch.send({ type: "broadcast", event: "djwho", payload: { from: coop.id } }); }
+      if (djIsHost() && DJ.wasGuest) { DJ.wasGuest = false; DJ.now = null; if (state === "play" && mission && mission.def.free) roamRadio(); }   // the host left: we're the DJ now
+      if (djGuest()) DJ.wasGuest = true; }, 600); });
+    return r; }; }
+{ const _cl = coopLeave; coopLeave = async function () { const was = djGuest(); const r = await _cl.apply(this, arguments); DJ.now = null; DJ.asked = false; DJ.wasGuest = false; if (was && state === "play" && mission && mission.def.free) roamRadio(); return r; }; }
+
+/* ---------- places nearby on the radar's edge, and the GPS reading ----------
+   On foot or driving, the places worth knowing about (the supermarket, clothing stores, fuel, clinics, malls,
+   the station) show on the radar: inside it when they're close, pinned to its edge, pointing the way, when
+   they're further off (up to 600 m). Under the radar, the GPS reads where you are, updated as you move. */
+const RADAR_EDGE = { R: 600, SKIP: new Set(["BUS", "TAXI RANK"]) };
+{ const _dr = drawRadar; drawRadar = function (dt) { _dr.apply(this, arguments); try { radarEdges(); } catch (e) { } }; }
+function radarEdges() {
+  if (!koda || typeof mapPlaces !== "function") return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1), S2 = radarCv.width, R0 = S2 / 2, RV = drawRadar.v || { vx: 0, vz: 0 };
+  const spd = Math.hypot(RV.vx, RV.vz), ahead = Math.min(1, spd / 3), range = 42 + Math.min(70, spd * 1.4), k = (R0 - 4) / range;
+  const cx = koda.pos.x + RV.vx * 2 * ahead, cz = koda.pos.z + RV.vz * 2 * ahead, A = Math.PI + radarYaw, c = Math.cos(A), s = Math.sin(A);
+  // the nearest of each kind only, so the edge stays readable
+  const best = new Map();
+  for (const o of mapPlaces()) { if (RADAR_EDGE.SKIP.has(o.label)) continue; const d = Math.hypot(o.x - koda.pos.x, o.z - koda.pos.z); if (d > RADAR_EDGE.R) continue; const b = best.get(o.label); if (!b || d < b.d) best.set(o.label, { o, d }); }
+  rc.setTransform(1, 0, 0, 1, 0, 0); rc.textAlign = "center"; rc.textBaseline = "middle";
+  for (const { o, d } of best.values()) {
+    const dx = o.x - cx, dz = o.z - cz; let px = (dx * c - dz * s) * k, pz = (dx * s + dz * c) * k;
+    const len = Math.hypot(px, pz), lim = R0 - 11 * dpr, out = len > lim; if (out) { px *= lim / len; pz *= lim / len; }
+    rc.save(); rc.translate(R0 + px, R0 + pz);
+    rc.fillStyle = "rgba(10,10,14,.85)"; rc.strokeStyle = o.col; rc.lineWidth = 2 * dpr; rc.beginPath(); rc.arc(0, 0, 8 * dpr, 0, 7); rc.fill(); rc.stroke();
+    rc.font = `${10 * dpr}px "Segoe UI Emoji", "Apple Color Emoji", sans-serif`; rc.fillStyle = o.col; rc.fillText(o.glyph || "●", 0, 0.5 * dpr);
+    if (out) { rc.font = `800 ${7.5 * dpr}px Inter, sans-serif`; rc.fillStyle = "#fff"; rc.fillText(d >= 1000 ? (d / 1000).toFixed(1) + "k" : Math.round(d / 10) * 10 + "m", 0, 13 * dpr); }
+    rc.restore();
+  }
+  // the GPS: where you are now, as the map reads it, and which way you face
+  const hd = ((Math.round(-koda.yaw * 180 / Math.PI + 180) % 360) + 360) % 360, dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+  const txt = `${Math.round(koda.pos.x)}E ${Math.round(koda.pos.z)}S ${dirs[Math.round(hd / 45) % 8]}`;
+  rc.font = `800 ${7.5 * dpr}px Inter, sans-serif`; const w = rc.measureText(txt).width + 10 * dpr;
+  rc.fillStyle = "rgba(10,10,14,.8)"; rc.fillRect(R0 - w / 2, S2 - 34 * dpr, w, 12 * dpr); rc.fillStyle = "#e8e2f5"; rc.fillText(txt, R0, S2 - 28 * dpr);
 }
 // boot log: the first 40 frames, split into the game's own work and the drawing
 {
