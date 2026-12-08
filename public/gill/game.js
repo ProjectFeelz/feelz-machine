@@ -94,7 +94,12 @@ if (GG) for (const r of WD.roads) if (!r.widened) { r.widened = true; r.width = 
 // Roads laid Underground in the map maker: the tunnels (game_tunnels.js). Kept out of WD.roads, so nothing is put up along them.
 // Forest trails (game_trails.js): dirt tracks through the forests, each running out to a road. Count as road underfoot.
 var TRAIL_ROADS = [];
-var TUN_ROADS = GG ? (GG.roads || []).filter(r => r.level === "under" && r.points && r.points.length >= 2).map(r => ({ ...r, width: Math.round(r.width * (r.town ? 1.5 : 2)), tunnel: true })) : [];
+const ROAD_LEN = r => r.points.reduce((a, p, k) => k ? a + Math.hypot(p[0] - r.points[k - 1][0], p[1] - r.points[k - 1][1]) : 0, 0);
+var TUN_ROADS = GG ? (GG.roads || []).filter(r => r.level === "under" && r.points && r.points.length >= 2 && ROAD_LEN(r) >= 400).map(r => ({ ...r, width: Math.round(r.width * (r.town ? 1.5 : 2)), tunnel: true })) : [];
+// an underground road too short to dig a tunnel for (its ramps would cut across the streets it joins) is laid on
+// the surface, so the streets it was drawn to link still meet
+if (GG) for (const r of (GG.roads || [])) if (r.level === "under" && r.points && r.points.length >= 2 && ROAD_LEN(r) < 400 && !WD.roads.some(o => o.gid === r.id))
+  WD.roads.push({ name: r.name || r.cls, cls: r.cls, town: r.town, limit: r.limit, gid: r.id, points: r.points, width: Math.round(r.width * (r.town ? 1.5 : 2)), widened: true });
 // What lies on the ground anywhere on the map: a town's own sheet where there is one, the world's sheet
 // everywhere else. One letter per cell: m mountain, h hill, f forest, v grass, d desert, w water.
 const GGR = GG ? (() => {
@@ -672,9 +677,55 @@ function streetLampTemplate(poleGeo, poleMat, bulbGeo) {
   const T = new THREE.Group();
   const pole = new THREE.Mesh(poleGeo || new THREE.CylinderGeometry(0.08, 0.12, 4.2, 8), poleMat || new THREE.MeshStandardMaterial({ color: 0x1a1a1f, metalness: 0.6, roughness: 0.4 })); pole.position.y = 2.1; pole.castShadow = true; T.add(pole);
   const bulb = new THREE.Mesh(bulbGeo || new THREE.SphereGeometry(0.24, 10, 8), lampBulbMat); bulb.position.y = 4.3; T.add(bulb);
+  T.scale.setScalar(1.35);   // a street lamp stands about 6 m, well over a car and three times Koda
   return (streetLampTemplate.T = T);
 }
 const lampBulbMat = new THREE.MeshStandardMaterial({ color: 0xffd28a, emissive: 0xffb04a, emissiveIntensity: 0.2 });
+// How a road's ends meet the roads around them. An end that stops on another road's surface runs on under it
+// (the tar of both overlaps, so no wedge of verge shows at an angled junction); an end that carries straight on
+// into a wider road gets a taper, so the edge eases out to the wider road's edge.
+function roadJoins(r) {
+  let pts = r.points.map(p => p.slice()); const tapers = [], others = WD.roads.filter(o => o !== r && o.cls !== "driveway" && o.cls !== "gravel" && (o.level || "ground") === "ground" && o.points.length >= 2);
+  // the nearest point of a road, and the way it runs there
+  const nearOn = (o, x, z) => { let b = { d: 1e9, ux: 0, uz: 0 }; const P = o.points; for (let k = 0; k + 1 < P.length; k++) { const [ax, az] = P[k], [bx, bz] = P[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = clamp(((x - ax) * vx + (z - az) * vz) / L, 0, 1), d = Math.hypot(ax + vx * t - x, az + vz * t - z); if (d < b.d) { const l = Math.sqrt(L); b = { d, ux: vx / l, uz: vz / l }; } } return b; };
+  for (const e of [0, 1]) {
+    const n = pts.length, E = e ? pts[n - 1] : pts[0];
+    let P = null; for (let k = 1; k < n; k++) { const q = e ? pts[n - 1 - k] : pts[k]; if (Math.hypot(q[0] - E[0], q[1] - E[1]) >= 3) { P = q; break; } }
+    if (!P) continue;
+    const L = Math.hypot(E[0] - P[0], E[1] - P[1]), dx = (E[0] - P[0]) / L, dz = (E[1] - P[1]) / L;
+    // the road this end runs on into: one whose surface it ends on, running the same way
+    let along = null, across = null;
+    for (const o of others) { const q = nearOn(o, E[0], E[1]); if (q.d > o.width / 2 + 1) continue; if (Math.abs(q.ux * dx + q.uz * dz) > 0.9) { if (!along || q.d < along.q.d) along = { o, q }; } else if (!across || q.d < across.q.d) across = { o, q }; }
+    if (along) {
+      const w = along.o.width;
+      if (w < r.width - 0.4) {
+        // a wider road carrying on as a narrower one: its last stretch narrows to meet it instead of ending in a step
+        let total = 0; for (let k = 1; k < n; k++) total += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+        const T = Math.min(16, total * 0.35); if (T < 3) continue;
+        const seq = e ? pts.slice().reverse() : pts.slice(); let acc = 0, cut = null, keep = null;
+        for (let k = 1; k < seq.length; k++) { const s0 = Math.hypot(seq[k][0] - seq[k - 1][0], seq[k][1] - seq[k - 1][1]); if (acc + s0 >= T) { const u = (T - acc) / s0; cut = [seq[k - 1][0] + (seq[k][0] - seq[k - 1][0]) * u, seq[k - 1][1] + (seq[k][1] - seq[k - 1][1]) * u]; keep = [cut].concat(seq.slice(k)); break; } acc += s0; }
+        if (!keep) continue;
+        pts = e ? keep.reverse() : keep;
+        tapers.push({ x: E[0], z: E[1], dx, dz, w0: w, w1: r.width, len: Math.hypot(E[0] - cut[0], E[1] - cut[1]) });
+      } else if (w > r.width + 0.4) tapers.push({ x: E[0], z: E[1], dx, dz, w0: w, w1: r.width, len: Math.min(18, L + 12) });   // into a wider road: widens to meet it
+      continue;
+    }
+    // ending on a road that crosses its way: runs on under it, so no wedge of verge shows at the corner
+    if (across) { const ext = Math.min(across.o.width / 2, 14); const X = [E[0] + dx * ext, E[1] + dz * ext]; if (e) pts.push(X); else pts.unshift(X); }
+  }
+  return { pts, tapers };
+}
+// a strip that narrows from w0 (at the join) to w1 (len metres back along the road), laid over the land
+function taperStrip(t, extra, y, mat) {
+  const pos = [], idx = [], uv = [], N = Math.max(4, Math.round(t.len / 1.5));
+  for (let i = 0; i <= N; i++) { const u = i / N, s = u * u * (3 - 2 * u), w = (t.w0 + (t.w1 - t.w0) * s + extra) / 2, cx = t.x - t.dx * t.len * u, cz = t.z - t.dz * t.len * u;
+    for (const sd of [-1, 1]) { const px = cx - t.dz * w * sd, pz = cz + t.dx * w * sd; pos.push(px, terrainAt(px, pz) + y, pz); uv.push(sd < 0 ? 0 : 1, (t.len * u) / Math.max(1, t.w1)); }
+    if (i) { const a = (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } }
+  // wound to face up, whichever way the road runs
+  const ny = (pos[5] - pos[2]) * (pos[6] - pos[0]) - (pos[3] - pos[0]) * (pos[8] - pos[2]); if (ny < 0) for (let i = 0; i < idx.length; i += 3) { const t2 = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t2; }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, mat); m.receiveShadow = true; scene.add(m); return m;
+}
 // a round patch of road laid over the land (a road's end)
 function roadCap(x, z, R, y, mat) {
   const N = 20, pos = [x, terrainAt(x, z) + y, z], uv = [0.5, 0], idx = [];
@@ -840,10 +891,11 @@ function buildGround() {
   for (const r of WD.roads) {
     if (r.cls === "driveway" || r.cls === "gravel") { ribbon(r.points, r.width, 0.045, r.cls === "driveway" ? driveMat : gravelMat); continue; }   // no kerb, no centre line
     // Laid right on the land, so feet stand on the road, not in it.
-    ribbon(r.points, r.width + 1.2, 0.03, kerbMat);
-    ribbon(r.points, r.width, 0.05, roadMat);
-    // round ends: where a road runs into another at an angle its square end left small notches of verge
-    for (const p of [r.points[0], r.points[r.points.length - 1]]) { roadCap(p[0], p[1], (r.width + 1.2) / 2, 0.03, kerbMat); roadCap(p[0], p[1], r.width / 2, 0.05, roadMat); }
+    const J = roadJoins(r);
+    ribbon(J.pts, r.width + 1.2, 0.03, kerbMat);
+    ribbon(J.pts, r.width, 0.05, roadMat);
+    // where it carries on into a wider road, it widens to meet it over a few metres instead of stepping out
+    for (const t of J.tapers) { taperStrip(t, 1.2, 0.03, kerbMat); taperStrip(t, 0, 0.05, roadMat); }
     const dm = ribbon(r.points, 0.25, 0.07, dashMat, 3); dm.receiveShadow = false;
     dm.geometry.attributes.uv.array.forEach((v, i, a) => { if (i % 2) a[i] = v * 0.25 / 6; });
   }
@@ -880,8 +932,8 @@ function buildGround() {
       const y = terrainAt(px, pz);
       // each lamp stands on its own, so the builder can move or remove it
       const g = streetLampTemplate(poleGeo, poleMat, bulbGeo).clone(true); g.position.set(px, y, pz);
-      const l = { x: px, y: y + 4.3, z: pz };
-      scene.add(g); lamps.push(l); LAMP_PROPS.push({ id: "prop:streetlamp:" + Math.round(px) + "," + Math.round(pz), name: "streetlamp", m: g, blk: null, x: px, z: pz, yaw: 0, w: 0.5, d: 0.5, h: 4.54, lamp: l });
+      const l = { x: px, y: y + 4.3 * 1.35, z: pz };
+      scene.add(g); lamps.push(l); LAMP_PROPS.push({ id: "prop:streetlamp:" + Math.round(px) + "," + Math.round(pz), name: "streetlamp", m: g, blk: null, x: px, z: pz, yaw: 0, w: 0.5, d: 0.5, h: 6.1, lamp: l });
     }
   }
 }
@@ -944,7 +996,7 @@ function clearOfRoads(b, r, maxD = 70, shrink = true, fits = () => true) {
 }
 // Real heights for the buildings that have a set number of floors, so a two storey tavern
 // never comes out the size of an office block when a street asks for something tall.
-const NATURAL_H = { firestation: 8, safetystation: 6, library: 8, apartments: 16, shopstrip: 5, hospital: 12, watertower: 16, studio: 6, radiostation: 10, gym: 7, ghosthouse: 11, phoneshop: 3.2, shisanyama: 5, churchhall: 8.5, hostelblock: 7, mall: 12, rankbig: 5.5, ranksmall: 4, shebeen: 4.6, tuckshop: 3.5, barbershop: 3.4, wendy: 2.9, rdp2: 6.8, clinic: 5.2, school: 5.6, hall: 7, carwash: 5, office: 42, trainstation: 8.5, "lc-flats": 10.5, "lc-tavern": 7.5, "lc-hostel": 7.5, "lc-rows": 7, "mc-apt5": 17, "mc-deco": 21 };
+const NATURAL_H = { firestation: 8, safetystation: 6, library: 8, apartments: 16, shopstrip: 5, hospital: 12, watertower: 16, studio: 6, radiostation: 10, gym: 7, ghosthouse: 11, phoneshop: 3.2, shisanyama: 5, churchhall: 8.5, hostelblock: 7, mall: 12, rankbig: 5.5, ranksmall: 4, shebeen: 5.8, tuckshop: 4.4, barbershop: 3.4, wendy: 3.6, rdp2: 6.8, clinic: 5.2, school: 5.6, hall: 7, carwash: 5, office: 42, trainstation: 8.5, "lc-flats": 10.5, "lc-tavern": 7.5, "lc-hostel": 7.5, "lc-rows": 7, "mc-apt5": 17, "mc-deco": 21 };
 // Windows read as glass: the dark panes in a building's texture catch the sky, brighter at a glance.
 function glassSheen(mat) {
   if (!mat || mat.userData.sheen || !mat.isMeshStandardMaterial) return;
@@ -1397,8 +1449,8 @@ const PROPS = (() => {
   return [
     { kind: "barrier", w: 2.6, d: 0.6, h: 0.85, mat: concrete, low: true, weight: 4 },
     { kind: "crate", w: 1.1, d: 1.1, h: 0.95, mat: wood, low: true, weight: 3 },
-    { kind: "bench", w: 2.0, d: 0.7, h: 0.6, mat: bench, low: true, weight: 2 },
-    { kind: "dumpster", w: 2.2, d: 1.3, h: 1.5, mat: metal, low: false, weight: 2 },
+    { kind: "bench", w: 1.9, d: 0.75, h: 0.92, mat: bench, low: true, weight: 2 },   // a park bench: seat at knee height, back to his waist
+    { kind: "dumpster", w: 3.4, d: 1.8, h: 1.6, mat: metal, low: false, weight: 2 },
     { kind: "stack", w: 1.2, d: 1.2, h: 2.0, mat: wood, low: false, weight: 1 },
     { kind: "bin", w: 0.7, d: 0.7, h: 1.0, mat: bin, low: true, weight: 2 }
   ];
@@ -1754,11 +1806,14 @@ BOOTLOG("game_gg.js");
    maker's sheets is built where it was drawn, facing its street, in its own look. Only the ones near you
    stand at any time: as you travel, the town ahead is built and the one behind is taken down, so the
    whole of Gauteng fits on a phone. */
-const GG_MODEL = { rdp: ["rdp", 4.2, 9], rdp2: ["rdp2", 4.6, 10], matchbox: ["matchbox", 5, 9], wendy: ["wendy", 2.9, 6], townhouse: ["townhouse", 7, 13], tuscan: ["tuscan", 8, 17],
+// heights and footprints in metres, at Koda's scale (he stands about 1.8 m; a house door is about 2 m)
+const GG_MODEL = { rdp: ["rdp", 5.3, 11.3], rdp2: ["rdp2", 5.8, 12.5], matchbox: ["matchbox", 6.3, 11.3], wendy: ["wendy", 3.6, 7.5], townhouse: ["townhouse", 8.8, 16.3], tuscan: ["tuscan", 10, 21],
   apartments: ["apartments", 16, 15], flats: ["flats", 14, 14], hostelblock: ["hostelblock", 10, 22], office: ["office", 40, 17], warehouse: ["warehouse", 15, 26], shopstrip: ["shopstrip", 5, 20],
-  spaza: ["spaza", 3.4, 7], tuckshop: ["tuckshop", 3.5, 6], shebeen: ["shebeen", 4.6, 11], church: ["church", 11, 18], clinic: ["clinic", 5.2, 15], school: ["school", 5.6, 20], library: ["library", 8, 16],
+  spaza: ["spaza", 4.2, 8.8], tuckshop: ["tuckshop", 4.4, 7.5], shebeen: ["shebeen", 5.8, 13.8], church: ["church", 11, 18], clinic: ["clinic", 5.2, 15], school: ["school", 5.6, 20], library: ["library", 8, 16],
   hospital: ["hospital", 12, 22], firestation: ["firestation", 8, 16], studio: ["studio", 6, 12], gym: ["gym", 7, 14], mall: ["mall", 12, 30], ghosthouse: ["ghosthouse", 12, 18],
   taxirank: ["taxirank", 6, 24], filling: ["filling", 6, 18], trainstation: ["trainstation", 9, 34], shisanyama: ["shisanyama", 5, 14] };
+// how big a building is laid out: its own size, or its plot's when the plot is bigger (a mall on a big site)
+const ggFoot = (foot, h) => h.plot ? Math.min(foot, h.plot - 0.8) : Math.max(foot, Math.max(h.w || 0, h.d || 0));   // a home on a tidy grid fits its plot
 const GG_HOUSES = GG ? GG.towns.flatMap(t => t.houses.map(h => ({ ...h, town: t.id, made: null, busy: false }))) : [];
 // Corridor Key: the real houses stand close round you (the closest in full detail on a computer); past them, out to
 // the haze, each house is a picture of itself on a box (see game_corridor.js), so the city reaches the horizon
@@ -1791,7 +1846,7 @@ async function ggMake(h) {
   const [model, ht, foot] = GG_MODEL[h.type] || ["matchbox", 5, 9];
   h.yaw = h.yaw ?? ggFacing(h);
   h.hi = ggWantHi(h);
-  const blk = await placeBuilding(model, h.x, h.z, h.yaw, ht, Math.max(foot, Math.max(h.w, h.d)), true, false, h.hi);
+  const blk = await placeBuilding(model, h.x, h.z, h.yaw, ht, ggFoot(foot, h), true, false, h.hi);
   h.busy = false;
   if (!blk) return;
   if (typeof CK !== "undefined") CK.dirty = true;
@@ -1835,9 +1890,9 @@ function ggSignalTick(dt) {
     if (h.type !== "trafficlight" || !h.lens || !h.made || Math.abs(h.x - koda.pos.x) > 160 || Math.abs(h.z - koda.pos.z) > 160) continue;
     // the junction it stands at (the one the cars obey); off on its own, it keeps its own time
     if (h.node === undefined && typeof NET !== "undefined" && NET.nodes.length) { h.node = null; { let bd = 32; for (const n of NET.nodes) { if (!n.lit) continue; const d = Math.hypot(n.x - h.x, n.z - h.z); if (d < bd) { bd = d; h.node = n; } } } }
-    // a light the map maker left where no lit junction is any more (the roads moved), or one standing right where a
-    // junction's own light already is: not shown
-    if (h.hideChecked !== true && h.node !== undefined && (!h.node || h.node.heads)) { h.hideChecked = true; const twin = h.node && h.node.heads.some(o => Math.hypot(o.h.position.x - h.x, o.h.position.z - h.z) < 6);
+    // a light the map maker left where no lit junction is any more (the roads moved), or at a junction that already
+    // has its own light facing every way in: not shown, so a crossing never sprouts a forest of lights
+    if (h.hideChecked !== true && h.node !== undefined && (!h.node || h.node.heads)) { h.hideChecked = true; const twin = h.node && h.node.heads.length > 0;   // the junction has its own light on every way in
       if (!h.node || twin) { ggUnmake(h); h.gone = true; } }
     if (h.gone) continue;
     const c = h.node && typeof lightFor === "function" ? lightFor(h.node, h.yaw || 0) : (() => { const t = (performance.now() / 1000 + h.x * 0.13) % 30; return t < 13 ? "g" : t < 16 ? "a" : "r"; })();
@@ -1848,7 +1903,7 @@ if (GG) { const _tts = townTick; townTick = function (dt) { _tts(dt); try { ggSi
 async function ggSwap(h, hi) {
   h.busy = true;
   const [model, ht, foot] = GG_MODEL[h.type];
-  const blk = await placeBuilding(model, h.x, h.z, h.yaw, ht, Math.max(foot, Math.max(h.w, h.d)), true, false, hi);
+  const blk = await placeBuilding(model, h.x, h.z, h.yaw, ht, ggFoot(foot, h), true, false, hi);
   h.busy = false; if (!blk) { h.hi = hi; return; }
   const old = h.made;
   // the new copy fades in over the old one, which goes once the new one is fully there (no jump between them)
@@ -4646,7 +4701,8 @@ function driveCar(dt) {
   const steer = Math.abs(right) > 0.12 ? right : 0, sp = Math.abs(CAR.v);
   // a car turns as fast as its speed lets it: barely at a crawl, about 55 degrees a second at town speed, gentler fast,
   // so a push on the stick from standing never spins it round
-  CAR.yaw += steer * (1.3 / (1 + sp / 16)) * Math.min(1, sp / 6) * Math.sign(CAR.v || 1) * dt;
+  const SS = save.steerSpeed || 0.7;   // the Steering dial in the pause menu
+  CAR.yaw += steer * SS * (1.3 / (1 + sp / 16)) * Math.min(1, sp / 6) * Math.sign(CAR.v || 1) * dt;
   // Assisted turning: steer at a junction or bend and the car finds the road you're turning onto and swings
   // round onto it in a smooth curve, easing off the speed for the corner, then straightens up along it.
   if (steer && CAR.v > 2) {
@@ -4660,7 +4716,7 @@ function driveCar(dt) {
         // the way the stick points (a positive steer turns left here), more than a nudge, less than a U-turn
         if (Math.sign(diff) === Math.sign(steer) && Math.abs(diff) > 0.3 && Math.abs(diff) < 2.1 && (!best || dd < best.dd)) best = { yaw, diff, dd }; } }
     if (best) {
-      CAR.yaw += clamp(best.diff, -1, 1) * Math.min(1, dt * 2.6) * Math.abs(steer);
+      CAR.yaw += clamp(best.diff, -1, 1) * Math.min(1, dt * 2.6 * SS) * Math.abs(steer);
       const corner = 8 + 10 * (1 - Math.min(1, Math.abs(best.diff) / 1.57));   // a right-angle turn at about 30 km/h
       if (CAR.v > corner) CAR.v = Math.max(corner, CAR.v - 14 * dt);
     }
@@ -4676,7 +4732,8 @@ function driveCar(dt) {
   // The kerb holds the car on the road: on a road, the car's side can reach the kerb and no further; it slides along
   // it (scraping off a little speed) instead of running off onto the grass. Driveways, gravel roads and trails are
   // roads too, so you leave the tar by turning into one of those. A car that's already off the road drives freely.
-  if (GG && RD.d <= RD.half - 0.8) {
+  // At a crawl (under about 12 km/h) the kerb lets you over, so you can pull off into a yard, a driveway or a bay to park.
+  if (GG && RD.d <= RD.half - 0.8 && Math.abs(CAR.v) > 3.4) {
     const EDGE = 0.9, r1 = roadDist(koda.pos.x, koda.pos.z);
     const px = koda.pos.x, pz = koda.pos.z, onTrail = (typeof onTrailCell === "function" && onTrailCell(Math.floor(px / 16), Math.floor(pz / 16))) ||
       (typeof TRAIL_ROADS !== "undefined" && TRAIL_ROADS.some(r => { for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [qx, qz] = r.points[k + 1], vx = qx - ax, vz = qz - az, L = vx * vx + vz * vz || 1, t = clamp(((px - ax) * vx + (pz - az) * vz) / L, 0, 1); if (Math.hypot(ax + vx * t - px, az + vz * t - pz) < (r.width || 4.5) / 2 + 2) return true; } return false; }));
@@ -5867,8 +5924,8 @@ function updateDayNight(dt) {
   const az = (h / 24) * Math.PI * 2;
   DAY.dir.set(Math.cos(az) * 22, 14 + Math.max(0, up) * 22, Math.sin(az) * 12 + 8);
   if (up > 0) tmpC.copy(S_DUSK).lerp(S_DAY, clamp(up * 2.5, 0, 1)); else tmpC.copy(S_DUSK).lerp(S_NIGHT, clamp(-up * 4, 0, 1));
-  sun.color.copy(tmpC); sun.intensity = 0.55 + 2.0 * day;
-  hemi.intensity = 0.5 + 0.8 * day;   // the sky fills the shade: shadows read as shade, not black
+  sun.color.copy(tmpC); sun.intensity = 0.25 + 2.3 * day;   // the moon is faint: night shadows stay soft, never black slashes across the road
+  hemi.intensity = 0.75 + 0.55 * day;   // the sky fills the shade: shadows read as shade, not black
   if (up > 0) tmpC.copy(C_DUSK).lerp(C_DAY, clamp(up * 2.2, 0, 1)); else tmpC.copy(C_DUSK).lerp(C_NIGHT, clamp(-up * 4, 0, 1));
   scene.fog.color.copy(tmpC); scene.background.copy(tmpC);
   scene.fog.near = 30 + 10 * day; scene.fog.far = 75 + 35 * day;
@@ -7259,7 +7316,12 @@ function addWashPoles(m) {
     foot.position.set(px, g + 0.06, pz); m.add(foot); m.worldToLocal(foot.position); foot.scale.divideScalar(m.scale.x);
   }
 }
+// Sizes measured in the world against Koda (1.9 m) and the cars, corrected where they were off: [longest side, height]
+const REAL_SIZE = { "d-lizard": [0.35, 0.1], "d-snake": [1.4, 0.15], "d-scorpion": [0.14, 0.05], "d-tortoise": [0.45, 0.25], "d-vulture": [0.8, 0.75],
+  firepit: [1.4, 0.6], washline: [5, 2.1], turnstile: [1.4, 1.1], wheeliebin: [0.75, 1.07], atm: [0.95, 1.9], flowers: [1.1, 0.6], bush: [2.6, 1.4], planter: [1.6, 0.8] };
 async function placeThing(name, x, z, yaw, size, { h = null, solid = true, walk = false, low = false, pad = 0.6 } = {}) {
+  // real-world sizes win (metres: longest side, height), so everything stands true to Koda and the cars wherever it's put
+  { const R = REAL_SIZE[name]; if (R) { size = R[0]; h = R[1] ?? h; } }
   // In the city the houses load as you come near, so a spot that's open now may be inside a house or its yard later:
   // look round for open ground within 14 m (off the road, outside every plot); none, and it isn't put up at all.
   if (GG && typeof inBuilding === "function" && (inBuilding(x, z, size * 0.5 + 0.5) || onRoad(x, z, size * 0.45))) {
@@ -9325,7 +9387,7 @@ function seatWalker(w, s) {
   const host = $("pauseBtns"); if (!host) return;
   const box = document.createElement("div");
   box.className = "vol";
-  box.innerHTML = `<label>Music <input type="range" min="0" max="100" id="volMusic"></label><label>Sounds <input type="range" min="0" max="100" id="volSfx"></label><label title="How fast the right stick turns the camera">Camera speed <input type="range" min="20" max="250" id="camSpeed"></label>`;
+  box.innerHTML = `<label>Music <input type="range" min="0" max="100" id="volMusic"></label><label>Sounds <input type="range" min="0" max="100" id="volSfx"></label><label title="How fast the right stick turns the camera">Camera speed <input type="range" min="20" max="250" id="camSpeed"></label><label title="How quickly the car turns when you steer">Steering <input type="range" min="25" max="160" id="steerSpeed"></label>`;
   host.parentNode.insertBefore(box, host.nextSibling);
   const css = document.createElement("style");
   css.textContent = `.vol { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; margin: 8px 0; font-size: 12px; font-weight: 700; color: #ece8f4; pointer-events: auto; }
@@ -9343,6 +9405,9 @@ function seatWalker(w, s) {
   // The right stick's turning speed, dialled to taste: 20% to 250% of the standard.
   const cs = $("camSpeed"); cs.value = Math.round((save.camSpeed || 1) * 100);
   cs.addEventListener("input", () => { save.camSpeed = cs.value / 100; writeSave(); });
+  // how quickly the car turns, dialled the same way: 25% to 160%, starting a little gentler than before
+  const ss = $("steerSpeed"); ss.value = Math.round((save.steerSpeed || 0.7) * 100);
+  ss.addEventListener("input", () => { save.steerSpeed = ss.value / 100; writeSave(); });
 })();
 /* ---------- Koda's jobs: work in the city for rand ----------
    Pick a job from the backpack. A gold marker shows where to go; finish it and you're paid.
@@ -10379,9 +10444,15 @@ function buildTrafficNet() {
   roads.forEach((r, ri) => { for (let k = 0; k + 1 < r.points.length; k++) segs.push({ ri, k, a: r.points[k], b: r.points[k + 1] }); });
   const cuts = roads.map(r => r.points.map(() => new Set()));   // cuts[road][seg] = fractions along it
   const addCut = (sg, t) => cuts[sg.ri][sg.k].add(Math.round(Math.min(1, Math.max(0, t)) * 1000) / 1000);
-  // Crossings between roads.
-  for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
-    const A = segs[i], B = segs[j]; if (A.ri === B.ri) continue;
+  // Crossings between roads. Each stretch is filed in the 50 m squares it passes through, so only stretches that
+  // share a square are tested against each other (all pairs was millions of tests: a long freeze on a phone).
+  const SG = new Map(), SC = 50;
+  segs.forEach((sg, i) => { sg.i = i; const x0 = Math.min(sg.a[0], sg.b[0]), x1 = Math.max(sg.a[0], sg.b[0]), z0 = Math.min(sg.a[1], sg.b[1]), z1 = Math.max(sg.a[1], sg.b[1]);
+    for (let j = Math.floor(z0 / SC); j <= Math.floor(z1 / SC); j++) for (let ii = Math.floor(x0 / SC); ii <= Math.floor(x1 / SC); ii++) { const k = ii * 100003 + j; let l = SG.get(k); if (!l) SG.set(k, l = []); l.push(sg); } });
+  const tested = new Set();
+  for (const l of SG.values()) for (let p = 0; p < l.length; p++) for (let q = p + 1; q < l.length; q++) {
+    const A0 = l[p], B0 = l[q], A = A0.i < B0.i ? A0 : B0, B = A0.i < B0.i ? B0 : A0; if (A.ri === B.ri) continue;
+    const key = A.i * 1000003 + B.i; if (tested.has(key)) continue; tested.add(key);
     if (!!roads[A.ri].tunnel !== !!roads[B.ri].tunnel) continue;   // a tunnel passes under a road: no junction there
     const [ax, az] = A.a, [bx, bz] = A.b, [cx, cz] = B.a, [dx, dz] = B.b;
     const den = (bx - ax) * (dz - cz) - (bz - az) * (dx - cx); if (Math.abs(den) < 1e-6) continue;
@@ -10390,8 +10461,9 @@ function buildTrafficNet() {
   }
   // A road that ends on (or just short of) another road joins it there.
   roads.forEach((r, ri) => [0, r.points.length - 1].forEach(k => {
-    const [px, pz] = r.points[k];
-    for (const B of segs) {
+    const [px, pz] = r.points[k], near = new Set();
+    for (let j = Math.floor((pz - 30) / SC); j <= Math.floor((pz + 30) / SC); j++) for (let ii = Math.floor((px - 30) / SC); ii <= Math.floor((px + 30) / SC); ii++) for (const sg of SG.get(ii * 100003 + j) || []) near.add(sg);
+    for (const B of near) {
       if (B.ri === ri) continue;
       if (roads[B.ri].tunnel && !r.tunnel) continue;   // a road ending over a tunnel doesn't join it
       const [ax, az] = B.a, [bx, bz] = B.b, vx = bx - ax, vz = bz - az, L2 = vx * vx + vz * vz || 1;
@@ -10400,7 +10472,10 @@ function buildTrafficNet() {
     }
   }));
   const nodes = [], edges = [];
-  const nodeAt = (x, z) => { for (const n of nodes) if (Math.hypot(n.x - x, n.z - z) < 4) return n; const n = { x, z, ends: [], id: nodes.length }; nodes.push(n); return n; };
+  const NG = new Map(), nk = (i, j) => i * 100003 + j;
+  const nodeAt = (x, z) => { const i0 = Math.floor(x / 4), j0 = Math.floor(z / 4);
+    for (let j = j0 - 1; j <= j0 + 1; j++) for (let i = i0 - 1; i <= i0 + 1; i++) for (const n of NG.get(nk(i, j)) || []) if (Math.hypot(n.x - x, n.z - z) < 4) return n;
+    const n = { x, z, ends: [], id: nodes.length }; nodes.push(n); const k = nk(i0, j0); let l = NG.get(k); if (!l) NG.set(k, l = []); l.push(n); return n; };
   roads.forEach((r, ri) => {
     // Walk the road, cutting it into stretches at each junction.
     const P = r.points; let cur = [P[0].slice()], start = nodeAt(P[0][0], P[0][1]);
@@ -10419,13 +10494,26 @@ function buildTrafficNet() {
     const end = nodeAt(P[P.length - 1][0], P[P.length - 1][1]);
     if (cur.length > 1) edges.push({ pts: cur, n0: start, n1: end, width: r.width, limit: r.limit, tunR: r.tunnel ? r : null, road: r });
   });
+  // a stretch drawn over another road, running alongside it inside its tar (a street traced along a main road), carries
+  // no traffic of its own: the cars keep to the wider road's lanes, so two never sit side by side facing the same way
+  // filed in 60 m squares, so each check only looks at the stretches near it
+  const EG = new Map(), EC = 60;
+  for (const o of edges) { let a = 1e9, b = 1e9, c2 = -1e9, d = -1e9; for (const [x, z] of o.pts) { a = Math.min(a, x); b = Math.min(b, z); c2 = Math.max(c2, x); d = Math.max(d, z); } o.bb = [a - o.width, b - o.width, c2 + o.width, d + o.width];
+    for (let j = Math.floor(o.bb[1] / EC); j <= Math.floor(o.bb[3] / EC); j++) for (let i = Math.floor(o.bb[0] / EC); i <= Math.floor(o.bb[2] / EC); i++) { const k = i * 100003 + j; let l = EG.get(k); if (!l) EG.set(k, l = []); l.push(o); } }
+  const insideOf = (e, x, z, ux, uz) => (EG.get(Math.floor(x / EC) * 100003 + Math.floor(z / EC)) || []).some(o => { if (x < o.bb[0] || z < o.bb[1] || x > o.bb[2] || z > o.bb[3] || o === e || o.road === e.road || !(o.width > e.width || (o.width === e.width && o.road.gid < e.road.gid))) return false; const P = o.pts;
+    for (let k = 0; k + 1 < P.length; k++) { const [ax, az] = P[k], [bx, bz] = P[k + 1], vx = bx - ax, vz = bz - az, L = Math.hypot(vx, vz) || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / (L * L)));
+      if (Math.hypot(ax + vx * t - x, az + vz * t - z) < o.width / 2 - 1 && Math.abs((vx * ux + vz * uz) / L) > 0.9) return true; } return false; });
+  for (const e of edges) { const P = e.pts; let tot = 0, inn = 0;
+    for (let k = 0; k + 1 < P.length; k++) { const [ax, az] = P[k], [bx, bz] = P[k + 1], L = Math.hypot(bx - ax, bz - az); if (L < 0.5) continue; const ux = (bx - ax) / L, uz = (bz - az) / L;
+      for (let s2 = L * 0.1; s2 < L; s2 += Math.max(3, L / 6)) { tot++; if (insideOf(e, ax + ux * s2, az + uz * s2, ux, uz)) inn++; } }
+    e.dup = tot > 0 && inn / tot > 0.7; }
   for (const e of edges) {
     e.cum = [0]; for (let i = 1; i < e.pts.length; i++) e.cum.push(e.cum[i - 1] + Math.hypot(e.pts[i][0] - e.pts[i - 1][0], e.pts[i][1] - e.pts[i - 1][1]));
     e.len = e.cum[e.cum.length - 1];
-    if (e.len < 2) continue;
+    if (e.len < 2 || e.dup) continue;
     e.n0.ends.push({ e, at: 0 }); e.n1.ends.push({ e, at: 1 });
   }
-  NET.nodes = nodes; NET.edges = edges.filter(e => e.len >= 2);
+  NET.nodes = nodes; NET.edges = edges.filter(e => e.len >= 2 && !e.dup);
   // What each junction gets, worked out from the roads that meet there (the map maker shows the same):
   //   a T where a side road ends on a through road: a STOP sign on the side road; the through road flows, and
   //     cars from the side road can only turn left or right;
@@ -10440,12 +10528,20 @@ function buildTrafficNet() {
     const ang = n.ends.map(en => { const [px, pz] = en.at === 0 ? en.e.pts[1] : en.e.pts[en.e.pts.length - 2]; return Math.atan2(px - n.x, pz - n.z); });
     n.axis = ang[0]; n.phase = (n.id * 7.3) % 40;
   }
+  // in the suburbs and townships the crossings are stop streets, not lights (lights stay where a highway comes in):
+  // the side roads stop, or at a crossing of equal roads every way stops
+  if (GG) { const RANK = { highway: 4, main: 3, street: 2, lane: 1, gravel: 1 }, homey = (x, z) => GG.towns.some(t => t.blocks.some(b => (b.type === "suburb" || b.type === "township") && x >= b.x - 12 && x <= b.x + b.w + 12 && z >= b.z - 12 && z <= b.z + b.d + 12));
+    for (const n of nodes) { if (!n.lit) continue; const legs = n.ends.filter(en => en.e.road && !en.e.tunR); if (legs.some(en => en.e.road.cls === "highway") || !homey(n.x, n.z)) continue;
+      const top = Math.max(...legs.map(en => RANK[en.e.road.cls] || 2)), low = legs.filter(en => (RANK[en.e.road.cls] || 2) < top);
+      n.lit = false; n.stops = new Set((low.length ? low : legs).map(en => en.e)); n.ctrl = { kind: "stop", stopLegs: low.length ? low : legs }; } }
   // lit junctions a few metres apart (a wide crossing drawn as two or three meeting points) are one set of lights:
   // they share one clock and one main way, so one road is green through all of them while the other waits
   const lit = nodes.filter(n => n.lit), seen = new Set();
   for (const n of lit) { if (seen.has(n)) continue; const grp = [n]; seen.add(n);
     for (let i = 0; i < grp.length; i++) for (const o of lit) if (!seen.has(o) && Math.hypot(o.x - grp[i].x, o.z - grp[i].z) < 35) { seen.add(o); grp.push(o); }
-    for (const o of grp) { o.phase = n.phase; o.axis = n.axis; } }
+    for (const o of grp) { o.phase = n.phase; o.axis = n.axis; o.group = n.id; } }
+  // a stop line a few metres from a set of lights is part of that crossing: the lights run it, no stop sign there
+  for (const n of nodes) if (!n.lit && n.stops.size && lit.some(o => Math.hypot(o.x - n.x, o.z - n.z) < 40)) n.stops.clear();
 }
 // The rule is public/gill/junctions.js (shared with the map maker). A junction the map maker saved with the map
 // (GG.junctions: where it is, what it gets, which ways in stop) is used as it was saved.
@@ -10511,6 +10607,9 @@ async function ggSignalHeads(n) {
   const src = await staticModel("trafficlight"); if (!src) return;
   const bx0 = new THREE.Box3().setFromObject(src), k = 4.2 / Math.max(0.01, bx0.max.y - bx0.min.y);
   for (const en of n.ends) {
+    // one set of lights per crossing: a short link between two points of the same crossing gets none, and a way in
+    // that already has a light facing it a few metres off doesn't get a second
+    const far = en.at === 0 ? en.e.n1 : en.e.n0; if (far && far.group !== undefined && far.group === n.group) continue;
     // 7 m back along the road itself (round its bend, if it has one), not along a line to its next point
     const pts = en.at === 0 ? en.e.pts : en.e.pts.slice().reverse();
     // back past the edge of the widest road crossing here (the stop line), so the light stands at the corner, not in the crossing
@@ -10529,6 +10628,7 @@ async function ggSignalHeads(n) {
       if (!onRoad(ix, iz, 0.4) && !taken(ix, iz)) { ok = true; break; }
     }
     if (!ok) continue;   // nowhere off the road to stand it: better no light than one in the traffic
+    if (STREET_PROPS.some(sp => sp.lens && sp.m.parent && !n.heads.some(o => o.h === sp.m) && Math.hypot(sp.x - ix, sp.z - iz) < 22 && Math.abs(Math.atan2(Math.sin(sp.yaw - a), Math.cos(sp.yaw - a))) < 0.5 && !(Math.hypot(sp.x - ix, sp.z - iz) < 1))) continue;
     const id = "prop:signal:" + Math.round(ix) + "," + Math.round(iz);
     if (placed.some(p => !p.city && p.rec && p.rec.label === id)) continue;   // moved or removed in the builder
     // already standing (the road network was worked out again, so this is a new junction object for the same place): reuse it
@@ -10625,9 +10725,9 @@ async function updateTraffic(dt) {
   for (const c of TRAFFIC) {
     if (!c.e) continue;
     c.g.visible = true;
-    // further than 60 m: driven every third frame (with the time that passed)
+    // far off (past about 230 m): driven every third frame (with the time that passed)
     c.dtAcc = (c.dtAcc || 0) + dt; if (c.slot === undefined) c.slot = (Math.random() * 3) | 0;
-    if (Math.abs(c.g.position.x - koda.pos.x) + Math.abs(c.g.position.z - koda.pos.z) > 75 && ((FAR_FRAME + c.slot) % 3)) continue;
+    if (Math.abs(c.g.position.x - koda.pos.x) + Math.abs(c.g.position.z - koda.pos.z) > 230 && ((FAR_FRAME + c.slot) % 3)) continue;   // every frame while it's in plain view, so it drives smoothly
     const dtc = c.dtAcc; c.dtAcc = 0;
     const p = edgeAt(c.e, c.s), fx = p.ux * c.dir, fz = p.uz * c.dir;
     // keep left: the left of the way it's going; a taxi stopping for someone pulls right in to the kerb
@@ -10635,7 +10735,7 @@ async function updateTraffic(dt) {
     const lane = c.e.width / 4 + c.kerb * Math.max(0, c.e.width / 4 - 1.2);
     const lx = fz * lane, lz = -fx * lane;
     const cx = p.x + lx, cz = p.z + lz;
-    if (Math.hypot(cx - koda.pos.x, cz - koda.pos.z) > 200) { const sp = spotOnNet(koda.pos.x, koda.pos.z, 60, 150); if (sp) placeOnNet(c, sp); continue; }
+    if (Math.hypot(cx - koda.pos.x, cz - koda.pos.z) > 200) { if (typeof fwyTakeOver === "function") fwyTakeOver(c); const sp = spotOnNet(koda.pos.x, koda.pos.z, 120, 190); if (sp) placeOnNet(c, sp); continue; }   // it drives on as a far copy; the real car comes back in further out, where it doesn't pop in
     let want = GG ? c.speed * ggLimit(c.e, cx, cz) / 11 : c.speed;   // each road's own limit: fast on the N roads, slow in the townships and past schools
     // Stop for Koda, or anyone, standing or walking in front. Someone just standing in the road
     // gets a few seconds, then the car eases round them rather than waiting all night.
@@ -10664,6 +10764,13 @@ async function updateTraffic(dt) {
     c.jam = (c.v || 0) < 0.3 && gap < 10 ? (c.jam || 0) + dtc : 0;
     if (c.jam > 4) { c.goT = 3; c.jam = 0; } if (c.goT > 0) c.goT -= dtc;
     if (gap < 8) want = 0; else if (gap < 24) want = Math.min(want, frontV + (gap - 8) * 0.6);
+    // never through another car at speed: anything right in front (going any way) stops it; a car let through a jam
+    // creeps past, and only after a long wait does it edge round a car it touches
+    { let near = Infinity; for (const o of TRAFFIC) { if (o === c || !o.g.visible) continue; const ox = o.g.position.x - cx, oz = o.g.position.z - cz, a = ox * fx + oz * fz;
+        const same = Math.sin(o.yaw) * fx + Math.cos(o.yaw) * fz > 0.3; if (a > 0 && a < (same ? 4.8 : 12) && Math.abs(ox * fz - oz * fx) < 2.4) near = Math.min(near, a); }
+      c.touchT = near < 4.8 && (c.v || 0) < 0.5 ? (c.touchT || 0) + dtc : 0;
+      if (near < 4.8) want = c.touchT > 8 ? Math.min(want, 1.2) : 0;
+      else if (near < 12) want = Math.min(want, 3); }
     // A minibus taxi pulls in for anyone waiting at the kerb ahead, waits while they get in, then goes.
     let pulling = false;
     if (c.kind.m === "v-quantum" && typeof HAILERS !== "undefined") {
@@ -11472,9 +11579,28 @@ function boneBind(actor, name) {
   actor.root.traverse(o => { if (out || !o.isSkinnedMesh) return; const i = o.skeleton.bones.findIndex(b => boneKey(b.name) === name); if (i >= 0) out = { bone: o.skeleton.bones[i], inv: o.skeleton.boneInverses[i] }; });
   return out;
 }
+// His face, measured off his own skin (bind space): the eye line, how far forward his face comes at the eyes, how
+// wide it is there, and where his ears are. The head's region also takes in the hood and the beanie, so pieces
+// that sit on the face and ears are placed from these, not from that region's box.
+function faceFrame(actor) {
+  if (actor.faceF !== undefined) return actor.faceF; actor.faceF = null;
+  try {
+    const head = boneBind(actor, "Head"), top = boneBind(actor, "HeadTop_End"); if (!head) return null;
+    const hy = new THREE.Matrix4().copy(head.inv).invert().elements[13], ty = top ? new THREE.Matrix4().copy(top.inv).invert().elements[13] : hy + 0.2;
+    const eyeY = hy + (ty - hy) * 0.53, pts = [], v = new THREE.Vector3();
+    actor.root.traverse(o => { if (!o.isSkinnedMesh) return; const P = o.geometry.attributes.position;
+      for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(o.bindMatrix); if (Math.abs(v.y - eyeY) < 0.035) pts.push(v.x, v.z); } });
+    if (!pts.length) return null;
+    let cx = 0, n = 0; for (let i = 0; i < pts.length; i += 2) { cx += pts[i]; n++; } cx /= n;
+    let front = -1e9; for (let i = 0; i < pts.length; i += 2) if (Math.abs(pts[i] - cx) < 0.03) front = Math.max(front, pts[i + 1]);
+    let x0 = 1e9, x1 = -1e9; for (let i = 0; i < pts.length; i += 2) if (pts[i + 1] > front - 0.07) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); }
+    actor.faceF = { cx, eyeY, front, width: Math.max(0.1, Math.min(0.24, x1 - x0)), earY: eyeY - 0.045, earZ: front - 0.11 };
+  } catch (e) { actor.faceF = null; }
+  return actor.faceF;
+}
 // Each piece's place, worked out from the region it sits on (bind space: up is +y, he faces +z).
 const HEAD_FIT = { cap: 0.82, headphones: 0.74, shades: 0.78, beanie: 0.84, bucket: 0.82, headband: 0.84, specs: 0.8, earrings: 0.8 };
-function gearPlace(kind, R, M) {
+function gearPlace(kind, R, M, F) {
   const r = R.getSize(new THREE.Vector3()), c = R.getCenter(new THREE.Vector3()), m = M.getSize(new THREE.Vector3());
   let s = 1, rx = 0, ry = 0, x = c.x, y = c.y, z = c.z;
   if (kind === "cap") { s = r.x * 1.07 / m.x; y = R.max.y - m.y * s * 0.4; z = c.z + r.z * 0.1; }
@@ -11489,6 +11615,9 @@ function gearPlace(kind, R, M) {
   if (kind === "headband") { s = r.x * 1.07 / m.x; y = R.max.y - r.y * 0.4; z = c.z - r.z * 0.02; }
   if (kind === "specs") { s = r.x * 0.68 / m.x; y = R.min.y + r.y * 0.52; z = R.max.z - m.z * s * 0.5; }
   if (kind === "earrings") { s = r.x * 1.08 / m.x; y = R.min.y + r.y * 0.42; z = c.z + r.z * 0.02; }
+  // shades and specs: lenses on the eye line, resting on the front of his face; headphones: the cups over his ears
+  if (F && (kind === "shades" || kind === "specs")) { s = F.width * (kind === "shades" ? 1.18 : 1.08) / m.x; x = F.cx; y = F.eyeY; z = F.front - m.z * s * 0.5; return { s, rx, ry, x, y, z }; }
+  if (F && kind === "headphones") { s = F.width * 1.55 / m.x; x = F.cx; y = F.earY + m.y * s * 0.28; z = F.earZ; return { s, rx, ry, x, y, z }; }
   // His head's region takes in the hood round it, so head pieces measured off it came out a size
   // too big: brought down to fit his actual head, keeping each one where it sits.
   if (GEAR[kind] && GEAR[kind].bone === "Head") {
@@ -11556,7 +11685,7 @@ async function gearPiece(actor, kind, val) {
   const m = src.clone(true);
   m.traverse(o => { if (o.isMesh && !o.userData.keep) { o.material = tintMaterial(o.material, { tint: g.c, all: !!(def.metal || def.all || def.proc), glow: 0 }); finishMaterial(o.material, def.metal && g.f === "gloss" ? "metal" : g.f); o.castShadow = true; } });
   const M = new THREE.Box3().setFromObject(src), mc = M.getCenter(new THREE.Vector3());
-  const p = gearPlace(kind, R, M);
+  const p = gearPlace(kind, R, M, def.bone === "Head" ? faceFrame(actor) : null);
   // model centred, turned, scaled, moved into place in bind space, then into the bone's own space
   const inner = new THREE.Group(); m.position.copy(mc).multiplyScalar(-1); inner.add(m);
   inner.rotation.set(p.rx, p.ry, 0); inner.scale.setScalar(p.s); inner.position.set(p.x, p.y, p.z);
@@ -12443,6 +12572,12 @@ try { RADIO.style = localStorage.getItem("gill.player") || "phone"; } catch (e) 
     #player .lists button { text-align: left; padding: 8px 12px; border-radius: 12px; border: 0; background: transparent; color: rgba(255,255,255,.7); font: 600 13px Inter, Arial, sans-serif; cursor: pointer; }
     #player .lists button:hover { background: rgba(255,255,255,.08); color: #fff; }
     #player .lists button.on { background: rgba(255,255,255,.12); color: #fff; }
+    #player .crb { margin-top: 14px; width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 10px 7px 7px; border: 1px solid rgba(255,255,255,.12); border-radius: 14px; background: rgba(0,0,0,.35); color: #fff; cursor: pointer; text-align: left; }
+    #player .crb:hover { background: rgba(255,255,255,.1); }
+    #player .crb .cc { width: 38px; height: 38px; border-radius: 8px; flex: none; background: #1f1740 center/cover; box-shadow: 3px 0 0 -1px rgba(255,255,255,.25), 6px 0 0 -2px rgba(255,255,255,.12); }
+    #player .crb .ct { min-width: 0; display: flex; flex-direction: column; }
+    #player .crb b { font: 800 13px Inter, Arial, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #player .crb small { font: 600 11px Inter, Arial, sans-serif; color: rgba(255,255,255,.55); margin-top: 2px; }
     #player .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
     #player .mode { display: flex; background: rgba(0,0,0,.6); border: 1px solid rgba(255,255,255,.08); border-radius: 999px; overflow: hidden; }
     #player .mode button, #player .x { border: 0; padding: 6px 12px; background: transparent; color: rgba(255,255,255,.45); font: 700 11px Inter, Arial, sans-serif; letter-spacing: .04em; cursor: pointer; }
@@ -12520,17 +12655,34 @@ async function loadLists() {
   try {
     const { data: u } = await ONLINE.auth.getUser(); const uid = u && u.user && u.user.id; if (!uid) { RADIO.lists = []; RADIO.draw(); return; }
     const { data } = await ONLINE.from("playlists").select("id,name,cover_url,track_count").eq("user_id", uid).order("updated_at", { ascending: false }).limit(30);
-    RADIO.lists = (data || []).filter(p => (p.track_count || 0) > 0); RADIO.draw();
+    RADIO.lists = (data || []).filter(p => (p.track_count || 0) > 0);
+    RADIO.draw();
   } catch (e) { RADIO.lists = []; RADIO.draw(); }
 }
+// one artist's songs, their most played first, then shuffled a little so it never plays the same way twice
+async function playArtist(id) {
+  const a = (RADIO.artists || []).find(x => x.id === id); if (!a) return;
+  try {
+    const { data } = await ONLINE.from("tracks").select("id,title,cover_artwork_url").eq("artist_id", id).eq("is_published", true).neq("is_podcast", true).order("stream_count", { ascending: false }).limit(60);
+    const q = (data || []).map(t => ({ trackId: t.id, song: t.title, cover: t.cover_artwork_url || a.profile_image_url }));
+    if (!q.length) { toast("No songs from this artist can play here yet.", 2.5); return; }
+    for (let i = q.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * Math.min(q.length, i + 4)); if (j < q.length) [q[i], q[j]] = [q[j], q[i]]; }
+    radioLoading(a.artist_name); RADIO.queue = q; RADIO.listName = a.artist_name; music.radio = 0; RADIO.paused = false;
+    if (music.ac && music.ac.state === "suspended") music.ac.resume();
+    roamRadio(); RADIO.draw();
+  } catch (e) { toast("Couldn't load that artist's songs. Try again.", 2.5); }
+}
+// between songs (a new list picked, the next song coming in): the clock and bar reset and say so, never run on in silence
+function radioLoading(name) { RADIO.now = { song: "Loading…", cover: (RADIO.now && RADIO.now.cover) || "cover.webp" }; RADIO.len = 0; if (music) { music.started = false; } if (RADIO.draw) RADIO.draw(); }
 async function playList(id) {
-  if (id === "album") { RADIO.queue = null; RADIO.listName = "G.I.L.L. album"; music.radio = 0; roamRadio(); RADIO.draw(); return; }
+  RADIO.crateKey = id === "album" ? "gill" : "pl:" + id;
+  if (id === "album") { radioLoading(); RADIO.queue = null; RADIO.listName = "G.I.L.L. album"; music.radio = 0; RADIO.paused = false; if (music.ac && music.ac.state === "suspended") music.ac.resume(); roamRadio(); RADIO.draw(); return; }
   const pl = (RADIO.lists || []).find(p => p.id === id); if (!pl) return;
   try {
     const { data } = await ONLINE.from("playlist_tracks").select("position, tracks(id,title,cover_artwork_url,is_published)").eq("playlist_id", id).order("position").limit(200);
     const q = (data || []).map(r => r.tracks).filter(t => t && t.is_published !== false).map(t => ({ trackId: t.id, song: t.title, cover: t.cover_artwork_url }));
     if (!q.length) { toast("That playlist has no songs that can play here.", 2.5); return; }
-    RADIO.queue = q; RADIO.listName = pl.name; music.radio = 0; RADIO.paused = false;
+    radioLoading(); RADIO.queue = q; RADIO.listName = pl.name; music.radio = 0; RADIO.paused = false;
     if (music.ac && music.ac.state === "suspended") music.ac.resume();
     roamRadio(); RADIO.draw();
   } catch (e) { toast("Couldn't load that playlist. Try again.", 2.5); }
@@ -12547,6 +12699,8 @@ function playerCmd(p, i) {
   if (p === "room") { if (typeof closePack === "function") closePack(); $("coop").classList.remove("hidden"); if (typeof coopRender === "function") coopRender(); return; }   // play together from inside the game: your session carries on
   if (p === "style") { RADIO.style = i === "walkman" || i === "phone" ? i : RADIO.style === "phone" ? "walkman" : "phone"; try { localStorage.setItem("gill.player", RADIO.style); } catch (e) { /* no storage */ } return RADIO.draw(); }
   if (p === "list") return playList(i);
+  if (p === "artist") return playArtist(i);
+  if (p === "crate") return crateShow(true);
   if (!radioHere()) return;
   if (p === "next") { RADIO.paused = false; roamRadio(); }
   if (p === "prev") { music.radio = Math.max(0, (music.radio || 1) - 2); RADIO.paused = false; roamRadio(); }
@@ -12574,7 +12728,7 @@ RADIO.draw = function () {
   // Typing a message: keep what's typed and keep the keyboard up while the phone redraws.
   const was = $("phoneChat"), typing = was && document.activeElement === was, draft = was ? was.value : "", caret = was ? was.selectionStart : 0;
   const d = RADIO.now || {}, title = d.song || "Nothing playing", cover = d.cover || "cover.webp";
-  const lists = `<div class="lists"><button data-p="list" data-i="album" class="${RADIO.queue ? "" : "on"}">♫ G.I.L.L. album</button>${RADIO.lists === null ? `<span style="font-size:11px;opacity:.6">Loading your playlists…</span>` : RADIO.lists.length ? RADIO.lists.map(p => `<button data-p="list" data-i="${p.id}" class="${RADIO.listName === p.name && RADIO.queue ? "on" : ""}">▶ ${p.name.replace(/[<>&"]/g, "")} <small style="opacity:.6">(${p.track_count})</small></button>`).join("") : `<span style="font-size:11px;opacity:.6">Sign in to Feelz Machine and make a playlist to play it here.</span>`}</div>`;
+  const lists = `<button class="crb" data-p="crate"><span class="cc" style="background-image:url('${String(cover).replace(/'/g, "%27")}')"></span><span class="ct"><b>${RADIO.listName.replace(/[<>&"]/g, "")}</b><small>Browse your music ›</small></span></button>`;
   const I = { prev: '<svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>', next: '<svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>', play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>', pause: '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>' };
   const ctl = `<div class="ctl"><button data-p="prev" aria-label="previous">${I.prev}</button><button class="big" data-p="play" aria-label="play or pause">${RADIO.paused ? I.play : I.pause}</button><button data-p="next" aria-label="next">${I.next}</button></div>`;
   const top = `<div class="top"><div class="mode"><button data-p="style" data-i="phone" class="${RADIO.style === "phone" ? "on" : ""}">Phone</button><button data-p="style" data-i="walkman" class="${RADIO.style === "walkman" ? "on" : ""}">Walkman</button></div><button class="x" data-p="close">Close</button></div>`;
@@ -12602,6 +12756,7 @@ function radioTick() {
   { const mp = $("miniPlayer"); if (mp) mp.style.visibility = free ? "" : "hidden"; }   // the map and menus stay clear; the song plays on
   // The phone stays open in build mode too (T opens chat there); a mission or a menu puts it away.
   if (!free && !(state === "build" && mission && mission.def.free) && RADIO.open && !(typeof isBag === "function" && isBag(RADIO.app) && state !== "title")) togglePlayer(false);
+  if (!free && typeof CRATE !== "undefined" && CRATE.open) crateShow(false);   // a mission starts: the crate goes away, the mission's song plays
   if ((radioTick.mt = (radioTick.mt || 0) + 1) % 30 === 0) miniDraw();
   if (RADIO.open && music.ac && RADIO.len) { const bar = $("plBar"); const el = music.ac.currentTime - (music.t0 || 0); if (bar) bar.style.width = Math.min(100, (el / RADIO.len) * 100) + "%"; const cu = $("plCur"); if (cu) cu.textContent = fmtT(Math.min(el, RADIO.len)); const du = $("plDur"); if (du) du.textContent = fmtT(RADIO.len); }
 }
@@ -14496,7 +14651,9 @@ function ggBridges() {
     // a bridge only stands over water, and runs the way its road runs (a marker left on dry road after the map
     // changed would leave its railings standing across the lanes)
     const L0 = m.len || 30, ry = typeof roadDirAt === "function" ? roadDirAt(m.x, m.z) : null, yaw = ry !== null ? ry : (m.rot || 0) % 2 ? Math.PI / 2 : 0;
-    let water = false; for (let u = -0.15; u <= 0.151 && !water; u += 0.05) water = wet(m.x + Math.sin(yaw) * L0 * u, m.z + Math.cos(yaw) * L0 * u);
+    // water you can see: beside the deck, the land dips under the water line (water painted under a raised road
+    // doesn't show, and needs no bridge)
+    let water = false; for (let u = -0.4; u <= 0.41 && !water; u += 0.1) for (const sd of [-1, 1]) { const off = (roadDist(m.x, m.z).half || 7) + 4, x = m.x + Math.sin(yaw) * L0 * u + Math.cos(yaw) * off * sd, z = m.z + Math.cos(yaw) * L0 * u - Math.sin(yaw) * off * sd; if (wet(x, z) && terrainAt(x, z) < -0.45) { water = true; break; } }
     if (!water) continue;
     m.yaw = yaw;   // and as wide as the road it carries, so its railings stand outside the lanes
     const L = m.len || 30, W = Math.max(14, (roadDist(m.x, m.z).half || 7) * 2 + 1.5), g = new THREE.Group(), y = Math.max(0.2, terrainAt(m.x, m.z) + 0.15), add = (geo, mat, x, yy, z, rx = 0, rz = 0) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, yy, z); o.rotation.set(rx, 0, rz); o.castShadow = !phone; o.receiveShadow = true; g.add(o); return o; };
@@ -14865,7 +15022,7 @@ async function ckMake(key, cap) {
 // where a house stands, worked out just as placeBuilding stands the real one
 function ckPlace(h, k) {
   const [model, ht, foot] = GG_MODEL[h.type] || ["matchbox", 5, 9];
-  let height = ht; const maxFoot = Math.max(foot, Math.max(h.w, h.d));
+  let height = ht; const maxFoot = ggFoot(foot, h);
   if (NATURAL_H[model]) height = Math.min(height, NATURAL_H[model] * (0.92 + ((h.x * 7 + h.z * 13) % 1 + 1) % 1 * 0.16));
   h.yaw = h.yaw ?? ggFacing(h); const yaw = Math.round(h.yaw / (Math.PI / 2)) * (Math.PI / 2);
   _ckR.makeRotationY(yaw); _ckB.copy(k.box).applyMatrix4(_ckR); const size = _ckB.getSize(_ckV);
@@ -15329,7 +15486,16 @@ function addMirrors(c) {
     const house = new THREE.Mesh(new THREE.BoxGeometry(hw, hh, 0.08), MIRROR_HOUSING); m.add(house);
     const glass = new THREE.Mesh(new THREE.PlaneGeometry(hw * 0.86, hh * 0.84), MIRROR_GLASS); glass.position.z = -0.042; glass.rotation.y = Math.PI; m.add(glass);
     const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.025, 0.04), MIRROR_HOUSING); arm.position.set(-s * 0.1, -hh * 0.3, 0.01); m.add(arm);
-    m.position.set(s * (W + hw / 2 + 0.06), wy, wz); m.rotation.y = s * 0.12;   // turned slightly in, toward the driver
+    // on the door itself: a ray in from outside at mirror height finds the body's side there (it narrows up at
+    // the windows, so the widest point of the car would leave the mirror hanging in the air)
+    let sx = s * (W + hw / 2 + 0.06);
+    try { const meshes = []; shell.traverse(o => { if (o.isMesh) meshes.push(o); }); const d = new THREE.Vector3(-s, 0, 0).transformDirection(c.body.matrixWorld), sides = [];
+      for (const mm of meshes) for (const mt of [].concat(mm.material)) { sides.push([mt, mt.side]); mt.side = THREE.DoubleSide; }
+      // at mirror height first; through an open window, a little lower down the door
+      let h = null, hz = wz, hy = wy; for (const dz of [0, -0.25, -0.5, -0.8]) { for (const dy of [0, -0.2, -0.4, -0.6]) { const rc = new THREE.Raycaster(c.body.localToWorld(new THREE.Vector3(s * (W + 1), wy + dy, wz + dz)), d, 0, W * 2 + 1); h = rc.intersectObjects(meshes, false)[0]; if (h) { hz = wz + dz; hy = wy + Math.max(dy, -0.2); break; } } if (h) break; }   // a flat-fronted van: the driver sits ahead of the doors, so step back along the side till the body is there
+      for (const [mt, sd] of sides) mt.side = sd;
+      if (!h) continue; const p = c.body.worldToLocal(h.point.clone()); sx = p.x + s * (hw / 2 + 0.05); m.userData.at = [hy, hz]; } catch (e) { }
+    m.position.set(sx, m.userData.at ? m.userData.at[0] : wy, m.userData.at ? m.userData.at[1] : wz); m.rotation.y = s * 0.12;   // turned slightly in, toward the driver
     g.add(m);
   }
   c.body.add(g); c.mirrors = g;
@@ -15744,7 +15910,9 @@ function tunCarCtx(car, x, z) {
 }
 
 var TUNNELS = null;
-if (GG && TUN_ROADS.length) { const made = TUN_ROADS.map(tunMake); for (let i = TUN_ROADS.length - 1; i >= 0; i--) if (!made[i]) TUN_ROADS.splice(i, 1);   // a tunnel not dug isn't road underfoot either
+if (GG && TUN_ROADS.length) { const made = TUN_ROADS.map(tunMake);
+  // a tunnel not dug isn't road underfoot either
+  for (let i = TUN_ROADS.length - 1; i >= 0; i--) if (!made[i]) TUN_ROADS.splice(i, 1);
   TUNNELS = made.filter(Boolean); if (!TUNNELS.length) TUNNELS = null; }
 
 /* the tunnel itself: floor, walls, roof (glass under water), lights, and paving round the open ramps */
@@ -16146,7 +16314,7 @@ BOOTLOG("game_grass.js");
    It's laid in squares of GRASS.CH metres, built a square at a time as you move.
    Rules (tweak here): GRASS.LAWN / GRASS.WILD blade heights (m); GRASS.DENS tufts per square metre (lawn, wild,
    sparse); GRASS.R how far round you it grows. */
-const GRASS = { LAWN: 0.17, WILD: 0.29, DENS: phone ? [8, 6, 1.8] : [16, 12, 3.5], R: phone ? 22 : 36, CH: 16, at: null, meshes: [], chunks: new Map(), tiles: new Map(), geo: null, mat: null, thin: 1, busy: 0 };
+const GRASS = { LAWN: 0.17, WILD: 0.29, DENS: phone ? [6, 5, 1.6] : [16, 12, 3.5], R: phone ? 22 : 36, CH: 16, at: null, meshes: [], chunks: new Map(), tiles: new Map(), geo: null, mat: null, thin: 1, busy: 0 };
 const GRASS_T = 2.5;   // the grass map's cell, in metres
 // what grows in each 100 m tile: 0 nothing, 1 lawn (short, cut), 2 wild (long), 3 sparse (dusty yards)
 function grassTile(tx, tz) {
@@ -16406,7 +16574,7 @@ function fwyMake() {
 // of road under the copy, at the same spot, going the same way. No spare car, no hand-off (the copy just goes).
 function fwyHandOff(x, z, hx, hz) {
   if (typeof TRAFFIC === "undefined" || !TRAFFIC.length || typeof NET === "undefined" || !NET.edges.length) return false;
-  let spare = null, sd = 220; for (const c of TRAFFIC) { if (!c.e || c === (GILL_CARS && GILL_CARS.driving)) continue; const d = Math.hypot(c.g.position.x - koda.pos.x, c.g.position.z - koda.pos.z); if (d > sd) { sd = d; spare = c; } }
+  let spare = null, sd = 170; for (const c of TRAFFIC) { if (!c.e || c === (GILL_CARS && GILL_CARS.driving)) continue; const d = Math.hypot(c.g.position.x - koda.pos.x, c.g.position.z - koda.pos.z); if (d > sd) { sd = d; spare = c; } }
   if (!spare) return false;
   let best = null;
   for (const e of NET.edges) { if (Math.abs(e.n0.x - x) > e.len + 20 && Math.abs(e.n1.x - x) > e.len + 20) continue;
@@ -16440,8 +16608,10 @@ function fwyTick(dt) {
     // you saw on the horizon is still there when you reach it (and you can stop it or take it)
     if (d < FWY.NEAR && !c.real && d > FWY.NEAR - 30) c.real = fwyHandOff(x, z, ux * c.dir, uz * c.dir);
     if (c.real && d > FWY.NEAR + 60) c.real = false;
-    if (d < FWY.NEAR || d > FWY.FAR) continue;
-    if ((i + FWY.k) % 12 === 0 || !c.yt) { c.y = terrainAt(x, z); c.yt = 1; }
+    // inside the real traffic's range a copy that found no real car to take its place still drives on (it's far
+    // enough off to pass for one) and only thins out right up close
+    if ((c.real && d < FWY.NEAR) || d < 70 || d > FWY.FAR) continue;
+    if (d < 600 || (i + FWY.k) % 12 === 0 || !c.yt) { const ty = terrainAt(x, z); c.y = c.yt ? c.y + (ty - c.y) * Math.min(1, dt * 8) : ty; c.yt = 1; }   // follows the land smoothly
     _fq.setFromAxisAngle(_fy, Math.atan2(ux * c.dir, uz * c.dir)); _fp.set(x, c.y, z);
     _fm.compose(_fp, _fq, _fs); FWY.body.setMatrixAt(n, _fm); FWY.cab.setMatrixAt(n, _fm); n++;
   }
@@ -16450,6 +16620,23 @@ function fwyTick(dt) {
   if (FWY.body.instanceColor) FWY.body.instanceColor.needsUpdate = false;
 }
 if (GG) { const _ttF = townTick; townTick = function (dt) { _ttF(dt); try { fwyTick(dt); } catch (e) { console.warn(e); } }; }
+
+// A real car driving off out of range carries on as a copy on the same road, the same way, so it shrinks into the
+// distance instead of vanishing.
+function fwyTakeOver(car) {
+  if (!FWY.made || !car || !car.e || !car.e.road) return;
+  const road = car.e.road; let q = null; for (const c of FWY.cars) if (c.q.r === road) { q = c.q; break; } if (!q) return;
+  const x = car.g.position.x, z = car.g.position.z, P = q.r.points; let best = null;
+  for (let i = 1; i < P.length; i++) { const [ax, az] = P[i - 1], [bx, bz] = P[i], vx = bx - ax, vz = bz - az, L2 = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L2)), d = Math.hypot(ax + vx * t - x, az + vz * t - z);
+    if (!best || d < best.d) { const L = Math.sqrt(L2); best = { d, s: q.cum[i - 1] + t * L, ux: vx / L, uz: vz / L }; } }
+  if (!best || best.d > 20) return;
+  const hx = Math.sin(car.yaw || 0), hz = Math.cos(car.yaw || 0), dir = best.ux * hx + best.uz * hz >= 0 ? 1 : -1;
+  // a copy that's out of use (handed to a real car, or out past the horizon) takes it on
+  let pick = null; for (const c of FWY.cars) { if (c.real || c.q !== q) continue; pick = c; break; }
+  if (!pick) for (const c of FWY.cars) if (c.real) { pick = c; break; }
+  if (!pick) return;
+  Object.assign(pick, { q, s: best.s, dir, seg: 0, real: false, yt: 0, v: Math.max(8, car.v || (FWY.SPEED[q.r.cls] || 15)) });
+}
 /* ---------- play together: stay near the host ----------
    In a room, whoever has been there longest is the host. Everyone else can explore freely round them, but not
    further than TETHER.R metres: past that they are held at the edge (on foot or driving), and a ring of light
@@ -16951,9 +17138,13 @@ function talksHTML() {
    if the game opens again within RESUME.MAX it goes straight back into free roam, right where you were. */
 const RESUME = { KEY: "gill.resume", EVERY: 4, MAX: 15 * 60 * 1000, t: 0 };
 function resumeRead() { try { const r = JSON.parse(localStorage.getItem(RESUME.KEY) || "null"); return r && Date.now() - r.at < RESUME.MAX ? r : null; } catch (e) { return null; } }
+// and where you last stood on open ground, kept for good: Free roam always starts you there next time
+const LASTPLACE = "gill.lastplace";
+function lastPlaceRead() { try { return JSON.parse(localStorage.getItem(LASTPLACE) || "null"); } catch (e) { return null; } }
 function resumeWrite() {
   if (!koda || state !== "play" || !mission || !mission.def.free) return;
   try { localStorage.setItem(RESUME.KEY, JSON.stringify({ at: Date.now(), x: +koda.pos.x.toFixed(1), z: +koda.pos.z.toFixed(1), hour: +DAY.hour.toFixed(2) })); } catch (e) { }
+  try { const p = (typeof lastSafe !== "undefined" && lastSafe) || koda.pos; localStorage.setItem(LASTPLACE, JSON.stringify({ at: Date.now(), x: +p.x.toFixed(1), z: +p.z.toFixed(1), hour: +DAY.hour.toFixed(2) })); } catch (e) { }
 }
 // the free roam button starts the roam (game_body.js); this runs right after it and puts Koda back
 function resumePlace(r) {
@@ -16962,7 +17153,7 @@ function resumePlace(r) {
   koda.pos.set(s.x, groundAt(s.x, s.z), s.z); lastSafe.copy(koda.pos);
   DAY.hour = r.hour; updateDayNight(0); updateCamera(0, true);
 }
-{ const b = $("roamBtn"); if (b) b.addEventListener("click", () => resumePlace(resumeRead())); }
+{ const b = $("roamBtn"); if (b) b.addEventListener("click", () => resumePlace(resumeRead() || lastPlaceRead())); }
 { const _ttR = townTick; townTick = function (dt) { _ttR(dt); if ((RESUME.t -= dt) <= 0) { RESUME.t = RESUME.EVERY; resumeWrite(); } }; }
 // the moment the page is hidden too (a message, the home screen): that's when a phone is most likely to drop it
 document.addEventListener("visibilitychange", () => { if (document.hidden) resumeWrite(); });
@@ -16972,6 +17163,21 @@ if (resumeRead()) { const go = setInterval(() => { const b = $("roamBtn"); if (s
 // back to the title on purpose: no jumping back in next time
 { const q = $("quitBtn"); if (q) q.addEventListener("click", () => { try { localStorage.removeItem(RESUME.KEY); } catch (e) { } }); }
 
+
+/* ---------- never stuck ----------
+   If Koda is walking into something and getting nowhere for a few seconds (wedged in a rock face or a hill's
+   edge), he's put back where he last stood a few seconds ago, out in the open. */
+{ const STUCK = { hist: [], t: 0, still: 0 };
+  const _ttS2 = townTick; townTick = function (dt) { _ttS2(dt); try {
+    if (!koda || state !== "play" || (typeof lifeDriving === "function" && lifeDriving()) || koda.riding || (typeof INSIDE !== "undefined" && INSIDE.in)) { STUCK.still = 0; return; }
+    if ((STUCK.t -= dt) <= 0) { STUCK.t = 0.5; STUCK.hist.push({ x: koda.pos.x, z: koda.pos.z, y: koda.pos.y }); if (STUCK.hist.length > 20) STUCK.hist.shift(); }
+    const pushing = typeof input !== "undefined" && input.mag > 0.3, h = STUCK.hist, a = h[h.length - 7];
+    // wedged: getting nowhere while standing in the rock of a ridge or inside something solid (pushing at a wall from outside doesn't count)
+    const inside = (typeof ridgeAt === "function" && ridgeAt(koda.pos.x, koda.pos.z) > 0.3) || (typeof blocked === "function" && blocked(koda.pos.x, koda.pos.z, 0.15, koda.pos.y + 0.5, true));
+    if (pushing && inside && a && Math.hypot(koda.pos.x - a.x, koda.pos.z - a.z) < 0.4) STUCK.still += dt; else STUCK.still = 0;
+    if (STUCK.still > 3) { STUCK.still = 0; const back = h.find(p => Math.hypot(p.x - koda.pos.x, p.z - koda.pos.z) > 2.5) || h[0];
+      if (back) { const s2 = freeSpot(back.x, back.z, 0.6); koda.pos.set(s2.x, groundAt(s2.x, s2.z), s2.z); if (typeof lastSafe !== "undefined") lastSafe.copy(koda.pos); STUCK.hist.length = 0; } }
+  } catch (e) { } }; }
 /* ---------- street props wear their real models ----------
    Bins, dumpsters, crates, crate stacks, benches and barriers were plain boxes. Each one now wears its model
    (made in Meshy), fitted to the same size, so what you search looks like what the game calls it. The box stays
@@ -17423,6 +17629,8 @@ if (GG) setTimeout(() => stallsBuild().catch(() => { }), 9000);
       // the bars: the highest part of the front half; the grips are its two ends
       let top = -1e9; for (let i = 0; i < pts.length; i += 3) if (pts[i + 2] > z0 + (z1 - z0) * 0.5) top = Math.max(top, pts[i + 1]);
       let gl = null, gr = null; for (let i = 0; i < pts.length; i += 3) { const x = pts[i], y = pts[i + 1], z = pts[i + 2]; if (z < z0 + (z1 - z0) * 0.45 || y < top - 0.14) continue; if (!gl || x > gl.x) gl = new THREE.Vector3(x, y, z); if (!gr || x < gr.x) gr = new THREE.Vector3(x, y, z); }
+      // the grips sit at the bars' ends just behind the screen, a little forward of the highest point found there
+      if (gl) { gl.z += 0.18; gl.y -= 0.05; } if (gr) { gr.z += 0.18; gr.y -= 0.05; }
       c.bikeF = { head, tail, gl, gr, r: 0.07 }; } catch (e) { }
     return c.bikeF; };
   const _ls = lampSpots;
@@ -17440,9 +17648,464 @@ if (GG) setTimeout(() => stallsBuild().catch(() => { }), 9000);
     c.g.position.x = koda.pos.x; c.g.position.z = koda.pos.z; c.g.updateMatrixWorld(true); koda.model.updateMatrixWorld(true);   // where the bike is this frame
     // lean in over the tank from the waist (a sport bike's bars sit low and forward), then reach
     const rq = new THREE.Quaternion(); koda.model.getWorldQuaternion(rq); const across = new THREE.Vector3(1, 0, 0).applyQuaternion(rq).normalize();
-    for (const n of ["Spine", "Spine1", "Spine2"]) { const b = bone(koda.model, n); if (!b) continue; b.parent.getWorldQuaternion(_pq); _iq.setFromAxisAngle(across, 0.17); b.quaternion.premultiply(_pq.clone().invert().multiply(_iq).multiply(_pq)); b.updateMatrixWorld(true); }
-    reach(koda.model, "Left", c.body.localToWorld(F.gl.clone())); reach(koda.model, "Right", c.body.localToWorld(F.gr.clone())); } catch (e) { } };
+    // as far as it takes for his arms to get to the grips: a little at a time, measured from the shoulders
+    const tL = c.body.localToWorld(F.gl.clone()), tR = c.body.localToWorld(F.gr.clone()), sh = bone(koda.model, "LeftArm"), el = bone(koda.model, "LeftForeArm"), hd = bone(koda.model, "LeftHand");
+    const bend = a => { for (const n of ["Spine", "Spine1", "Spine2"]) { const b = bone(koda.model, n); if (!b) continue; b.parent.getWorldQuaternion(_pq); _iq.setFromAxisAngle(across, a); b.quaternion.premultiply(_pq.clone().invert().multiply(_iq).multiply(_pq)); b.updateMatrixWorld(true); } };
+    if (sh && el && hd) { const p1 = new THREE.Vector3(), p2 = new THREE.Vector3(), p3 = new THREE.Vector3(); el.getWorldPosition(p2); hd.getWorldPosition(p3); sh.getWorldPosition(p1);
+      const len = p1.distanceTo(p2) + p2.distanceTo(p3);
+      bend(0.1); for (let k = 0; k < 10; k++) { sh.getWorldPosition(p1); if (p1.distanceTo(tL) <= len * 0.95) break; bend(0.05); } }
+    reach(koda.model, "Left", tL); reach(koda.model, "Right", tR); } catch (e) { } };
   let wrapped = false; const iv3 = setInterval(() => { try { if (!wrapped && typeof koda !== "undefined" && koda && koda.update) { const _u = koda.update.bind(koda); koda.update = function (dt) { _u(dt); hands(); }; wrapped = true; clearInterval(iv3); } } catch (e) { } }, 1000);
+}
+
+// the hearts join the top-right bar, just before Pause
+try { const row = document.querySelector(".hud-right > .hud-row"), h = document.getElementById("hearts"), p = document.getElementById("pauseBtn"); if (row && h && p && h.parentElement !== row) row.insertBefore(h, p); } catch (e) { }
+
+/* ---------- after dark ----------
+   At night the tar keeps a faint sheen, so the streets read from up high. Fades out in daylight. */
+if (GG) { const _ttN = townTick; townTick = function (dt) { _ttN(dt); try {
+  const night = typeof DAY !== "undefined" ? Math.max(0, Math.min(1, (0.55 - DAY.light) * 2.2)) : 0;
+  const G = window.GILL_GROUND; if (G && G.roadMat) { G.roadMat.emissive.setRGB(0.09, 0.09, 0.11); G.roadMat.emissiveIntensity = night * 0.9; }
+} catch (e) { } }; }
+
+/* ---------- a stopwatch on the jobs that run while you play (switched on with ?perf=1) ----------
+   Each job's time is added up per frame; the slowest frames are kept with what ran in them, so a stutter can be
+   traced to the job that caused it. Off, it costs nothing but a check. GILL_PERF.report() lists them. */
+const GILL_PERF = window.GILL_PERF = { on: /[?&]perf=1/.test(location.search), frame: {}, tot: {}, worst: [], frames: 0,
+  report() { return { frames: this.frames, total: Object.fromEntries(Object.entries(this.tot).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, +v.toFixed(1)])), worst: this.worst.slice(0, 12) }; } };
+{
+  const wrap = (name, fn) => function (...a) { if (!GILL_PERF.on) return fn.apply(this, a); const t = performance.now(); try { return fn.apply(this, a); } finally { const d = performance.now() - t; GILL_PERF.frame[name] = (GILL_PERF.frame[name] || 0) + d; GILL_PERF.tot[name] = (GILL_PERF.tot[name] || 0) + d; } };
+  try { forestFill = wrap("forestFill", forestFill); } catch (e) { }
+  try { ggStreamTick = wrap("ggStreamTick", ggStreamTick); } catch (e) { }
+  try { grassTick = wrap("grassTick", grassTick); } catch (e) { }
+  try { grassChunk = wrap("grassChunk", grassChunk); } catch (e) { }
+  try { smokeTick = wrap("smokeTick", smokeTick); } catch (e) { }
+  try { propDressTick = wrap("propDressTick", propDressTick); } catch (e) { }
+  try { intPadsTick = wrap("intPadsTick", intPadsTick); } catch (e) { }
+  try { updateLights = wrap("updateLights", updateLights); } catch (e) { }
+  try { lampsTick = wrap("lampsTick", lampsTick); } catch (e) { }
+  try { skyTrafficTick = wrap("skyTrafficTick", skyTrafficTick); } catch (e) { }
+  try { mirrorsAdd = wrap("mirrorsAdd", mirrorsAdd); } catch (e) { }
+  try { cityProps = wrap("cityProps", cityProps); } catch (e) { }
+  try { placeBuilding = wrap("placeBuilding", placeBuilding); } catch (e) { }
+  try { forestTick = wrap("forestTick", forestTick); } catch (e) { }
+  try { updateDriving = wrap("updateDriving", updateDriving); } catch (e) { }
+  // the whole of the town's per-frame work, and each frame's slowest jobs
+  const _ttP = townTick; townTick = function (dt) { if (!GILL_PERF.on) return _ttP(dt); const t = performance.now(); GILL_PERF.frame = {}; _ttP(dt); const d = performance.now() - t; GILL_PERF.frames++; GILL_PERF.tot.townTick = (GILL_PERF.tot.townTick || 0) + d;
+    if (d > 12) { const top = Object.entries(GILL_PERF.frame).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => k + " " + v.toFixed(1)); GILL_PERF.worst.push({ ms: +d.toFixed(1), top }); GILL_PERF.worst.sort((a, b) => b.ms - a.ms); GILL_PERF.worst.length = Math.min(GILL_PERF.worst.length, 30); } };
+}
+
+/* ---------- the mountains' boulders are solid ----------
+   The big stones on the mountain slopes stop you like a wall does (you could walk into them and get wedged). */
+if (GG) {
+  const ROCKG = new Map(), ROCKB = { minX: 0, maxX: 0, minZ: 0, maxZ: 0, top: 999, base: 0, walk: false, mats: [] }; let rockN = -1;
+  const rockGrid = () => { if (typeof CAM_ROCKS === "undefined" || CAM_ROCKS.length === rockN) return; rockN = CAM_ROCKS.length; ROCKG.clear();
+    for (const r of CAM_ROCKS) { const k = Math.floor(r.x / 20) + "," + Math.floor(r.z / 20); let l = ROCKG.get(k); if (!l) ROCKG.set(k, l = []); l.push(r); } };
+  const _blkR = blocked;
+  blocked = function (x, z, r, y, isKoda) {
+    rockGrid();
+    if (ROCKG.size) { const i = Math.floor(x / 20), j = Math.floor(z / 20);
+      for (let b = j - 1; b <= j + 1; b++) for (let a = i - 1; a <= i + 1; a++) { const l = ROCKG.get(a + "," + b); if (!l) continue;
+        for (const q of l) { const rr = q.r * 0.8 + (r || 0.3); if (Math.abs(q.x - x) < rr && Math.abs(q.z - z) < rr && Math.hypot(q.x - x, q.z - z) < rr && !(y != null && y > q.y + q.r * 1.4)) {
+          ROCKB.minX = q.x - q.r * 0.8; ROCKB.maxX = q.x + q.r * 0.8; ROCKB.minZ = q.z - q.r * 0.8; ROCKB.maxZ = q.z + q.r * 0.8; ROCKB.base = q.y; ROCKB.top = q.y + q.r * 1.4; return ROCKB; } } } }
+    return _blkR(x, z, r, y, isKoda);
+  };
+}
+/* ---------- weather you can see: the sky's clouds, by kind ----------
+   Five kinds of sky, each built from its own clouds over the whole city, every kind one drawing (like the far
+   houses and traffic, the corridor way): high wisps of cirrus on a clear day; heaped white cumulus on a fair
+   one; a low grey deck of stratus on a gloomy one, closing the sky over; rain under that deck with dark heaps in
+   it; and on a stormy day towering thunderheads, dark-bellied with anvil tops, that throw lightning down to the
+   ground, the thunder rolling in after the flash as far off as the storm is.
+   The weather turns over by itself (or follows the real sky over Johannesburg when it can be read):
+   clear, fair, gloomy, rain, storm. Rules (tweak here): CLOUDS.* how many of each kind; WEATHER_MIX what each
+   kind of day is made of; BOLT.EVERY how often lightning strikes in a storm. */
+const CLOUDS = { CU: phone ? 36 : 70, CU_P: phone ? 10 : 14, ST: phone ? 26 : 46, CB: phone ? 7 : 14, CB_P: phone ? 16 : 24, CI: phone ? 18 : 36 };
+const WEATHER_MIX = {          // cirrus, cumulus, stratus deck, thunderheads; how dark; rain
+  clear: { ci: 0.7, cu: 0.18, st: 0, cb: 0, dark: 0, rain: 0 },
+  fair: { ci: 0.35, cu: 0.8, st: 0, cb: 0, dark: 0.05, rain: 0 },
+  gloomy: { ci: 0, cu: 0.55, st: 0.95, cb: 0, dark: 0.4, rain: 0 },
+  rain: { ci: 0, cu: 0.35, st: 1, cb: 0.45, dark: 0.55, rain: 0.9 },
+  storm: { ci: 0, cu: 0.25, st: 0.85, cb: 1, dark: 0.7, rain: 1 }
+};
+const BOLT = { EVERY: [3.5, 11], t: 6, el: null, mesh: null, life: 0 };
+const CLD = { mix: { ci: 0.5, cu: 0.5, st: 0, cb: 0 }, kinds: {} };
+
+// the look of each kind, drawn once on a canvas
+function cloudCanvas(w, h, draw) { const c = document.createElement("canvas"); c.width = w; c.height = h; draw(c.getContext("2d"), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; }
+const blob = (g, x, y, r, a) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, `rgba(255,255,255,${a})`); gr.addColorStop(0.6, `rgba(255,255,255,${a * 0.4})`); gr.addColorStop(1, "rgba(255,255,255,0)"); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+const CLOUD_TEX = {
+  cu: cloudCanvas(128, 128, (g) => { const r = rng(71); for (let i = 0; i < 26; i++) { const a = r() * 6.28, d = r() * 30; blob(g, 64 + Math.cos(a) * d, 64 + Math.sin(a) * d * 0.8, 18 + r() * 22, 0.55); } }),
+  st: cloudCanvas(256, 128, (g) => { const r = rng(73); for (let i = 0; i < 40; i++) blob(g, 30 + r() * 196, 40 + r() * 48, 30 + r() * 30, 0.32); }),
+  cb: cloudCanvas(128, 128, (g) => { const r = rng(79); for (let i = 0; i < 34; i++) { const a = r() * 6.28, d = r() * 26; blob(g, 64 + Math.cos(a) * d, 64 + Math.sin(a) * d * 0.7, 20 + r() * 24, 0.75); } }),
+  ci: cloudCanvas(256, 64, (g) => { const r = rng(83); g.lineCap = "round"; for (let i = 0; i < 26; i++) { const y = 10 + r() * 44, x = 10 + r() * 60, L = 90 + r() * 140; const gr = g.createLinearGradient(x, y, x + L, y); gr.addColorStop(0, "rgba(255,255,255,0)"); gr.addColorStop(0.4, "rgba(255,255,255,0.5)"); gr.addColorStop(1, "rgba(255,255,255,0)"); g.strokeStyle = gr; g.lineWidth = 2 + r() * 5; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + L / 2, y - 6 + r() * 12, x + L, y + (r() - 0.5) * 14); g.stroke(); } })
+};
+function cloudKind(key, n, puffsPer, make, flat) {
+  const mat = new THREE.MeshBasicMaterial({ map: CLOUD_TEX[key], transparent: true, fog: false, depthWrite: false, side: THREE.DoubleSide });
+  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mat, n * puffsPer); mesh.frustumCulled = false; mesh.renderOrder = -5; scene.add(mesh);
+  const r = rng(key.charCodeAt(0) * 977 + key.charCodeAt(1)), list = [], col = new THREE.Color(); let i = 0;
+  for (let c = 0; c < n; c++) { const cl = make(r, c); cl.show = r(); list.push(cl);
+    for (const p of cl.puffs) { const lit = p.lit ?? 1; mesh.setColorAt(i++, col.setRGB(lit, lit, lit * 1.02)); } }
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  return (CLD.kinds[key] = { key, mesh, mat, list, flat, amt: 0 });
+}
+// The corridor way: the sky's clouds live on one tile that wraps round wherever you are, so the whole sky is always
+// full however big the map, and a cloud reaching the edge of sight shrinks away rather than being cut off.
+const CLOUD_TILE = 2400;
+const SPREAD = (r) => [r() * CLOUD_TILE, r() * CLOUD_TILE];
+function cloudsMake() {
+  if (CLD.made) return; CLD.made = true;
+  // fair-weather cumulus: flat-bottomed heaps, sunlit on top, grey in the belly
+  cloudKind("cu", CLOUDS.CU, CLOUDS.CU_P, (r) => { const [x, z] = SPREAD(r), puffs = [];
+    for (let k = 0; k < CLOUDS.CU_P; k++) { const e = r(), y = Math.pow(r(), 1.6) * 16 * (1 - e * 0.5); puffs.push({ x: (r() - 0.5) * 120 * (0.35 + e), y: y * 2, z: (r() - 0.5) * 70 * (0.35 + e), s: 34 + (1 - e) * 46 + r() * 14, lit: 0.68 + 0.32 * Math.min(1, y / 12) }); }
+    puffs.sort((p, q) => p.y - q.y); return { x, z, y: 120 + r() * 60, k: 0.7 + r() * 0.9, puffs }; });
+  // the overcast deck: wide soft sheets laid flat overhead, grey underneath, closing the sky over
+  cloudKind("st", CLOUDS.ST, 1, (r) => { const [x, z] = SPREAD(r); return { x, z, y: 190 + r() * 40, k: 1, puffs: [{ x: 0, y: 0, z: 0, s: 420 + r() * 380, lit: 0.62 + r() * 0.12, rot: r() * 6.28 }] }; }, true);
+  // thunderheads: a dark, heavy base, a tall tower above it and a wide anvil spreading at the top
+  cloudKind("cb", CLOUDS.CB, CLOUDS.CB_P, (r) => { const [x, z] = SPREAD(r), puffs = [];
+    for (let k = 0; k < CLOUDS.CB_P; k++) { const u = k / CLOUDS.CB_P, y = u * 240, anvil = u > 0.8, w = anvil ? 220 + (u - 0.8) * 700 : 130 * (1 - u * 0.3);
+      puffs.push({ x: (r() - 0.5) * w, y, z: (r() - 0.5) * w * 0.7, s: anvil ? 120 + r() * 70 : 95 + r() * 55, lit: 0.32 + 0.6 * u }); }
+    return { x, z, y: 110 + r() * 30, k: 0.9 + r() * 0.5, puffs }; });
+  // cirrus: thin wisps far up
+  cloudKind("ci", CLOUDS.CI, 1, (r) => { const [x, z] = SPREAD(r); return { x, z, y: 420 + r() * 120, k: 1, puffs: [{ x: 0, y: 0, z: 0, s: 260 + r() * 260, lit: 1, rot: r() * 6.28 }] }; }, true);
+}
+const _cm = new THREE.Matrix4(), _cq = new THREE.Quaternion(), _cv = new THREE.Vector3(), _cs = new THREE.Vector3(), _flatQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2), _spin = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0);
+function cloudsDraw(dt) {
+  cloudsMake();
+  _cq.copy(camera.quaternion);
+  for (const key in CLD.kinds) { const K = CLD.kinds[key], want = CLD.mix[key] || 0; K.amt += (want - K.amt) * Math.min(1, dt * 0.12); let n = 0;
+    for (const c of K.list) {
+      c.x += SKY.wind.x * dt * (key === "ci" ? 2 : 1); c.z += SKY.wind.y * dt * (key === "ci" ? 2 : 1);
+      const T = CLOUD_TILE, dx = ((c.x - camera.position.x) % T + T * 1.5) % T - T / 2, dz = ((c.z - camera.position.z) % T + T * 1.5) % T - T / 2;
+      const wx = c.wx = camera.position.x + dx, wz = c.wz = camera.position.z + dz, dy = c.y - camera.position.y, reach = Math.sqrt(Math.max(0, (camera.far * 0.97) ** 2 - dy * dy));
+      const edge = Math.max(0, Math.min(1, (reach - Math.hypot(dx, dz) - 60) / 260));
+      // a cloud grows in as its kind of sky comes on, and melts away as it goes
+      const on = Math.max(0, Math.min(1, (K.amt - c.show) * 6));
+      for (const p of c.puffs) { const s = on > 0 && edge > 0 ? p.s * c.k * (0.4 + 0.6 * on) * (0.25 + 0.75 * edge) : 0.001;
+        _cv.set(wx + p.x * c.k, c.y + p.y * c.k, wz + p.z * c.k);
+        if (K.flat) { _spin.setFromAxisAngle(_up, p.rot || 0); _cs.set(s, s * (key === "ci" ? 0.25 : 0.55), 1); _cm.compose(_cv, _spin.multiply(_flatQ), _cs); }
+        else { _cs.set(s, s * 0.8, 1); _cm.compose(_cv, _cq, _cs); }
+        K.mesh.setMatrixAt(n++, _cm); } }
+    K.mesh.instanceMatrix.needsUpdate = true; K.mesh.visible = K.amt > 0.01; }
+}
+// the light on them follows the clock and the weather; the storm's clouds stay dark-bellied
+function cloudsColour(day, dusk, night, dark) {
+  const base = new THREE.Color(1, 1, 1).lerp(new THREE.Color(1, 0.72, 0.6), dusk * 0.8).lerp(new THREE.Color(0.16, 0.18, 0.26), night);
+  for (const key in CLD.kinds) { const K = CLD.kinds[key], c = K.mat.color.copy(base);
+    if (key === "st") c.lerp(new THREE.Color(0.5, 0.53, 0.58), 0.35 + dark * 0.5);
+    if (key === "cb") c.lerp(new THREE.Color(0.3, 0.32, 0.38), 0.45 + dark * 0.3);
+    if (key === "cu") c.lerp(new THREE.Color(0.6, 0.63, 0.68), dark * 0.7);
+    K.mat.opacity = key === "ci" ? 0.55 * (1 - dark) : key === "st" ? 0.92 : 0.9; }
+}
+
+// the weather, turning over by itself: what kind of day it is and how its clouds are mixed
+function weatherPick() { const r = Math.random(); return r < 0.3 ? "clear" : r < 0.62 ? "fair" : r < 0.8 ? "gloomy" : r < 0.93 ? "rain" : "storm"; }
+weatherTick = function (dt) {
+  const W = SKY.w; W.t += dt;
+  if (W.t > W.next || !WEATHER_MIX[W.state]) { W.t = 0; W.next = 240 + Math.random() * 360; W.state = weatherPick(); }
+  let M = WEATHER_MIX[W.state];
+  if (LIVE.ok && !W.forced) {   // the real sky: how covered it is, whether it's raining, thunder (weather codes 95-99)
+    const st = LIVE.code >= 95 ? "storm" : LIVE.rain > 0.05 ? "rain" : LIVE.cover > 0.8 ? "gloomy" : LIVE.cover > 0.45 ? "fair" : "clear"; M = WEATHER_MIX[st]; W.state = st;
+    if (LIVE.wind) { SKY.wind.x += (LIVE.wind[0] - SKY.wind.x) * Math.min(1, dt * 0.05); SKY.wind.y += (LIVE.wind[1] - SKY.wind.y) * Math.min(1, dt * 0.05); } }
+  const k = Math.min(1, dt * 0.08);
+  W.cover += ((M.cu * 0.6 + M.st * 0.4) - W.cover) * k; W.rain += (M.rain - W.rain) * Math.min(1, dt * 0.15); W.dark += (M.dark - W.dark) * k;
+  W.wet += ((W.rain > 0.3 ? 1 : 0) - W.wet) * Math.min(1, dt * (W.rain > 0.3 ? 0.05 : 0.01));
+  CLD.mix = { ci: M.ci, cu: M.cu, st: M.st, cb: M.cb };
+  boltTick(dt, W.state === "storm");
+};
+
+// lightning: from a thunderhead in view down to the ground, a flash over everything, thunder after it
+function boltMake(x0, y0, z0, x1, y1, z1) {
+  const pts = [], N = 14; let x = x0, z = z0; for (let i = 0; i <= N; i++) { const u = i / N; pts.push(new THREE.Vector3(x, y0 + (y1 - y0) * u, z)); x += (x1 - x0) / N + (Math.random() - 0.5) * 18; z += (z1 - z0) / N + (Math.random() - 0.5) * 18; }
+  const pos = [], idx = []; const side = new THREE.Vector3(); const cam = camera.position;
+  pts.forEach((p, i) => { const q = pts[Math.min(N, i + 1)], d = q.clone().sub(pts[Math.max(0, i - 1)]).normalize(); side.copy(d).cross(cam.clone().sub(p)).normalize().multiplyScalar(1.6 * (1 - i / N * 0.5)); pos.push(p.x - side.x, p.y - side.y, p.z - side.z, p.x + side.x, p.y + side.y, p.z + side.z); if (i) { const a = (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } });
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+  return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xeef4ff, transparent: true, opacity: 1, fog: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+}
+function thunder(delay, loud) {
+  try { const ac = (typeof music !== "undefined" && music.ac) || null; if (!ac) return;
+    const len = 3.2, buf = ac.createBuffer(1, ac.sampleRate * len, ac.sampleRate), d = buf.getChannelData(0); let last = 0;
+    for (let i = 0; i < d.length; i++) { last = last * 0.985 + (Math.random() * 2 - 1) * 0.015; const t = i / ac.sampleRate; d[i] = last * 6 * Math.min(1, t * 8) * Math.exp(-t * 1.1) * (1 + 0.6 * Math.sin(t * 9)); }
+    const src = ac.createBufferSource(), f = ac.createBiquadFilter(), gn = ac.createGain(); src.buffer = buf; f.type = "lowpass"; f.frequency.value = 220; gn.gain.value = 0.9 * loud;
+    src.connect(f); f.connect(gn); gn.connect(ac.destination); src.start(ac.currentTime + delay); } catch (e) { }
+}
+function boltTick(dt, storm) {
+  if (BOLT.mesh) { BOLT.life -= dt; BOLT.mesh.material.opacity = BOLT.life > 0 ? (Math.sin(BOLT.life * 60) > -0.3 ? 1 : 0.2) : 0; if (BOLT.el) BOLT.el.style.opacity = String(Math.max(0, BOLT.life) * 2.2);
+    if (BOLT.life <= 0) { scene.remove(BOLT.mesh); BOLT.mesh.geometry.dispose(); BOLT.mesh = null; } }
+  if (!storm || !koda || (typeof INSIDE !== "undefined" && INSIDE.in)) return;
+  if ((BOLT.t -= dt) > 0) return; BOLT.t = BOLT.EVERY[0] + Math.random() * (BOLT.EVERY[1] - BOLT.EVERY[0]);
+  const K = CLD.kinds.cb; if (!K || K.amt < 0.4) return;
+  // a thunderhead that's out, between 300 m and 3 km off
+  const cand = K.list.filter(c => K.amt > c.show && (() => { const d = Math.hypot(c.wx - koda.pos.x, c.wz - koda.pos.z); return c.wx != null && d > 250 && d < 950; })()); if (!cand.length) return;
+  const c = cand[Math.floor(Math.random() * cand.length)], gx = c.wx + (Math.random() - 0.5) * 60, gz = c.wz + (Math.random() - 0.5) * 60;
+  if (BOLT.mesh) { scene.remove(BOLT.mesh); BOLT.mesh.geometry.dispose(); }
+  BOLT.mesh = boltMake(c.wx, c.y + 10, c.wz, gx, terrainAt(Math.max(0, Math.min(WORLD_W, gx)), Math.max(0, Math.min(WORLD_H, gz))), gz); scene.add(BOLT.mesh); BOLT.life = 0.28;
+  if (!BOLT.el) { BOLT.el = document.createElement("div"); BOLT.el.style.cssText = "position:fixed;inset:0;pointer-events:none;background:#dfe8ff;mix-blend-mode:screen;opacity:0;z-index:4"; document.body.appendChild(BOLT.el); }
+  const dist = Math.hypot(c.wx - koda.pos.x, c.wz - koda.pos.z); thunder(Math.min(8, dist / 340), Math.max(0.25, 1 - dist / 3500));
+}
+// the old single kind of cloud gives way to these
+if (typeof drawClouds === "function") {
+  drawClouds = function (dt) { try { cloudMesh.count = 0; cloudsDraw(dt); const h = DAY.hour, up = Math.sin((h - 6) / 12 * Math.PI); cloudsColour(clamp(up * 1.8 + 0.25, 0, 1), clamp(1 - Math.abs(up) * 3, 0, 1), clamp(-up * 3, 0, 1), SKY.w.dark);
+    const themed = mission && mission.def && mission.def.theme; for (const k in CLD.kinds) if (themed) CLD.kinds[k].mesh.visible = false; } catch (e) { } };
+}
+// for trying a sky out: GILL_WEATHER("storm") (clear, fair, gloomy, rain, storm); GILL_WEATHER() goes back to the real sky
+window.GILL_WEATHER = s => { if (!s) { SKY.w.forced = false; return; } SKY.w.forced = true; SKY.w.state = s; SKY.w.t = 0; SKY.w.next = 900; };
+
+/* ---------- the sun and the moon ----------
+   A real disc for each in the sky, crossing it with the clock: the sun a white-gold disc with a soft glow round
+   it, gold and larger as it sets; the moon a pale grey disc with its seas and craters, opposite the sun, lighting
+   up at night. Clouds pass in front of both. */
+const ORBS = (() => {
+  const disc = (draw) => { const c = document.createElement("canvas"); c.width = c.height = 256; draw(c.getContext("2d")); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
+  const sunTex = disc(g => { const gr = g.createRadialGradient(128, 128, 0, 128, 128, 128); gr.addColorStop(0, "rgba(255,255,250,1)"); gr.addColorStop(0.18, "rgba(255,250,230,1)"); gr.addColorStop(0.24, "rgba(255,230,170,0.55)"); gr.addColorStop(0.5, "rgba(255,210,140,0.16)"); gr.addColorStop(1, "rgba(255,200,120,0)"); g.fillStyle = gr; g.fillRect(0, 0, 256, 256); });
+  const moonTex = disc(g => { const r = rng(331); const gr = g.createRadialGradient(128, 128, 0, 128, 128, 128); gr.addColorStop(0, "rgba(220,226,235,0.25)"); gr.addColorStop(0.38, "rgba(200,210,230,0.12)"); gr.addColorStop(1, "rgba(200,210,230,0)"); g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+    g.save(); g.beginPath(); g.arc(128, 128, 46, 0, 7); g.clip(); g.fillStyle = "#e9ecf1"; g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 7; i++) { g.fillStyle = "rgba(150,158,172,0.45)"; g.beginPath(); g.ellipse(100 + r() * 56, 100 + r() * 56, 8 + r() * 16, 6 + r() * 12, r() * 3, 0, 7); g.fill(); }   // the seas
+    for (let i = 0; i < 26; i++) { const x = 84 + r() * 88, y = 84 + r() * 88, s = 1.5 + r() * 4; g.strokeStyle = "rgba(120,128,140,0.5)"; g.lineWidth = 1; g.beginPath(); g.arc(x, y, s, 0, 7); g.stroke(); }   // craters
+    g.restore(); });
+  const mk = (tex, size) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending })); m.renderOrder = -8; m.frustumCulled = false; scene.add(m); return m; };
+  return { sun: mk(sunTex, 120), moon: mk(moonTex, 95) };
+})();
+function orbsTick() {
+  try { const themed = mission && mission.def && mission.def.theme, inside = typeof INSIDE !== "undefined" && INSIDE.in;
+    // where the sun really is at this hour: up in the east at six, overhead at noon, down in the west at six
+    const ang = (DAY.hour - 6) / 12 * Math.PI, d = new THREE.Vector3(Math.cos(ang), Math.sin(ang) * 0.92, 0.38).normalize(), cp = camera.position, R = 440, dark = SKY.w.dark;
+    const up = Math.sin(ang), low = 1 - Math.min(1, Math.abs(d.y) * 3);   // near the horizon: bigger and warmer
+    if (typeof skyUni !== "undefined") skyUni.sunDir.value.copy(d);   // the sky's own glow sits round the same sun
+    ORBS.sun.position.copy(cp).addScaledVector(d, R); ORBS.sun.lookAt(cp); ORBS.sun.scale.setScalar(1 + low * 0.5);
+    ORBS.sun.material.color.setRGB(1, 1 - low * 0.25, 1 - low * 0.55).multiplyScalar(1 - dark * 0.85);
+    ORBS.sun.visible = !themed && !inside && d.y > -0.08;
+    ORBS.moon.position.copy(cp).addScaledVector(d, -R); ORBS.moon.lookAt(cp);
+    const night = Math.max(0, Math.min(1, -up * 3)); ORBS.moon.material.color.setScalar((0.25 + 0.75 * night) * (1 - dark * 0.8));
+    ORBS.moon.visible = !themed && !inside && -d.y > -0.08;
+  } catch (e) { }
+}
+{ const _dc = drawClouds; drawClouds = function (dt) { _dc(dt); orbsTick(); }; }
+
+/* ---------- the record crate ----------
+   Tap the music you're on (on the phone or the Walkman) and the crate rolls out: G.I.L.L. first,
+   then your playlists, then every album, EP and single from the artists you follow on Feelz Machine,
+   newest first. Flick or drag left and right, use the arrows, the wheel or the arrow keys: the covers
+   roll past with a soft whir and a click as each one lands. Tap the one in the middle (or Enter) to
+   play it, then close the crate (Close, Esc, or a tap outside) and keep roaming. */
+const CRATE = { items: null, pos: 0, vel: 0, target: 0, open: false, drag: null, shown: -1, raf: 0, el: null, whir: null, msg: "", loading: false };
+(function makeCrate() {
+  const el = document.createElement("div"); el.id = "crate";
+  el.innerHTML = `<style>
+    #crate { position: fixed; inset: 0; z-index: 70; display: none; font-family: Inter, Arial, sans-serif; color: #f3ecff; touch-action: none; user-select: none; -webkit-user-select: none; }
+    #crate.show { display: block; }
+    #crate .bg { position: absolute; inset: 0; background: radial-gradient(120% 80% at 50% 55%, rgba(40,24,80,.78), rgba(5,3,12,.94)); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+    #crate .bg::before { content: ""; position: absolute; inset: 0; background: var(--cov) center/cover; filter: blur(60px) saturate(1.4); opacity: .28; transition: background-image .4s; }
+    #crate .head { position: absolute; left: 0; right: 0; top: calc(16px + env(safe-area-inset-top)); display: flex; justify-content: space-between; align-items: center; padding: 0 max(18px, env(safe-area-inset-right)) 0 max(18px, env(safe-area-inset-left)); }
+    #crate .head h3 { margin: 0; font: 900 13px Inter, Arial, sans-serif; letter-spacing: .22em; text-transform: uppercase; color: rgba(255,255,255,.75); }
+    #crate .head small { display: block; font: 600 11px Inter, Arial, sans-serif; letter-spacing: .02em; text-transform: none; color: rgba(255,255,255,.45); margin-top: 3px; }
+    #crate .cx { border: 0; border-radius: 999px; padding: 9px 16px; background: rgba(255,255,255,.12); color: #fff; font: 800 12px Inter, Arial, sans-serif; letter-spacing: .04em; cursor: pointer; }
+    #crate .cx:hover { background: rgba(255,255,255,.22); }
+    #crate .stage { position: absolute; left: 0; right: 0; top: 50%; height: var(--cw); margin-top: calc(var(--cw) * -0.62); perspective: 1100px; cursor: grab; }
+    #crate .stage.dragging { cursor: grabbing; }
+    #crate .cv { position: absolute; left: 50%; top: 0; width: var(--cw); height: var(--cw); margin-left: calc(var(--cw) / -2); border-radius: 10px; background: #1f1740 center/cover; box-shadow: 0 22px 50px rgba(0,0,0,.65); will-change: transform; transform-style: preserve-3d; }
+    #crate .cv::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 40%; margin-top: 6px; border-radius: 10px; background: inherit; background-size: cover; transform: scaleY(-1); opacity: .16; -webkit-mask-image: linear-gradient(to top, #000, transparent 80%); mask-image: linear-gradient(to top, #000, transparent 80%); }
+    #crate .cv i { position: absolute; left: 8px; top: 8px; padding: 3px 7px; border-radius: 6px; background: rgba(0,0,0,.65); font: 800 9px Inter, Arial, sans-serif; letter-spacing: .12em; text-transform: uppercase; font-style: normal; color: #fff; }
+    #crate .cv b { position: absolute; right: 8px; top: 8px; width: 26px; height: 26px; border-radius: 50%; background: #fff; color: #000; display: grid; place-items: center; font: 900 11px Inter, Arial, sans-serif; }
+    #crate .info { position: absolute; left: 0; right: 0; top: calc(50% + var(--cw) * 0.62); text-align: center; padding: 0 20px; }
+    #crate .info .tt { font: 900 20px/1.2 Inter, Arial, sans-serif; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #crate .info .ar { font: 600 13px Inter, Arial, sans-serif; color: rgba(255,255,255,.6); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #crate .row { display: flex; justify-content: center; align-items: center; gap: 14px; margin-top: 14px; }
+    #crate .nav { width: 46px; height: 46px; border-radius: 50%; border: 1px solid rgba(255,255,255,.18); background: rgba(0,0,0,.35); color: #fff; font: 900 18px Inter, Arial, sans-serif; cursor: pointer; }
+    #crate .nav:hover { background: rgba(255,255,255,.14); }
+    #crate .go { min-width: 150px; height: 46px; border-radius: 999px; border: 0; background: #fff; color: #000; font: 900 13px Inter, Arial, sans-serif; letter-spacing: .06em; cursor: pointer; box-shadow: 0 10px 26px rgba(0,0,0,.45); }
+    #crate .go.on { background: #7fe39a; }
+    #crate .note { margin-top: 12px; font: 600 12px Inter, Arial, sans-serif; color: rgba(255,255,255,.5); }
+    #crate .count { margin-top: 10px; font: 700 11px Inter, Arial, sans-serif; color: rgba(255,255,255,.35); font-variant-numeric: tabular-nums; }
+    @media (max-width: 700px), (max-height: 520px) { #crate .info .tt { font-size: 17px; } #crate .nav, #crate .go { height: 40px; } #crate .nav { width: 40px; } }
+  </style><div class="bg"></div><div class="head"><h3>Your music<small>Big Feelz and the artists you follow</small></h3><button class="cx" data-c="close">Close</button></div><div class="stage"></div><div class="info"><div class="tt"></div><div class="ar"></div><div class="row"><button class="nav" data-c="left" aria-label="previous">‹</button><button class="go" data-c="play">PLAY</button><button class="nav" data-c="right" aria-label="next">›</button></div><div class="note"></div><div class="count"></div></div>`;
+  document.body.appendChild(el); CRATE.el = el;
+  const stage = el.querySelector(".stage");
+  const stop = e => e.stopPropagation();
+  for (const ev of ["pointerdown", "pointermove", "pointerup", "click", "wheel", "touchstart", "touchmove", "contextmenu"]) el.addEventListener(ev, stop);
+  el.querySelector(".bg").addEventListener("click", () => crateShow(false));
+  el.addEventListener("click", e => { const b = e.target.closest("[data-c]"); if (!b) return; const c = b.dataset.c;
+    if (c === "close") crateShow(false); if (c === "left") crateNudge(-1); if (c === "right") crateNudge(1); if (c === "play") cratePlay(); });
+  // drag and flick
+  stage.addEventListener("pointerdown", e => { if (!CRATE.items || !CRATE.items.length) return; stage.setPointerCapture(e.pointerId); stage.classList.add("dragging");
+    CRATE.drag = { x: e.clientX, p: CRATE.pos, t: performance.now(), lx: e.clientX, lt: performance.now(), v: 0, moved: 0, card: e.target.closest(".cv") }; });
+  stage.addEventListener("pointermove", e => { const d = CRATE.drag; if (!d) return; const cw = crateCW() * 0.62;
+    const now = performance.now(), dt = Math.max(1, now - d.lt); d.v = 0.7 * d.v + 0.3 * (-(e.clientX - d.lx) / cw) / (dt / 1000); d.lx = e.clientX; d.lt = now;
+    d.moved = Math.max(d.moved, Math.abs(e.clientX - d.x));
+    CRATE.pos = Math.max(-0.4, Math.min(CRATE.items.length - 0.6, d.p - (e.clientX - d.x) / cw)); CRATE.vel = 0; crateWake(); });
+  const up = () => { const d = CRATE.drag; if (!d) return; CRATE.drag = null; stage.classList.remove("dragging");
+    if (d.moved < 6 && d.card) { const i = +d.card.dataset.i; if (i === Math.round(CRATE.target)) cratePlay(); else crateGo(i); return; }
+    // a flick carries on: the further and faster, the more covers roll past
+    CRATE.vel = Math.max(-40, Math.min(40, d.v)); crateGo(Math.round(CRATE.pos + CRATE.vel * 0.22)); };
+  stage.addEventListener("pointerup", up); stage.addEventListener("pointercancel", up);
+  el.addEventListener("wheel", e => { e.preventDefault(); const dv = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    CRATE.wheel = (CRATE.wheel || 0) + dv; if (Math.abs(CRATE.wheel) > 60) { crateNudge(Math.sign(CRATE.wheel)); CRATE.wheel = 0; } }, { passive: false });
+  // while it's open, the keys drive the crate, not Koda
+  addEventListener("keydown", e => { if (!CRATE.open) return;
+    if (e.key === "ArrowLeft" || e.code === "KeyA") crateNudge(-1); else if (e.key === "ArrowRight" || e.code === "KeyD") crateNudge(1);
+    else if (e.key === "Enter" || e.code === "Space") cratePlay(); else if (e.key === "Escape" || e.code === "KeyM") crateShow(false); else return;
+    e.preventDefault(); e.stopImmediatePropagation(); }, true);
+  addEventListener("keyup", e => { if (CRATE.open) e.stopImmediatePropagation(); }, true);
+  addEventListener("resize", () => { if (CRATE.open) crateRender(true); });
+})();
+const crateCW = () => Math.round(Math.max(120, Math.min(260, Math.min(innerWidth * 0.42, innerHeight * 0.36))));
+const crateEsc = s => String(s == null ? "" : s).replace(/[<>&"]/g, "");
+const crateUrl = s => String(s || "cover.webp").replace(/'/g, "%27");
+
+function crateShow(on) {
+  CRATE.open = on; CRATE.el.classList.toggle("show", on);
+  if (on) {
+    if (!CRATE.items || Date.now() - (CRATE.at || 0) > 120000) loadCrate();
+    const k = crateKey(); const i = CRATE.items ? CRATE.items.findIndex(x => x.key === k) : -1;
+    if (i >= 0) { CRATE.pos = CRATE.target = i; }
+    crateRender(true); crateWake();
+  } else crateWhir(0, true);
+}
+function crateKey() { return RADIO.crateKey || (RADIO.queue ? "" : "gill"); }
+
+async function loadCrate() {
+  if (CRATE.loading) return; CRATE.loading = true;
+  const gc = (S.missions || []).find(d => d.cover);
+  const base = [{ key: "gill", kind: "gill", tag: "Album", title: "G.I.L.L.", sub: "Big Feelz", cover: gc ? gc.cover : "cover.webp" }];
+  if (!CRATE.items) { CRATE.items = base.slice(); CRATE.msg = "Loading the artists you follow…"; crateRender(true); }
+  try {
+    if (!ONLINE) throw 0;
+    const { data: u } = await ONLINE.auth.getUser(); const uid = u && u.user && u.user.id;
+    if (!uid) { CRATE.items = base; CRATE.msg = "Sign in to Feelz Machine and the artists you follow fill this crate."; return; }
+    const items = base.slice();
+    // your playlists
+    const { data: pls } = await ONLINE.from("playlists").select("id,name,cover_url,track_count").eq("user_id", uid).order("updated_at", { ascending: false }).limit(40);
+    for (const p of pls || []) if ((p.track_count || 0) > 0) items.push({ key: "pl:" + p.id, kind: "playlist", tag: "Playlist", id: p.id, title: p.name, sub: p.track_count + " songs · your playlist", cover: p.cover_url });
+    RADIO.lists = (pls || []).filter(p => (p.track_count || 0) > 0);
+    // the artists you follow, and everything they've put out
+    const { data: fol } = await ONLINE.from("follows").select("artist_id, artists(id,artist_name,profile_image_url,is_suspended)").eq("follower_id", uid).limit(200);
+    const arts = new Map(); for (const r of fol || []) if (r.artists && !r.artists.is_suspended) arts.set(r.artists.id, r.artists);
+    const ids = [...arts.keys()]; const rel = [];
+    if (ids.length) {
+      const [al, sg] = await Promise.all([
+        ONLINE.from("albums").select("id,title,cover_artwork_url,release_type,artist_id,release_date,created_at").in("artist_id", ids).eq("is_published", true).limit(300),
+        ONLINE.from("tracks").select("id,title,cover_artwork_url,artist_id,release_date,created_at").in("artist_id", ids).eq("is_published", true).is("album_id", null).or("is_podcast.is.null,is_podcast.eq.false").limit(400)]);
+      for (const a of (al.data || [])) { const ar = arts.get(a.artist_id); rel.push({ key: "al:" + a.id, kind: "album", tag: a.release_type === "ep" ? "EP" : a.release_type === "single" ? "Single" : "Album", id: a.id, artistId: a.artist_id, title: a.title, sub: ar ? ar.artist_name : "", cover: a.cover_artwork_url || (ar && ar.profile_image_url), when: Date.parse(a.release_date || a.created_at) || 0 }); }
+      for (const t of (sg.data || [])) { const ar = arts.get(t.artist_id); rel.push({ key: "tr:" + t.id, kind: "single", tag: "Single", id: t.id, artistId: t.artist_id, title: t.title, sub: ar ? ar.artist_name : "", cover: t.cover_artwork_url || (ar && ar.profile_image_url), when: Date.parse(t.release_date || t.created_at) || 0 }); }
+      rel.sort((a, b) => b.when - a.when);
+    }
+    CRATE.items = items.concat(rel); CRATE.at = Date.now();
+    CRATE.msg = ids.length ? "" : "Follow artists on Feelz Machine and their albums and singles land here.";
+  } catch (e) { CRATE.items = CRATE.items && CRATE.items.length > 1 ? CRATE.items : base; CRATE.msg = "Couldn't reach Feelz Machine just now. G.I.L.L. still plays."; }
+  finally {
+    CRATE.loading = false;
+    const i = CRATE.items.findIndex(x => x.key === crateKey()); if (i >= 0 && !CRATE.drag && CRATE.pos === 0) CRATE.pos = CRATE.target = i;
+    CRATE.target = Math.min(CRATE.target, CRATE.items.length - 1);
+    if (CRATE.open) { crateRender(true); crateWake(); }
+  }
+}
+
+function crateGo(i) { if (!CRATE.items) return; CRATE.target = Math.max(0, Math.min(CRATE.items.length - 1, i)); crateWake(); }
+function crateNudge(d) { crateGo(Math.round(CRATE.target) + d); CRATE.vel += d * 6; }
+
+// The roll: a spring pulls the covers to the one chosen, a soft whir follows the speed, and a click lands on every cover.
+function crateWake() { if (!CRATE.raf && CRATE.open) { CRATE.last = performance.now(); CRATE.raf = requestAnimationFrame(crateFrame); } }
+function crateFrame(now) {
+  CRATE.raf = 0; if (!CRATE.open) return;
+  const dt = Math.min(0.05, (now - CRATE.last) / 1000); CRATE.last = now;
+  const before = CRATE.pos;
+  if (!CRATE.drag) {
+    const k = 90, damp = 2 * Math.sqrt(k) * 0.82;
+    CRATE.vel += ((CRATE.target - CRATE.pos) * k - CRATE.vel * damp) * dt;
+    CRATE.pos += CRATE.vel * dt;
+    if (Math.abs(CRATE.target - CRATE.pos) < 0.0015 && Math.abs(CRATE.vel) < 0.02) { CRATE.pos = CRATE.target; CRATE.vel = 0; }
+  }
+  const speed = Math.abs(CRATE.pos - before) / Math.max(dt, 1e-3);
+  crateWhir(speed);
+  crateRender();
+  if (CRATE.drag || CRATE.pos !== CRATE.target || CRATE.vel !== 0 || speed > 0.01) CRATE.raf = requestAnimationFrame(crateFrame);
+  else crateWhir(0);
+}
+function crateTick(speed) {
+  const ac = typeof audioCtx === "function" && audioCtx(); if (!ac || ac.state !== "running") return;
+  const t = ac.currentTime, n = Math.floor(ac.sampleRate * 0.03), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 6);
+  const s = ac.createBufferSource(); s.buffer = b;
+  const f = ac.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 1700 + Math.random() * 500 + Math.min(speed, 20) * 40; f.Q.value = 3;
+  const o = ac.createOscillator(); o.type = "triangle"; o.frequency.setValueAtTime(320 + Math.random() * 40, t); o.frequency.exponentialRampToValueAtTime(140, t + 0.05);
+  const og = ac.createGain(); og.gain.setValueAtTime(0.09, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+  const g = ac.createGain(); g.gain.value = 0.32 / (1 + Math.max(0, speed - 6) * 0.12);
+  s.connect(f); f.connect(g); o.connect(og); og.connect(g); g.connect(sfxOut()); s.start(t); o.start(t); o.stop(t + 0.07);
+}
+function crateWhir(speed, kill) {
+  const ac = typeof audioCtx === "function" && audioCtx(); if (!ac) return;
+  if (!CRATE.whir && !kill && speed > 0.05 && ac.state === "running") {
+    const n = ac.sampleRate * 2, b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+    let l = 0; for (let i = 0; i < n; i++) { l = l * 0.9 + (Math.random() * 2 - 1) * 0.1; d[i] = l * 3; }
+    const s = ac.createBufferSource(); s.buffer = b; s.loop = true;
+    const f = ac.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 500; f.Q.value = 0.8;
+    const g = ac.createGain(); g.gain.value = 0; s.connect(f); f.connect(g); g.connect(sfxOut()); s.start();
+    CRATE.whir = { s, f, g };
+  }
+  const w = CRATE.whir; if (!w) return;
+  const v = kill ? 0 : Math.min(0.16, speed * 0.018);
+  w.g.gain.setTargetAtTime(v, ac.currentTime, 0.05); w.f.frequency.setTargetAtTime(380 + Math.min(speed, 30) * 45, ac.currentTime, 0.05);
+  if (kill) { const old = w; CRATE.whir = null; setTimeout(() => { try { old.s.stop(); } catch (e) { /* gone */ } }, 300); }
+}
+
+function crateRender(full) {
+  const el = CRATE.el, stage = el.querySelector(".stage"), items = CRATE.items || [];
+  const cw = crateCW(); el.style.setProperty("--cw", cw + "px");
+  if (full || stage.childElementCount !== items.length) {
+    stage.innerHTML = items.map((it, i) => `<div class="cv" data-i="${i}" style="background-image:url('${crateUrl(it.cover)}')"><i>${crateEsc(it.tag)}</i></div>`).join("");
+    CRATE.shown = -1;
+  }
+  const pos = CRATE.pos, kids = stage.children;
+  for (let i = 0; i < kids.length; i++) {
+    const d = i - pos, a = Math.abs(d), c = kids[i];
+    if (a > 6.5) { if (c.style.display !== "none") c.style.display = "none"; continue; }
+    if (c.style.display) c.style.display = "";
+    const s = Math.sign(d), near = Math.min(a, 1);
+    const x = s * near * cw * 0.62 + d * cw * 0.3, rot = -s * near * 55, z = -near * 160 - a * 30;
+    c.style.transform = `translateX(${x.toFixed(1)}px) translateZ(${z.toFixed(1)}px) rotateY(${rot.toFixed(1)}deg)`;
+    c.style.zIndex = String(100 - Math.round(a * 10));
+    c.style.filter = a > 0.5 ? `brightness(${(1 - Math.min(a, 4) * 0.13).toFixed(2)})` : "";
+  }
+  const cur = Math.max(0, Math.min(items.length - 1, Math.round(pos)));
+  if (cur !== CRATE.shown) {
+    if (CRATE.shown >= 0 && !full) crateTick(Math.abs(CRATE.vel));
+    CRATE.shown = cur; const it = items[cur];
+    const playing = it && it.key === crateKey();
+    el.querySelector(".tt").textContent = it ? it.title : "";
+    el.querySelector(".ar").textContent = it ? (it.tag + " · " + it.sub) : "";
+    const go = el.querySelector(".go"); go.textContent = playing ? "♫ PLAYING" : "▶ PLAY"; go.classList.toggle("on", playing);
+    el.querySelector(".bg").style.setProperty("--cov", `url('${crateUrl(it && it.cover)}')`);
+    for (const k of stage.querySelectorAll(".cv b")) k.remove();
+    const pi = items.findIndex(x => x.key === crateKey()); if (pi >= 0 && kids[pi]) kids[pi].insertAdjacentHTML("beforeend", "<b>♫</b>");
+  }
+  el.querySelector(".note").textContent = CRATE.msg || "";
+  el.querySelector(".count").textContent = items.length > 1 ? (cur + 1) + " / " + items.length : "";
+}
+
+// Play what's in the middle. The crate stays open so you can see it took; close it when you're ready.
+async function cratePlay() {
+  const it = (CRATE.items || [])[Math.round(CRATE.target)]; if (!it) return;
+  if (it.key === crateKey() && !RADIO.paused && RADIO.now && RADIO.len) { crateShow(false); return; }   // already on: Play again just puts the crate away
+  const go = CRATE.el.querySelector(".go"); go.textContent = "LOADING…";
+  try {
+    if (it.kind === "gill") { RADIO.crateKey = "gill"; await playList("album"); }
+    else if (it.kind === "playlist") { RADIO.crateKey = it.key; await playList(it.id); }
+    else {
+      let q = [];
+      if (it.kind === "album") {
+        const { data } = await ONLINE.from("tracks").select("id,title,cover_artwork_url").eq("album_id", it.id).eq("is_published", true).order("track_number", { ascending: true }).limit(100);
+        q = (data || []).map(t => ({ trackId: t.id, song: t.title, cover: t.cover_artwork_url || it.cover }));
+      } else {
+        // a single, then the rest of that artist's singles so the music keeps going
+        q = [{ trackId: it.id, song: it.title, cover: it.cover }].concat(CRATE.items.filter(x => x.kind === "single" && x.artistId === it.artistId && x.id !== it.id).map(x => ({ trackId: x.id, song: x.title, cover: x.cover })));
+      }
+      if (!q.length) { toast("Nothing from this one can play here yet.", 2.5); CRATE.shown = -1; crateRender(); return; }
+      radioLoading(); RADIO.crateKey = it.key; RADIO.queue = q; RADIO.listName = it.title + " · " + it.sub; music.radio = 0; RADIO.paused = false;
+      if (music.ac && music.ac.state === "suspended") music.ac.resume();
+      roamRadio(); RADIO.draw();
+    }
+  } catch (e) { toast("Couldn't load that one. Try again.", 2.5); }
+  CRATE.shown = -1; crateRender();
 }
 // boot log: the first 40 frames, split into the game's own work and the drawing
 {

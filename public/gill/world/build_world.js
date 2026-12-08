@@ -62,17 +62,28 @@ for (const t of W.towns) {
   // RDP plot is about 13 m, a suburb plot 22 m), rows set back from the streets round the block. Each house keeps its
   // own type, number and address; only where it stands is evened out. A block with more homes than plots is left as drawn.
   {
-    const PLOT = { township: 13, suburb: 22, flats: 18 }, EDGE = 5;
-    for (const b of town.blocks) { const S = PLOT[b.type]; if (!S) continue;
+    // a plot is never smaller than the biggest home on the block (their sizes at Koda's scale, as the game lays them,
+    // game_gg.js GG_MODEL), so neighbours never run into each other
+    const PLOT = { township: 13, suburb: 17, flats: 18 }, EDGE = 5, FOOT = { rdp: 11.3, rdp2: 12.5, matchbox: 11.3, wendy: 7.5, townhouse: 16.3, tuscan: 21, spaza: 8.8, tuckshop: 7.5, shebeen: 13.8, apartments: 15, flats: 14, hostelblock: 22 };
+    for (const b of town.blocks) { if (!PLOT[b.type]) continue;
       const list = town.houses.filter(h => HOME.includes(h.type) && h.x >= b.x && h.x <= b.x + b.w && h.z >= b.z && h.z <= b.z + b.d);
       if (list.length < 2) continue;
-      const cols = Math.floor((b.w - EDGE * 2) / S), rows = Math.floor((b.d - EDGE * 2) / S); if (cols < 1 || rows < 1 || cols * rows < list.length) continue;
-      const gx = b.x + (b.w - cols * S) / 2 + S / 2, gz = b.z + (b.d - rows * S) / 2 + S / 2, free = [];
-      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) free.push([gx + c * S, gz + r * S]);
+      // the plot the homes want; on a crowded block, the biggest plot that still gives every home one (the game fits
+      // each home to its plot, h.plot)
+      // the roads round the block, at the width the game lays them: no plot may reach onto one
+      const segs = []; for (const r of out.roads) { if ((r.level || "ground") !== "ground" || r.cls === "driveway") continue; const hw = (r.width || 8) * (r.town ? 1.5 : 2) / 2;
+        for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1]; if (Math.max(ax, bx) < b.x - 40 || Math.min(ax, bx) > b.x + b.w + 40 || Math.max(az, bz) < b.z - 40 || Math.min(az, bz) > b.z + b.d + 40) continue; segs.push([ax, az, bx, bz, hw]); } }
+      const clearOf = (x, z, half) => segs.every(([ax, az, bx, bz, hw]) => { const vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)); return Math.hypot(ax + vx * t - x, az + vz * t - z) > hw + half + 1; });
+      let S = Math.max(PLOT[b.type], ...list.map(h => (FOOT[h.type] || 10) + 1)), free = null;
+      for (; S >= 9; S -= 0.5) { const cols = Math.floor((b.w - EDGE * 2) / S), rows = Math.floor((b.d - EDGE * 2) / S); if (cols < 1 || rows < 1 || cols * rows < list.length) continue;
+        const gx = b.x + (b.w - cols * S) / 2 + S / 2, gz = b.z + (b.d - rows * S) / 2 + S / 2, f = [];
+        for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const x = gx + c * S, z = gz + r * S; if (clearOf(x, z, (S - 0.8) / 2)) f.push([x, z]); }
+        if (f.length >= list.length) { free = f; break; } }
+      if (!free) continue;
       // each house takes the free plot nearest where it was drawn (the outer plots, on the streets, first)
       const edge = ([x, z]) => Math.min(x - b.x, b.x + b.w - x, z - b.z, b.z + b.d - z);
       list.sort((p, q) => edge([p.x, p.z]) - edge([q.x, q.z]));
-      for (const h of list) { let bi = 0, bd = Infinity; free.forEach(([x, z], i) => { const d = Math.hypot(x - h.x, z - h.z) + edge([x, z]) * 0.15; if (d < bd) { bd = d; bi = i; } }); const [x, z] = free.splice(bi, 1)[0]; h.x = +x.toFixed(1); h.z = +z.toFixed(1); h.gridded = true; }
+      for (const h of list) { let bi = 0, bd = Infinity; free.forEach(([x, z], i) => { const d = Math.hypot(x - h.x, z - h.z) + edge([x, z]) * 0.15; if (d < bd) { bd = d; bi = i; } }); const [x, z] = free.splice(bi, 1)[0]; h.x = +x.toFixed(1); h.z = +z.toFixed(1); h.gridded = true; h.plot = S; }
     }
   }
   // SERVICES: every neighbourhood gets what a well-run town gives it, within a walk or a short drive of every home.
@@ -168,6 +179,43 @@ const move = (id, x, z) => { const o = OLD.zones.find(q => q.id === id), n = zon
 const clues = {};
 for (const [k, v] of Object.entries(CL)) { if (k === "rooms") continue; clues[k] = v.map(s => { const p = move(k, s.x, s.z); return p ? { ...s, x: p[0], z: p[1] } : s; }); }
 clues.rooms = (CL.rooms || []).map(r => { const id = r.id.replace("room-", ""), p = move(id, r.x, r.z); return p ? { ...r, x: p[0], z: p[1] } : r; });
+// NO DOUBLES. Where a road was traced along another one (a town street drawn down the middle or edge of a main road),
+// the two lay side by side as one wide field of tar with two sets of lines, and cars ran in both. The narrower road
+// gives way: the stretch of it whose tar overlaps the wider road's (running the same way) is taken out, and what is left of it meets that
+// road (the ends are joined up by the next pass). Widths here are as the game lays them (town roads x1.5, others x2).
+{
+  const gw = r => (r.width || 8) * (r.town ? 1.5 : 2);
+  const ground = G.roads.filter(r => (r.level || "ground") === "ground" && r.points.length >= 2 && r.cls !== "driveway");
+  const nearOn = (o, x, z) => { let b = { d: 1e9, ux: 0, uz: 0 }; const P = o.points; for (let k = 0; k + 1 < P.length; k++) { const [ax, az] = P[k], [bx, bz] = P[k + 1], vx = bx - ax, vz = bz - az, L = Math.hypot(vx, vz) || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / (L * L))), d = Math.hypot(ax + vx * t - x, az + vz * t - z); if (d < b.d) b = { d, ux: vx / L, uz: vz / L }; } return b; };
+  const out = []; let cut = 0;
+  for (const r of ground) { let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (const [x, z] of r.points) { a = Math.min(a, x); b = Math.min(b, z); c = Math.max(c, x); d = Math.max(d, z); } const m = gw(r); r._bb = [a - m, b - m, c + m, d + m]; }
+  for (const A of ground) {
+    const wa = gw(A), wider = ground.filter(B => B !== A && (gw(B) > wa || (gw(B) === wa && String(B.id) < String(A.id))));
+    if (!wider.length) continue;
+    // the road walked every 2 m: inside another, wider road's tar and running its way, or not
+    const S = []; const P = A.points;
+    for (let k = 0; k + 1 < P.length; k++) { const [ax, az] = P[k], [bx, bz] = P[k + 1], L = Math.hypot(bx - ax, bz - az); if (L < 0.01) continue; const ux = (bx - ax) / L, uz = (bz - az) / L;
+      for (let s = 0; s < L; s += 2) { const x = ax + ux * s, z = az + uz * s; let inside = false, by = null; for (const B of wider) { if (x < B._bb[0] || z < B._bb[1] || x > B._bb[2] || z > B._bb[3]) continue; const q = nearOn(B, x, z); if (q.d < (gw(B) + wa) / 2 - 0.5 && Math.abs(q.ux * ux + q.uz * uz) > 0.9) { inside = true; by = B; break; } } S.push({ x, z, inside, by, k }); } }
+    const last = P[P.length - 1]; S.push({ x: last[0], z: last[1], inside: S.length ? S[S.length - 1].inside : false, k: P.length - 1 });
+    // runs of 20 m or more inside are taken out
+    const drop = new Array(S.length).fill(false); for (let i = 0; i < S.length;) { if (!S[i].inside) { i++; continue; } let j = i; while (j < S.length && S[j].inside) j++; if ((j - i) * 2 >= 20) for (let t = i; t < j; t++) drop[t] = true; i = j; }
+    if (!drop.some(Boolean)) continue;
+    // what's left, kept to its own corners: each kept stretch from its first sample to its last
+    // each piece that stops where a dropped stretch began turns in to meet the wider road's middle: a proper T
+    const meet = (B, x, z) => { let b = null; const Q = B.points; for (let k = 0; k + 1 < Q.length; k++) { const [ax, az] = Q[k], [bx, bz] = Q[k + 1], vx = bx - ax, vz = bz - az, L2 = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L2)), px = ax + vx * t, pz = az + vz * t, d = Math.hypot(px - x, pz - z); if (!b || d < b.d) b = { d, p: [px, pz] }; } return b ? b.p : null; };
+    const pieces = []; let cur = null;
+    for (let i = 0; i < S.length; i++) { if (drop[i]) { if (cur) { const m = S[i].by && meet(S[i].by, cur[cur.length - 1][0], cur[cur.length - 1][1]); if (m) cur.push(m); pieces.push(cur); cur = null; } continue; }
+      if (!cur) { cur = [[S[i].x, S[i].z]]; if (i > 0 && drop[i - 1] && S[i - 1].by) { const m = meet(S[i - 1].by, S[i].x, S[i].z); if (m) cur.unshift(m); } }
+      else { const prevK = S[i - 1].k; for (let k = prevK + 1; k <= S[i].k && k < P.length; k++) if (k > prevK) cur.push(P[k].slice()); cur.push([S[i].x, S[i].z]); } }
+    if (cur) pieces.push(cur);
+    const keep = pieces.map(p => p.filter((q, i) => i === 0 || Math.hypot(q[0] - p[i - 1][0], q[1] - p[i - 1][1]) > 0.3)).filter(p => { let L = 0; for (let i = 1; i < p.length; i++) L += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); return L >= 10; });
+    A.gone = true; cut++;
+    keep.forEach((p, n) => out.push({ ...A, gone: false, id: n ? A.id + "-" + n : A.id, points: p }));
+    (G.undoubled = G.undoubled || []).push(A.id);
+  }
+  for (const r of ground) delete r._bb; for (const r of out) delete r._bb;
+  if (cut) { for (let i = G.roads.length - 1; i >= 0; i--) if (G.roads[i].gone) G.roads.splice(i, 1); G.roads.push(...out); }
+}
 // NO LOOSE ENDS. A road that stops just short of another (the map maker's town streets end a few metres from the
 // road out of town, or a link road stops at the town's edge) is carried on to it: the end runs on, the way it was
 // heading, to the nearest point of another road within JOIN_MAX metres ahead of it. Driveways are left as they are.
@@ -281,6 +329,19 @@ clues.rooms = (CL.rooms || []).map(r => { const id = r.id.replace("room-", ""), 
     return o;
   };
   for (const r of G.roads) if ((r.level || "ground") === "ground") r.points = roundPts(r.points, RAD[r.cls] || 12);
+}
+// NOTHING ON THE ROAD. With every road in its final place, a home whose plot still reaches onto one (a road that
+// was carried on or joined up after the homes were laid out, or one drawn hard against a house) steps back off it
+// a few metres, or, where there's no room to, is fitted to the room it has (h.plot, which the game keeps to).
+{
+  const FOOT = { rdp: 11.3, rdp2: 12.5, matchbox: 11.3, wendy: 7.5, townhouse: 16.3, tuscan: 21, spaza: 8.8, tuckshop: 7.5, shebeen: 13.8 };
+  const segs = []; for (const r of G.roads) { if ((r.level || "ground") !== "ground" || r.cls === "driveway") continue; const hw = (r.width || 8) * (r.town ? 1.5 : 2) / 2; for (let k = 0; k + 1 < r.points.length; k++) segs.push([...r.points[k], ...r.points[k + 1], hw]); }
+  const grid = new Map(); segs.forEach((g, i) => { for (let z = Math.floor(Math.min(g[1], g[3]) / 50) - 1; z <= Math.floor(Math.max(g[1], g[3]) / 50) + 1; z++) for (let x = Math.floor(Math.min(g[0], g[2]) / 50) - 1; x <= Math.floor(Math.max(g[0], g[2]) / 50) + 1; x++) { const k = x * 100003 + z; let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(g); } });
+  const nearest = (x, z) => { let b = null; for (const [ax, az, bx, bz, hw] of grid.get(Math.floor(x / 50) * 100003 + Math.floor(z / 50)) || []) { const vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)), px = ax + vx * t, pz = az + vz * t, d = Math.hypot(px - x, pz - z) - hw; if (!b || d < b.d) b = { d, px, pz }; } return b; };
+  for (const t of G.towns) for (const h of t.houses) { const F = FOOT[h.type]; if (!F) continue; const half = (h.plot ? Math.min(F, h.plot - 0.8) : F) / 2;
+    for (let tries = 0; tries < 3; tries++) { const q = nearest(h.x, h.z); if (!q || q.d >= half * 0.9) break; const gap = half * 0.9 - q.d;
+      if (gap <= 4) { const dx = h.x - q.px, dz = h.z - q.pz, l = Math.hypot(dx, dz) || 1; h.x = +(h.x + dx / l * (gap + 0.3)).toFixed(1); h.z = +(h.z + dz / l * (gap + 0.3)).toFixed(1); }
+      else { h.plot = Math.max(7, 2 * (q.d / 0.9) + 0.8); break; } } }
 }
 const roads = G.roads.filter(r => r.level !== "under" && r.level !== "sky" && r.points.length >= 2).map(r => ({ name: r.name || r.cls, width: r.width, points: r.points, cls: r.cls, town: r.town, limit: r.limit, gid: r.id }));
 const world = { size: G.size, regions: Object.values(REG).map(n => ({ name: n, note: "", colour: "#9a9a9a" })), zones, roads, river: [], bridges: [], songs: OLD.songs, gauteng: true };

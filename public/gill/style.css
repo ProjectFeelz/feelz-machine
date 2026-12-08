@@ -524,3 +524,21 @@ body.no-build #buildBtn, body.no-build #worldsBtn, body.no-build #btnBuildHud { 
 #btnAction { font-size: 11px; line-height: 1.05; white-space: normal; text-align: center; letter-spacing: .02em; padding: 0 4px; }
 /* the Feelz Run songs, listed after the album's missions */
 .mission-head { grid-column: 1 / -1; margin: 14px 0 4px; font: 800 11px Inter, Arial, sans-serif; letter-spacing: .14em; text-transform: uppercase; opacity: .6; }
+
+/* ---------- the top-right controls: one bar ----------
+   Players online, the clock, Build, the view, Music, your hearts and Pause sit in one rounded bar, each the same
+   height, split by hairlines, so the corner reads as a single control strip. The song card stays its own card below. */
+.hud-right > .hud-row { gap: 0; padding: 3px; background: rgba(14, 11, 26, 0.86); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 14px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); backdrop-filter: blur(6px); }
+.hud-right > .hud-row > * { height: 30px; min-width: 30px; padding: 0 10px !important; margin: 0; display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap;
+  background: transparent !important; border: 0 !important; border-radius: 10px !important; box-shadow: none !important; font: 700 11px/1 Inter, system-ui, sans-serif; letter-spacing: .06em; }
+.hud-right > .hud-row > * + * { box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.10) !important; border-radius: 0 !important; }
+.hud-right > .hud-row > button { color: #ece8f4; cursor: pointer; }
+.hud-right > .hud-row > button:hover { background: rgba(169, 138, 224, 0.18) !important; }
+.hud-right > .hud-row > .view-btn.on { background: var(--gold) !important; color: #000; border-radius: 8px !important; }
+.hud-right > .hud-row > #pauseBtn { width: auto; font-size: 12px; }
+.hud-right > .hud-row > #hearts { color: var(--danger); font-size: 12px; letter-spacing: 1px; }
+.hud-right > .hud-row > .dayclock { flex-direction: row; }
+@media (max-width: 700px), (max-height: 520px) {
+  .hud-right > .hud-row > * { height: 26px; min-width: 26px; padding: 0 7px !important; font-size: 10px; }
+  .hud-right > .hud-row > #hearts { font-size: 10.5px; }
+}

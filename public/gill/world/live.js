@@ -36,7 +36,7 @@
         finish(true);
       };
       w.onerror = e => { console.warn("live map", e.message); finish(false); };
-      w.postMessage({ root: base.replace(/world\/$/, ""), v: 6, url: SB_URL, key: KEY });
+      w.postMessage({ root: base.replace(/world\/$/, ""), v: 7, url: SB_URL, key: KEY });
     } catch (e) { console.warn("live map", e); finish(false); }
     setTimeout(() => finish(false), BUILD_MS);
   });
