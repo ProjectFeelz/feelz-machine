@@ -4733,7 +4733,9 @@ function driveCar(dt) {
   CAR.gear = CAR.gear || 0; CAR.shiftT = Math.max(0, (CAR.shiftT || 0) - dt);
   if (CAR.gear < 5 && CAR.v > GB[CAR.gear + 1] && ahead > 0.15) { CAR.gear++; CAR.shiftT = 0.28; }
   while (CAR.gear > 0 && CAR.v < GB[CAR.gear] - 1.5) CAR.gear--;
-  if (ahead > 0.15 && CAR.shiftT <= 0) CAR.v = Math.min(top * Math.min(1, ahead + 0.15), CAR.v + 9.5 * PULL[CAR.gear] * ahead * dt);
+  // the speed limit eases you down, never snaps: at a junction the nearest road can be the narrow side street for a moment,
+  // and that used to cut the speed in half in one frame
+  if (ahead > 0.15 && CAR.shiftT <= 0) { const cap = top * Math.min(1, ahead + 0.15); CAR.v = CAR.v > cap ? Math.max(cap, CAR.v - 3 * dt) : Math.min(cap, CAR.v + 9.5 * PULL[CAR.gear] * ahead * dt); }
   else if (ahead < -0.15) CAR.v = CAR.v > 0.4 ? Math.max(0, CAR.v - 22 * dt) : Math.max(-5, CAR.v - 6 * -ahead * dt);
   else CAR.v -= Math.sign(CAR.v) * Math.min(Math.abs(CAR.v), (0.8 + Math.abs(CAR.v) * 0.035) * dt);   // off the pedal it rolls on, easing down as a car does
   if (Math.abs(CAR.v) < 0.05 && Math.abs(ahead) < 0.15) CAR.v = 0;
