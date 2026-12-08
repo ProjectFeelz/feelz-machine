@@ -5829,6 +5829,7 @@ function drawBigMap() {
   if (zora && zora.waiting) pin(zora.pos.x, zora.pos.z, "#d58cff", "ZORA");
   // the places you look for: filling stations, clinics, train stations, taxi ranks, bus stops (named when zoomed in)
   if (typeof mapPlaces === "function") { const named = (MAPV.k || 0) > 0.4, close = (MAPV.k || 0) > 1.2, seen = new Set(); for (const o of mapPlaces()) { if (o.small) { if (!named) continue; const key = o.label + Math.floor(o.x / 70) + "," + Math.floor(o.z / 70); if (seen.has(key)) continue; seen.add(key); } pin(o.x, o.z, o.col, named && (!o.small || close) ? o.label : null, o.glyph); } }   // shops and food: one pin a corner, their names only up close
+  if (typeof landMapDraw === "function") try { landMapDraw(g, X, Z, k, dpr); } catch (e) { }
   for (const o of ownedMarks()) pin(o.x, o.z, o.col, o.label);
   // friends in the room with you, by name, in their own colour
   for (const [id, o] of coop.others) if (o.root) pin(o.root.position.x, o.root.position.z, '#' + new THREE.Color(o.c || coop.colourOf?.(id) || 0x8a5bdc).getHexString(), (coopWho(id) || {}).name || 'FRIEND');
@@ -7137,6 +7138,7 @@ function updateBuild(dt) {
 async function buildPlace() {
   const p = handPiece(); if (!p || !B.spot || !B.spot.ok) return;
   const carry = B.carry;
+  if (typeof landCanPlace === "function" && B.spot && !landCanPlace(B.spot.x, B.spot.z)) return;
   // In your own world and in free roam, blocks and ground cost what you've gathered.
   if (!carry && usesMaterials() && p.cost && !spend(p.cost)) return;
   const stacks = p.kind === "block" || p.kind === "tile" || !!p.stack;
@@ -7158,6 +7160,7 @@ async function buildPlace() {
   const table = saveTable();
   if (!table) return;
   if (table === "gill_world_items") { rec.world_id = myWorld.id; worldMade.push(made); }
+  if (table === "gill_plot_items") landTagNew(made);
   B.saving++; $("buildSave").textContent = "Saving…";
   const { data, error } = await ONLINE.from(table).insert(rec).select("id").single();
   B.saving--;
@@ -7166,7 +7169,7 @@ async function buildPlace() {
 }
 // Pick up: the piece comes into your hand to put down somewhere else. Undo or a new piece from the bar drops it.
 function buildPickUp(made) {
-  if (!made) return;
+  if (!made || (typeof landGuard === "function" && landGuard(made))) return;
   if (made.city && !canBuild) { popText("PART OF THE CITY"); return; }
   if (B.carry) return;
   const inWorld = worldMade.includes(made);
@@ -7178,7 +7181,7 @@ function buildPickUp(made) {
   B.rot = made.rec.rot || 0; B.near = undefined; sfxHit(false); popText("MOVING");
 }
 async function buildRemove(made) {
-  if (!made) return;
+  if (!made || (typeof landGuard === "function" && landGuard(made))) return;
   // a street fixture (a traffic light, bus shelter, bench, billboard...): an admin can take it away for everyone
   if (made.city && made.city.prop && canBuild && !myWorld) {
     const table = saveTable(); if (!table) return;
@@ -12701,6 +12704,7 @@ function playerCmd(p, i) {
   if (p === "list") return playList(i);
   if (p === "artist") return playArtist(i);
   if (p === "crate") return crateShow(true);
+  if (p === "web") return webShow(true, i);
   if (!radioHere()) return;
   if (p === "next") { RADIO.paused = false; roamRadio(); }
   if (p === "prev") { music.radio = Math.max(0, (music.radio || 1) - 2); RADIO.paused = false; roamRadio(); }
@@ -12713,6 +12717,7 @@ function phoneApp() {
   const esc2 = s => String(s).replace(/[<>&"]/g, "");
   const inRoom = typeof coop !== "undefined" && !!coop.ch;
   if (RADIO.app === "drone") return prankApp();
+  if (RADIO.app === "web") return `<div class="app" style="gap:10px;padding-top:6px"><p class="note2" style="margin:0 0 4px">Your browser</p>${[["bank", "Feelz Bank", "Wallet, bank and savings", "linear-gradient(135deg,#24366e,#0d1733)", "#f1d58a"], ["cars", "Kasi Motors", "Cars for sale, and your garage", "linear-gradient(115deg,#e0452b 0 45%,#0c0c0e 45.5%)", "#fff"], ["ownit", "Own It", "Homes, land and bunkers", "linear-gradient(135deg,#fffaf0,#e9f1e3)", "#1f5d3a"]].map(([k, t, d, bg, fg]) => `<button data-p="web" data-i="${k}" style="border:0;border-radius:16px;padding:16px 14px;text-align:left;background:${bg};color:${fg};cursor:pointer;font:900 17px Inter,Arial,sans-serif">${t}<small style="display:block;font:600 11px Inter,Arial,sans-serif;opacity:.75;margin-top:3px">${d}</small></button>`).join("")}</div>`;
   if (RADIO.app && RADIO.app.startsWith("shop") && typeof shopHTML === "function") return `<div style="display:flex;gap:6px;margin:6px 8px 0"><button data-p="shoptab" data-i="shop-tune" class="${RADIO.app === "shop-tune" ? "on" : ""}">Tune shop</button><button data-p="shoptab" data-i="shop-furn" class="${RADIO.app === "shop-furn" ? "on" : ""}">Furniture</button><button data-p="shoptab" data-i="shop-cred" class="${RADIO.app === "shop-cred" ? "on" : ""}">Credits</button></div>` + shopHTML(RADIO.app === "shop-tune" ? "tune" : RADIO.app === "shop-cred" ? "credits" : "furniture");
   if (RADIO.app === "car") return `<div class="app"><p class="note2" style="margin-top:40px">The city's cars are free to drive since the Veil broke. Call one and it pulls up right beside you.</p><button class="vbtn" data-p="callcar" style="margin-top:14px">Bring me a car</button><p class="note2" style="margin-top:10px">Or take a bus or a taxi from any bus stop, or the train from a station.</p></div>`;
   if (RADIO.app === "chat") {
@@ -12732,7 +12737,7 @@ RADIO.draw = function () {
   const I = { prev: '<svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>', next: '<svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>', play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>', pause: '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>' };
   const ctl = `<div class="ctl"><button data-p="prev" aria-label="previous">${I.prev}</button><button class="big" data-p="play" aria-label="play or pause">${RADIO.paused ? I.play : I.pause}</button><button data-p="next" aria-label="next">${I.next}</button></div>`;
   const top = `<div class="top"><div class="mode"><button data-p="style" data-i="phone" class="${RADIO.style === "phone" ? "on" : ""}">Phone</button><button data-p="style" data-i="walkman" class="${RADIO.style === "walkman" ? "on" : ""}">Walkman</button></div><button class="x" data-p="close">Close</button></div>`;
-  const apps = `<div class="apps">${[["music", "♫ Music"], ["car", "🚗 Car"], ["shop-tune", "🛍 Shop"], ["chat", "💬 Chat"], ["voice", "🎙 Voice"], ["drone", "⚡ Drone"]].map(([k, t]) => `<button data-p="app" data-i="${k}" class="${(RADIO.app || "music") === k ? "on" : ""}">${t}</button>`).join("")}</div>`;
+  const apps = `<div class="apps">${[["music", "♫ Music"], ["car", "🚗 Car"], ["shop-tune", "🛍 Shop"], ["chat", "💬 Chat"], ["voice", "🎙 Voice"], ["drone", "⚡ Drone"], ["web", "🌐 Web"]].map(([k, t]) => `<button data-p="app" data-i="${k}" class="${(RADIO.app || "music") === k ? "on" : ""}">${t}</button>`).join("")}</div>`;
   const tm = `<div class="tm"><span id="plCur">0:00</span><span id="plDur">${RADIO.len ? fmtT(RADIO.len) : "0:00"}</span></div>`;
   $("playerBody").innerHTML = RADIO.style === "phone"
     ? (RADIO.app && RADIO.app !== "music" ? `<div class="ph"><div class="scr" style="--cov:url('${String(cover).replace(/'/g, "%27")}')"><div class="notch"></div>${top}${apps}${phoneApp()}</div></div>` : `<div class="ph"><div class="scr" style="--cov:url('${String(cover).replace(/'/g, "%27")}')"><div class="notch"></div>${top}${apps}<div class="art" style="background-image:url('${String(cover).replace(/'/g, "%27")}')"></div><div class="t">${title.replace(/[<>&"]/g, "")}</div><div class="a">${RADIO.listName.replace(/[<>&"]/g, "")} · Feelz Machine</div><div class="bar"><i id="plBar"></i></div>${tm}${ctl}${lists}</div></div>`)
@@ -14019,7 +14024,7 @@ if (GG) {
   life.props = life.props || [];   // offline: what you've bought on this device
   const owns = id => MARKET.mine.some(p => p.id === id) || (!online() && life.props.includes(id));
   const sold = id => MARKET.taken.has(id) && !owns(id);
-  window.GILL_OWNS = owns;   // the interiors ask: is this home yours?
+  window.GILL_OWNS = owns; window.GILL_SOLD = sold; window.GILL_MARKET = MARKET;   // the interiors ask: is this home yours?
   async function marketLoad() {
     if (!online()) { MARKET.loaded = true; return; }
     const { data, error } = await ONLINE.rpc("gill_my_property");
@@ -14053,7 +14058,14 @@ if (GG) {
     if (wallet() < price) { toast("Not enough credits yet. Take a job from the BAG.", 3); return false; }
     if (online()) {
       const H = GG_HOUSES.find(h => h.id === id), Pl = GG_PLOTS.find(q => q.id === id);
-      const { data, error } = await ONLINE.rpc("gill_buy_property", { p_id: id, p_kind: H ? "home" : Pl.kind, p_town: (H || Pl).town, p_address: H ? H.address : Pl.address, p_price: price, p_type: H ? H.type : Pl.kind });
+      // the plot's lines go with it, so the server knows where its owner may build
+      const hs = H ? Math.min(44, H.plot || Math.max(H.w || 10, H.d || 10) + 8) / 2 : 0, bx = H ? [H.x - hs, H.z - hs, H.x + hs, H.z + hs] : [Pl.x, Pl.z, Pl.x + Pl.w, Pl.z + Pl.d];
+      const args = { p_id: id, p_kind: H ? "home" : Pl.kind, p_town: (H || Pl).town, p_address: H ? H.address : Pl.address, p_price: price, p_type: H ? H.type : Pl.kind };
+      let { data, error } = await ONLINE.rpc("gill_buy_property", Object.assign({ p_x0: bx[0], p_z0: bx[1], p_x1: bx[2], p_z1: bx[3] }, args));
+      if (missingFn(error)) {
+        if (!H && (Pl.kind === "land" || Pl.kind === "bunker")) { toast("Open land goes on sale very soon.", 3); return false; }
+        ({ data, error } = await ONLINE.rpc("gill_buy_property", args));   // the server before land sales: the same sale, without the lines
+      }
       if (missingFn(error)) { life.coins = (life.coins || 0) - price; }   // the server doesn't sell land yet: keep it on this device
       else if (error || !data) { toast(error && /Not enough|already/.test(error.message) ? error.message : "Couldn't buy it just now. Try again.", 3); if (error && /already bought/.test(error.message)) { MARKET.taken.add(id); houseOffer = null; drawPack(); } return false; }
       else { MARKET.mine = data.mine || []; MARKET.taken = new Set(data.taken || []); if (data.credits != null) credits = data.credits; drawInventory(); }
@@ -14062,6 +14074,8 @@ if (GG) {
     if (typeof gillLog === "function") gillLog("property", "bought " + label, { id, price });
     return true;
   }
+  window.GILL_BUY_PROPERTY = async (id, price, label) => { const ok = await buyProperty(id, price, label); if (ok && typeof landLoad === "function") landLoad(); return ok; };
+  window.GILL_PLOT_SEE = id => plotSee(id);
   buyHouse = async function (i) {
     const o = houseOptions()[i]; if (!o) return;
     if (!(await buyProperty(o.gg.id, o.price, o.place))) return;
@@ -14505,6 +14519,11 @@ function forestFill(cx, cz) {
       f.im.setMatrixAt(f.n++, _fM);
     }
   });
+  for (const t of FOREST.near) for (const im of t.parts) { im.count = t.n; im.instanceMatrix.needsUpdate = true; }
+  for (const f of FOREST.far) if (f) { f.im.count = f.n; f.im.instanceMatrix.needsUpdate = true; }
+  FOREST.at = { x: cx, z: cz }; FOREST.ground = { x: cx, z: cz };   // the ground cover follows on the next frame, so one frame never does both
+}
+function forestGround(cx, cz) {
   // grass, ferns and bushes underfoot close by; rocks and boulders on the mountains
   for (const t of FOREST.grass.concat(FOREST.rocks)) t.n = 0;
   const put = (t, x, y, z, w, h, yaw) => { if (!t || !t.parts.length || t.n >= t.parts[0].instanceMatrix.count) return; _fQ.setFromAxisAngle(_fUp, yaw); _fS.set(w, h, w); _fP.set(x, y, z); _fM.compose(_fP, _fQ, _fS); for (const im of t.parts) im.setMatrixAt(t.n, _fM2.multiplyMatrices(_fM, im.userData.base)); t.n++; };
@@ -14529,9 +14548,7 @@ function forestFill(cx, cz) {
     if (d < RR && (g === "m" || (g === "h" && r < 0.15)) && r < (g === "m" ? 0.22 : 1)) { const big = 1.4 + forestHash(i, j, 14) * (g === "m" ? 4.5 : 2); put(FOREST.rocks[0], x, y - big * 0.2, z, big * 1.3, big, r * 50); }
   }
   for (const t of FOREST.grass.concat(FOREST.rocks)) for (const im of t.parts) { im.count = t.n; im.instanceMatrix.needsUpdate = true; }
-  for (const t of FOREST.near) for (const im of t.parts) { im.count = t.n; im.instanceMatrix.needsUpdate = true; }
-  for (const f of FOREST.far.concat(FOREST.grassFar || [])) if (f) { f.im.count = f.n; f.im.instanceMatrix.needsUpdate = true; }
-  FOREST.at = { x: cx, z: cz };
+  for (const f of FOREST.grassFar || []) if (f) { f.im.count = f.n; f.im.instanceMatrix.needsUpdate = true; }
 }
 function forestTick() {
   if (!GG || !koda) return;
@@ -14543,7 +14560,8 @@ function forestTick() {
   // way you face, and further when you're moving fast, so what's in front is already standing when you get there
   const c2 = typeof CITY2 !== "undefined" ? CITY2 : null, fx = c2 ? c2.fx : 0, fz = c2 ? c2.fz : 0, vx = c2 ? c2.vx : 0, vz = c2 ? c2.vz : 0;
   const ahead = FOREST_NEAR * 0.35, p = { x: koda.pos.x + fx * ahead + vx * 1.5, z: koda.pos.z + fz * ahead + vz * 1.5 };
-  if (!FOREST.at || Math.hypot(p.x - FOREST.at.x, p.z - FOREST.at.z) > 18) forestFill(p.x, p.z);
+  if (FOREST.ground) { const g = FOREST.ground; FOREST.ground = null; forestGround(g.x, g.z); return; }
+  if (!FOREST.at || Math.hypot(p.x - FOREST.at.x, p.z - FOREST.at.z) > (phone ? 30 : 18)) forestFill(p.x, p.z);   // a phone redoes it less often
 }
 // a trunk in the way: you go round it, close to the bark
 const TREE_BLOCK = { minX: 0, maxX: 0, minZ: 0, maxZ: 0, top: 999, base: 0, walk: false, tree: true, mats: [] };
@@ -15142,7 +15160,7 @@ function padMesh(x, y, z) { const m = new THREE.Mesh(padGeo, padMat); m.rotation
 function intPadsTick() {
   if (!koda || INSIDE.in) return;
   for (const p of INSIDE.pads) p.keep = false;
-  for (const h of GG_HOUSES) {
+  for (const h of (typeof LANDS !== "undefined" && LANDS.doors.length ? GG_HOUSES.concat(LANDS.doors) : GG_HOUSES)) {
     if (!h.made || h.type === "trafficlight" || !INT_OF[h.type] || Math.abs(h.x - koda.pos.x) > 16 || Math.abs(h.z - koda.pos.z) > 16) continue;   // only the doors next to you glow
     if (!enterable(h)) continue;
     let p = INSIDE.pads.find(q => q.h === h && q.blk === h.made);
@@ -15172,6 +15190,7 @@ function enterable(h) {
 function mayEnter(h) {
   if (!HOME_TYPES.has(h.type)) return true;
   if (ownsHouse(h.id)) return true;
+  if (typeof landWelcome === "function" && landWelcome(h.id)) return true;   // on the owner's guest list
   if (typeof coop !== "undefined" && coop.ch) for (const id of coop.others.keys()) { const w = coopWho(id); if (w && w.welcome === h.id) return true; }
   return false;
 }
@@ -15186,7 +15205,7 @@ function buildRoom(h) {
   floor.rotation.x = -Math.PI / 2; floor.position.set(cx, y0 + 0.01, cz); floor.receiveShadow = true; g.add(floor);
   // windows: bright panes of daylight on the side walls (the sky beyond), no glass to look through
   const pane = new THREE.MeshBasicMaterial({ color: 0xcfe6ff, toneMapped: false });
-  for (const sd of [-1, 1]) for (const k of [-1, 1]) { const w = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.1), pane); w.position.set(cx + sd * (W / 2 - 0.02), y0 + 1.8, cz + k * D * 0.22); w.rotation.y = -sd * Math.PI / 2; g.add(w); }
+  if (!K.noWindows) for (const sd of [-1, 1]) for (const k of [-1, 1]) { const w = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.1), pane); w.position.set(cx + sd * (W / 2 - 0.02), y0 + 1.8, cz + k * D * 0.22); w.rotation.y = -sd * Math.PI / 2; g.add(w); }
   // light: a warm lamp in the ceiling and a soft fill, so the room reads at any hour
   // (the same two lights serve every room, moved in and turned up, so going in never makes the game rebuild its shaders)
   if (!INSIDE.lamp) { INSIDE.lamp = new THREE.PointLight(0xffffff, 0, 18, 1.4); scene.add(INSIDE.lamp); }
@@ -15315,7 +15334,7 @@ function interiorLabel() {
 }
 if (GG) {
   const _al = actionLabel; actionLabel = function () { const l = interiorLabel(); return l || _al.apply(this, arguments); };
-  const _tti = townTick; townTick = function (dt) { _tti(dt); try { if ((INSIDE.t += dt) > 0.4) { INSIDE.t = 0; intPadsTick(); } carryTick();
+  const _tti = townTick; townTick = function (dt) { _tti(dt); try { if (typeof landTick === "function") landTick(); if ((INSIDE.t += dt) > 0.4) { INSIDE.t = 0; intPadsTick(); } carryTick();
     // inside, the pad at your feet pulses too; and LB / RB turn what you carry
     const g = typeof getPad === "function" && getPad(); if (g && INSIDE.carry) { const lb = !!(g.buttons[4] && g.buttons[4].pressed), rb = !!(g.buttons[5] && g.buttons[5].pressed); if (lb && !INSIDE.lb) turnCarry(1); if (rb && !INSIDE.rb) turnCarry(-1); INSIDE.lb = lb; INSIDE.rb = rb; }
   } catch (e) { console.warn(e); } };
@@ -15566,7 +15585,7 @@ async function shopCmd(p, i) {
 const LAYOUTS = new Map();   // house id -> items, as saved on the account
 async function layoutLoad(h) {
   if (!online() || LAYOUTS.has(h.id)) return LAYOUTS.get(h.id) || null;
-  try { const { data } = await ONLINE.from("gill_interiors").select("layout").eq("house_id", h.id).limit(1); if (data && data[0]) { LAYOUTS.set(h.id, data[0].layout); return data[0].layout; } } catch (e) { }
+  try { let q = ONLINE.from("gill_interiors").select("layout").eq("house_id", h.id); const own = typeof landOwnerOf === "function" && landOwnerOf(h.id); if (own) q = q.eq("user_id", own); const { data } = await q.limit(1); if (data && data[0]) { LAYOUTS.set(h.id, data[0].layout); return data[0].layout; } } catch (e) { }
   return null;
 }
 async function layoutSave(h, items) {
@@ -17689,6 +17708,9 @@ const GILL_PERF = window.GILL_PERF = { on: /[?&]perf=1/.test(location.search), f
   try { cityProps = wrap("cityProps", cityProps); } catch (e) { }
   try { placeBuilding = wrap("placeBuilding", placeBuilding); } catch (e) { }
   try { forestTick = wrap("forestTick", forestTick); } catch (e) { }
+  try { forestGround = wrap("forestGround", forestGround); } catch (e) { }
+  try { landTick = wrap("landTick", landTick); } catch (e) { }
+  try { cloudsDraw = wrap("cloudsDraw", cloudsDraw); } catch (e) { }
   try { updateDriving = wrap("updateDriving", updateDriving); } catch (e) { }
   // the whole of the town's per-frame work, and each frame's slowest jobs
   const _ttP = townTick; townTick = function (dt) { if (!GILL_PERF.on) return _ttP(dt); const t = performance.now(); GILL_PERF.frame = {}; _ttP(dt); const d = performance.now() - t; GILL_PERF.frames++; GILL_PERF.tot.townTick = (GILL_PERF.tot.townTick || 0) + d;
@@ -17711,6 +17733,26 @@ if (GG) {
     return _blkR(x, z, r, y, isKoda);
   };
 }
+
+/* ---------- ?perf=1 on screen ----------
+   With ?perf=1 on the address, a small panel in the corner shows how smooth the game is running, so a phone can be
+   checked without a computer: frames a second, the average and the slowest frame of the last few seconds, how long
+   drawing takes, and which jobs took the most time. A screenshot of it says where a stutter comes from. */
+if (GILL_PERF.on) {
+  const el = document.createElement("div");
+  el.style.cssText = "position:fixed;left:6px;top:calc(46px + env(safe-area-inset-top));z-index:99;pointer-events:none;background:rgba(0,0,0,.72);color:#9f9;font:600 10px/1.35 ui-monospace,Menlo,monospace;padding:6px 8px;border-radius:8px;white-space:pre;max-width:62vw";
+  document.body.appendChild(el);
+  const P = { last: performance.now(), dts: [], render: 0, renderN: 0, jobs: {} };
+  try { const _r = renderer.render.bind(renderer); renderer.render = function (a, b) { const t = performance.now(); _r(a, b); P.render += performance.now() - t; P.renderN++; }; } catch (e) { }
+  const loop = now => { const dt = now - P.last; P.last = now; P.dts.push(dt); if (P.dts.length > 180) P.dts.shift(); for (const [k, v] of Object.entries(GILL_PERF.frame || {})) P.jobs[k] = (P.jobs[k] || 0) + v; requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+  setInterval(() => {
+    const d = P.dts, n = d.length || 1, avg = d.reduce((a, b) => a + b, 0) / n, worst = Math.max(0, ...d), slow = d.filter(x => x > 50).length;
+    const ri = renderer.info.render, top = Object.entries(P.jobs).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => `  ${k} ${v.toFixed(0)}ms/s`).join("\n");
+    el.textContent = `${(1000 / avg).toFixed(0)} fps  avg ${avg.toFixed(1)}ms  worst ${worst.toFixed(0)}ms  hitches ${slow}\ndraw ${(P.render / Math.max(1, P.renderN)).toFixed(1)}ms  calls ${ri.calls}  tris ${(ri.triangles / 1000).toFixed(0)}k  px ${renderer.getPixelRatio().toFixed(2)}\nmem geo ${renderer.info.memory.geometries} tex ${renderer.info.memory.textures}${performance.memory ? "  heap " + (performance.memory.usedJSHeapSize / 1048576).toFixed(0) + "MB" : ""}\njobs:\n${top}\nworst frames:\n${GILL_PERF.worst.slice(0, 3).map(w => "  " + w.ms + "ms " + w.top.join(", ")).join("\n")}`;
+    P.render = 0; P.renderN = 0; P.jobs = {};
+  }, 1000);
+}
 /* ---------- weather you can see: the sky's clouds, by kind ----------
    Five kinds of sky, each built from its own clouds over the whole city, every kind one drawing (like the far
    houses and traffic, the corridor way): high wisps of cirrus on a clear day; heaped white cumulus on a fair
@@ -17720,7 +17762,7 @@ if (GG) {
    The weather turns over by itself (or follows the real sky over Johannesburg when it can be read):
    clear, fair, gloomy, rain, storm. Rules (tweak here): CLOUDS.* how many of each kind; WEATHER_MIX what each
    kind of day is made of; BOLT.EVERY how often lightning strikes in a storm. */
-const CLOUDS = { CU: phone ? 36 : 70, CU_P: phone ? 10 : 14, ST: phone ? 26 : 46, CB: phone ? 7 : 14, CB_P: phone ? 16 : 24, CI: phone ? 18 : 36 };
+const CLOUDS = { CU: phone ? 30 : 70, CU_P: phone ? 6 : 14, ST: phone ? 12 : 46, CB: phone ? 5 : 14, CB_P: phone ? 10 : 24, CI: phone ? 12 : 36 };   // a phone draws fewer, bigger see-through sheets: each one costs it every pixel it covers
 const WEATHER_MIX = {          // cirrus, cumulus, stratus deck, thunderheads; how dark; rain
   clear: { ci: 0.7, cu: 0.18, st: 0, cb: 0, dark: 0, rain: 0 },
   fair: { ci: 0.35, cu: 0.8, st: 0, cb: 0, dark: 0.05, rain: 0 },
@@ -17905,6 +17947,9 @@ const CRATE = { items: null, pos: 0, vel: 0, target: 0, open: false, drag: null,
     #crate .stage.dragging { cursor: grabbing; }
     #crate .cv { position: absolute; left: 50%; top: 0; width: var(--cw); height: var(--cw); margin-left: calc(var(--cw) / -2); border-radius: 10px; background: #1f1740 center/cover; box-shadow: 0 22px 50px rgba(0,0,0,.65); will-change: transform; transform-style: preserve-3d; }
     #crate .cv::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 40%; margin-top: 6px; border-radius: 10px; background: inherit; background-size: cover; transform: scaleY(-1); opacity: .16; -webkit-mask-image: linear-gradient(to top, #000, transparent 80%); mask-image: linear-gradient(to top, #000, transparent 80%); }
+    #crate .cv { transition: box-shadow .25s; }
+    #crate .cv.mid { box-shadow: 0 0 0 2px rgba(255,255,255,.85), 0 0 34px 6px rgba(201,160,255,.55), 0 34px 60px rgba(0,0,0,.8); }
+    #crate .cv.mid::after { opacity: .24; }
     #crate .cv i { position: absolute; left: 8px; top: 8px; padding: 3px 7px; border-radius: 6px; background: rgba(0,0,0,.65); font: 800 9px Inter, Arial, sans-serif; letter-spacing: .12em; text-transform: uppercase; font-style: normal; color: #fff; }
     #crate .cv b { position: absolute; right: 8px; top: 8px; width: 26px; height: 26px; border-radius: 50%; background: #fff; color: #000; display: grid; place-items: center; font: 900 11px Inter, Arial, sans-serif; }
     #crate .info { position: absolute; left: 0; right: 0; top: calc(50% + var(--cw) * 0.62); text-align: center; padding: 0 20px; }
@@ -18062,7 +18107,9 @@ function crateRender(full) {
     if (c.style.display) c.style.display = "";
     const s = Math.sign(d), near = Math.min(a, 1);
     const x = s * near * cw * 0.62 + d * cw * 0.3, rot = -s * near * 55, z = -near * 160 - a * 30;
-    c.style.transform = `translateX(${x.toFixed(1)}px) translateZ(${z.toFixed(1)}px) rotateY(${rot.toFixed(1)}deg)`;
+    const lift = (1 - near) * cw * 0.09;   // the one in the middle rises above the rest
+    c.style.transform = `translateX(${x.toFixed(1)}px) translateY(${(-lift).toFixed(1)}px) translateZ(${z.toFixed(1)}px) rotateY(${rot.toFixed(1)}deg) scale(${(1 + (1 - near) * 0.06).toFixed(3)})`;
+    c.classList.toggle("mid", a < 0.5);
     c.style.zIndex = String(100 - Math.round(a * 10));
     c.style.filter = a > 0.5 ? `brightness(${(1 - Math.min(a, 4) * 0.13).toFixed(2)})` : "";
   }
@@ -18106,6 +18153,510 @@ async function cratePlay() {
     }
   } catch (e) { toast("Couldn't load that one. Try again.", 2.5); }
   CRATE.shown = -1; crateRender();
+}
+
+/* ---------- land in the shared city ----------
+   Out past the towns the open country (desert, veld and hill country) is carved into big plots for sale, a few with
+   a bunker dug into them, some on a hilltop or beside a dam. Every home and plot anyone owns is the same for
+   everyone in free roam: what its owner builds on it is kept on Feelz Machine and stands there for whoever passes,
+   whether the owner is online or not. Only the owner can build inside its lines. At the gate stands a sign with the
+   owner's name and emblem, and on the map their land shows in their colour. Anyone sees your place from the street;
+   only the people on your guest list can go inside your home or your bunker.
+   Rules (tweak here): LANDS.STEP how far apart open plots are; LANDS.NEAR how close you come before a plot's
+   buildings load; LANDS.SIGN how close before the signs go up. */
+const LANDS = { STEP: 300, NEAR: 360, FAR: 620, SIGN: 320, server: true, owned: new Map(), card: null, guests: [], welcome: new Set(), loaded: new Map(), signs: new Map(), hatches: new Map(), doors: [], told: false, at: 0 };
+const EMBLEMS = ["star", "crown", "bolt", "heart", "leaf", "sun", "moon", "diamond", "wave", "peak", "flame", "note"];
+const LAND_COLOURS = ["#ffd27a", "#7fe39a", "#5ec8ff", "#c9a0ff", "#ff8fa3", "#ff9f43", "#f4f4f2", "#14b8a6"];
+
+// an emblem drawn in a circle of radius r, in the owner's colour
+function emblemDraw(g, key, cx, cy, r, col) {
+  g.save(); g.translate(cx, cy); g.fillStyle = col; g.strokeStyle = col; g.lineWidth = r * 0.16; g.lineJoin = "round"; g.lineCap = "round";
+  const P = pts => { g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x * r, y * r) : g.moveTo(x * r, y * r)); g.closePath(); g.fill(); };
+  if (key === "star") { const a = []; for (let i = 0; i < 10; i++) { const t = -Math.PI / 2 + i * Math.PI / 5, k = i % 2 ? 0.42 : 1; a.push([Math.cos(t) * k, Math.sin(t) * k]); } P(a); }
+  else if (key === "crown") P([[-0.9, 0.6], [-0.9, -0.5], [-0.45, 0], [0, -0.75], [0.45, 0], [0.9, -0.5], [0.9, 0.6]]);
+  else if (key === "bolt") P([[0.15, -1], [-0.6, 0.15], [-0.05, 0.15], [-0.2, 1], [0.6, -0.2], [0.05, -0.2]]);
+  else if (key === "heart") { g.beginPath(); g.moveTo(0, 0.85 * r); g.bezierCurveTo(-1.2 * r, 0, -0.75 * r, -1 * r, 0, -0.4 * r); g.bezierCurveTo(0.75 * r, -1 * r, 1.2 * r, 0, 0, 0.85 * r); g.fill(); }
+  else if (key === "leaf") { g.beginPath(); g.moveTo(-0.8 * r, 0.8 * r); g.quadraticCurveTo(-0.9 * r, -0.9 * r, 0.85 * r, -0.85 * r); g.quadraticCurveTo(0.9 * r, 0.9 * r, -0.8 * r, 0.8 * r); g.fill(); }
+  else if (key === "sun") { g.beginPath(); g.arc(0, 0, r * 0.45, 0, 7); g.fill(); for (let i = 0; i < 8; i++) { const t = i * Math.PI / 4; g.beginPath(); g.moveTo(Math.cos(t) * r * 0.62, Math.sin(t) * r * 0.62); g.lineTo(Math.cos(t) * r * 0.95, Math.sin(t) * r * 0.95); g.stroke(); } }
+  else if (key === "moon") { g.beginPath(); g.arc(0, 0, r * 0.85, 0, 7); g.fill(); g.globalCompositeOperation = "destination-out"; g.beginPath(); g.arc(r * 0.38, -r * 0.2, r * 0.72, 0, 7); g.fill(); }
+  else if (key === "diamond") P([[0, -1], [0.75, 0], [0, 1], [-0.75, 0]]);
+  else if (key === "wave") { g.beginPath(); for (let k = -1; k <= 1; k++) { g.moveTo(-0.9 * r, k * 0.45 * r); g.bezierCurveTo(-0.45 * r, (k * 0.45 - 0.35) * r, -0.05 * r, (k * 0.45 + 0.35) * r, 0.4 * r, k * 0.45 * r); g.quadraticCurveTo(0.65 * r, (k * 0.45 - 0.2) * r, 0.9 * r, k * 0.45 * r); } g.stroke(); }
+  else if (key === "peak") P([[-1, 0.75], [-0.25, -0.75], [0.15, -0.05], [0.45, -0.45], [1, 0.75]]);
+  else if (key === "flame") { g.beginPath(); g.moveTo(0, -1 * r); g.bezierCurveTo(0.9 * r, -0.2 * r, 0.75 * r, 0.95 * r, 0, 0.95 * r); g.bezierCurveTo(-0.75 * r, 0.95 * r, -0.85 * r, 0.1 * r, -0.25 * r, -0.35 * r); g.quadraticCurveTo(-0.1 * r, 0.1 * r, 0.1 * r, 0.15 * r); g.quadraticCurveTo(0.2 * r, -0.5 * r, 0, -1 * r); g.fill(); }
+  else if (key === "note") { g.beginPath(); g.ellipse(-0.35 * r, 0.6 * r, 0.32 * r, 0.24 * r, -0.4, 0, 7); g.fill(); g.fillRect(-0.08 * r, -0.95 * r, 0.16 * r, 1.55 * r); P([[-0.08, -0.95], [0.75, -0.6], [0.75, -0.3], [-0.08, -0.6]]); }
+  g.restore();
+}
+
+/* ---------- the open country, carved into plots ---------- */
+function landWild() {
+  if (!GG || !GGR || LANDS.wild) return LANDS.wild || [];
+  const out = [], step = LANDS.STEP, rnd = (i, j, k) => { let n = (i * 73856093) ^ (j * 19349663) ^ (k * 83492791); n = (n ^ (n >>> 13)) * 1274126177; return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
+  const inTown = (x, z, pad) => GG.towns.some(t => x > t.x - pad && x < t.x + t.w + pad && z > t.z - pad && z < t.z + t.h + pad);
+  const open = (x, z) => { const c = GGR.at(x, z); return c === "d" || c === "v" || c === "h"; };
+  const nearTown = (x, z) => { let best = null, bd = 1e9; for (const t of GG.towns) { const d = Math.hypot(Math.max(t.x - x, 0, x - t.x - t.w), Math.max(t.z - z, 0, z - t.z - t.h)); if (d < bd) { bd = d; best = t; } } return [best, bd]; };
+  let nl = 0, nb = 0;
+  for (let j = 0; j * step < WORLD_H; j++) for (let i = 0; i * step < WORLD_W; i++) {
+    const bunker = rnd(i, j, 3) < 0.16, side = bunker ? 70 + Math.round(rnd(i, j, 4) * 30) : 100 + Math.round(rnd(i, j, 5) * 80);
+    const cx = (i + 0.5) * step + (rnd(i, j, 1) - 0.5) * (step - side - 40), cz = (j + 0.5) * step + (rnd(i, j, 2) - 0.5) * (step - side - 40);
+    const x0 = Math.round(cx - side / 2), z0 = Math.round(cz - side / 2), x1 = x0 + side, z1 = z0 + side;
+    if (x0 < 40 || z0 < 40 || x1 > WORLD_W - 40 || z1 > WORLD_H - 40) continue;
+    if (inTown(cx, cz, 120 + side / 2)) continue;
+    // all of it open ground, none of it on a road
+    let ok = true; for (const [fx, fz] of [[0, 0], [0, 1], [1, 0], [1, 1], [0.5, 0.5], [0.5, 0], [0, 0.5], [1, 0.5], [0.5, 1]]) { const x = x0 + fx * side, z = z0 + fz * side; if (!open(x, z) || roadDist(x, z).d < 26) { ok = false; break; } }
+    if (!ok) continue;
+    const [t, far] = nearTown(cx, cz); if (!t) continue;
+    // a hilltop stands above the land round it; a dam lies within 150 m
+    const hc = terrainAt(cx, cz), ring = [0, 1, 2, 3, 4, 5].map(k => terrainAt(cx + Math.cos(k) * 160, cz + Math.sin(k) * 160)).reduce((a, b) => a + b, 0) / 6;
+    let dam = false; for (let k = 0; k < 8 && !dam; k++) if (GGR.at(cx + Math.cos(k * 0.8) * 150, cz + Math.sin(k * 0.8) * 150) === "w") dam = true;
+    const extra = hc - ring > 9 ? "hilltop" : dam ? "dam" : null;
+    const area = side * side, remote = Math.min(1, far / 3000);
+    let price = bunker ? 4000 + area * 0.9 * (1.2 - remote * 0.4) : 800 + area * 0.28 * (1.5 - remote * 0.8);
+    if (extra) price *= 1.25;
+    price = Math.round(Math.min(bunker ? 25000 : 15000, price) / 50) * 50;
+    if (typeof PRICE_X !== "undefined" && PRICE_X > 0) price = Math.round(price * PRICE_X / 50) * 50;
+    const n = bunker ? ++nb : ++nl, id = `OL-${bunker ? "B" : "W"}${String(n).padStart(3, "0")}`;
+    const ground = { d: "desert", v: "veld", h: "hill country" }[GGR.at(cx, cz)] || "open land";
+    out.push({ id, kind: bunker ? "bunker" : "land", town: t.id, x: x0, z: z0, w: side, d: side, price, extra, ground, far: Math.round(far),
+      address: `${bunker ? "Bunker" : "Open land"} ${n}, ${ground} ${Math.round(far / 100) / 10} km out of ${t.name}` });
+  }
+  LANDS.wild = out;
+  // they sell like any plot: the Own It site and the phone list them, and the server keeps who owns them
+  for (const q of out) if (!GG.plots.some(p => p.id === q.id)) GG.plots.push(q);
+  return out;
+}
+
+/* ---------- who owns what, and who may come in ---------- */
+async function landLoad() {
+  LANDS.at = performance.now();
+  if (!ONLINE || !LANDS.server) return;
+  try {
+    const { data, error } = await ONLINE.rpc("gill_land");
+    if (error) { if (typeof missingFn === "function" && missingFn(error)) LANDS.server = false; return; }
+    const seen = new Set();
+    for (const r of data || []) { seen.add(r.id); const o = LANDS.owned.get(r.id); LANDS.owned.set(r.id, Object.assign(o || {}, r)); if (o && (o.name !== r.name || o.emblem !== r.emblem || o.colour !== r.colour)) landSignDrop(r.id); }
+    for (const id of [...LANDS.owned.keys()]) if (!seen.has(id)) { LANDS.owned.delete(id); landSignDrop(id); landUnloadPlot(id); }
+    if (typeof myUid !== "undefined" && myUid) {
+      const [{ data: c }, { data: g }] = await Promise.all([ONLINE.from("gill_cards").select("name,emblem,colour").eq("user_id", myUid).maybeSingle(), ONLINE.rpc("gill_my_guests")]);
+      LANDS.card = c || null; if (g) { LANDS.guests = g.mine || []; LANDS.welcome = new Set(g.welcome || []); }
+    }
+  } catch (e) { /* the land map comes back on the next look */ }
+}
+const landMine = r => r && typeof myUid !== "undefined" && myUid && r.owner === myUid;
+function landBox(id) {
+  const r = LANDS.owned.get(id); if (r && r.x0 != null) return { x0: r.x0, z0: r.z0, x1: r.x1, z1: r.z1 };
+  const q = GG && GG.plots.find(p => p.id === id); if (q) return { x0: q.x, z0: q.z, x1: q.x + q.w, z1: q.z + q.d };
+  const h = GG && GG_HOUSES.find(h => h.id === id); if (h) { const s = Math.min(44, h.plot || Math.max(h.w || 10, h.d || 10) + 8) / 2; return { x0: h.x - s, z0: h.z - s, x1: h.x + s, z1: h.z + s }; }
+  return null;
+}
+// the plot of yours this spot stands in (null when it isn't yours)
+function landPlotAt(x, z, anyone) {
+  for (const r of LANDS.owned.values()) { if (!anyone && !landMine(r)) continue; const b = landBox(r.id); if (b && x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) return r; }
+  return null;
+}
+window.landOwnerOf = id => { const r = LANDS.owned.get(id); return r ? r.owner : null; };
+window.landWelcome = id => { const r = LANDS.owned.get(id); return !!(r && LANDS.welcome.has(r.owner)); };
+
+/* ---------- what's built on the land near you ---------- */
+async function landLoadPlot(id) {
+  if (LANDS.loaded.has(id)) return; const L = { made: [], at: performance.now() }; LANDS.loaded.set(id, L);
+  try {
+    const { data } = await ONLINE.from("gill_plot_items").select("id,kind,model,label,x,z,rot,w,d,h,interior,door,y").eq("plot_id", id).limit(1500);
+    if (LANDS.loaded.get(id) !== L) return;
+    const r = LANDS.owned.get(id), mine = landMine(r);
+    for (const rec of data || []) { if (placed.some(m => m.rec.id === rec.id)) continue; rec.plot_id = id; const made = await makePiece(rec); made.land = { id, mine }; placed.push(made); L.made.push(made); }
+  } catch (e) { LANDS.loaded.delete(id); }
+}
+function landUnloadPlot(id) {
+  const L = LANDS.loaded.get(id); if (!L) return; LANDS.loaded.delete(id);
+  for (const m of L.made) { const i = placed.indexOf(m); if (i >= 0) { unmakePiece(m); placed.splice(i, 1); } }
+}
+
+/* ---------- the sign at the gate, stakes at the corners, the bunker's hatch ---------- */
+function landSignTex(lines, col, emblem, sale) {
+  const c = document.createElement("canvas"); c.width = 512; c.height = 256; const g = c.getContext("2d");
+  g.fillStyle = sale ? "#f6f1e4" : "#15121f"; g.fillRect(0, 0, 512, 256);
+  g.fillStyle = col; g.fillRect(0, 0, 512, 18); g.fillRect(0, 238, 512, 18);
+  if (emblem) { g.fillStyle = sale ? "#e9e2cf" : "#221d31"; g.beginPath(); g.arc(112, 128, 82, 0, 7); g.fill(); emblemDraw(g, emblem, 112, 128, 58, col); }
+  g.fillStyle = sale ? "#1a1a1a" : "#fff"; g.textBaseline = "middle"; const tx = emblem ? 214 : 30;
+  g.font = "900 46px Inter, Arial, sans-serif"; let t = lines[0]; while (g.measureText(t).width > 512 - tx - 24 && t.length > 3) t = t.slice(0, -2) + "…"; g.fillText(t, tx, lines[1] ? 104 : 128);
+  if (lines[1]) { g.font = "700 28px Inter, Arial, sans-serif"; g.fillStyle = sale ? "#4a4a4a" : "rgba(255,255,255,.7)"; g.fillText(lines[1], tx, 160); }
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; return tex;
+}
+const LAND_POST = new THREE.MeshStandardMaterial({ color: 0x2b2735, roughness: 0.7 });
+function landSign(id, b, lines, col, emblem, sale) {
+  // at the edge of the plot nearest a road, facing out to it
+  const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2, edges = [[cx, b.z0, Math.PI], [cx, b.z1, 0], [b.x0, cz, -Math.PI / 2], [b.x1, cz, Math.PI / 2]];
+  let best = edges[0], bd = 1e9; for (const e of edges) { const d = roadDist(e[0], e[1]).d; if (d < bd) { bd = d; best = e; } }
+  const [x, z, yaw] = best, y = groundAt(x, z), g = new THREE.Group();
+  for (const s of [-1, 1]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.6, 0.12), LAND_POST); p.position.set(s * 1.05, 1.3, 0); g.add(p); }
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.2), new THREE.MeshStandardMaterial({ map: landSignTex(lines, col, emblem, sale), roughness: 0.6, side: THREE.DoubleSide }));
+  board.position.set(0, 2.0, 0.07); g.add(board);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.3, 0.1), LAND_POST); back.position.set(0, 2.0, 0); g.add(back);
+  // the corners, staked in the owner's colour
+  const stake = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.25, roughness: 0.6 });
+  for (const [sx, sz] of [[b.x0, b.z0], [b.x1, b.z0], [b.x0, b.z1], [b.x1, b.z1]]) { const s = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.1, 0.18), stake); s.position.set(sx - x, groundAt(sx, sz) - y + 0.55, sz - z); g.add(s); }
+  g.position.set(x, y, z); g.rotation.y = yaw; scene.add(g);
+  return g;
+}
+function landSignDrop(id) { const s = LANDS.signs.get(id); if (!s) return; scene.remove(s); s.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material !== LAND_POST) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } }); LANDS.signs.delete(id); }
+const HATCH_MAT = new THREE.MeshStandardMaterial({ color: 0x7c7f83, roughness: 0.95 }), HATCH_LID = new THREE.MeshStandardMaterial({ color: 0x55606a, metalness: 0.6, roughness: 0.45 });
+function landHatch(q) {
+  if (LANDS.hatches.has(q.id)) return; const x = q.x + q.w / 2, z = q.z + q.d / 2, y = groundAt(x, z), g = new THREE.Group();
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(5, 0.9, 5), HATCH_MAT); slab.position.y = 0.45; g.add(slab);
+  const lid = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 0.18, 24), HATCH_LID); lid.position.y = 0.98; g.add(lid);
+  const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.06, 8, 20), HATCH_LID); wheel.rotation.x = Math.PI / 2; wheel.position.y = 1.12; g.add(wheel);
+  const vent = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 1.6, 10), HATCH_MAT); vent.position.set(1.9, 0.8, -1.9); g.add(vent);
+  g.position.set(x, y, z); scene.add(g);
+  // a solid block to stand on, and the way in: the beam pad beside it, as at any front door
+  const blk = { minX: x - 2.5, maxX: x + 2.5, minZ: z - 2.5, maxZ: z + 2.5, base: y, top: y + 0.9, walk: true };
+  if (typeof blockers !== "undefined") blockers.push(blk);
+  const door = { id: q.id, type: "bunker", x, z, w: 5, d: 5, yaw: 0, made: blk, address: q.address, town: q.town };
+  LANDS.doors.push(door); LANDS.hatches.set(q.id, { g, blk, door });
+}
+
+/* ---------- each moment: load what's near, put signs up and take them down ---------- */
+function landTick() {
+  if (!GG || !koda || !(mission && mission.def.free) || (typeof myWorld !== "undefined" && myWorld)) return;
+  landWild();
+  if (performance.now() - LANDS.at > 90000) landLoad();
+  if ((landTick.n = (landTick.n || 0) + 1) % 30) return;   // twice a second is plenty
+  const px = koda.pos.x, pz = koda.pos.z, near = b => Math.hypot(Math.max(b.x0 - px, 0, px - b.x1), Math.max(b.z0 - pz, 0, pz - b.z1));
+  for (const r of LANDS.owned.values()) {
+    const b = landBox(r.id); if (!b) continue; const d = near(b);
+    if (d < LANDS.NEAR && ONLINE && LANDS.server) landLoadPlot(r.id); else if (d > LANDS.FAR) landUnloadPlot(r.id);
+    if (d < LANDS.SIGN && !LANDS.signs.has(r.id)) LANDS.signs.set(r.id, landSign(r.id, b, [r.name, { home: "Home", build: "Building plot", farm: "Farm", land: "Private land", bunker: "Private land · Bunker" }[r.kind] || "Private"], r.colour || "#ffd27a", r.emblem || "star", false));
+    else if (d > LANDS.SIGN + 60 && LANDS.signs.has(r.id)) landSignDrop(r.id);
+  }
+  // open land for sale: a FOR SALE board when you're near
+  for (const q of LANDS.wild || []) {
+    const b = { x0: q.x, z0: q.z, x1: q.x + q.w, z1: q.z + q.d }, d = near(b), owned = LANDS.owned.has(q.id);
+    if (q.kind === "bunker" && d < LANDS.SIGN) landHatch(q);
+    if (owned) continue;
+    const key = "sale:" + q.id;
+    if (d < 200 && !LANDS.signs.has(key)) LANDS.signs.set(key, landSign(key, b, ["FOR SALE", `${q.w} x ${q.d} m · ${money(q.price)}`], q.kind === "bunker" ? "#ff9f43" : "#2e7d32", null, true));
+    else if (d > 260 && LANDS.signs.has(key)) landSignDrop(key);
+  }
+}
+
+/* ---------- building on your land: kept for everyone ---------- */
+{
+  const _st = saveTable;
+  saveTable = function () {
+    const t = _st(); if (t) return t;
+    if (typeof myWorld !== "undefined" && myWorld) return null;
+    if (!GG || !LANDS.server || !(mission && mission.def.free) || !B.spot) return null;
+    return landPlotAt(B.spot.x, B.spot.z) ? "gill_plot_items" : null;
+  };
+}
+// someone else's land: look, don't touch
+function landGuard(made) { if (made && made.land && !made.land.mine) { popText("SOMEONE'S LAND"); return true; } return false; }
+function landCanPlace(x, z) {
+  if (!GG || (typeof myWorld !== "undefined" && myWorld) || (typeof canBuild !== "undefined" && canBuild && !(mission && mission.def.free))) return true;
+  const r = landPlotAt(x, z, true);
+  if (r && !landMine(r)) { popText(`${(r.name || "SOMEONE").toUpperCase()}'S LAND`); return false; }
+  if (!r && !LANDS.told && mission && mission.def.free) { LANDS.told = true; pushMsg("note", "Build on land you own and it stays, for everyone to see. Own It, in the Web app on your phone, has land for sale.", 8); }
+  return true;
+}
+function landTagNew(made) {
+  const r = made && landPlotAt(made.rec.x, made.rec.z); if (!r) return;
+  made.rec.plot_id = r.id; made.land = { id: r.id, mine: true };
+  const L = LANDS.loaded.get(r.id) || (LANDS.loaded.set(r.id, { made: [], at: performance.now() }), LANDS.loaded.get(r.id)); L.made.push(made);
+}
+
+/* ---------- the map: owned land in its owner's colour ---------- */
+function landMapDraw(g, X, Z, k, dpr) {
+  const named = k / dpr > 0.25;
+  g.save(); g.textAlign = "center"; g.textBaseline = "middle";
+  if (k / dpr > 0.12) for (const q of LANDS.wild || []) { if (LANDS.owned.has(q.id)) continue; g.setLineDash([4 * dpr, 4 * dpr]); g.strokeStyle = q.kind === "bunker" ? "rgba(255,159,67,.75)" : "rgba(127,227,154,.55)"; g.lineWidth = 1.5 * dpr; g.strokeRect(X(q.x), Z(q.z), q.w * k, q.d * k); }
+  g.setLineDash([]);
+  for (const r of LANDS.owned.values()) {
+    const b = landBox(r.id); if (!b) continue; const col = r.colour || "#ffd27a";
+    g.fillStyle = col + "40"; g.strokeStyle = col; g.lineWidth = (landMine(r) ? 3 : 2) * dpr;
+    g.fillRect(X(b.x0), Z(b.z0), (b.x1 - b.x0) * k, (b.z1 - b.z0) * k); g.strokeRect(X(b.x0), Z(b.z0), (b.x1 - b.x0) * k, (b.z1 - b.z0) * k);
+    if (named || r.kind === "land" || r.kind === "bunker") {
+      const cx = X((b.x0 + b.x1) / 2), cy = Z((b.z0 + b.z1) / 2), er = 7 * dpr;
+      g.fillStyle = "rgba(10,8,18,.85)"; g.beginPath(); g.arc(cx, cy, er + 3 * dpr, 0, 7); g.fill(); emblemDraw(g, r.emblem || "star", cx, cy, er, col);
+      g.font = `800 ${11 * dpr}px Inter, sans-serif`; g.lineWidth = 4 * dpr; g.strokeStyle = "rgba(0,0,0,.85)"; g.fillStyle = col;
+      const label = landMine(r) ? "YOU" : String(r.name || "").toUpperCase(); g.strokeText(label, cx, cy - 18 * dpr); g.fillText(label, cx, cy - 18 * dpr);
+    }
+  }
+  g.restore();
+}
+
+/* ---------- your card: the name and emblem on your signs ---------- */
+async function landSaveCard(card) {
+  if (!ONLINE || !myUid) { toast("Sign in to Feelz Machine to put your name on your land.", 3); return false; }
+  const { error } = await ONLINE.from("gill_cards").upsert({ user_id: myUid, name: card.name.trim(), emblem: card.emblem, colour: card.colour, updated_at: new Date().toISOString() });
+  if (error) { toast(/duplicate|unique/i.test(error.message) ? "Someone already goes by that name. Try another." : /check/i.test(error.message) ? "Use 2 to 24 letters, numbers or spaces." : "Couldn't save that just now.", 3); return false; }
+  LANDS.card = card; for (const id of [...LANDS.signs.keys()]) if (!id.startsWith("sale:")) landSignDrop(id); await landLoad(); return true;
+}
+async function landGuestAdd(name) {
+  try { const { data, error } = await ONLINE.rpc("gill_guest_add", { p_name: name }); if (error) { toast(error.message || "Couldn't add them.", 3); return false; } LANDS.guests = data.mine || []; LANDS.welcome = new Set(data.welcome || []); return true; } catch (e) { return false; }
+}
+async function landGuestRemove(id) {
+  try { await ONLINE.from("gill_guests").delete().eq("owner", myUid).eq("guest", id); LANDS.guests = LANDS.guests.filter(g => g.id !== id); return true; } catch (e) { return false; }
+}
+
+// the bunker below the hatch: a concrete room, lit warm, no windows
+if (typeof INT_KIND !== "undefined") {
+  INT_KIND.bunker = { w: 14, d: 10, wall: 0x75787c, floor: 0x55585b, light: 0xffe3b8, noWindows: true,
+    items: [["couchset", -3.5, 2.6, Math.PI, 0.9], ["int-rug", -3.5, 3.2, 0, 0.05], ["doublebed", 4.2, 2.6, Math.PI, 1.0], ["int-kitchen", -4.8, -3.6, 0, 1.0], ["fridge", -2.6, -3.8, 0, 1.8],
+      ["kitchentable", -2.0, -1.0, 0, 0.8], ["int-bookshelf", 6.6, -1.5, -Math.PI / 2, 2.0], ["int-lamp", 0.5, 4.2, 0, 1.6], ["desk", 3.5, -3.4, 0, 0.8]] };
+  INT_OF.bunker = "bunker"; HOME_TYPES.add("bunker");
+}
+
+/* ---------- the web, on your phone ----------
+   The Web app on the phone opens a browser with three sites, each its own place:
+     Feelz Bank    navy and gold: your wallet, bank and savings, moving money between them with the sums written out
+     Kasi Motors   black and red: every car for sale, paint it, buy it, and call the ones in your garage
+     Own It        cream and green: homes, plots, farms, open land and bunkers on a map, a page for each, and your
+                   own land: the name and emblem on your signs, and who's on your guest list
+   It works in free roam (the phone's home). Esc or Close shuts it. */
+const WEB = { open: false, site: "ownit", page: null, el: null, bank: null, pick: null, amt: 50, tab: "land", sel: null, draft: null };
+(function makeWeb() {
+  const el = document.createElement("div"); el.id = "web";
+  el.innerHTML = `<style>
+    #web { position: fixed; inset: 0; z-index: 72; display: none; align-items: center; justify-content: center; padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); background: rgba(5,3,12,.62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); font-family: Inter, Arial, sans-serif; }
+    #web.show { display: flex; }
+    #web .win { width: min(1040px, 100%); height: min(700px, 100%); display: flex; flex-direction: column; border-radius: 18px; overflow: hidden; background: #fff; box-shadow: 0 30px 80px rgba(0,0,0,.6); }
+    #web .chrome { flex: none; display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: #1b1726; color: #eee; }
+    #web .dots { display: flex; gap: 6px; } #web .dots i { width: 11px; height: 11px; border-radius: 50%; background: #ff5f57; } #web .dots i:nth-child(2) { background: #febc2e; } #web .dots i:nth-child(3) { background: #28c840; }
+    #web .addr { flex: 1; min-width: 0; padding: 7px 12px; border-radius: 999px; background: #2a2538; color: #cfc8e0; font: 600 12px Inter, Arial, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #web .addr b { color: #fff; }
+    #web .cb { border: 0; border-radius: 999px; padding: 7px 12px; background: #2a2538; color: #fff; font: 800 12px Inter, Arial, sans-serif; cursor: pointer; }
+    #web .tabs { flex: none; display: flex; gap: 2px; padding: 0 10px; background: #1b1726; overflow-x: auto; }
+    #web .tabs button { border: 0; border-radius: 10px 10px 0 0; padding: 8px 14px; background: #2a2538; color: #aaa3bd; font: 700 12px Inter, Arial, sans-serif; cursor: pointer; white-space: nowrap; }
+    #web .tabs button.on { background: var(--tabbg, #fff); color: var(--tabfg, #111); }
+    #web .page { flex: 1; overflow: auto; touch-action: pan-y; }
+    #web button { -webkit-tap-highlight-color: transparent; }
+    /* ---- Feelz Bank ---- */
+    .bk2 { min-height: 100%; background: radial-gradient(120% 60% at 80% 0%, #24366e, #0d1733 60%); color: #e9e6da; padding: 26px clamp(14px, 4vw, 40px) 40px; font-family: Inter, Arial, sans-serif; }
+    .bk2 h1 { margin: 0; font: 700 clamp(24px, 4vw, 34px) Georgia, "Times New Roman", serif; color: #f1d58a; letter-spacing: .01em; }
+    .bk2 .tag { color: #9fb0d8; font-size: 13px; margin-top: 4px; }
+    .bk2 .pots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 20px; }
+    .bk2 .pot { border-radius: 16px; padding: 14px; background: linear-gradient(160deg, rgba(255,255,255,.1), rgba(255,255,255,.03)); border: 1px solid rgba(241,213,138,.25); }
+    .bk2 .pot small { display: block; color: #9fb0d8; font-weight: 700; letter-spacing: .08em; font-size: 11px; text-transform: uppercase; }
+    .bk2 .pot b { display: block; font: 700 clamp(20px, 3vw, 28px) Georgia, serif; color: #fff; margin-top: 6px; }
+    .bk2 .sum { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: rgba(0,0,0,.25); font-size: 14px; }
+    .bk2 .sum b { color: #f1d58a; }
+    .bk2 h2 { font: 700 18px Georgia, serif; color: #f1d58a; margin: 26px 0 10px; }
+    .bk2 .acts, .bk2 .amts { display: flex; flex-wrap: wrap; gap: 8px; }
+    .bk2 .acts button, .bk2 .amts button { border: 1px solid rgba(241,213,138,.35); background: transparent; color: #e9e6da; border-radius: 999px; padding: 9px 14px; font: 700 13px Inter, Arial, sans-serif; cursor: pointer; }
+    .bk2 .acts button.on, .bk2 .amts button.on { background: #f1d58a; color: #0d1733; border-color: #f1d58a; }
+    .bk2 .amts { margin-top: 10px; }
+    .bk2 .prev { margin-top: 12px; border-radius: 14px; padding: 12px 14px; background: rgba(241,213,138,.08); border: 1px dashed rgba(241,213,138,.4); }
+    .bk2 .prev p { margin: 6px 0; font-size: 15px; } .bk2 .prev p b { color: #fff; }
+    .bk2 .go { margin-top: 12px; border: 0; border-radius: 12px; padding: 12px 22px; background: #f1d58a; color: #0d1733; font: 800 14px Inter, Arial, sans-serif; cursor: pointer; }
+    .bk2 .go:disabled { opacity: .4; cursor: default; }
+    .bk2 ul { list-style: none; margin: 0; padding: 0; } .bk2 li { display: flex; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,.08); font-size: 13px; }
+    /* ---- Kasi Motors ---- */
+    .km { min-height: 100%; background: #0c0c0e; color: #f2f2f2; font-family: Inter, Arial, sans-serif; }
+    .km .hero { padding: 28px clamp(14px, 4vw, 40px) 22px; background: linear-gradient(115deg, #e0452b 0 38%, #0c0c0e 38.2%); }
+    .km h1 { margin: 0; font: 900 italic clamp(28px, 5vw, 46px)/1 Inter, Arial, sans-serif; letter-spacing: -.02em; text-transform: uppercase; }
+    .km .hero p { margin: 8px 0 0; font-weight: 700; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: #ffd9d1; }
+    .km .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px clamp(14px, 4vw, 40px); border-bottom: 1px solid #222; }
+    .km .bar span { font: 800 12px Inter, Arial, sans-serif; letter-spacing: .1em; text-transform: uppercase; color: #999; margin-right: 6px; }
+    .km .sw { width: 28px; height: 28px; border-radius: 50%; border: 2px solid #333; cursor: pointer; }
+    .km .sw.on { border-color: #fff; box-shadow: 0 0 0 2px #e0452b; }
+    .km .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; padding: 18px clamp(14px, 4vw, 40px); }
+    .km .car { border-radius: 14px; background: #17171b; border: 1px solid #26262c; padding: 12px; display: flex; flex-direction: column; }
+    .km .car .ph { height: 120px; border-radius: 10px; background: radial-gradient(70% 60% at 50% 70%, #2a2a31, #141417); display: grid; place-items: center; }
+    .km .car img { max-width: 100%; max-height: 116px; }
+    .km .car b { margin-top: 10px; font: 900 16px Inter, Arial, sans-serif; text-transform: uppercase; font-style: italic; }
+    .km .car .pr { color: #e0452b; font: 900 20px Inter, Arial, sans-serif; margin-top: 2px; }
+    .km .car button { margin-top: 10px; border: 0; border-radius: 10px; padding: 10px; background: #e0452b; color: #fff; font: 900 13px Inter, Arial, sans-serif; letter-spacing: .06em; cursor: pointer; }
+    .km .car button:disabled { background: #333; color: #777; cursor: default; }
+    .km h2 { margin: 6px clamp(14px, 4vw, 40px) 0; font: 900 italic 20px Inter, Arial, sans-serif; text-transform: uppercase; }
+    /* ---- Own It ---- */
+    .oi { min-height: 100%; background: #f6f1e4; color: #1d2a22; font-family: Inter, Arial, sans-serif; }
+    .oi .top { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 16px clamp(14px, 3vw, 30px); background: #fffaf0; border-bottom: 1px solid #e6dcc6; }
+    .oi .logo { font: 900 24px Inter, Arial, sans-serif; letter-spacing: -.03em; color: #1f5d3a; } .oi .logo i { font-style: normal; color: #d08a2c; }
+    .oi .wal { font: 700 13px Inter, Arial, sans-serif; color: #5c6b60; }
+    .oi .nav { display: flex; gap: 6px; padding: 12px clamp(14px, 3vw, 30px); overflow-x: auto; }
+    .oi .nav button { border: 1px solid #d9cdb2; background: #fffaf0; color: #3d4a41; border-radius: 999px; padding: 8px 14px; font: 700 13px Inter, Arial, sans-serif; cursor: pointer; white-space: nowrap; }
+    .oi .nav button.on { background: #1f5d3a; color: #fff; border-color: #1f5d3a; }
+    .oi .split { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; padding: 0 clamp(14px, 3vw, 30px) 30px; }
+    @media (max-width: 760px) { .oi .split { grid-template-columns: 1fr; } .bk2 .pots { grid-template-columns: 1fr; } }
+    .oi canvas { width: 100%; aspect-ratio: 1.25; border-radius: 16px; background: #dfe7d6; box-shadow: inset 0 0 0 1px #d9cdb2; display: block; }
+    .oi .list { display: flex; flex-direction: column; gap: 10px; }
+    .oi .oic { display: flex; gap: 12px; align-items: center; padding: 12px; border-radius: 14px; background: #fffaf0; border: 1px solid #e6dcc6; cursor: pointer; text-align: left; font: inherit; color: inherit; }
+    .oi .oic:hover { border-color: #1f5d3a; }
+    .oi .oic .sq { width: 54px; height: 54px; flex: none; border-radius: 10px; display: grid; place-items: center; font: 900 11px Inter, Arial, sans-serif; color: #fff; letter-spacing: .06em; }
+    .oi .oic b { display: block; font-size: 14px; } .oi .oic small { display: block; color: #6b776e; font-size: 12px; margin-top: 2px; }
+    .oi .oic .pr { margin-left: auto; font: 900 15px Inter, Arial, sans-serif; color: #1f5d3a; white-space: nowrap; }
+    .oi .badge { display: inline-block; margin: 6px 6px 0 0; padding: 3px 8px; border-radius: 999px; background: #e9f1e3; color: #1f5d3a; font: 800 11px Inter, Arial, sans-serif; letter-spacing: .04em; }
+    .oi .badge.o { background: #fbe8cf; color: #9a5a12; }
+    .oi h2 { margin: 0 0 4px; font: 900 26px Inter, Arial, sans-serif; letter-spacing: -.02em; }
+    .oi .btn { border: 0; border-radius: 12px; padding: 12px 18px; background: #1f5d3a; color: #fff; font: 800 14px Inter, Arial, sans-serif; cursor: pointer; margin: 12px 8px 0 0; }
+    .oi .btn.ghost { background: transparent; color: #1f5d3a; box-shadow: inset 0 0 0 2px #1f5d3a; }
+    .oi .btn:disabled { opacity: .45; cursor: default; }
+    .oi .facts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 12px; }
+    .oi .facts div { background: #fffaf0; border: 1px solid #e6dcc6; border-radius: 12px; padding: 10px; } .oi .facts small { display: block; color: #6b776e; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; } .oi .facts b { font-size: 15px; }
+    .oi input { width: 100%; box-sizing: border-box; border: 1px solid #d9cdb2; border-radius: 10px; padding: 10px 12px; font: 600 14px Inter, Arial, sans-serif; background: #fff; }
+    .oi .ems { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-top: 8px; }
+    .oi .ems button, .oi .cols button { border: 2px solid transparent; border-radius: 10px; background: #1b1726; padding: 4px; cursor: pointer; }
+    .oi .ems button.on, .oi .cols button.on { border-color: #d08a2c; }
+    .oi .ems canvas { width: 100%; aspect-ratio: 1; background: none; box-shadow: none; border-radius: 6px; }
+    .oi .cols { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; } .oi .cols button { width: 32px; height: 32px; }
+    .oi .gl { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #e6dcc6; font-size: 14px; }
+    .oi .gl button { border: 0; background: none; color: #b0362a; font: 800 12px Inter, Arial, sans-serif; cursor: pointer; }
+    .oi .note { color: #6b776e; font-size: 12px; margin-top: 8px; }
+  </style><div class="win"><div class="chrome"><div class="dots"><i></i><i></i><i></i></div><button class="cb" data-w="back">‹</button><div class="addr"></div><button class="cb" data-w="close">Close</button></div><div class="tabs"></div><div class="page"></div></div>`;
+  document.body.appendChild(el); WEB.el = el;
+  const stop = e => e.stopPropagation();
+  for (const ev of ["pointerdown", "pointerup", "click", "wheel", "touchstart", "touchmove", "keydown", "keyup"]) el.addEventListener(ev, stop);
+  el.addEventListener("click", e => { if (e.target === el) return webShow(false); const b = e.target.closest("[data-w]"); if (b) webCmd(b.dataset.w, b.dataset.v, b); });
+  addEventListener("keydown", e => { if (!WEB.open) return; if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); webShow(false); return; } if (!WEB.el.contains(e.target)) e.stopImmediatePropagation(); }, true);   // while it's open, Koda stays put
+  addEventListener("keyup", e => { if (WEB.open && !WEB.el.contains(e.target)) e.stopImmediatePropagation(); }, true);
+  setInterval(() => { if (WEB.open && typeof radioHere === "function" && !radioHere()) webShow(false); }, 500);
+  addEventListener("resize", () => { if (WEB.open) webDraw(); });
+})();
+const SITES = { bank: { name: "Feelz Bank", host: "feelzbank.gill", bg: "#0d1733", fg: "#f1d58a" }, cars: { name: "Kasi Motors", host: "kasimotors.gill", bg: "#0c0c0e", fg: "#ff7a5c" }, ownit: { name: "Own It", host: "ownit.gill", bg: "#f6f1e4", fg: "#1f5d3a" } };
+const wesc = s => String(s == null ? "" : s).replace(/[<>&"]/g, "");
+function webShow(on, site) {
+  WEB.open = on; WEB.el.classList.toggle("show", on);
+  if (on) { if (site) { WEB.site = site; WEB.page = null; } if (typeof landWild === "function") landWild(); if (typeof landLoad === "function") landLoad().then(() => WEB.open && webDraw()); if (WEB.site === "bank") webBankLoad(); webDraw(); }
+}
+function webDraw() {
+  if (!WEB.open) return; const S0 = SITES[WEB.site];
+  WEB.el.querySelector(".addr").innerHTML = `<b>${S0.host}</b>${WEB.page ? "/" + wesc(WEB.page.path) : ""}`;
+  const tabs = WEB.el.querySelector(".tabs"); tabs.style.setProperty("--tabbg", S0.bg); tabs.style.setProperty("--tabfg", S0.fg);
+  tabs.innerHTML = Object.entries(SITES).map(([k, s]) => `<button data-w="site" data-v="${k}" class="${WEB.site === k ? "on" : ""}">${s.name}</button>`).join("");
+  const pg = WEB.el.querySelector(".page");
+  pg.innerHTML = WEB.site === "bank" ? webBank() : WEB.site === "cars" ? webCars() : webOwnIt();
+  if (WEB.site === "cars" && typeof shopThumbs === "function") shopThumbs();
+  if (WEB.site === "ownit") webOwnItAfter();
+}
+async function webCmd(w, v, b) {
+  if (w === "close") return webShow(false);
+  if (w === "back") { if (WEB.page) { WEB.page = null; WEB.sel = null; } return webDraw(); }
+  if (w === "site") { WEB.site = v; WEB.page = null; WEB.sel = null; if (v === "bank") webBankLoad(); return webDraw(); }
+  // bank
+  if (w === "bkact") { WEB.pick = v; return webDraw(); }
+  if (w === "bkamt") { WEB.amt = +v; return webDraw(); }
+  if (w === "bkgo") { if (!WEB.pick) return; b.disabled = true; const s = await bankMove(WEB.pick, WEB.amt); if (s) { WEB.bank = s; if (typeof sfxUnlock === "function") sfxUnlock(); } return webDraw(); }
+  // cars
+  if (w === "paint") { life.carPaint = v; lifeSave(); return webDraw(); }
+  if (w === "buycar") { b.disabled = true; const before = garage().length; await buyCar(v); if (garage().length > before) webShow(false); else webDraw(); return; }
+  if (w === "callcar") { webShow(false); return callCar(+v); }
+  // own it
+  if (w === "tab") { WEB.tab = v; WEB.page = null; WEB.sel = null; return webDraw(); }
+  if (w === "see") { const it = webListing(v); if (it) { WEB.sel = it; WEB.page = { path: it.id }; } return webDraw(); }
+  if (w === "way") { const it = webListing(v); if (!it) return; webShow(false); if (it.house) { GG_SEE.plot = { x: it.cx, z: it.cz, until: performance.now() + 60000 }; pushMsg("task", "Follow the gold marker to " + it.address + ".", 6); } else if (typeof GILL_PLOT_SEE === "function") GILL_PLOT_SEE(it.id); return; }
+  if (w === "buy") {
+    const it = webListing(v); if (!it) return; b.disabled = true; b.textContent = "Buying…";
+    const ok = it.house ? await GILL_BUY_HOME_AT(it.house) : await GILL_BUY_PROPERTY(it.id, it.price, it.address);
+    if (ok) { if (typeof sfxUnlock === "function") sfxUnlock(); pushMsg("note", it.house ? `It's yours: ${it.address}.` : `It's yours: ${it.address}. Build on it from the BUILD menu: what you put up stays, for everyone to see.`, 8); WEB.tab = "mine"; WEB.page = null; WEB.sel = null; }
+    return webDraw();
+  }
+  if (w === "em") { webDraft().emblem = v; return webDraw(); }
+  if (w === "col") { webDraft().colour = v; return webDraw(); }
+  if (w === "savecard") { const d = webDraft(), inp = WEB.el.querySelector("#oiName"); d.name = inp ? inp.value : d.name; b.disabled = true; if (await landSaveCard(d)) { WEB.draft = null; toast("Your signs are up.", 2.5); } return webDraw(); }
+  if (w === "addguest") { const inp = WEB.el.querySelector("#oiGuest"); if (!inp || !inp.value.trim()) return; b.disabled = true; if (await landGuestAdd(inp.value)) toast("They're on your guest list.", 2.5); return webDraw(); }
+  if (w === "rmguest") { await landGuestRemove(v); return webDraw(); }
+}
+
+/* ---------- Feelz Bank ---------- */
+async function webBankLoad() { const s = await bankState(); if (s) { WEB.bank = s; if (WEB.open && WEB.site === "bank") webDraw(); } }
+function webBank() {
+  const s = WEB.bank;
+  if (!s) return `<div class="bk2"><h1>Feelz Bank</h1><p class="tag">Opening your accounts…</p></div>`;
+  const total = s.credits + s.bank + s.savings, daily = Math.floor(s.savings * s.rate / 100), pk = WEB.pick, a = WEB.amt;
+  const have = { deposit: s.credits, withdraw: s.bank - s.fee, save: s.bank, unsave: s.savings }[pk] ?? 0;
+  const acts = [["deposit", "Put in"], ["withdraw", "Take out"], ["save", "Save"], ["unsave", "Unsave"]];
+  const log = (s.log || []).slice(0, 8).map(l => `<li><span>${{ deposit: "Put in", withdraw: "Took out", save: "Saved", unsave: "Unsaved", interest: "Interest" }[l.kind] || l.kind}${l.fee ? ` (fee ${l.fee})` : ""}</span><b>${nf(l.amount)}</b></li>`).join("");
+  return `<div class="bk2"><h1>Feelz Bank</h1><p class="tag">Your money, with the sums always shown.</p>
+    <div class="pots"><div class="pot"><small>Wallet</small><b>${nf(s.credits)}</b></div><div class="pot"><small>Bank</small><b>${nf(s.bank)}</b></div><div class="pot"><small>Savings · ${s.rate}% a day</small><b>${nf(s.savings)}</b></div></div>
+    <div class="sum">${nf(s.credits)} + ${nf(s.bank)} + ${nf(s.savings)} = <b>${nf(total)}</b> altogether</div>
+    <div class="sum">Savings grow every day: ${nf(s.savings)} × ${s.rate}% = <b>${nf(daily)}</b> a day</div>
+    <h2>Move money</h2>
+    <div class="acts">${acts.map(([k, t]) => `<button data-w="bkact" data-v="${k}" class="${pk === k ? "on" : ""}">${t}</button>`).join("")}</div>
+    ${pk ? `<div class="amts">${[10, 50, 100, 250, 500, 1000].map(n => `<button data-w="bkamt" data-v="${n}" class="${a === n ? "on" : ""}" ${n > have ? "disabled style='opacity:.35'" : ""}>${nf(n)}</button>`).join("")}</div>
+      <div class="prev">${bankSums(pk, a, s).map(x => `<p>${x}</p>`).join("")}</div>
+      <button class="go" data-w="bkgo" ${a > have ? "disabled" : ""}>Confirm</button>${pk === "withdraw" ? `<p class="tag">Taking out costs a ${s.fee} fee. Putting in is free.</p>` : ""}` : `<p class="tag">Pick what to do, then how much. You'll see the sums before anything moves.</p>`}
+    ${log ? `<h2>Statement</h2><ul>${log}</ul>` : ""}</div>`;
+}
+
+/* ---------- Kasi Motors ---------- */
+function webCars() {
+  const paint = life.carPaint || STORE_PAINTS[0];
+  const mine = garage().map((g, i) => { const k = CAR_KINDS.find(q => q.m === g.m); return k ? `<div class="car"><div class="ph"><img data-thumb="m:${k.m}" alt=""></div><b>${k.name}</b><div style="display:flex;align-items:center;gap:6px;margin-top:4px"><i style="width:14px;height:14px;border-radius:50%;background:${g.paint}"></i><small style="color:#999">Yours</small></div><button data-w="callcar" data-v="${i}">Call it here</button></div>` : ""; }).join("");
+  return `<div class="km"><div class="hero"><h1>Kasi Motors</h1><p>Drive it home today · You have ${money(wallet())}</p></div>
+    <div class="bar"><span>Paint</span>${STORE_PAINTS.map(c => `<button class="sw ${paint === c ? "on" : ""}" style="background:${c}" data-w="paint" data-v="${c}" aria-label="paint"></button>`).join("")}</div>
+    <div class="grid">${CAR_KINDS.filter(k => CAR_PRICE[k.m]).sort((a, b) => CAR_PRICE[a.m] - CAR_PRICE[b.m]).map(k => `<div class="car"><div class="ph"><img data-thumb="m:${k.m}" alt=""></div><b>${k.name}</b><div class="pr">${money(CAR_PRICE[k.m])}</div><button data-w="buycar" data-v="${k.m}" ${wallet() >= CAR_PRICE[k.m] ? "" : "disabled"}>${wallet() >= CAR_PRICE[k.m] ? "Buy it" : "Save up"}</button></div>`).join("")}</div>
+    ${mine ? `<h2>Your garage</h2><div class="grid">${mine}</div>` : ""}</div>`;
+}
+
+/* ---------- Own It ---------- */
+const OI_TABS = [["homes", "Homes"], ["build", "Plots"], ["farm", "Farms"], ["land", "Open land"], ["bunker", "Bunkers"], ["mine", "My land"]];
+const OI_COL = { homes: "#3b7dd8", build: "#1f5d3a", farm: "#b8902d", land: "#5a8f3e", bunker: "#c2611f" };
+const HOME_NAME = { rdp: "RDP house", rdp2: "Double RDP", matchbox: "Matchbox house", wendy: "Wendy house", townhouse: "Townhouse", tuscan: "Tuscan villa", apartments: "Apartment", flats: "Flat", hostelblock: "Hostel room" };
+function webListings(tab) {
+  if (!GG) return [];
+  const px = koda ? koda.pos.x : 0, pz = koda ? koda.pos.z : 0, sold = id => typeof GILL_SOLD === "function" && GILL_SOLD(id), owns = id => typeof GILL_OWNS === "function" && GILL_OWNS(id);
+  let out = [];
+  if (tab === "homes") out = GG_HOUSES.filter(h => h.forSale && h.price && !sold(h.id) && !owns(h.id)).map(h => ({ id: h.id, kind: "homes", house: h, title: HOME_NAME[h.type] || "Home", address: h.address, price: h.price, cx: h.x, cz: h.z, w: Math.round(h.w || 10), d: Math.round(h.d || 10) }));
+  else if (tab === "mine") out = GG.plots.filter(q => owns(q.id)).map(q => webPlot(q)).concat(GG_HOUSES.filter(h => owns(h.id)).map(h => ({ id: h.id, kind: "homes", house: h, title: HOME_NAME[h.type] || "Home", address: h.address, price: h.price || 0, cx: h.x, cz: h.z, w: Math.round(h.w || 10), d: Math.round(h.d || 10), mine: true })));
+  else out = GG.plots.filter(q => q.kind === tab && !sold(q.id) && !owns(q.id)).map(q => webPlot(q));
+  for (const it of out) it.dist = Math.hypot(it.cx - px, it.cz - pz);
+  return out.sort((a, b) => a.dist - b.dist);
+}
+const webPlot = q => ({ id: q.id, kind: q.kind, plot: q, title: { build: "Building plot", farm: "Farmland", land: "Open land", bunker: "Land with a bunker" }[q.kind], address: q.address, price: q.price, cx: q.x + q.w / 2, cz: q.z + q.d / 2, w: q.w, d: q.d, extra: q.extra, ground: q.ground });
+function webListing(id) { for (const t of ["homes", "build", "farm", "land", "bunker", "mine"]) { const it = webListings(t).find(x => x.id === id); if (it) return it; } return null; }
+const kmText = m => m < 1000 ? Math.round(m) + " m" : (m / 1000).toFixed(1) + " km";
+function webDraft() { return WEB.draft || (WEB.draft = Object.assign({ name: "", emblem: "star", colour: "#ffd27a" }, LANDS.card || {})); }
+function webOwnIt() {
+  const head = `<div class="oi"><div class="top"><div class="logo">Own<i>It</i></div><div class="wal">You have ${money(wallet())}</div></div>
+    <div class="nav">${OI_TABS.map(([k, t]) => `<button data-w="tab" data-v="${k}" class="${WEB.tab === k ? "on" : ""}">${t}</button>`).join("")}</div>`;
+  if (WEB.sel) {
+    const it = WEB.sel, col = OI_COL[it.kind] || "#1f5d3a", can = wallet() >= it.price;
+    return head + `<div class="split"><canvas id="oiMap"></canvas><div>
+      <span class="badge" style="background:${col};color:#fff">${it.title.toUpperCase()}</span>${it.extra ? `<span class="badge o">${it.extra === "hilltop" ? "HILLTOP VIEWS" : "BESIDE A DAM"}</span>` : ""}${it.kind === "bunker" ? `<span class="badge o">BUNKER BELOW</span>` : ""}
+      <h2 style="margin-top:10px">${wesc(it.address)}</h2>
+      <div class="facts"><div><small>Price</small><b>${money(it.price)}</b></div><div><small>Size</small><b>${it.w} × ${it.d} m</b></div><div><small>From you</small><b>${kmText(it.dist)}</b></div><div><small>${it.ground ? "Ground" : "Area"}</small><b>${it.ground ? wesc(it.ground) : (it.w * it.d).toLocaleString("en-ZA") + " m²"}</b></div></div>
+      <p class="note">${it.house ? "A home is where you wake up, and its furniture is yours to arrange. Buying moves you out of your old home." : it.kind === "bunker" ? "A bunker dug deep under its own open land: a hatch on top, a room below that only you and your guests go into. Build what you like on the land above." : "Land is yours to build on. What you put up on it stays, and everyone in the city sees it when they pass."}</p>
+      ${it.mine ? `<button class="btn" data-w="way" data-v="${it.id}">Show me the way</button>` : `<button class="btn" data-w="buy" data-v="${it.id}" ${can ? "" : "disabled"}>${can ? "Buy for " + money(it.price) : "You need " + money(it.price - wallet()) + " more"}</button><button class="btn ghost" data-w="way" data-v="${it.id}">Show me the way</button>`}
+    </div></div></div>`;
+  }
+  if (WEB.tab === "mine") return head + webMine() + `</div>`;
+  const list = webListings(WEB.tab).slice(0, 40);
+  return head + `<div class="split"><canvas id="oiMap"></canvas><div class="list">${list.map(it => `<button class="oic" data-w="see" data-v="${it.id}"><span class="sq" style="background:${OI_COL[it.kind]}">${it.w}×${it.d}</span><span><b>${it.title}</b><small>${wesc(it.address)}</small><small>${kmText(it.dist)} from you${it.extra ? " · " + (it.extra === "hilltop" ? "hilltop" : "by a dam") : ""}</small></span><span class="pr">${money(it.price)}</span></button>`).join("") || `<p class="note">Nothing of this kind is for sale right now.</p>`}</div></div></div>`;
+}
+function webMine() {
+  const mine = webListings("mine"), d = webDraft(), online2 = !!(ONLINE && typeof myUid !== "undefined" && myUid);
+  return `<div class="split"><div class="list"><h2>Your land</h2>${mine.map(it => `<button class="oic" data-w="see" data-v="${it.id}"><span class="sq" style="background:${OI_COL[it.kind]}">${it.kind === "homes" ? "HOME" : it.w + "×" + it.d}</span><span><b>${it.title}</b><small>${wesc(it.address)}</small></span></button>`).join("") || `<p class="note">You don't own any land yet. Have a look round the other tabs.</p>`}
+      <h2 style="margin-top:18px">Your guest list</h2><p class="note" style="margin-top:0">Everyone can see your place from the street. The people on this list can go inside your home and your bunker any time.</p>
+      ${online2 ? `${LANDS.guests.map(g => `<div class="gl"><span>${wesc(g.name || "A player")}</span><button data-w="rmguest" data-v="${g.id}">Remove</button></div>`).join("")}<div style="display:flex;gap:8px;margin-top:10px"><input id="oiGuest" placeholder="Their name, as on their sign"><button class="btn" style="margin:0" data-w="addguest">Add</button></div>` : `<p class="note">Sign in to Feelz Machine to keep a guest list.</p>`}</div>
+    <div><h2>Your sign</h2><p class="note" style="margin-top:0">At the gate of all your land, and on the map in your colour.</p>
+      <canvas id="oiSign" style="aspect-ratio:2;background:none;box-shadow:none"></canvas>
+      <input id="oiName" maxlength="24" placeholder="Your name" value="${wesc(d.name)}" style="margin-top:10px">
+      <div class="ems">${EMBLEMS.map(e => `<button data-w="em" data-v="${e}" class="${d.emblem === e ? "on" : ""}" aria-label="${e}"><canvas data-em="${e}" width="64" height="64"></canvas></button>`).join("")}</div>
+      <div class="cols">${LAND_COLOURS.map(c => `<button data-w="col" data-v="${c}" class="${d.colour === c ? "on" : ""}" style="background:${c}" aria-label="colour"></button>`).join("")}</div>
+      ${online2 ? `<button class="btn" data-w="savecard">Put my signs up</button>` : `<p class="note">Sign in to Feelz Machine to put your name on your land.</p>`}</div></div>`;
+}
+// the pictures: the map with what's for sale, the sign as it will stand
+function webOwnItAfter() {
+  const cv = WEB.el.querySelector("#oiMap");
+  if (cv && GG) {
+    const r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1); cv.width = Math.max(10, r.width * dpr); cv.height = Math.max(10, r.height * dpr);
+    const g = cv.getContext("2d"), list = WEB.sel ? [WEB.sel] : webListings(WEB.tab).slice(0, 40);
+    // framed on what's listed and on you (a single listing: close in on it)
+    let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; const fit = (x, z) => { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); };
+    if (WEB.sel) { const s = Math.max(WEB.sel.w, WEB.sel.d) * 4 + 160; fit(WEB.sel.cx - s, WEB.sel.cz - s); fit(WEB.sel.cx + s, WEB.sel.cz + s); }
+    else { for (const it of list.slice(0, 12)) fit(it.cx, it.cz); if (koda) fit(koda.pos.x, koda.pos.z); const pad = 250; x0 -= pad; z0 -= pad; x1 += pad; z1 += pad; }
+    const k = Math.min(cv.width / (x1 - x0), cv.height / (z1 - z0)), ox = (cv.width - (x1 - x0) * k) / 2 - x0 * k, oz = (cv.height - (z1 - z0) * k) / 2 - z0 * k, X = x => ox + x * k, Z = z => oz + z * k;
+    g.fillStyle = "#dfe7d6"; g.fillRect(0, 0, cv.width, cv.height);
+    try { g.globalAlpha = 0.9; g.drawImage(ggMapImage(), X(0), Z(0), WORLD_W * k, WORLD_H * k); g.globalAlpha = 1; } catch (e) { }
+    g.lineCap = "round"; g.strokeStyle = "#fffaf0"; for (const rd of WD.roads) { g.lineWidth = Math.max(1.2 * dpr, rd.width * k); g.beginPath(); rd.points.forEach(([x, z], i) => i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z))); g.stroke(); }
+    try { landMapDraw(g, X, Z, k, dpr); } catch (e) { }
+    for (const it of list) { const col = OI_COL[it.kind] || "#1f5d3a", w = Math.max(8 * dpr, it.w * k), d = Math.max(8 * dpr, it.d * k);
+      g.fillStyle = col + "cc"; g.strokeStyle = "#fff"; g.lineWidth = 2 * dpr; g.fillRect(X(it.cx) - w / 2, Z(it.cz) - d / 2, w, d); g.strokeRect(X(it.cx) - w / 2, Z(it.cz) - d / 2, w, d); }
+    if (koda) { g.fillStyle = "#fff"; g.strokeStyle = "#1d2a22"; g.lineWidth = 3 * dpr; g.beginPath(); g.arc(X(koda.pos.x), Z(koda.pos.z), 7 * dpr, 0, 7); g.fill(); g.stroke(); g.font = `800 ${11 * dpr}px Inter, sans-serif`; g.fillStyle = "#1d2a22"; g.textAlign = "center"; g.fillText("YOU", X(koda.pos.x), Z(koda.pos.z) - 13 * dpr); }
+  }
+  for (const c of WEB.el.querySelectorAll("canvas[data-em]")) { const g = c.getContext("2d"); g.clearRect(0, 0, 64, 64); emblemDraw(g, c.dataset.em, 32, 32, 22, webDraft().colour); }
+  const sc = WEB.el.querySelector("#oiSign");
+  if (sc) { const d = webDraft(), nm = WEB.el.querySelector("#oiName"); const r = sc.getBoundingClientRect(); sc.width = 512; sc.height = 256; const t = landSignTex([(nm && nm.value) || d.name || "Your name", "Private land"], d.colour, d.emblem, false); sc.getContext("2d").drawImage(t.image, 0, 0); t.dispose();
+    if (nm && !nm.dataset.on) { nm.dataset.on = 1; nm.addEventListener("input", () => { webDraft().name = nm.value; webOwnItAfter(); }); } }
 }
 // boot log: the first 40 frames, split into the game's own work and the drawing
 {
