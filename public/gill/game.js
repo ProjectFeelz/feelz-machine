@@ -17780,10 +17780,44 @@ function metroSigns() {
     grp.position.set(at.x, y, at.z); scene.add(grp); METRO.signs.push({ grp, s, k });
   }
 }
-// down the stairs, the train, up at the other end
+// down the stairs, the train, up at the other end: while you travel, a train runs through the tunnel on screen,
+// its lit windows passing the tunnel lamps, then you come up at the other station
 function metroRide(go) {
-  if (!METRO.el) { METRO.el = document.createElement("div"); METRO.el.style.cssText = "position:fixed;inset:0;z-index:85;background:#000;opacity:0;pointer-events:none;transition:opacity .45s;display:flex;align-items:center;justify-content:center;color:#fff;font:900 46px Arial Black,Impact,sans-serif"; METRO.el.innerHTML = '<span style="display:inline-flex;width:86px;height:86px;border-radius:50%;background:#c1121f;align-items:center;justify-content:center">M</span>'; document.body.appendChild(METRO.el); }
+  if (!METRO.el) {
+    METRO.el = document.createElement("div"); METRO.el.style.cssText = "position:fixed;inset:0;z-index:85;background:#07080b;opacity:0;pointer-events:none;transition:opacity .45s";
+    METRO.cv = document.createElement("canvas"); METRO.cv.style.cssText = "width:100%;height:100%;display:block"; METRO.el.appendChild(METRO.cv); document.body.appendChild(METRO.el);
+  }
+  const cv = METRO.cv, dpr = Math.min(2, window.devicePixelRatio || 1); cv.width = innerWidth * dpr; cv.height = innerHeight * dpr;
+  const g = cv.getContext("2d"), W = cv.width, H = cv.height, t0 = performance.now(), dur = METRO.RIDE * 1000 + 800;
   METRO.el.style.opacity = "1";
+  const frame = now => {
+    const t = (now - t0) / 1000; if (now - t0 > dur) return;
+    // the tunnel: a dark bore, its wall ribs and lamps sliding past
+    const cy = H * 0.55, R = H * 0.42;
+    g.fillStyle = "#07080b"; g.fillRect(0, 0, W, H);
+    const wall = g.createLinearGradient(0, cy - R, 0, cy + R); wall.addColorStop(0, "#1a1d24"); wall.addColorStop(0.5, "#2a2e37"); wall.addColorStop(1, "#14161b");
+    g.fillStyle = wall; g.fillRect(0, cy - R, W, R * 2);
+    const sp = W * 0.9, rib = W * 0.16, off = (t * sp) % rib;
+    for (let x = W + rib - off; x > -rib; x -= rib) { g.fillStyle = "rgba(0,0,0,.35)"; g.fillRect(x, cy - R, W * 0.012, R * 2); }
+    const lamp = W * 0.5, lo = (t * sp) % lamp;
+    for (let x = W + lamp - lo; x > -lamp; x -= lamp) { const gl = g.createRadialGradient(x, cy - R * 0.78, 0, x, cy - R * 0.78, R * 0.5); gl.addColorStop(0, "rgba(255,214,150,.55)"); gl.addColorStop(1, "rgba(255,214,150,0)"); g.fillStyle = gl; g.fillRect(x - R * 0.5, cy - R * 1.3, R, R); g.fillStyle = "#ffe2a8"; g.fillRect(x - W * 0.012, cy - R * 0.8, W * 0.024, H * 0.008); }
+    // the rails and the sleepers under the train
+    g.fillStyle = "#0d0e12"; g.fillRect(0, cy + R * 0.62, W, R * 0.38);
+    const sl = W * 0.05, so = (t * sp * 1.0) % sl; g.fillStyle = "#3a2f25"; for (let x = W + sl - so; x > -sl; x -= sl) g.fillRect(x, cy + R * 0.66, W * 0.022, R * 0.06);
+    g.fillStyle = "#8a8f99"; g.fillRect(0, cy + R * 0.64, W, H * 0.006);
+    // the train: it glides in from the left, rocks a little, and runs on
+    const len = W * 1.5, tx = -len + Math.min(1, t / 0.9) * (len * 0.82) + t * W * 0.06, bob = Math.sin(t * 9) * H * 0.002, top = cy + R * 0.02 + bob, bh = R * 0.6;
+    g.fillStyle = "#d9dde3"; g.beginPath(); g.roundRect(tx, top, len, bh, H * 0.03); g.fill();
+    g.fillStyle = "#1e7a46"; g.fillRect(tx, top + bh * 0.7, len, bh * 0.1);   // the livery stripe
+    g.fillStyle = "#c69214"; g.fillRect(tx, top + bh * 0.8, len, bh * 0.04);
+    const win = W * 0.07, gap = W * 0.035;
+    for (let x = tx + W * 0.05; x < tx + len - W * 0.1; x += win + gap) { g.fillStyle = "#ffe9b8"; g.fillRect(x, top + bh * 0.18, win, bh * 0.36); g.fillStyle = "rgba(40,30,20,.6)"; for (const [px, hy] of [[0.3, 0.34], [0.7, 0.38]]) { g.beginPath(); g.arc(x + win * px, top + bh * hy, win * 0.09, 0, 7); g.fill(); g.beginPath(); g.ellipse(x + win * px, top + bh * 0.54, win * 0.16, bh * 0.1, 0, Math.PI, 0); g.fill(); } }   // passengers in the light
+    g.fillStyle = "#fffbe6"; g.beginPath(); g.arc(tx + len - W * 0.02, top + bh * 0.62, H * 0.012, 0, 7); g.fill();   // headlamp
+    // dark edges, so it reads as a window into the tunnel
+    const vg = g.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, W * 0.75); vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,.8)"); g.fillStyle = vg; g.fillRect(0, 0, W, H);
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
   try { if (typeof sfxUnlock === "function") sfxUnlock(); } catch (e) { }
   setTimeout(() => { go(); setTimeout(() => { METRO.el.style.opacity = "0"; }, 350); }, METRO.RIDE * 1000);
 }
