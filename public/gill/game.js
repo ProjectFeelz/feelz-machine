@@ -5707,7 +5707,7 @@ function drawBigMap() {
   for (const sh of shrines) { const lit = save.shrines && save.shrines[sh.q.id]; g.fillStyle = lit ? "#ffd27a" : "#55524a"; g.strokeStyle = "#000"; g.lineWidth = 2 * dpr; g.beginPath(); g.arc(X(sh.x), Z(sh.z), 6 * dpr, 0, 7); g.fill(); g.stroke(); }
   if (zora && zora.waiting) pin(zora.pos.x, zora.pos.z, "#d58cff", "ZORA");
   // the places you look for: filling stations, clinics, train stations, taxi ranks, bus stops (named when zoomed in)
-  if (typeof mapPlaces === "function") { const named = (MAPV.k || 0) > 0.4; for (const o of mapPlaces()) if (!o.small || named) pin(o.x, o.z, o.col, named ? o.label : null, o.glyph); }
+  if (typeof mapPlaces === "function") { const named = (MAPV.k || 0) > 0.4, close = (MAPV.k || 0) > 1.2, seen = new Set(); for (const o of mapPlaces()) { if (o.small) { if (!named) continue; const key = o.label + Math.floor(o.x / 70) + "," + Math.floor(o.z / 70); if (seen.has(key)) continue; seen.add(key); } pin(o.x, o.z, o.col, named && (!o.small || close) ? o.label : null, o.glyph); } }   // shops and food: one pin a corner, their names only up close
   for (const o of ownedMarks()) pin(o.x, o.z, o.col, o.label);
   // friends in the room with you, by name, in their own colour
   for (const [id, o] of coop.others) if (o.root) pin(o.root.position.x, o.root.position.z, '#' + new THREE.Color(o.c || coop.colourOf?.(id) || 0x8a5bdc).getHexString(), (coopWho(id) || {}).name || 'FRIEND');
@@ -9059,7 +9059,7 @@ async function settleHome() {
   if (!life.home) {
     // A welcome grant, once, so the cheapest house is within reach on day one.
     if (!online() && !life.granted) { life.granted = true; life.coins = (life.coins || 0) + 1200; lifeSave(); }   // the same welcome the server gives signed-in players
-    setTimeout(() => { if (!life.home) { pushMsg("task", "Welcome to the city. Pick your first house: three are for sale near you.", 8); openHouses(); } }, 2500);
+    setTimeout(() => { if (!life.home) { pushMsg("task", "Welcome to the city. Pick your first house: three are for sale near you.", 8); if (!life.housesShown) { life.housesShown = true; lifeSave(); openHouses(); } } }, 2500);
   }
   // Give it an inside (once per visit: the city's own copy of it has none).
   const m = homeMade();
@@ -13848,7 +13848,7 @@ if (GG) {
     await marketLoad();
     if (!life.home) {
       if (!online() && !life.granted) { life.granted = true; life.coins = (life.coins || 0) + 1200; lifeSave(); }
-      setTimeout(() => { if (!life.home) { pushMsg("task", "Welcome to Gauteng. Homes and land near you are for sale: open the BAG to pick one.", 8); openHouses(); } }, 2500);
+      setTimeout(() => { if (!life.home) { pushMsg("task", "Welcome to Gauteng. Homes and land near you are for sale: open the BAG to pick one.", 8); if (!life.housesShown) { life.housesShown = true; lifeSave(); openHouses(); } } }, 2500);   // the phone opens by itself only the first time
     }
   };
   // land you can see: the gold marker shows the way, as it does for a home
@@ -14164,8 +14164,8 @@ function forestEach(cx, cz, R, fn) {
       const x = (i + 0.1 + 0.8 * forestHash(i, j, s * 3 + 1)) * FOREST_CELL, z = (j + 0.1 + 0.8 * forestHash(i, j, s * 3 + 2)) * FOREST_CELL, d = Math.hypot(x - cx, z - cz);
       if (d > R) continue;
       const y = terrainAt(x, z); if (y > 72) continue;   // bare rock up at the peaks
-      { const k = Math.floor(z / GGH.C) * GGH.w + Math.floor(x / GGH.C); if ((GGH.flat[k] || !GGH.kind[k]) && !forestTownClear(x, z)) continue; }
-      fn(x, z, y, forestHash(i, j, s * 3 + 3), d);
+      const k = Math.floor(z / GGH.C) * GGH.w + Math.floor(x / GGH.C), town = !!(GGH.flat[k] || !GGH.kind[k]); if (town && !forestTownClear(x, z)) continue;
+      fn(x, z, y, forestHash(i, j, s * 3 + 3), d, town);
     }
   }
 }
@@ -14247,9 +14247,9 @@ function forestFill(cx, cz) {
   FOREST.trunks.clear();
   // trees taken away in the builder stay away (a saved marker named forest:x,z)
   FOREST.gone = new Set((typeof placed !== "undefined" ? placed : []).filter(p => p.rec && p.rec.label && p.rec.label.startsWith("forest:")).map(p => p.rec.label.slice(7)));
-  forestEach(cx, cz, FOREST_FAR, (x, z, y, r, d) => {
+  forestEach(cx, cz, FOREST_FAR, (x, z, y, r, d, town) => {
     if (FOREST.gone.size && FOREST.gone.has(Math.round(x) + "," + Math.round(z))) return;
-    const h = 7 + r * 7, yaw = r * 40, wide = 1.05 + r * 0.55;   // full, spreading canopies: a forest reads as a mass of green
+    const h = town ? 5 + r * 3.5 : 7 + r * 7, yaw = r * 40, wide = town ? 0.8 + r * 0.3 : 1.05 + r * 0.55;   // full, spreading canopies in the forest; yard trees sized to a house and to Koda
     if (d < FOREST_NEAR) {
       const t = FOREST.near[Math.floor(r * 997) % FOREST.near.length]; if (!t || t.n >= t.parts[0].instanceMatrix.count) return;
       _fQ.setFromAxisAngle(_fUp, yaw); _fS.set(h * wide, h, h * wide); _fP.set(x, y - 0.15, z); _fM.compose(_fP, _fQ, _fS);
@@ -14892,7 +14892,7 @@ function intPadsTick() {
   if (!koda || INSIDE.in) return;
   for (const p of INSIDE.pads) p.keep = false;
   for (const h of GG_HOUSES) {
-    if (!h.made || h.type === "trafficlight" || !INT_OF[h.type] || Math.abs(h.x - koda.pos.x) > 45 || Math.abs(h.z - koda.pos.z) > 45) continue;
+    if (!h.made || h.type === "trafficlight" || !INT_OF[h.type] || Math.abs(h.x - koda.pos.x) > 16 || Math.abs(h.z - koda.pos.z) > 16) continue;   // only the doors next to you glow
     if (!enterable(h)) continue;
     let p = INSIDE.pads.find(q => q.h === h && q.blk === h.made);
     if (!p) { const P = intPads(h); if (!P) continue; p = { h, blk: h.made, P, front: padMesh(P.front.x, groundAt(P.front.x, P.front.z), P.front.z), back: padMesh(P.back.x, groundAt(P.back.x, P.back.z), P.back.z) }; INSIDE.pads.push(p); }
@@ -16042,7 +16042,7 @@ BOOTLOG("game_grass.js");
    It's laid in squares of GRASS.CH metres, built a square at a time as you move.
    Rules (tweak here): GRASS.LAWN / GRASS.WILD blade heights (m); GRASS.DENS tufts per square metre (lawn, wild,
    sparse); GRASS.R how far round you it grows. */
-const GRASS = { LAWN: 0.12, WILD: 0.27, DENS: phone ? [6, 5, 1.6] : [12, 10, 3], R: phone ? 22 : 36, CH: 16, at: null, meshes: [], chunks: new Map(), tiles: new Map(), geo: null, mat: null, thin: 1, busy: 0 };
+const GRASS = { LAWN: 0.17, WILD: 0.29, DENS: phone ? [8, 6, 1.8] : [16, 12, 3.5], R: phone ? 22 : 36, CH: 16, at: null, meshes: [], chunks: new Map(), tiles: new Map(), geo: null, mat: null, thin: 1, busy: 0 };
 const GRASS_T = 2.5;   // the grass map's cell, in metres
 // what grows in each 100 m tile: 0 nothing, 1 lawn (short, cut), 2 wild (long), 3 sparse (dusty yards)
 function grassTile(tx, tz) {
@@ -16124,7 +16124,7 @@ function grassInit() {
   m.customProgramCacheKey = () => "gill-tufts";
   GRASS.mat = m;
 }
-const GRASS_COL = [null, [0.20, 0.42, 0.07], [0.27, 0.40, 0.08], [0.30, 0.36, 0.10]];   // lawn, wild, sparse (linear)
+const GRASS_COL = [null, [0.13, 0.46, 0.05], [0.18, 0.43, 0.06], [0.24, 0.39, 0.08]];   // lawn, wild, sparse (linear)
 function grassChunk(ci, cj) {
   const S = GRASS.CH, x0 = ci * S, z0 = cj * S;
   let seed = (ci * 73856093) ^ (cj * 19349663); const r = () => { seed = (seed * 1664525 + 1013904223) | 0; return ((seed >>> 0) % 100000) / 100000; };
@@ -17035,14 +17035,15 @@ async function openBank() {
   if (!BANK.el) {
     BANK.el = document.createElement("div"); BANK.el.id = "bankPanel"; document.body.appendChild(BANK.el);
     const st = document.createElement("style");
-    st.textContent = `#bankPanel{position:fixed;z-index:90;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,94vw);max-height:92vh;overflow-y:auto;background:#0f1a14;border:2px solid #3fbf7f;border-radius:18px;color:#eafff2;font:600 14px Inter,Arial,sans-serif;padding:12px 14px;box-shadow:0 18px 50px rgba(0,0,0,.6)}
-#bankPanel.hidden{display:none}.bk-head{display:flex;justify-content:space-between;align-items:center;font-size:18px}.bk-x{background:none;border:0;color:#fff;font-size:20px;cursor:pointer}
+    st.textContent = `#bankPanel{position:fixed;z-index:90;left:50%;top:50%;transform:translate(-50%,-50%);width:min(620px,96vw);max-height:94vh;overflow-y:auto;background:#0f1a14;border:2px solid #3fbf7f;border-radius:18px;color:#eafff2;font:600 14px Inter,Arial,sans-serif;padding:12px 14px;box-shadow:0 18px 50px rgba(0,0,0,.6)}
+#bankPanel.hidden{display:none}.bk-head{display:flex;justify-content:space-between;align-items:center;font-size:18px;position:sticky;top:-12px;background:#0f1a14;z-index:2;padding:4px 0;margin-top:-4px}.bk-x{background:none;border:0;color:#fff;font-size:20px;cursor:pointer}
 .bk-pots{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}.bk-pot{background:rgba(255,255,255,.06);border-radius:12px;padding:8px;text-align:center}.bk-pot .bk-ic{font-size:30px;display:block}.bk-pot .bk-lb{display:block;font-size:11px;opacity:.65}.bk-pot b{font-size:20px;color:#8ff0b8}
 .bk-total,.bk-rate,.bk-paid,.bk-fee{margin:4px 0;font-size:13px;opacity:.9}.bk-total b,.bk-rate b,.bk-paid b,.bk-sum b,.bk-preview b{color:#ffd27a}
-.bk-row{display:flex;align-items:center;gap:5px;margin:6px 0;flex-wrap:wrap}.bk-ic2{font-size:20px;width:58px}.bk-act{width:64px;font-size:12px;opacity:.7}
-.bk-row button,.bk-ok button{min-width:46px;padding:8px 6px;border-radius:10px;border:0;background:#3fbf7f;color:#04140b;font:900 14px Inter,Arial,sans-serif;cursor:pointer}.bk-row button:disabled{background:#2a3a31;color:#6c8576;cursor:default}
+.bk-row{display:flex;align-items:center;gap:5px;margin:6px 0;flex-wrap:nowrap}.bk-ic2{font-size:18px;min-width:64px;white-space:nowrap;flex:none}.bk-act{width:58px;font-size:12px;opacity:.7;flex:none}.bk-row button{flex:1 1 0;min-width:0}
+.bk-row button,.bk-ok button{min-width:40px;padding:8px 6px;border-radius:10px;border:0;background:#3fbf7f;color:#04140b;font:900 14px Inter,Arial,sans-serif;cursor:pointer}.bk-row button:disabled{background:#2a3a31;color:#6c8576;cursor:default}
 .bk-preview{background:rgba(255,210,122,.08);border:1px solid rgba(255,210,122,.4);border-radius:12px;padding:8px 10px;margin:8px 0;font-size:17px}.bk-preview p{margin:4px 0}.bk-ok{display:flex;gap:8px;margin-top:6px}.bk-ok button[data-no]{background:#5a2a2a;color:#fff}
-.bk-goals{margin-top:8px}.bk-goal{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;margin:4px 0;background:rgba(255,255,255,.04);border-radius:10px;padding:6px}.bk-sum{width:100%;padding-left:58px;opacity:.9}
+.bk-goals{margin-top:8px}.bk-goal{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;margin:4px 0;background:rgba(255,255,255,.04);border-radius:10px;padding:6px}.bk-sum{width:100%;padding-left:64px;opacity:.9}
+@media (max-height:520px){#bankPanel{padding:8px 10px;font-size:13px}.bk-pots{margin:4px 0}.bk-pot{padding:4px}.bk-pot .bk-ic{font-size:20px}.bk-pot b{font-size:16px}.bk-row{margin:3px 0}.bk-row button{padding:5px 4px}.bk-preview{font-size:15px}}
 .bk-log{list-style:none;padding:0;margin:8px 0 0;font-size:12px;opacity:.75;display:flex;flex-wrap:wrap;gap:4px 12px}`;
     document.head.appendChild(st);
     BANK.el.addEventListener("click", async e => {
@@ -17120,8 +17121,8 @@ async function industryBuild() {
   for (const t of GG.towns) for (const b of t.blocks.filter(b => b.type === "industrial")) {
     const r = rng(Math.round(b.x * 7 + b.z * 13)), n = Math.max(1, Math.min(2, Math.round(b.w * b.d / INDUSTRY.PER)));
     for (let i = 0; i < n; i++) {
-      const x = b.x + 8 + r() * (b.w - 16), z = b.z + 8 + r() * (b.d - 16);
-      jobs.push(placeThing("towers", x, z, r() * 6.28, 9, { h: 26 + r() * 10, pad: 1 }).then(o => { const m = o && (o.mesh || o.m || o); if (m && m.isObject3D) { plainTower(m); smokeOn(m, "towers"); } }));
+      const m = Math.min(16, b.w / 2 - 1, b.d / 2 - 1), x = b.x + m + r() * (b.w - 2 * m), z = b.z + m + r() * (b.d - 2 * m);   // well in from the street
+      jobs.push(placeThing("towers", x, z, r() * 6.28, 9, { h: 26 + r() * 10, pad: 5 }).then(o => { const m = o && (o.mesh || o.m || o); if (m && m.isObject3D) { plainTower(m); smokeOn(m, "towers"); } }));
     }
     for (let i = 0; i < n * 2; i++) {
       const x = b.x + 5 + r() * (b.w - 10), z = b.z + 5 + r() * (b.d - 10), k = ["valve", "vent", "chimney", "valve", "generator"][i % 5];
@@ -17280,6 +17281,21 @@ async function stallsBuild() {
   await Promise.all(jobs);
 }
 if (GG) setTimeout(() => stallsBuild().catch(() => { }), 9000);
+/* ---------- small things that make it feel finished ----------
+   The title's mission list is drawn before the admin check comes back from Feelz Machine; when it does, the list
+   is drawn again so an admin sees every mission and song open. GILL_DBG gets a few read-only handles so the live
+   game can be checked from the browser console (the blockers, Koda, the state); nothing here changes play. */
+(function () {
+  let was = false, tries = 0;
+  const iv = setInterval(() => {
+    tries++; let now = false; try { now = !!canBuild; } catch (e) { }
+    if (now && !was && state === "title") { try { toTitle(); } catch (e) { } }
+    was = now; if (now || tries > 40) clearInterval(iv);
+  }, 500);
+  let t2 = 0; const iv2 = setInterval(() => { t2++;   // GILL_DBG is made once the world is up
+    try { if (window.GILL_DBG && !window.GILL_DBG.blockers) { Object.assign(window.GILL_DBG, { blockers: () => blockers, koda: () => koda, state: () => state, driving: () => (typeof lifeDriving === "function" ? lifeDriving() : null) }); clearInterval(iv2); } } catch (e) { }
+    if (t2 > 300) clearInterval(iv2); }, 1000);
+})();
 // boot log: the first 40 frames, split into the game's own work and the drawing
 {
   let n = 0; const f0 = frame;
