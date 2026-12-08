@@ -5905,7 +5905,7 @@ function drawBigMap() {
   $("mapMe").addEventListener("click", () => { mapCentreOnKoda(); redraw(); });
   // The menu folds away so the whole map is free; on a phone it folds itself the moment you touch the map.
   const pauseBar = $("pause").querySelector(".pause-bar");
-  const setBar = closed => { pauseBar.classList.toggle("closed", closed); $("pauseToggle").innerHTML = closed ? "Menu &#9660;" : "Hide menu &#9650;"; };
+  const setBar = closed => { pauseBar.classList.toggle("closed", closed); $("pauseToggle").innerHTML = closed ? "Menu &#9654;" : "&#9664; Hide menu"; };
   $("pauseToggle").addEventListener("click", () => setBar(!pauseBar.classList.contains("closed")));
   // the big map on its own, menu folded away: tap the radar (or the d-pad down on a controller) to open it
   window.openMapView = () => { if (state === "play") pause(); else if (state !== "paused") return; setBar(true); mapCentreOnKoda(); drawBigMap(); };
@@ -17832,7 +17832,7 @@ if (GILL_PERF.on) {
       if (dt > 50) { P.win.worst.push([Math.round(dt), Object.entries(GILL_PERF.frame || {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => k + ":" + v.toFixed(0)).join(" ")]); if (P.win.worst.length > 40) P.win.worst.shift(); } }
     requestAnimationFrame(loop); };
   requestAnimationFrame(loop);
-  if (show) setInterval(() => {
+  if (show) setInterval(() => { el.style.display = state === "play" ? "" : "none";   // only while playing, never over the title or menus
     const d = P.dts, n = d.length || 1, avg = d.reduce((a, b) => a + b, 0) / n, worst = Math.max(0, ...d), slow = d.filter(x => x > 50).length;
     const ri = renderer.info.render, top = Object.entries(P.jobs).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => `  ${k} ${v.toFixed(0)}ms/s`).join("\n");
     el.textContent = `${(1000 / avg).toFixed(0)} fps  avg ${avg.toFixed(1)}ms  worst ${worst.toFixed(0)}ms  hitches ${slow}\ndraw ${(P.render / Math.max(1, P.renderN)).toFixed(1)}ms  calls ${ri.calls}  tris ${(ri.triangles / 1000).toFixed(0)}k  px ${renderer.getPixelRatio().toFixed(2)}\nmem geo ${renderer.info.memory.geometries} tex ${renderer.info.memory.textures}${performance.memory ? "  heap " + (performance.memory.usedJSHeapSize / 1048576).toFixed(0) + "MB" : ""}\njobs:\n${top}\nworst frames:\n${GILL_PERF.worst.slice(0, 3).map(w => "  " + w.ms + "ms " + w.top.join(", ")).join("\n")}`;
@@ -17871,6 +17871,9 @@ if (GILL_PERF.on) {
   const el = $("inv");
   if (el) { el.setAttribute("role", "button"); el.addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); invOpen = !invOpen; drawInventory(); }); }
 }
+
+// the fuel gauge stays out of the way of the map and menus
+setInterval(() => { try { if (typeof fuelHud !== "undefined" && fuelHud) fuelHud.style.visibility = state === "play" ? "" : "hidden"; } catch (e) { } }, 300);
 /* ---------- weather you can see: the sky's clouds, by kind ----------
    Five kinds of sky, each built from its own clouds over the whole city, every kind one drawing (like the far
    houses and traffic, the corridor way): high wisps of cirrus on a clear day; heaped white cumulus on a fair
@@ -18841,7 +18844,7 @@ function fzGeo(parts) {
 }
 const fzS = (r, w = 10, h = 7) => new THREE.SphereGeometry(r, w, h), fzC = (r0, r1, h, n = 7) => new THREE.CylinderGeometry(r0, r1, h, n), fzK = (r, h, n = 6) => new THREE.ConeGeometry(r, h, n), fzB = (x, y, z) => new THREE.BoxGeometry(x, y, z);
 // a leg: thigh and shin in one, hanging down from its hip (y = 0 at the hip)
-const fzLeg = (len, r, c, foot) => [{ g: fzC(r, r * 0.8, len, 6), p: [0, -len / 2, 0], c }].concat(foot ? [{ g: fzB(r * 2.6, r * 0.8, r * 3.4), p: [0, -len, r * 0.9], c: foot }] : []);
+const fzLeg = (len, r, c, foot) => [{ g: fzC(r * 1.35, r * 0.8, len * 1.45, 6), p: [0, -len / 2 + len * 0.225, 0], c }]   // reaching up into the body, so no gap shows at the hip.concat(foot ? [{ g: fzB(r * 2.6, r * 0.8, r * 3.4), p: [0, -len, r * 0.9], c: foot }] : []);
 
 /* ---------- the kinds: each a set of parts with a pivot, and how it moves ---------- */
 const WHITE = 0xffffff;
@@ -19379,6 +19382,41 @@ function crowdTick(dt) {
   for (const im of CROWD.ims) { im.count = n; im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true; }
 }
 { const _tt = townTick; townTick = function (dt) { _tt(dt); try { crowdTick(dt); } catch (e) { } }; }
+
+/* ---------- enforcers on patrol, wherever you are ----------
+   The map grew far past where the enforcers were first placed, so out in free roam they now walk the towns round
+   you the same way the animals and the traffic do: a few patrols, each on its beat along the streets near you, come
+   and go as you travel, and never appear where you're looking. Rules (tweak here): PATROL.N how many near you. */
+const PATROL = { N: phone ? 3 : 6, at: 0, busy: false };
+const PATROL_KINDS = ["sentinel", "guard", "street-warden", "hunter", "handler"];
+function patrolTick() {
+  if (!GG || !koda || !(state === "play" && mission && mission.def.free) || (typeof myWorld !== "undefined" && myWorld)) return;
+  const now = performance.now(); if (now - PATROL.at < 3000) return; PATROL.at = now;
+  const px = koda.pos.x, pz = koda.pos.z;
+  // too far, and not after you: gone
+  for (let i = enemies.length - 1; i >= 0; i--) { const e = enemies[i]; if (!e.roam) continue; const d = Math.hypot(e.a.pos.x - px, e.a.pos.z - pz);
+    if (d > 300 && e.state === "patrol") { scene.remove(e.a.root); enemies.splice(i, 1); } }
+  const have = enemies.filter(e => e.roam).length; if (have >= PATROL.N || PATROL.busy) return;
+  // a town street near you, out of sight
+  const roads = WD.roads.filter(r => r.town && r.points.length > 1);
+  for (let t = 0; t < 30; t++) {
+    const r = roads[Math.floor(Math.random() * roads.length)], k = Math.floor(Math.random() * (r.points.length - 1)), [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az); if (L < 10) continue;
+    const u = Math.random(), ux = (bx - ax) / L, uz = (bz - az) / L, off = r.width / 2 + 2, x = ax + ux * L * u - uz * off, z = az + uz * L * u + ux * off, d = Math.hypot(x - px, z - pz);
+    if (d < 70 || d > 160) continue;
+    camera.getWorldDirection(_spV); const vx = x - camera.position.x, vz = z - camera.position.z; if ((vx * _spV.x + vz * _spV.z) / (Math.hypot(vx, vz) || 1) / (Math.hypot(_spV.x, _spV.z) || 1) > 0.2) continue;
+    if (onRoad(x, z, 0.5) || blocked(x, z, 0.6)) continue;
+    // the beat: up and down this stretch of pavement and round the corner
+    const route = []; for (const s of [0, 0.5, 1, 0.5]) { const sx = ax + ux * L * s - uz * off, sz = az + uz * L * s + ux * off, f = freeSpot(sx, sz, 0.6); route.push(new THREE.Vector3(f.x, floorAt(f.x, f.z), f.z)); }
+    const kind = PATROL_KINDS[Math.floor(Math.random() * PATROL_KINDS.length)]; PATROL.busy = true;
+    makeActor(kind + ".glb", ENEMIES[kind] || 1.9).then(a => {
+      if (!a || !(mission && mission.def.free)) return;
+      a.pos.copy(route[0]); scene.add(a.root); a.play("walk");
+      enemies.push({ a, qd: null, route, leg: 1, state: "patrol", meter: 0, hp: 8, hidden: false, cool: 0.5, hitT: 0, lastSeen: new THREE.Vector3(), searchT: 0, speed: 2.1, kind, shiftT: 0, roam: true });
+    }).catch(() => null).finally(() => { PATROL.busy = false; });
+    return;
+  }
+}
+{ const _tt = townTick; townTick = function (dt) { _tt(dt); try { patrolTick(); } catch (e) { } }; }
 // boot log: the first 40 frames, split into the game's own work and the drawing
 {
   let n = 0; const f0 = frame;

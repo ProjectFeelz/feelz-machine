@@ -343,9 +343,11 @@ clues.rooms = (CL.rooms || []).map(r => { const id = r.id.replace("room-", ""), 
   const grid = new Map(); segs.forEach((g, i) => { for (let z = Math.floor(Math.min(g[1], g[3]) / 50) - 1; z <= Math.floor(Math.max(g[1], g[3]) / 50) + 1; z++) for (let x = Math.floor(Math.min(g[0], g[2]) / 50) - 1; x <= Math.floor(Math.max(g[0], g[2]) / 50) + 1; x++) { const k = x * 100003 + z; let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(g); } });
   const nearest = (x, z) => { let b = null; for (const [ax, az, bx, bz, hw] of grid.get(Math.floor(x / 50) * 100003 + Math.floor(z / 50)) || []) { const vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)), px = ax + vx * t, pz = az + vz * t, d = Math.hypot(px - x, pz - z) - hw; if (!b || d < b.d) b = { d, px, pz }; } return b; };
   for (const t of G.towns) for (const h of t.houses) { const F = FOOT[h.type]; if (!F) continue; const half = (h.plot ? Math.min(F, h.plot - 0.8) : F) / 2;
-    for (let tries = 0; tries < 3; tries++) { const q = nearest(h.x, h.z); if (!q || q.d >= half * 0.9) break; const gap = half * 0.9 - q.d;
+    // the whole yard, front fence and all, stays behind the kerb and the pavement (KERB metres clear of the road)
+    const KERB = 1.8;
+    for (let tries = 0; tries < 3; tries++) { const q = nearest(h.x, h.z); if (!q || q.d >= half + KERB) break; const gap = half + KERB - q.d;
       if (gap <= 4) { const dx = h.x - q.px, dz = h.z - q.pz, l = Math.hypot(dx, dz) || 1; h.x = +(h.x + dx / l * (gap + 0.3)).toFixed(1); h.z = +(h.z + dz / l * (gap + 0.3)).toFixed(1); }
-      else { h.plot = Math.max(7, 2 * (q.d / 0.9) + 0.8); break; } } }
+      else { h.plot = Math.max(7, 2 * (q.d - KERB) + 0.8); break; } } }
 }
 const roads = G.roads.filter(r => r.level !== "under" && r.level !== "sky" && r.points.length >= 2).map(r => ({ name: r.name || r.cls, width: r.width, points: r.points, cls: r.cls, town: r.town, limit: r.limit, gid: r.id }));
 const world = { size: G.size, regions: Object.values(REG).map(n => ({ name: n, note: "", colour: "#9a9a9a" })), zones, roads, river: [], bridges: [], songs: OLD.songs, gauteng: true };
