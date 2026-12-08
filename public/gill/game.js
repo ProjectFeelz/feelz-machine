@@ -684,8 +684,9 @@ const lampBulbMat = new THREE.MeshStandardMaterial({ color: 0xffd28a, emissive: 
 // How a road's ends meet the roads around them. An end that stops on another road's surface runs on under it
 // (the tar of both overlaps, so no wedge of verge shows at an angled junction); an end that carries straight on
 // into a wider road gets a taper, so the edge eases out to the wider road's edge.
+const DEAD_ENDS = [];
 function roadJoins(r) {
-  let pts = r.points.map(p => p.slice()); const tapers = [], others = WD.roads.filter(o => o !== r && o.cls !== "driveway" && o.cls !== "gravel" && (o.level || "ground") === "ground" && o.points.length >= 2);
+  let pts = r.points.map(p => p.slice()); const tapers = [], ends = [], others = WD.roads.filter(o => o !== r && o.cls !== "driveway" && o.cls !== "gravel" && (o.level || "ground") === "ground" && o.points.length >= 2);
   // the nearest point of a road, and the way it runs there
   const nearOn = (o, x, z) => { let b = { d: 1e9, ux: 0, uz: 0 }; const P = o.points; for (let k = 0; k + 1 < P.length; k++) { const [ax, az] = P[k], [bx, bz] = P[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = clamp(((x - ax) * vx + (z - az) * vz) / L, 0, 1), d = Math.hypot(ax + vx * t - x, az + vz * t - z); if (d < b.d) { const l = Math.sqrt(L); b = { d, ux: vx / l, uz: vz / l }; } } return b; };
   for (const e of [0, 1]) {
@@ -711,9 +712,11 @@ function roadJoins(r) {
       continue;
     }
     // ending on a road that crosses its way: runs on under it, so no wedge of verge shows at the corner
-    if (across) { const ext = Math.min(across.o.width / 2, 14); const X = [E[0] + dx * ext, E[1] + dz * ext]; if (e) pts.push(X); else pts.unshift(X); }
+    if (across) { const ext = Math.min(across.o.width / 2, 14); const X = [E[0] + dx * ext, E[1] + dz * ext]; if (e) pts.push(X); else pts.unshift(X); continue; }
+    // a dead end, touching no other road: it ends in a rounded turning circle, as the map draws it
+    if (!others.some(o => nearOn(o, E[0], E[1]).d < o.width / 2 + 3)) ends.push({ x: E[0], z: E[1], dx, dz });
   }
-  return { pts, tapers };
+  return { pts, tapers, ends };
 }
 // a strip that narrows from w0 (at the join) to w1 (len metres back along the road), laid over the land
 function taperStrip(t, extra, y, mat) {
@@ -896,8 +899,20 @@ function buildGround() {
     ribbon(J.pts, r.width, 0.05, roadMat);
     // where it carries on into a wider road, it widens to meet it over a few metres instead of stepping out
     for (const t of J.tapers) { taperStrip(t, 1.2, 0.03, kerbMat); taperStrip(t, 0, 0.05, roadMat); }
+    for (const d of J.ends) DEAD_ENDS.push(Object.assign({ w: r.width }, d));
     const dm = ribbon(r.points, 0.25, 0.07, dashMat, 3); dm.receiveShadow = false;
     dm.geometry.attributes.uv.array.forEach((v, i, a) => { if (i % 2) a[i] = v * 0.25 / 6; });
+  }
+  // every dead end's round end, all in one drawing for the kerb and one for the road
+  if (DEAD_ENDS.length) for (const [extra, y, mat] of [[1.2, 0.03, kerbMat], [0, 0.05, roadMat]]) {
+    const pos = [], idx = [], uv = [];
+    for (const d of DEAD_ENDS) { const R = (d.w + extra) / 2, base = pos.length / 3, N = 14, a0 = Math.atan2(d.dz, d.dx);
+      pos.push(d.x, terrainAt(d.x, d.z) + y, d.z); uv.push(0.5, 0);
+      for (let i = 0; i <= N; i++) { const a = a0 - Math.PI / 2 + Math.PI * i / N, x = d.x + Math.cos(a) * R, z = d.z + Math.sin(a) * R; pos.push(x, terrainAt(x, z) + y, z); uv.push(0.5 + Math.cos(a - a0) * 0.5, Math.abs(Math.sin(a - a0)) * 0.5); }
+      for (let i = 0; i < N; i++) idx.push(base, base + 2 + i, base + 1 + i); }
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+    if (g.attributes.normal.getY(1) < 0) { for (let i = 0; i < idx.length; i += 3) { const t2 = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t2; } g.setIndex(idx); g.computeVertexNormals(); }
+    const m = new THREE.Mesh(g, mat); m.receiveShadow = true; scene.add(m);
   }
   // Boulders along the rocky ridges, so the borders read as mountains.
   const rockGeo = new THREE.DodecahedronGeometry(1, 0), rockMat = new THREE.MeshStandardMaterial({ color: GG ? 0x77706a : 0xc09a6c, roughness: 1, flatShading: true });   // sandstone
@@ -917,8 +932,13 @@ function buildGround() {
   rocks.castShadow = true; rocks.receiveShadow = true; scene.add(rocks);
   // the mountains' boulders wear the real boulder model (Meshy) once it loads, in place of the plain stones
   if (GG) staticModel("w-boulders").then(src => { if (!src) return; let best = null; src.traverse(o => { if (o.isMesh && (!best || o.geometry.attributes.position.count > best.geometry.attributes.position.count)) best = o; }); if (!best) return;
-    const g = best.geometry.clone(); g.computeBoundingBox(); const bb = g.boundingBox, c = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3()), k = 2 / Math.max(sz.x, sz.y, sz.z, 0.01);
-    g.translate(-c.x, -bb.min.y - sz.y * 0.3, -c.z); g.scale(k, k, k); rocks.geometry.dispose(); rocks.geometry = g; rocks.material = [].concat(best.material)[0]; }).catch(() => { });
+    // its look (the mossy stone picture) on a simple stone shape: the model itself is 71,000 triangles, and there are
+    // thousands of these along the ridges, far too many to draw (a phone ran hot on them). This is 320 (80 on a phone).
+    const g = new THREE.IcosahedronGeometry(1, phone ? 1 : 2), p = g.attributes.position, uv = [];
+    for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), n = 1 + 0.2 * Math.sin(x * 5.1 + y * 3.3) * Math.cos(z * 4.7 - y * 2.1) + 0.08 * Math.sin(x * 13 + z * 11);
+      p.setXYZ(i, x * n, Math.max(-0.35, y * n * 0.78), z * n); uv.push(0.5 + Math.atan2(z, x) / 6.283, 0.5 + y * 0.45); }
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.translate(0, 0.25, 0); g.computeVertexNormals();
+    rocks.geometry.dispose(); rocks.geometry = g; const m = [].concat(best.material)[0].clone(); m.flatShading = true; rocks.material = m; }).catch(() => { });
   // Lamps along every road, lit at night.
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1f, metalness: 0.6, roughness: 0.4 });
   const poleGeo = new THREE.CylinderGeometry(0.08, 0.12, 4.2, 8), bulbGeo = new THREE.SphereGeometry(0.24, 10, 8);
@@ -10690,7 +10710,7 @@ function spotOnNet(x, z, rMin, rMax) {
     const s = 8 + Math.random() * (e.len - 16), p = edgeAt(e, s), d = Math.hypot(p.x - x, p.z - z);
     if (d < rMin || d > rMax) continue;
     // never popping up in plain sight: a new car turns up behind you or off to the side, out of the picture
-    { camera.getWorldDirection(_spV); const vx = p.x - camera.position.x, vz = p.z - camera.position.z, L = Math.hypot(vx, vz) || 1; if ((vx * _spV.x + vz * _spV.z) / L / (Math.hypot(_spV.x, _spV.z) || 1) > 0.35) continue; }
+    { camera.getWorldDirection(_spV); const vx = p.x - camera.position.x, vz = p.z - camera.position.z, L = Math.hypot(vx, vz) || 1; if ((vx * _spV.x + vz * _spV.z) / L / (Math.hypot(_spV.x, _spV.z) || 1) > 0.05) continue; }   // behind you or square off to the side, never anywhere you could be looking
     // never on top of another car: at least 30 m from any on the same stretch, 12 m from any at all
     if (TRAFFIC.some(c => c.e && Math.hypot(c.g.position.x - p.x, c.g.position.z - p.z) < (c.e === e ? 30 : 12))) continue;
     return { e, s, dir: Math.random() < 0.5 ? 1 : -1 };
@@ -10721,7 +10741,7 @@ async function updateTraffic(dt) {
   if (!NET.edges.length) return;
   if (TRAFFIC.length < (GG ? ggCars() : TRAFFIC_N) && !trafficBusy) {
     trafficBusy = true;
-    const sp = spotOnNet(koda.pos.x, koda.pos.z, 60, 150);
+    const sp = spotOnNet(koda.pos.x, koda.pos.z, 110, 190);   // well out past what you'd notice
     if (sp) { const c = await makeCar(CAR_KINDS[Math.floor(Math.random() * CAR_KINDS.length)]); if (c) { placeOnNet(c, sp); TRAFFIC.push(c); } }
     trafficBusy = false;
   }
@@ -10774,6 +10794,9 @@ async function updateTraffic(dt) {
       c.touchT = near < 4.8 && (c.v || 0) < 0.5 ? (c.touchT || 0) + dtc : 0;
       if (near < 4.8) want = c.touchT > 8 ? Math.min(want, 1.2) : 0;
       else if (near < 12) want = Math.min(want, 3); }
+    // you, in your car or on foot: in front of it, or right beside it on a turn, it stops and waits (never drives through you)
+    if (koda) { const ox = koda.pos.x - cx, oz = koda.pos.z - cz, a = ox * fx + oz * fz, sd = Math.abs(ox * fz - oz * fx), d = Math.hypot(ox, oz);
+      if ((a > -0.5 && a < 7.5 && sd < (driving ? 3.4 : 2.4)) || d < (driving ? 4.2 : 2.6)) want = 0; else if (a > 0 && a < 14 && sd < 3.4) want = Math.min(want, 2.5); }
     // A minibus taxi pulls in for anyone waiting at the kerb ahead, waits while they get in, then goes.
     let pulling = false;
     if (c.kind.m === "v-quantum" && typeof HAILERS !== "undefined") {
@@ -12724,7 +12747,7 @@ function phoneApp() {
   const esc2 = s => String(s).replace(/[<>&"]/g, "");
   const inRoom = typeof coop !== "undefined" && !!coop.ch;
   if (RADIO.app === "drone") return prankApp();
-  if (RADIO.app === "web") return `<div class="app" style="gap:10px;padding-top:6px"><p class="note2" style="margin:0 0 4px">Your browser</p>${[["bank", "Feelz Bank", "Wallet, bank and savings", "linear-gradient(135deg,#24366e,#0d1733)", "#f1d58a"], ["cars", "Kasi Motors", "Cars for sale, and your garage", "linear-gradient(115deg,#e0452b 0 45%,#0c0c0e 45.5%)", "#fff"], ["ownit", "Own It", "Homes, land and bunkers", "linear-gradient(135deg,#fffaf0,#e9f1e3)", "#1f5d3a"]].map(([k, t, d, bg, fg]) => `<button data-p="web" data-i="${k}" style="border:0;border-radius:16px;padding:16px 14px;text-align:left;background:${bg};color:${fg};cursor:pointer;font:900 17px Inter,Arial,sans-serif">${t}<small style="display:block;font:600 11px Inter,Arial,sans-serif;opacity:.75;margin-top:3px">${d}</small></button>`).join("")}</div>`;
+  if (RADIO.app === "web") return `<div class="app" style="gap:10px;padding-top:6px"><p class="note2" style="margin:0 0 4px">Your browser</p>${[["bank", "Feelz Bank", "Wallet, bank and savings", "linear-gradient(135deg,#24366e,#0d1733)", "#f1d58a"], ["cars", "Kasi Motors", "Cars for sale, and your garage", "linear-gradient(115deg,#e0452b 0 45%,#0c0c0e 45.5%)", "#fff"], ["ownit", "Own It", "Homes, land and bunkers", "linear-gradient(135deg,#fffaf0,#e9f1e3)", "#1f5d3a"], ["fish", "Fresh Catch", "Sell the fish you catch", "linear-gradient(180deg,#0b3a4a,#062430)", "#7fe3d6"]].map(([k, t, d, bg, fg]) => `<button data-p="web" data-i="${k}" style="border:0;border-radius:16px;padding:16px 14px;text-align:left;background:${bg};color:${fg};cursor:pointer;font:900 17px Inter,Arial,sans-serif">${t}<small style="display:block;font:600 11px Inter,Arial,sans-serif;opacity:.75;margin-top:3px">${d}</small></button>`).join("")}</div>`;
   if (RADIO.app && RADIO.app.startsWith("shop") && typeof shopHTML === "function") return `<div style="display:flex;gap:6px;margin:6px 8px 0"><button data-p="shoptab" data-i="shop-tune" class="${RADIO.app === "shop-tune" ? "on" : ""}">Tune shop</button><button data-p="shoptab" data-i="shop-furn" class="${RADIO.app === "shop-furn" ? "on" : ""}">Furniture</button><button data-p="shoptab" data-i="shop-cred" class="${RADIO.app === "shop-cred" ? "on" : ""}">Credits</button></div>` + shopHTML(RADIO.app === "shop-tune" ? "tune" : RADIO.app === "shop-cred" ? "credits" : "furniture");
   if (RADIO.app === "car") return `<div class="app"><p class="note2" style="margin-top:40px">The city's cars are free to drive since the Veil broke. Call one and it pulls up right beside you.</p><button class="vbtn" data-p="callcar" style="margin-top:14px">Bring me a car</button><p class="note2" style="margin-top:10px">Or take a bus or a taxi from any bus stop, or the train from a station.</p></div>`;
   if (RADIO.app === "chat") {
@@ -15481,7 +15504,9 @@ function dentCar(c, end, amount) {
   });
 }
 // a hard knock on anything (a wall, a car): the drop in speed says how hard
-{ let lastV = 0; setInterval(() => { const c = GILL_CARS.driving; if (!c || c.kind.ride) { lastV = 0; return; } const v = CAR.v || 0; if (Math.abs(lastV) - Math.abs(v) > 7) { dentCar(c, Math.sign(lastV) || 1, Math.min(1, (Math.abs(lastV) - Math.abs(v)) / 30)); popText("CRASH"); } lastV = v; }, 100); }
+{ let lastV = 0, lastT = 0; setInterval(() => { const c = GILL_CARS.driving, now = performance.now(), gap = now - lastT; lastT = now; if (!c || c.kind.ride) { lastV = 0; return; } const v = CAR.v || 0;
+  // a crash is a sudden stop against something, in a tenth of a second; a slow frame (the phone catching up) or braking is not one
+  if (gap < 160 && Math.abs(lastV) - Math.abs(v) > 7) { dentCar(c, Math.sign(lastV) || 1, Math.min(1, (Math.abs(lastV) - Math.abs(v)) / 30)); popText("CRASH"); } lastV = v; }, 100); }
 // the pumps fix the car up too
 { const _of = typeof openFuel === "function" ? openFuel : null; if (_of) openFuel = function () { const c = GILL_CARS.driving; if (c && c.damage) { repairCar(c); popText("REPAIRED"); } return _of.apply(this, arguments); }; }
 function repairCar(c) {
@@ -15501,6 +15526,7 @@ function mirrorEnv() {
 const MIRROR_GLASS = new THREE.MeshStandardMaterial({ color: 0xd8e2ea, metalness: 1, roughness: 0.04 });
 const MIRROR_HOUSING = new THREE.MeshStandardMaterial({ color: 0x18181c, roughness: 0.45, metalness: 0.3 });
 const BIG = new Set(["v-bus", "v-truck", "v-fire", "v-ambulance", "v-quantum", "v-kombi"]);
+const MIRROR_AT = {}, MIRROR_RAY = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
 function addMirrors(c) {
   if (c.mirrors || c.kind.ride || !c.body || !c.body.children[0]) return;
   MIRROR_GLASS.envMap = mirrorEnv();
@@ -15516,12 +15542,15 @@ function addMirrors(c) {
     // on the door itself: a ray in from outside at mirror height finds the body's side there (it narrows up at
     // the windows, so the widest point of the car would leave the mirror hanging in the air)
     let sx = s * (W + hw / 2 + 0.06);
-    try { const meshes = []; shell.traverse(o => { if (o.isMesh) meshes.push(o); }); const d = new THREE.Vector3(-s, 0, 0).transformDirection(c.body.matrixWorld), sides = [];
-      for (const mm of meshes) for (const mt of [].concat(mm.material)) { sides.push([mt, mt.side]); mt.side = THREE.DoubleSide; }
+    // worked out once for each kind of car, then the same for every one of them
+    const memo = MIRROR_AT[c.kind.m] && MIRROR_AT[c.kind.m][s];
+    if (memo) { if (memo.skip) continue; sx = memo.sx; m.userData.at = memo.at; }
+    else try { const meshes = []; shell.traverse(o => { if (o.isMesh) { const t = new THREE.Mesh(o.geometry, MIRROR_RAY); t.matrixWorld.copy(o.matrixWorld); t.matrixAutoUpdate = false; meshes.push(t); } }); const d = new THREE.Vector3(-s, 0, 0).transformDirection(c.body.matrixWorld), sides = [];   // (stand-ins, two-sided, so the car's own materials are never changed: changing them makes the game rebuild their shaders, a stutter)
+      MIRROR_AT[c.kind.m] = MIRROR_AT[c.kind.m] || {}; MIRROR_AT[c.kind.m][s] = { skip: true };
       // at mirror height first; through an open window, a little lower down the door
       let h = null, hz = wz, hy = wy; for (const dz of [0, -0.25, -0.5, -0.8]) { for (const dy of [0, -0.2, -0.4, -0.6]) { const rc = new THREE.Raycaster(c.body.localToWorld(new THREE.Vector3(s * (W + 1), wy + dy, wz + dz)), d, 0, W * 2 + 1); h = rc.intersectObjects(meshes, false)[0]; if (h) { hz = wz + dz; hy = wy + Math.max(dy, -0.2); break; } } if (h) break; }   // a flat-fronted van: the driver sits ahead of the doors, so step back along the side till the body is there
       for (const [mt, sd] of sides) mt.side = sd;
-      if (!h) continue; const p = c.body.worldToLocal(h.point.clone()); sx = p.x + s * (hw / 2 + 0.05); m.userData.at = [hy, hz]; } catch (e) { }
+      if (!h) continue; const p = c.body.worldToLocal(h.point.clone()); sx = p.x + s * (hw / 2 + 0.05); m.userData.at = [hy, hz]; MIRROR_AT[c.kind.m][s] = { sx, at: [hy, hz] }; } catch (e) { }
     m.position.set(sx, m.userData.at ? m.userData.at[0] : wy, m.userData.at ? m.userData.at[1] : wz); m.rotation.y = s * 0.12;   // turned slightly in, toward the driver
     g.add(m);
   }
@@ -15625,6 +15654,44 @@ async function addKeeper(room) {
 // drawn close by as crossed cards so a whole farm is a few draws.
 const CROPS = { made: false, ims: [] };
 function cropCard(draw, w = 64, h = 128) { const c = document.createElement("canvas"); c.width = w; c.height = h; const g = c.getContext("2d"); draw(g, w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; }
+// a maize plant, about 2.2 m: a tapering stalk, eight long leaves arching out and drooping at their tips, turned
+// round the stalk like the real plant, a tassel of spikes on top and one or two cobs in their pale husks
+function cropMaize() {
+  const P = [], N = [], C = [], col = new THREE.Color(), push = (x, y, z, c) => { P.push(x, y, z); N.push(0, 1, 0); col.set(c); C.push(col.r, col.g, col.b); };
+  const tri = (a, b, c2, ca, cb, cc) => { push(...a, ca); push(...b, cb); push(...c2, cc); };
+  // stalk: 5 sides, wider at the foot
+  const sides = 5, H = 2.15; for (let i = 0; i < sides; i++) { const a0 = i / sides * 6.283, a1 = (i + 1) / sides * 6.283, r0 = 0.03, r1 = 0.012;
+    const A = [Math.cos(a0) * r0, 0, Math.sin(a0) * r0], B = [Math.cos(a1) * r0, 0, Math.sin(a1) * r0], Ct = [Math.cos(a1) * r1, H, Math.sin(a1) * r1], D = [Math.cos(a0) * r1, H, Math.sin(a0) * r1];
+    tri(A, B, Ct, 0x4c6b26, 0x4c6b26, 0x7c9a3a); tri(A, Ct, D, 0x4c6b26, 0x7c9a3a, 0x7c9a3a); }
+  // leaves
+  for (let k = 0; k < 8; k++) { const y0 = 0.35 + k * 0.2, yaw = k * 2.4, len = 0.75 + Math.sin(k * 1.7) * 0.15 + (k < 6 ? 0.1 : -0.2), seg = 6, dx = Math.cos(yaw), dz = Math.sin(yaw), px = -dz, pz = dx;
+    let prev = null; for (let i = 0; i <= seg; i++) { const u = i / seg, out = u * len, y = y0 + Math.sin(u * 2.2) * 0.32 - u * u * 0.45, w = 0.055 * Math.sin(Math.min(1, u * 1.2 + 0.15) * Math.PI) + 0.004;
+      const c = u < 0.5 ? 0x4f7f2a : 0x6f9a35, l = [dx * out + px * w, y, dz * out + pz * w], r = [dx * out - px * w, y + 0.01, dz * out - pz * w];
+      if (prev) { tri(prev[0], prev[1], r, prev[2], prev[2], c); tri(prev[0], r, l, prev[2], c, c); } prev = [l, r, c]; } }
+  // tassel
+  for (let k = 0; k < 6; k++) { const a = k * 1.05, x = Math.cos(a) * 0.09, z = Math.sin(a) * 0.09; tri([0, H, 0], [x * 0.3, H + 0.02, z * 0.3 + 0.01], [x, H + 0.28, z], 0xc9b25a, 0xc9b25a, 0xe6d58a); }
+  // a cob in its husk, leaning out from the stalk
+  for (const [y, a] of [[1.05, 0.6], [1.3, 3.8]]) { const dx = Math.cos(a) * 0.12, dz = Math.sin(a) * 0.12; for (let i = 0; i < 6; i++) { const a0 = i / 6 * 6.283, a1 = (i + 1) / 6 * 6.283, r = 0.04;
+      const A = [Math.cos(a0) * r * 0.6, y, Math.sin(a0) * r * 0.6], B = [Math.cos(a1) * r * 0.6, y, Math.sin(a1) * r * 0.6], Ct = [dx + Math.cos(a1) * r, y + 0.2, dz + Math.sin(a1) * r], D = [dx + Math.cos(a0) * r, y + 0.2, dz + Math.sin(a0) * r];
+      tri(A, B, Ct, 0x8fae55, 0x8fae55, 0xc9d58a); tri(A, Ct, D, 0x8fae55, 0xc9d58a, 0xc9d58a); }
+    tri([dx * 1.2, y + 0.2, dz * 1.2], [dx * 1.4 + 0.02, y + 0.3, dz * 1.4], [dx * 1.4 - 0.02, y + 0.3, dz * 1.4], 0xb8743a, 0xd9a35b, 0xd9a35b); }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(P, 3)); g.setAttribute("color", new THREE.Float32BufferAttribute(C, 3)); g.computeVertexNormals(); return g;
+}
+// wheat: a clump of a dozen stalks, about knee to waist high, each with its golden ear and whiskers
+function cropWheat() {
+  const P = [], C = [], col = new THREE.Color(), push = (p, c) => { P.push(...p); col.set(c); C.push(col.r, col.g, col.b); };
+  const quad = (a, b, c, d, ca, cb) => { push(a, ca); push(b, ca); push(c, cb); push(a, ca); push(c, cb); push(d, cb); };
+  for (let k = 0; k < 12; k++) { const r = Math.sin(k * 12.9898) * 0.5 + 0.5, a = k * 2.39, bx = Math.cos(a) * 0.08 * r, bz = Math.sin(a) * 0.08 * r, h = 0.75 + r * 0.25, lean = 0.12 + r * 0.1;
+    const tx = bx + Math.cos(a) * lean, tz = bz + Math.sin(a) * lean, w = 0.006;
+    quad([bx - w, 0, bz], [bx + w, 0, bz], [tx + w, h, tz], [tx - w, h, tz], 0x9a8a3a, 0xd8b955);
+    quad([bx, 0, bz - w], [bx, 0, bz + w], [tx, h, tz + w], [tx, h, tz - w], 0x9a8a3a, 0xd8b955);
+    // the ear: two crossed fat strips, then whiskers off the top
+    const ex = tx + Math.cos(a) * 0.02, ez = tz + Math.sin(a) * 0.02, eh = h + 0.12, ew = 0.018;
+    quad([tx - ew, h, tz], [tx + ew, h, tz], [ex + ew * 0.6, eh, ez], [ex - ew * 0.6, eh, ez], 0xd9a93a, 0xf0cf63);
+    quad([tx, h, tz - ew], [tx, h, tz + ew], [ex, eh, ez + ew * 0.6], [ex, eh, ez - ew * 0.6], 0xd9a93a, 0xf0cf63);
+    quad([ex - 0.002, eh, ez], [ex + 0.002, eh, ez], [ex + Math.cos(a) * 0.05 + 0.002, eh + 0.1, ez + Math.sin(a) * 0.05], [ex + Math.cos(a) * 0.05 - 0.002, eh + 0.1, ez + Math.sin(a) * 0.05], 0xf0cf63, 0xf6e3a0); }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(P, 3)); g.setAttribute("color", new THREE.Float32BufferAttribute(C, 3)); g.computeVertexNormals(); return g;
+}
 function cropsInit() {
   if (!GG || CROPS.made) return; CROPS.made = true;
   const kinds = [
@@ -15632,7 +15699,11 @@ function cropsInit() {
     { h: 0.5, w: 0.7, tex: cropCard((g, w, h) => { g.fillStyle = "#5f9a3e"; g.beginPath(); g.ellipse(w / 2, h - 30, 28, 26, 0, 0, 7); g.fill(); g.fillStyle = "#8cc663"; g.beginPath(); g.ellipse(w / 2, h - 34, 18, 18, 0, 0, 7); g.fill(); }, 64, 64) },
     { h: 1.8, w: 0.8, tex: cropCard((g, w, h) => { g.strokeStyle = "#4b7a2a"; g.lineWidth = 4; g.beginPath(); g.moveTo(w / 2, h); g.lineTo(w / 2, 22); g.stroke(); g.fillStyle = "#5f8f33"; g.beginPath(); g.ellipse(w / 2 - 12, 70, 12, 5, 0.5, 0, 7); g.fill(); g.fillStyle = "#f2c230"; g.beginPath(); g.arc(w / 2, 20, 17, 0, 7); g.fill(); g.fillStyle = "#5a3a1a"; g.beginPath(); g.arc(w / 2, 20, 8, 0, 7); g.fill(); }) },
   ];
+  // maize and wheat are real plants, not pictures: maize tall, its leaves arching out round the stalk, a tassel on
+  // top and a cob in its husk; wheat a clump of stalks with golden heads, leaning a little each its own way
+  kinds[0] = { h: 2.2, w: 0.9, geo: cropMaize() }; kinds.push({ h: 1, w: 0.5, geo: cropWheat() });
   for (const k of kinds) {
+    if (k.geo) { const im = new THREE.InstancedMesh(k.geo, new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.85 }), phone ? 2500 : 9000); im.count = 0; im.frustumCulled = false; im.receiveShadow = true; im.castShadow = !phone; scene.add(im); CROPS.ims.push({ im, k }); continue; }
     const geo = new THREE.BufferGeometry(), P = [], U = [], I = [];
     for (const [ax, az] of [[1, 0], [0, 1]]) { const o = P.length / 3; for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) { P.push(ax * (u - 0.5) * k.w, v * k.h, az * (u - 0.5) * k.w); U.push(u, v); } I.push(o, o + 1, o + 2, o, o + 2, o + 3); }
     geo.setAttribute("position", new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute("uv", new THREE.Float32BufferAttribute(U, 2)); geo.setIndex(I); geo.computeVertexNormals();
@@ -15646,7 +15717,7 @@ function cropsFill(cx, cz) {
   for (const t of GG.towns) for (const b of t.blocks) {
     if (b.type !== "farm" && b.type !== "farmland") continue;
     if (cx < b.x - R || cx > b.x + b.w + R || cz < b.z - R || cz > b.z + b.d + R) continue;
-    const kind = CROPS.ims[Math.floor(Math.abs(Math.sin(b.x * 3.7 + b.z * 1.3)) * 3) % 3], step = kind.k.h > 1 ? 1.1 : 0.9;
+    const kind = CROPS.ims[Math.floor(Math.abs(Math.sin(b.x * 3.7 + b.z * 1.3)) * 97) % CROPS.ims.length], step = kind.k.geo && kind.k.h < 1.5 ? 0.6 : kind.k.h > 1 ? 1.1 : 0.9;
     for (let z = b.z + 4; z < b.z + b.d - 4; z += 2.2) for (let x = b.x + 4; x < b.x + b.w - 4; x += step) {   // rows across the field
       if (kind.n >= kind.im.instanceMatrix.count) break;
       if (Math.hypot(x - cx, z - cz) > R || onRoad(x, z, 0.5) || blocked(x, z, 0.3)) continue;
@@ -16594,7 +16665,7 @@ function fwyMake() {
   FWY.cab = new THREE.InstancedMesh(cab, new THREE.MeshLambertMaterial({ color: 0x1c2430 }), FWY.N);
   const paints = [0xe8e8e8, 0x1d1d22, 0xb9bec7, 0x8c1b1b, 0x1f3a6b, 0xf2f2f0, 0x3c4a3e, 0xc9a227];
   const col = new THREE.Color();
-  for (let i = 0; i < FWY.N; i++) FWY.body.setColorAt(i, col.setHex(paints[Math.floor(rnd() * paints.length)]));
+  for (let i = 0; i < FWY.N; i++) { FWY.cars[i].col = new THREE.Color(paints[Math.floor(rnd() * paints.length)]); FWY.body.setColorAt(i, FWY.cars[i].col); }   // each car keeps its own paint
   for (const m of [FWY.body, FWY.cab]) { m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); }
 }
 // A real car for a copy: the real car furthest from Koda (out of sight, 220 m or more away) is moved onto the stretch
@@ -16640,11 +16711,11 @@ function fwyTick(dt) {
     if ((c.real && d < FWY.NEAR) || d < 70 || d > FWY.FAR) continue;
     if (d < 600 || (i + FWY.k) % 12 === 0 || !c.yt) { const ty = terrainAt(x, z); c.y = c.yt ? c.y + (ty - c.y) * Math.min(1, dt * 8) : ty; c.yt = 1; }   // follows the land smoothly
     _fq.setFromAxisAngle(_fy, Math.atan2(ux * c.dir, uz * c.dir)); _fp.set(x, c.y, z);
-    _fm.compose(_fp, _fq, _fs); FWY.body.setMatrixAt(n, _fm); FWY.cab.setMatrixAt(n, _fm); n++;
+    _fm.compose(_fp, _fq, _fs); FWY.body.setMatrixAt(n, _fm); FWY.cab.setMatrixAt(n, _fm); if (c.col) FWY.body.setColorAt(n, c.col); n++;   // its colour goes with it to whichever slot it's drawn in this frame
   }
   FWY.body.count = FWY.cab.count = n;
   FWY.body.instanceMatrix.needsUpdate = FWY.cab.instanceMatrix.needsUpdate = true;
-  if (FWY.body.instanceColor) FWY.body.instanceColor.needsUpdate = false;
+  if (FWY.body.instanceColor) FWY.body.instanceColor.needsUpdate = true;
 }
 if (GG) { const _ttF = townTick; townTick = function (dt) { _ttF(dt); try { fwyTick(dt); } catch (e) { console.warn(e); } }; }
 
@@ -17784,6 +17855,22 @@ if (GILL_PERF.on) {
   setInterval(send, 45000);
   document.addEventListener("visibilitychange", () => { if (document.hidden) send(); });
 }
+
+/* ---------- what you've gathered, in a drawer ----------
+   The top bar shows only the first of what you've gathered (wood) and an arrow; tap or click it (or point at it with
+   the controller) and the rest slide out: stone, sand, metal, glass. Tap again and they fold away. */
+{
+  let invOpen = false;
+  const _di = drawInventory;
+  drawInventory = function () {
+    _di.apply(this, arguments);
+    const el = $("inv"); if (!el || el.classList.contains("hidden")) return;
+    const items = [["Wood", "🪵", inv.wood], ["Stone", "🪨", inv.stone], ["Sand", "⏳", inv.sand], ["Metal", "⚙️", inv.metal], ["Glass", "💎", inv.glass]];
+    el.innerHTML = (invOpen ? items : items.slice(0, 1)).map(([t, i, n]) => `<b title="${t}">${i} ${n}</b>`).join("") + `<b class="more" aria-label="${invOpen ? "Fold away" : "Show everything you've gathered"}">${invOpen ? "◂" : "▸"}</b>`;
+  };
+  const el = $("inv");
+  if (el) { el.setAttribute("role", "button"); el.addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); invOpen = !invOpen; drawInventory(); }); }
+}
 /* ---------- weather you can see: the sky's clouds, by kind ----------
    Five kinds of sky, each built from its own clouds over the whole city, every kind one drawing (like the far
    houses and traffic, the corridor way): high wisps of cirrus on a clear day; heaped white cumulus on a fair
@@ -18543,11 +18630,11 @@ const WEB = { open: false, site: "ownit", page: null, el: null, bank: null, pick
   setInterval(() => { if (WEB.open && typeof radioHere === "function" && !radioHere()) webShow(false); }, 500);
   addEventListener("resize", () => { if (WEB.open) webDraw(); });
 })();
-const SITES = { bank: { name: "Feelz Bank", host: "feelzbank.gill", bg: "#0d1733", fg: "#f1d58a" }, cars: { name: "Kasi Motors", host: "kasimotors.gill", bg: "#0c0c0e", fg: "#ff7a5c" }, ownit: { name: "Own It", host: "ownit.gill", bg: "#f6f1e4", fg: "#1f5d3a" } };
+const SITES = { bank: { name: "Feelz Bank", host: "feelzbank.gill", bg: "#0d1733", fg: "#f1d58a" }, cars: { name: "Kasi Motors", host: "kasimotors.gill", bg: "#0c0c0e", fg: "#ff7a5c" }, ownit: { name: "Own It", host: "ownit.gill", bg: "#f6f1e4", fg: "#1f5d3a" }, fish: { name: "Fresh Catch", host: "freshcatch.gill", bg: "#0b3a4a", fg: "#7fe3d6" } };
 const wesc = s => String(s == null ? "" : s).replace(/[<>&"]/g, "");
 function webShow(on, site) {
   WEB.open = on; WEB.el.classList.toggle("show", on);
-  if (on) { if (site) { WEB.site = site; WEB.page = null; } if (typeof landWild === "function") landWild(); if (typeof landLoad === "function") landLoad().then(() => WEB.open && webDraw()); if (WEB.site === "bank") webBankLoad(); webDraw(); }
+  if (on) { if (site) { WEB.site = site; WEB.page = null; } if (typeof landWild === "function") landWild(); if (typeof landLoad === "function") landLoad().then(() => WEB.open && webDraw()); if (WEB.site === "bank") webBankLoad(); if (WEB.site === "fish") webFishLoad(); webDraw(); }
 }
 function webDraw() {
   if (!WEB.open) return; const S0 = SITES[WEB.site];
@@ -18555,14 +18642,15 @@ function webDraw() {
   const tabs = WEB.el.querySelector(".tabs"); tabs.style.setProperty("--tabbg", S0.bg); tabs.style.setProperty("--tabfg", S0.fg);
   tabs.innerHTML = Object.entries(SITES).map(([k, s]) => `<button data-w="site" data-v="${k}" class="${WEB.site === k ? "on" : ""}">${s.name}</button>`).join("");
   const pg = WEB.el.querySelector(".page");
-  pg.innerHTML = WEB.site === "bank" ? webBank() : WEB.site === "cars" ? webCars() : webOwnIt();
+  pg.innerHTML = WEB.site === "bank" ? webBank() : WEB.site === "cars" ? webCars() : WEB.site === "fish" ? webFish() : webOwnIt();
   if (WEB.site === "cars" && typeof shopThumbs === "function") shopThumbs();
   if (WEB.site === "ownit") webOwnItAfter();
 }
 async function webCmd(w, v, b) {
   if (w === "close") return webShow(false);
   if (w === "back") { if (WEB.page) { WEB.page = null; WEB.sel = null; } return webDraw(); }
-  if (w === "site") { WEB.site = v; WEB.page = null; WEB.sel = null; if (v === "bank") webBankLoad(); return webDraw(); }
+  if (w === "site") { WEB.site = v; WEB.page = null; WEB.sel = null; if (v === "bank") webBankLoad(); if (v === "fish") webFishLoad(); return webDraw(); }
+  if (w === "sellfish") { b.disabled = true; await webFishSell(v, b.dataset.n === "all" ? (WEB.catch[v] || 0) : 1); return webDraw(); }
   // bank
   if (w === "bkact") { WEB.pick = v; return webDraw(); }
   if (w === "bkamt") { WEB.amt = +v; return webDraw(); }
@@ -18690,6 +18778,607 @@ function webOwnItAfter() {
   if (sc) { const d = webDraft(), nm = WEB.el.querySelector("#oiName"); const r = sc.getBoundingClientRect(); sc.width = 512; sc.height = 256; const t = landSignTex([(nm && nm.value) || d.name || "Your name", "Private land"], d.colour, d.emblem, false); sc.getContext("2d").drawImage(t.image, 0, 0); t.dispose();
     if (nm && !nm.dataset.on) { nm.dataset.on = 1; nm.addEventListener("input", () => { webDraft().name = nm.value; webOwnItAfter(); }); } }
 }
+
+/* ---------- Fresh Catch: the fish market ---------- */
+async function webFishLoad() {
+  WEB.catch = Object.assign({}, life.catch || {}); WEB.fishServer = false;
+  if (ONLINE && typeof myUid !== "undefined" && myUid) { try { const { data, error } = await ONLINE.from("gill_owned").select("item,qty").like("item", "fish:%"); if (!error && data) { WEB.fishServer = true; WEB.catch = {}; for (const r of data) if (r.qty > 0) WEB.catch[r.item.slice(5)] = r.qty; } } catch (e) { } }
+  if (WEB.open && WEB.site === "fish") webDraw();
+}
+async function webFishSell(kind, n) {
+  if (!n) return; const K = FISH_KINDS[kind]; if (!K) return;
+  if (WEB.fishServer) {
+    try { const { data, error } = await ONLINE.rpc("gill_fish_sell", { p_kind: kind, p_qty: n }); if (error) { toast(typeof missingFn === "function" && missingFn(error) ? "Fresh Catch opens very soon." : error.message, 3); return; }
+      credits = data.credits; WEB.catch = data.catch || {}; drawInventory(); popText("+" + data.paid + " CR"); }
+    catch (e) { toast("Couldn't sell just now.", 2.5); return; }
+  } else { const each = Math.round(K.price * (typeof PRICE_X !== "undefined" ? PRICE_X : 1)); life.coins = (life.coins || 0) + each * n; WEB.catch[kind] -= n; popText("+" + each * n + " CR"); }
+  life.catch = life.catch || {}; life.catch[kind] = Math.max(0, (life.catch[kind] || 0) - n); if (life.items) life.items.fish = Math.max(0, (life.items.fish || 0) - n); lifeSave(); if (typeof sfxUnlock === "function") sfxUnlock();
+}
+function webFish() {
+  const c = WEB.catch || {}, px = typeof PRICE_X !== "undefined" ? PRICE_X : 1, mine = Object.entries(c).filter(([k, n]) => n > 0 && FISH_KINDS[k]);
+  const total = mine.reduce((s, [k, n]) => s + Math.round(FISH_KINDS[k].price * px) * n, 0), tierCol = ["#9fd8cf", "#7fe39a", "#ffd27a", "#ff8fa3"];
+  return `<div style="min-height:100%;background:linear-gradient(180deg,#0b3a4a,#062430);color:#e6fbf7;font-family:Inter,Arial,sans-serif;padding:24px clamp(14px,4vw,40px) 40px">
+    <div style="font:900 clamp(26px,4vw,40px)/1 Georgia,serif;color:#7fe3d6">Fresh Catch</div><div style="opacity:.7;margin-top:6px;font-size:13px">The fish market. Bring in what you catch, we pay on the spot.</div>
+    <div style="margin-top:18px;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.06);font-size:14px">Your catch is worth <b style="color:#ffd27a">${money(total)}</b> altogether</div>
+    ${mine.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:16px">${mine.map(([k, n]) => { const K = FISH_KINDS[k], each = Math.round(K.price * px);
+      return `<div style="border-radius:14px;padding:14px;background:rgba(255,255,255,.07);border:1px solid rgba(127,227,214,.2)"><div style="font:800 11px Inter,Arial,sans-serif;letter-spacing:.1em;color:${tierCol[K.tier]}">${FISH_TIER[K.tier].toUpperCase()}</div>
+        <div style="font:800 18px Inter,Arial,sans-serif;margin-top:4px">${K.name} <span style="opacity:.6;font-weight:600">× ${n}</span></div><div style="font-size:13px;opacity:.8;margin-top:2px">${n} × ${each} = <b>${n * each} cr</b></div>
+        <div style="display:flex;gap:8px;margin-top:10px"><button data-w="sellfish" data-v="${k}" data-n="1" style="flex:1;border:0;border-radius:10px;padding:9px;background:#7fe3d6;color:#062430;font:800 13px Inter,Arial,sans-serif;cursor:pointer">Sell one</button><button data-w="sellfish" data-v="${k}" data-n="all" style="flex:1;border:1px solid #7fe3d6;border-radius:10px;padding:9px;background:transparent;color:#7fe3d6;font:800 13px Inter,Arial,sans-serif;cursor:pointer">Sell all</button></div></div>`; }).join("")}</div>`
+    : `<p style="margin-top:18px;opacity:.75">Nothing to sell yet. Make a fishing rod (BAG, Craft), stand by any water with it in your hand and press ACTION.</p>`}
+    <div style="margin-top:26px;font:800 13px Inter,Arial,sans-serif;letter-spacing:.08em;color:#7fe3d6">TODAY'S PRICES</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px;margin-top:8px;font-size:12px">${Object.entries(FISH_KINDS).map(([k, K]) => `<div style="display:flex;justify-content:space-between;padding:6px 10px;border-radius:8px;background:rgba(255,255,255,.04)"><span style="color:${tierCol[K.tier]}">${K.name}</span><b>${Math.round(K.price * px)} cr</b></div>`).join("")}</div></div>`;
+}
+
+/* ---------- life in the land: herds, yard animals, birds ----------
+   The animals are out where they belong, round wherever you are, coming and going as you travel:
+     on the farmland: cows, a bull, horses, donkeys, alpacas, pigs, sheep, goats and chickens
+     on the open veld: cattle, horses, donkeys; up in the hills and the bush: deer, stags and foxes;
+     out in the desert: jackal-like foxes and the odd wolf
+     in the townships: hens in the yards, cats on the walls and in the gardens, dogs of every colour
+     in the city: pigeons on the pavements, lifting off in a clatter when you walk through them
+     in the sky: flocks wheeling overhead, gulls over the water
+   The yard animals and birds are made here, in code, from simple shapes (no files to load): every one is a few parts
+   (body, head, legs, wings, tail) that move like the real thing: legs that step, heads that peck and look round,
+   wings that flap and glide. Each kind of part is one drawing for all of that kind together, so a yard full of
+   hens costs about what one costs.
+   Rules (tweak here): FAUNA.* how many of each, how near they come and go. */
+const FAUNA = { HERDS: phone ? 5 : 12, NEAR: 110, FAR: 240, YARD: phone ? 70 : 120, GONE: phone ? 120 : 190, FLOCKS: phone ? 2 : 4, BIRDS: phone ? 7 : 11,
+  herdAt: 0, yardAt: 0, list: [], yards: new Map(), made: false };
+
+/* ---------- shapes, merged into one geometry with its colours painted in ---------- */
+function fzGeo(parts) {
+  const P = [], N = [], C = [], col = new THREE.Color(), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  for (const p of parts) {
+    let g = p.g.index ? p.g.toNonIndexed() : p.g.clone();
+    e.set(p.r ? p.r[0] : 0, p.r ? p.r[1] : 0, p.r ? p.r[2] : 0); q.setFromEuler(e);
+    m.compose(new THREE.Vector3(...(p.p || [0, 0, 0])), q, new THREE.Vector3(...(p.s || [1, 1, 1]))); g.applyMatrix4(m);
+    const pa = g.attributes.position, na = g.attributes.normal; col.set(p.c);
+    for (let i = 0; i < pa.count; i++) { P.push(pa.getX(i), pa.getY(i), pa.getZ(i)); N.push(na.getX(i), na.getY(i), na.getZ(i)); C.push(col.r, col.g, col.b); }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute("position", new THREE.Float32BufferAttribute(P, 3)); out.setAttribute("normal", new THREE.Float32BufferAttribute(N, 3)); out.setAttribute("color", new THREE.Float32BufferAttribute(C, 3));
+  return out;
+}
+const fzS = (r, w = 10, h = 7) => new THREE.SphereGeometry(r, w, h), fzC = (r0, r1, h, n = 7) => new THREE.CylinderGeometry(r0, r1, h, n), fzK = (r, h, n = 6) => new THREE.ConeGeometry(r, h, n), fzB = (x, y, z) => new THREE.BoxGeometry(x, y, z);
+// a leg: thigh and shin in one, hanging down from its hip (y = 0 at the hip)
+const fzLeg = (len, r, c, foot) => [{ g: fzC(r, r * 0.8, len, 6), p: [0, -len / 2, 0], c }].concat(foot ? [{ g: fzB(r * 2.6, r * 0.8, r * 3.4), p: [0, -len, r * 0.9], c: foot }] : []);
+
+/* ---------- the kinds: each a set of parts with a pivot, and how it moves ---------- */
+const WHITE = 0xffffff;
+const FZ_KINDS = {
+  hen: { h: 0.45, walk: 0.55, run: 2.8, flee: 3.2, coats: [0xf4efe6, 0xb5652b, 0x2b2522, 0xd9a35b], bird: true, parts: () => ({
+    body: [{ g: fzS(0.16), s: [1, 0.95, 1.3], p: [0, 0.26, 0], c: WHITE }, { g: fzK(0.1, 0.2, 6), p: [0, 0.36, -0.2], r: [-0.9, 0, 0], c: WHITE }, { g: fzS(0.09), p: [0, 0.32, 0.14], c: WHITE }],
+    head: [{ g: fzS(0.075), p: [0, 0.06, 0.02], c: WHITE }],
+    face: [{ g: fzK(0.022, 0.06, 5), p: [0, 0.055, 0.1], r: [Math.PI / 2, 0, 0], c: 0xf2b233 }, { g: fzB(0.016, 0.055, 0.07), p: [0, 0.13, 0.015], c: 0xd62828 }, { g: fzS(0.02, 6, 4), s: [0.8, 1.4, 0.8], p: [0, 0.0, 0.08], c: 0xd62828 },
+      { g: fzS(0.012, 6, 4), p: [0.05, 0.075, 0.06], c: 0x111111 }, { g: fzS(0.012, 6, 4), p: [-0.05, 0.075, 0.06], c: 0x111111 }],
+    wingL: [{ g: fzS(0.1), s: [0.25, 0.65, 1.2], p: [0, -0.04, -0.02], c: WHITE }], wingR: [{ g: fzS(0.1), s: [0.25, 0.65, 1.2], p: [0, -0.04, -0.02], c: WHITE }],
+    legL: fzLeg(0.16, 0.012, 0xe8a23a, 0xe8a23a), legR: fzLeg(0.16, 0.012, 0xe8a23a, 0xe8a23a) }),
+    pivots: { head: [0, 0.36, 0.17], wingL: [0.15, 0.3, 0], wingR: [-0.15, 0.3, 0], legL: [0.06, 0.17, 0], legR: [-0.06, 0.17, 0] }, tint: ["body", "head", "wingL", "wingR"] },
+  rooster: { h: 0.55, walk: 0.6, run: 3, flee: 3.2, coats: [0xb5652b, 0x8a3b1a, 0xf4efe6], bird: true, parts: () => ({
+    body: [{ g: fzS(0.18), s: [1, 1, 1.3], p: [0, 0.3, 0], c: WHITE }, { g: fzK(0.13, 0.34, 6), p: [0, 0.48, -0.24], r: [-0.55, 0, 0], c: 0x1d3b2a }, { g: fzK(0.09, 0.28, 6), p: [0, 0.5, -0.2], r: [-0.25, 0, 0], c: 0x2a2a2a }, { g: fzS(0.1), p: [0, 0.4, 0.15], c: 0xd9822b }],
+    head: [{ g: fzS(0.08), p: [0, 0.06, 0.02], c: WHITE }],
+    face: [{ g: fzK(0.025, 0.07, 5), p: [0, 0.055, 0.11], r: [Math.PI / 2, 0, 0], c: 0xf2b233 }, { g: fzB(0.02, 0.09, 0.12), p: [0, 0.16, 0.0], c: 0xd62828 }, { g: fzS(0.03, 6, 4), s: [0.8, 1.6, 0.8], p: [0, -0.02, 0.08], c: 0xd62828 },
+      { g: fzS(0.013, 6, 4), p: [0.055, 0.08, 0.06], c: 0x111111 }, { g: fzS(0.013, 6, 4), p: [-0.055, 0.08, 0.06], c: 0x111111 }],
+    wingL: [{ g: fzS(0.11), s: [0.25, 0.65, 1.25], p: [0, -0.04, -0.03], c: WHITE }], wingR: [{ g: fzS(0.11), s: [0.25, 0.65, 1.25], p: [0, -0.04, -0.03], c: WHITE }],
+    legL: fzLeg(0.2, 0.014, 0xe8a23a, 0xe8a23a), legR: fzLeg(0.2, 0.014, 0xe8a23a, 0xe8a23a) }),
+    pivots: { head: [0, 0.44, 0.2], wingL: [0.17, 0.34, 0], wingR: [-0.17, 0.34, 0], legL: [0.07, 0.2, 0], legR: [-0.07, 0.2, 0] }, tint: ["body", "head", "wingL", "wingR"] },
+  pigeon: { h: 0.3, walk: 0.5, run: 2.2, flee: 3.5, flies: true, coats: [0x8d94a3, 0x6f7685, 0xb7bcc6, 0x4b4f59], bird: true, parts: () => ({
+    body: [{ g: fzS(0.1), s: [1, 0.95, 1.45], p: [0, 0.15, 0], c: WHITE }, { g: fzB(0.09, 0.02, 0.14), p: [0, 0.17, -0.17], r: [0.15, 0, 0], c: 0x3b3f48 }, { g: fzS(0.06), p: [0, 0.2, 0.09], c: 0x5f8f86 }],
+    head: [{ g: fzS(0.05), p: [0, 0.04, 0.01], c: WHITE }],
+    face: [{ g: fzK(0.012, 0.035, 5), p: [0, 0.035, 0.06], r: [Math.PI / 2, 0, 0], c: 0x2d2d2d }, { g: fzS(0.008, 6, 4), p: [0.035, 0.05, 0.035], c: 0xff7a1a }, { g: fzS(0.008, 6, 4), p: [-0.035, 0.05, 0.035], c: 0xff7a1a }],
+    wingL: [{ g: fzB(0.02, 0.07, 0.2), p: [0.05, 0, -0.03], c: WHITE }, { g: fzB(0.012, 0.02, 0.14), p: [0.06, -0.03, -0.06], c: 0x3b3f48 }], wingR: [{ g: fzB(0.02, 0.07, 0.2), p: [-0.05, 0, -0.03], c: WHITE }, { g: fzB(0.012, 0.02, 0.14), p: [-0.06, -0.03, -0.06], c: 0x3b3f48 }],
+    legL: fzLeg(0.08, 0.008, 0xd9625a, 0xd9625a), legR: fzLeg(0.08, 0.008, 0xd9625a, 0xd9625a) }),
+    pivots: { head: [0, 0.23, 0.12], wingL: [0.08, 0.18, 0.02], wingR: [-0.08, 0.18, 0.02], legL: [0.035, 0.09, 0], legR: [-0.035, 0.09, 0] }, tint: ["body", "head", "wingL", "wingR"] },
+  cat: { h: 0.32, walk: 0.7, run: 4.5, flee: 2.6, coats: [0xd9822b, 0x1c1b1f, 0x8a8a8f, 0xf2efe8, 0xb98a5a, 0x5a4636], quad: true, parts: () => ({
+    body: [{ g: fzS(0.11), s: [1, 1, 2.1], p: [0, 0.22, 0], c: WHITE }, { g: fzS(0.085), s: [1, 1, 1.2], p: [0, 0.2, 0.17], c: 0xf4efe6 }],
+    head: [{ g: fzS(0.085), s: [1.1, 0.95, 1], p: [0, 0.03, 0.03], c: WHITE }, { g: fzK(0.035, 0.07, 4), p: [0.05, 0.11, 0.01], c: WHITE }, { g: fzK(0.035, 0.07, 4), p: [-0.05, 0.11, 0.01], c: WHITE }],
+    face: [{ g: fzS(0.035), s: [1.2, 0.8, 0.8], p: [0, 0.005, 0.09], c: 0xf4efe6 }, { g: fzS(0.012, 6, 4), p: [0, 0.02, 0.118], c: 0xe79aa0 }, { g: fzS(0.014, 6, 4), s: [1, 1.3, 0.6], p: [0.032, 0.045, 0.098], c: 0x9bd16b }, { g: fzS(0.014, 6, 4), s: [1, 1.3, 0.6], p: [-0.032, 0.045, 0.098], c: 0x9bd16b }],
+    tail: [{ g: fzC(0.018, 0.024, 0.3, 6), p: [0, 0.14, 0], r: [0.35, 0, 0], c: WHITE }],
+    legFL: fzLeg(0.17, 0.022, WHITE), legFR: fzLeg(0.17, 0.022, WHITE), legBL: fzLeg(0.17, 0.025, WHITE), legBR: fzLeg(0.17, 0.025, WHITE) }),
+    pivots: { head: [0, 0.3, 0.24], tail: [0, 0.24, -0.22], legFL: [0.055, 0.18, 0.15], legFR: [-0.055, 0.18, 0.15], legBL: [0.055, 0.18, -0.15], legBR: [-0.055, 0.18, -0.15] }, tint: ["body", "head", "tail", "legFL", "legFR", "legBL", "legBR"] },
+  dog: { h: 0.55, walk: 1.1, run: 5, flee: 0, coats: [0x8a5a34, 0x1d1b1a, 0xd9b27a, 0xf2ede4, 0x6e5a48, 0xb07438], quad: true, parts: () => ({
+    body: [{ g: fzS(0.16), s: [1, 1, 2.0], p: [0, 0.38, 0], c: WHITE }, { g: fzS(0.13), s: [1, 1.05, 1.1], p: [0, 0.38, 0.22], c: WHITE }],
+    head: [{ g: fzS(0.11), s: [1, 1, 1.05], p: [0, 0.04, 0.02], c: WHITE }, { g: fzB(0.08, 0.09, 0.12), p: [0, -0.0, 0.13], c: WHITE }, { g: fzS(0.05), s: [0.5, 1.1, 0.5], p: [0.09, 0.02, -0.01], r: [0, 0, 0.25], c: 0x3a2a20 }, { g: fzS(0.05), s: [0.5, 1.1, 0.5], p: [-0.09, 0.02, -0.01], r: [0, 0, -0.25], c: 0x3a2a20 }],
+    face: [{ g: fzS(0.022, 6, 4), p: [0, 0.03, 0.2], c: 0x111111 }, { g: fzS(0.016, 6, 4), p: [0.045, 0.07, 0.11], c: 0x111111 }, { g: fzS(0.016, 6, 4), p: [-0.045, 0.07, 0.11], c: 0x111111 }, { g: fzB(0.03, 0.005, 0.05), p: [0, -0.045, 0.15], c: 0xd9625a }],
+    tail: [{ g: fzC(0.02, 0.03, 0.26, 6), p: [0, 0.12, 0], r: [-0.4, 0, 0], c: WHITE }],
+    legFL: fzLeg(0.3, 0.035, WHITE), legFR: fzLeg(0.3, 0.035, WHITE), legBL: fzLeg(0.3, 0.038, WHITE), legBR: fzLeg(0.3, 0.038, WHITE) }),
+    pivots: { head: [0, 0.52, 0.36], tail: [0, 0.44, -0.3], legFL: [0.08, 0.31, 0.22], legFR: [-0.08, 0.31, 0.22], legBL: [0.08, 0.31, -0.22], legBR: [-0.08, 0.31, -0.22] }, tint: ["body", "head", "tail", "legFL", "legFR", "legBL", "legBR"] },
+  pig: { h: 0.7, walk: 0.7, run: 3, flee: 2.5, coats: [0xf2b6b0, 0xe9a39b, 0x3a2f2c, 0xd9a07a], quad: true, parts: () => ({
+    body: [{ g: fzS(0.3), s: [1, 0.95, 1.6], p: [0, 0.42, 0], c: WHITE }],
+    head: [{ g: fzS(0.19), s: [1, 0.95, 1], p: [0, 0.0, 0.05], c: WHITE }, { g: fzK(0.07, 0.12, 4), p: [0.12, 0.13, 0.03], r: [0.4, 0, -0.4], c: WHITE }, { g: fzK(0.07, 0.12, 4), p: [-0.12, 0.13, 0.03], r: [0.4, 0, 0.4], c: WHITE }],
+    face: [{ g: fzC(0.075, 0.08, 0.08, 10), p: [0, -0.03, 0.24], r: [Math.PI / 2, 0, 0], c: 0xe58f8a }, { g: fzS(0.015, 6, 4), p: [0.025, -0.03, 0.285], c: 0x5a2a2a }, { g: fzS(0.015, 6, 4), p: [-0.025, -0.03, 0.285], c: 0x5a2a2a }, { g: fzS(0.02, 6, 4), p: [0.08, 0.06, 0.16], c: 0x111111 }, { g: fzS(0.02, 6, 4), p: [-0.08, 0.06, 0.16], c: 0x111111 }],
+    tail: [{ g: new THREE.TorusGeometry(0.04, 0.012, 5, 10, 4.5), p: [0, 0.0, -0.02], c: WHITE }],
+    legFL: fzLeg(0.2, 0.06, WHITE, 0x5a3a32), legFR: fzLeg(0.2, 0.06, WHITE, 0x5a3a32), legBL: fzLeg(0.2, 0.065, WHITE, 0x5a3a32), legBR: fzLeg(0.2, 0.065, WHITE, 0x5a3a32) }),
+    pivots: { head: [0, 0.48, 0.48], tail: [0, 0.5, -0.5], legFL: [0.15, 0.22, 0.28], legFR: [-0.15, 0.22, 0.28], legBL: [0.15, 0.22, -0.28], legBR: [-0.15, 0.22, -0.28] }, tint: ["body", "head", "tail", "legFL", "legFR", "legBL", "legBR"] },
+  sheep: { h: 0.9, walk: 0.6, run: 3.2, flee: 3, coats: [0xf3efe4, 0xe6dfcf, 0xd8cfbb, 0x3b3733], quad: true, parts: () => ({
+    body: [{ g: fzS(0.32, 9, 6), s: [1, 0.9, 1.45], p: [0, 0.62, 0], c: WHITE }, { g: fzS(0.18, 8, 6), p: [0.16, 0.8, 0.18], c: WHITE }, { g: fzS(0.18, 8, 6), p: [-0.16, 0.8, 0.18], c: WHITE }, { g: fzS(0.18, 8, 6), p: [0.16, 0.8, -0.2], c: WHITE }, { g: fzS(0.18, 8, 6), p: [-0.16, 0.8, -0.2], c: WHITE }, { g: fzS(0.17, 8, 6), p: [0, 0.86, 0], c: WHITE }],
+    head: [{ g: fzS(0.11), s: [0.85, 1, 1.3], p: [0, -0.02, 0.06], c: 0x2a2624 }, { g: fzS(0.11, 8, 6), p: [0, 0.08, 0.0], c: 0xf3efe4 }, { g: fzS(0.05), s: [1.6, 0.6, 0.8], p: [0.12, 0.02, 0.02], c: 0x2a2624 }, { g: fzS(0.05), s: [1.6, 0.6, 0.8], p: [-0.12, 0.02, 0.02], c: 0x2a2624 }],
+    face: [{ g: fzS(0.018, 6, 4), p: [0.05, 0.02, 0.15], c: 0xe8d8a0 }, { g: fzS(0.018, 6, 4), p: [-0.05, 0.02, 0.15], c: 0xe8d8a0 }],
+    legFL: fzLeg(0.34, 0.035, 0x2a2624), legFR: fzLeg(0.34, 0.035, 0x2a2624), legBL: fzLeg(0.34, 0.035, 0x2a2624), legBR: fzLeg(0.34, 0.035, 0x2a2624) }),
+    pivots: { head: [0, 0.78, 0.5], legFL: [0.14, 0.36, 0.26], legFR: [-0.14, 0.36, 0.26], legBL: [0.14, 0.36, -0.26], legBR: [-0.14, 0.36, -0.26] }, tint: ["body"] },
+  goat: { h: 0.85, walk: 0.7, run: 3.8, flee: 3, coats: [0xf2ede4, 0x8a5a34, 0x2b2522, 0xc9a77a], quad: true, parts: () => ({
+    body: [{ g: fzS(0.22), s: [1, 0.95, 1.8], p: [0, 0.6, 0], c: WHITE }],
+    head: [{ g: fzS(0.1), s: [0.85, 1, 1.5], p: [0, 0.0, 0.07], c: WHITE }, { g: fzK(0.03, 0.2, 5), p: [0.05, 0.14, -0.04], r: [-0.7, 0, 0.15], c: 0x9a8f7a }, { g: fzK(0.03, 0.2, 5), p: [-0.05, 0.14, -0.04], r: [-0.7, 0, -0.15], c: 0x9a8f7a }, { g: fzS(0.04), s: [1.7, 0.5, 0.7], p: [0.11, 0.04, 0.0], c: WHITE }, { g: fzS(0.04), s: [1.7, 0.5, 0.7], p: [-0.11, 0.04, 0.0], c: WHITE }],
+    face: [{ g: fzK(0.03, 0.12, 5), p: [0, -0.12, 0.12], r: [Math.PI, 0, 0], c: 0xd9cfbb }, { g: fzS(0.016, 6, 4), p: [0.06, 0.04, 0.12], c: 0xe8c23a }, { g: fzS(0.016, 6, 4), p: [-0.06, 0.04, 0.12], c: 0xe8c23a }],
+    tail: [{ g: fzK(0.03, 0.1, 5), p: [0, 0.03, 0], r: [-1.1, 0, 0], c: WHITE }],
+    legFL: fzLeg(0.4, 0.03, WHITE, 0x2a2624), legFR: fzLeg(0.4, 0.03, WHITE, 0x2a2624), legBL: fzLeg(0.4, 0.032, WHITE, 0x2a2624), legBR: fzLeg(0.4, 0.032, WHITE, 0x2a2624) }),
+    pivots: { head: [0, 0.82, 0.42], tail: [0, 0.7, -0.38], legFL: [0.1, 0.42, 0.28], legFR: [-0.1, 0.42, 0.28], legBL: [0.1, 0.42, -0.28], legBR: [-0.1, 0.42, -0.28] }, tint: ["body", "head", "tail", "legFL", "legFR", "legBL", "legBR"] }
+};
+// every kind's parts, each one drawing (an instanced mesh) for all of that kind
+const FZ_MAX = { hen: phone ? 16 : 30, rooster: phone ? 4 : 8, pigeon: phone ? 24 : 48, cat: phone ? 8 : 16, dog: phone ? 8 : 14, pig: phone ? 10 : 20, sheep: phone ? 12 : 24, goat: phone ? 8 : 16 };
+function fzMake() {
+  if (FAUNA.made) return; FAUNA.made = true;
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
+  for (const [k, K] of Object.entries(FZ_KINDS)) {
+    K.ims = {}; K.n = 0; const parts = K.parts();
+    for (const [name, list] of Object.entries(parts)) {
+      const im = new THREE.InstancedMesh(fzGeo(list), mat, FZ_MAX[k]); im.count = 0; im.frustumCulled = false; im.castShadow = !phone; im.visible = false;
+      im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(FZ_MAX[k] * 3).fill(1), 3);
+      scene.add(im); K.ims[name] = im;
+    }
+  }
+}
+
+/* ---------- one animal: where it is, what it's doing ---------- */
+const _zm = new THREE.Matrix4(), _zl = new THREE.Matrix4(), _zq = new THREE.Quaternion(), _ze = new THREE.Euler(), _zv = new THREE.Vector3(), _zs = new THREE.Vector3(), _zc = new THREE.Color();
+function fzAdd(kind, x, z, o = {}) {
+  const K = FZ_KINDS[kind]; if (!K || FAUNA.list.filter(a => a.kind === kind).length >= FZ_MAX[kind]) return null;
+  const r = o.seed != null ? o.seed : Math.random();
+  const a = Object.assign({ kind, x, z, y: groundAt(x, z), yaw: r * 6.28, tx: x, tz: z, home: { x, z }, range: 6, mode: "idle", t: 0, wait: r * 3, ph: r * 6, sc: 0.9 + r * 0.25,
+    coat: K.coats[Math.floor(r * 97) % K.coats.length], air: 0, look: 0, peck: 0 }, o);
+  FAUNA.list.push(a); return a;
+}
+function fzRemove(a) { const i = FAUNA.list.indexOf(a); if (i >= 0) FAUNA.list.splice(i, 1); }
+function fzThink(a, dt) {
+  const K = FZ_KINDS[a.kind], kd = koda ? Math.hypot(koda.pos.x - a.x, koda.pos.z - a.z) : 99;
+  // too close: hens scatter, cats bolt, pigeons take off; dogs come to see you
+  if (a.mode !== "fly" && K.flee && kd < K.flee * (a.kind === "pigeon" ? 1.4 : 1)) {
+    if (K.flies) { a.mode = "fly"; a.t = 0; const ang = Math.atan2(a.x - koda.pos.x, a.z - koda.pos.z) + (Math.random() - 0.5); a.fx = Math.sin(ang); a.fz = Math.cos(ang); a.flyFor = 3 + Math.random() * 2; }
+    else { a.mode = "run"; a.tx = a.x + (a.x - koda.pos.x) / kd * 7; a.tz = a.z + (a.z - koda.pos.z) / kd * 7; }
+  }
+  if (a.kind === "dog" && kd < 9 && kd > 2.2 && a.mode !== "run") { a.mode = "walk"; a.tx = koda.pos.x; a.tz = koda.pos.z; a.curious = 4; }
+  if (a.mode === "fly") {
+    a.t += dt; const up = a.t < a.flyFor ? 1 : -1;
+    a.air = Math.max(0, a.air + up * dt * (up > 0 ? 3.2 : 2.4)); a.x += a.fx * dt * 6; a.z += a.fz * dt * 6; a.yaw = Math.atan2(a.fx, a.fz);
+    if (up < 0 && a.air <= 0) { a.mode = "idle"; a.wait = 2; a.home = { x: a.x, z: a.z }; a.tx = a.x; a.tz = a.z; }
+    a.y = groundAt(a.x, a.z) + a.air; return;
+  }
+  const d = Math.hypot(a.tx - a.x, a.tz - a.z);
+  if (d < 0.15 || (a.mode !== "walk" && a.mode !== "run")) {
+    a.wait -= dt;
+    if (a.mode === "run" || a.mode === "walk") { a.mode = Math.random() < 0.5 && K.bird ? "peck" : a.kind === "cat" && Math.random() < 0.4 ? "sit" : "idle"; a.wait = 2 + Math.random() * 5; }
+    if (a.wait < 0) { const ang = Math.random() * 6.28, r = Math.random() * a.range; a.tx = a.home.x + Math.cos(ang) * r; a.tz = a.home.z + Math.sin(ang) * r; a.mode = "walk"; }
+  } else {
+    const sp = a.mode === "run" ? K.run : K.walk, st = Math.min(d, sp * dt), nx = a.x + (a.tx - a.x) / d * st, nz = a.z + (a.tz - a.z) / d * st;
+    if ((onRoad(nx, nz, 0.3) && !a.road) || blocked(nx, nz, 0.25)) { a.tx = a.home.x; a.tz = a.home.z; a.mode = "walk"; if (Math.hypot(a.x - a.home.x, a.z - a.home.z) < 0.5) { a.mode = "idle"; a.wait = 3; } }
+    else { a.yaw = angleLerp(a.yaw, Math.atan2(nx - a.x, nz - a.z), Math.min(1, dt * 8)); a.x = nx; a.z = nz; a.ph += st / (K.h * 0.55) * 2.4; }
+  }
+  a.y = groundAt(a.x, a.z);
+}
+// each part's turn, from what the animal is doing
+function fzPose(a, name, t) {
+  const K = FZ_KINDS[a.kind], moving = a.mode === "walk" || a.mode === "run", s = Math.sin(a.ph), c = Math.cos(a.ph);
+  const fly = a.mode === "fly";
+  if (name === "head") {
+    if (a.mode === "peck") { const p = Math.max(0, Math.sin(t * 7 + a.ph)); return [p * 1.1, Math.sin(t * 0.9 + a.ph) * 0.4, 0]; }
+    if (a.mode === "sit" || a.mode === "idle") return [Math.sin(t * 0.7 + a.ph) * 0.12, Math.sin(t * 0.5 + a.ph * 2) * 0.7, 0];
+    return [K.bird ? Math.max(0, s) * 0.35 : 0, 0, 0];   // a hen's head bobs as she walks
+  }
+  if (name === "wingL" || name === "wingR") { const sd = name === "wingL" ? 1 : -1; if (fly) { const f = Math.sin(t * 22 + a.ph) * 1.1 + 0.3; return [0, 0, -sd * f]; } if (a.mode === "run") return [0, 0, -sd * (0.5 + Math.sin(t * 16) * 0.4)]; return [0, 0, 0]; }
+  if (name === "tail") { if (a.kind === "dog") return [0, Math.sin(t * (a.curious ? 14 : 5)) * 0.5, 0]; if (a.kind === "cat") return [0.2 + Math.sin(t * 1.3 + a.ph) * 0.2, Math.sin(t * 0.8 + a.ph) * 0.5, 0]; return [0, Math.sin(t * 3 + a.ph) * 0.3, 0]; }
+  if (name.startsWith("leg")) {
+    if (fly) return [K.bird ? 0.9 : 0, 0, 0];
+    if (a.mode === "sit") return [name.includes("B") ? -1.4 : 0, 0, 0];   // a cat sitting: back legs folded under
+    if (!moving) return [0, 0, 0];
+    const amp = a.mode === "run" ? 0.85 : 0.5, sw = name === "legL" || name === "legFL" || name === "legBR" ? s : -s;
+    return [sw * amp, 0, 0];
+  }
+  return null;
+}
+function fzDraw(t) {
+  for (const K of Object.values(FZ_KINDS)) K.n = 0;
+  for (const a of FAUNA.list) {
+    const K = FZ_KINDS[a.kind], i = K.n++, moving = a.mode === "walk" || a.mode === "run";
+    const bob = moving ? Math.abs(Math.sin(a.ph)) * K.h * 0.04 : 0, sit = a.mode === "sit" ? -K.h * 0.18 : 0;
+    _zq.setFromAxisAngle(_zv.set(0, 1, 0), a.yaw); _zm.compose(_zs.set(a.x, a.y + bob + sit, a.z), _zq, _zv.set(a.sc, a.sc, a.sc));
+    if (a.mode === "fly") { _zl.makeRotationX(-0.25); _zm.multiply(_zl); }
+    for (const [name, im] of Object.entries(K.ims)) {
+      const piv = K.pivots[name === "face" ? "head" : name];
+      if (piv) { const r = fzPose(a, name === "face" ? "head" : name, t) || [0, 0, 0]; _ze.set(r[0], r[1], r[2]); _zq.setFromEuler(_ze); _zl.compose(_zv.set(piv[0], piv[1], piv[2]), _zq, _zs.set(1, 1, 1)); _zl.premultiply(_zm); im.setMatrixAt(i, _zl); }
+      else im.setMatrixAt(i, _zm);
+      if (K.tint.includes(name)) { _zc.set(a.coat); im.setColorAt(i, _zc); }
+    }
+  }
+  for (const K of Object.values(FZ_KINDS)) for (const im of Object.values(K.ims || {})) { im.count = K.n; im.visible = K.n > 0; im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; }
+}
+
+/* ---------- who lives where: yards, farms and pavements near you ---------- */
+const fzHash = s => { let n = 0; for (const c of String(s)) n = (n * 31 + c.charCodeAt(0)) >>> 0; return (n % 10007) / 10007; };
+const YARD_HOMES = new Set(["rdp", "rdp2", "matchbox", "wendy", "shebeen", "spaza", "tuckshop"]), SUBURB_HOMES = new Set(["townhouse", "tuscan"]), PIGEON_PLACES = new Set(["mall", "shopstrip", "taxirank", "trainstation", "office", "church", "market"]);
+function fzYards() {
+  if (!GG || !koda) return;
+  const px = koda.pos.x, pz = koda.pos.z, R = FAUNA.YARD;
+  // who's gone out of reach goes
+  for (const [id, list] of FAUNA.yards) { const h = list.h; if (Math.hypot(h.x - px, h.z - pz) > FAUNA.GONE) { for (const a of list) fzRemove(a); FAUNA.yards.delete(id); } }
+  let added = 0;
+  const near = []; for (const h of GG_HOUSES) if (!FAUNA.yards.has(h.id) && Math.abs(h.x - px) < R && Math.abs(h.z - pz) < R) near.push(h);
+  near.sort((a, b) => Math.hypot(a.x - px, a.z - pz) - Math.hypot(b.x - px, b.z - pz));   // the closest first
+  for (const h of near) {
+    if (added > 3) break;   // a few places a moment, never a burst
+    if (FAUNA.yards.has(h.id) || Math.abs(h.x - px) > R || Math.abs(h.z - pz) > R || Math.hypot(h.x - px, h.z - pz) > R) continue;
+    const r = fzHash(h.id), list = []; list.h = h;
+    const yaw = h.yaw ?? (typeof ggFacing === "function" ? ggFacing(h) : 0), back = (h.d || 8) / 2 + 2.5;
+    const yx = h.x - Math.sin(yaw) * back, yz = h.z - Math.cos(yaw) * back;   // the back yard
+    const fx = h.x + Math.sin(yaw) * ((h.d || 8) / 2 + 1.6), fz = h.z + Math.cos(yaw) * ((h.d || 8) / 2 + 1.6);   // the front, by the door
+    const spot = (x, z) => !onRoad(x, z, 0.6) && !blocked(x, z, 0.3);
+    if (YARD_HOMES.has(h.type)) {
+      if (r < 0.14 && spot(yx, yz)) { const n = 2 + Math.floor(r * 100) % 3; for (let i = 0; i < n; i++) { const a = fzAdd(i === 0 && r < 0.05 ? "rooster" : "hen", yx + (i - 1) * 0.6, yz + (i % 2) * 0.5, { home: { x: yx, z: yz }, range: 3.5, seed: fzHash(h.id + i) }); if (a) list.push(a); } }
+      if (r > 0.78 && spot(fx, fz)) { const a = fzAdd("cat", fx, fz, { home: { x: fx, z: fz }, range: 3, seed: r }); if (a) list.push(a); }
+      if (r > 0.42 && r < 0.54 && spot(fx, fz)) { const a = fzAdd("dog", fx, fz, { home: { x: fx, z: fz }, range: 4, seed: r }); if (a) list.push(a); }
+    } else if (SUBURB_HOMES.has(h.type)) {
+      if (r > 0.7 && spot(fx, fz)) { const a = fzAdd(r > 0.85 ? "dog" : "cat", fx, fz, { home: { x: fx, z: fz }, range: 4, seed: r }); if (a) list.push(a); }
+    } else if (PIGEON_PLACES.has(h.type) && r < 0.55) {
+      if (spot(fx, fz)) { const n = 5 + Math.floor(r * 30) % 6; for (let i = 0; i < n; i++) { const a = fzAdd("pigeon", fx + (fzHash(h.id + "x" + i) - 0.5) * 4, fz + (fzHash(h.id + "z" + i) - 0.5) * 4, { home: { x: fx, z: fz }, range: 3, road: true, seed: fzHash(h.id + i) }); if (a) list.push(a); } }
+    }
+    FAUNA.yards.set(h.id, list); added++;
+  }
+  // the farms: pigs, sheep, goats and hens in every field near you
+  for (const q of GG.plots) {
+    if (q.kind !== "farm" || FAUNA.yards.has(q.id)) continue;
+    const cx = q.x + q.w / 2, cz = q.z + q.d / 2; if (Math.hypot(cx - px, cz - pz) > R) continue;
+    const r = fzHash(q.id), list = []; list.h = { x: cx, z: cz };
+    const herd = r < 0.3 ? ["pig", 4] : r < 0.6 ? ["sheep", 6] : r < 0.8 ? ["goat", 4] : ["hen", 6];
+    for (let i = 0; i < herd[1]; i++) { const x = q.x + 4 + fzHash(q.id + "a" + i) * (q.w - 8), z = q.z + 4 + fzHash(q.id + "b" + i) * (q.d - 8); if (onRoad(x, z, 0.5) || blocked(x, z, 0.3)) continue;
+      const a = fzAdd(herd[0], x, z, { home: { x: cx, z: cz }, range: Math.min(q.w, q.d) * 0.4, seed: fzHash(q.id + i) }); if (a) list.push(a); }
+    FAUNA.yards.set(q.id, list);
+  }
+}
+
+/* ---------- the herds out on the land (the big animals, with their own animations) ---------- */
+const HERD_BY_GROUND = { v: [["cow", 3], ["horse", 2], ["donkey", 2], ["bull", 1], ["horse_white", 1]], h: [["deer", 3], ["stag", 1], ["alpaca", 2]], f: [["deer", 3], ["fox", 1], ["stag", 1]], d: [["fox", 1], ["wolf", 1], ["alpaca", 2]], m: [["stag", 1], ["wolf", 1]] };
+const FARM_HERD = [["cow", 3], ["bull", 1], ["horse", 2], ["donkey", 2], ["alpaca", 2]];
+const DOG_COATS = [null, 0x6e4a2a, 0x222020, 0xe2d6c0, 0xa86b3c];
+async function fzHerds() {
+  if (!GG || !koda || typeof spawnAnimal !== "function") return;
+  const px = koda.pos.x, pz = koda.pos.z;
+  // too far: gone
+  for (let i = LIFE.animals.length - 1; i >= 0; i--) { const a = LIFE.animals[i]; if (!a.amb) continue; const p = a.root.position; if (Math.hypot(p.x - px, p.z - pz) > FAUNA.FAR + 60) { scene.remove(a.root); LIFE.animals.splice(i, 1); const j = FAR_CULL.indexOf(a.root); if (j >= 0) FAR_CULL.splice(j, 1); } }
+  const herds = new Set(LIFE.animals.filter(a => a.amb).map(a => a.herd)); if (herds.size >= FAUNA.HERDS) return;
+  // somewhere out of sight but not far: open ground, off the roads
+  for (let t = 0; t < 8; t++) {
+    const ang = Math.random() * 6.28, d = FAUNA.NEAR + Math.random() * (FAUNA.FAR - FAUNA.NEAR), x = px + Math.cos(ang) * d, z = pz + Math.sin(ang) * d;
+    if (x < 30 || z < 30 || x > WORLD_W - 30 || z > WORLD_H - 30 || onRoad(x, z, 4) || onRiver(x, z, 4) || blocked(x, z, 2)) continue;
+    const farm = GG.plots.find(q => q.kind === "farm" && x > q.x && x < q.x + q.w && z > q.z && z < q.z + q.d);
+    const inTown = GG.towns.some(tw => x > tw.x && x < tw.x + tw.w && z > tw.z && z < tw.z + tw.h);
+    const pool = farm ? FARM_HERD : inTown ? null : HERD_BY_GROUND[GGR.at(x, z)];
+    if (!pool) continue;
+    const tot = pool.reduce((s, p) => s + p[1], 0); let pick = Math.random() * tot, kind = pool[0][0]; for (const [k, w] of pool) { if ((pick -= w) < 0) { kind = k; break; } }
+    const n = /fox|wolf|stag/.test(kind) ? 1 + Math.floor(Math.random() * 2) : 2 + Math.floor(Math.random() * 3), herd = Math.random();
+    for (let i = 0; i < n; i++) { const hx = x + (Math.random() - 0.5) * 10, hz = z + (Math.random() - 0.5) * 10; if (onRoad(hx, hz, 2) || blocked(hx, hz, 1)) continue;
+      spawnAnimal(kind, hx, hz, { amb: true, herd, speed: /fox|wolf/.test(kind) ? 1.6 : /deer|stag/.test(kind) ? 1.3 : 0.9, shy: /deer|stag|fox|wolf|horse/.test(kind) }); }
+    return;
+  }
+}
+// the township dogs, in more colours than two: the same dogs, their coats painted over
+function fzDogCoat(a) {
+  if (!a || a.coated || !/husky|shibainu/.test(a.kind)) return; a.coated = true;
+  const c = DOG_COATS[Math.floor(Math.random() * DOG_COATS.length)]; if (!c) return;
+  a.root.traverse(o => { if (o.isMesh && o.material) { o.material = [].concat(o.material).map(m => { const n = m.clone(); n.color = new THREE.Color(c).lerp(n.color, 0.35); return n; }); if (o.material.length === 1) o.material = o.material[0]; } });
+}
+
+/* ---------- birds in the sky ---------- */
+const BIRDS = { made: false, flocks: [], ims: null, n: 0 };
+const BIRD_KINDS = { gull: { body: 0xf4f4f2, wing: 0xb9bec7, tip: 0x2b2d33, s: 1.1 }, crow: { body: 0x1c1c22, wing: 0x26262e, tip: 0x111111, s: 0.9 }, swallow: { body: 0x1f2a4a, wing: 0x223055, tip: 0x111827, s: 0.6 }, ibis: { body: 0x3b3a36, wing: 0x4a4a42, tip: 0x1d1d1b, s: 1.2 } };
+function birdsMake() {
+  if (BIRDS.made) return; BIRDS.made = true;
+  const N = FAUNA.FLOCKS * FAUNA.BIRDS * 1, mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
+  const body = fzGeo([{ g: fzS(0.12), s: [0.8, 0.75, 2.2], c: WHITE }, { g: fzS(0.08), p: [0, 0.03, 0.27], c: WHITE }, { g: fzK(0.025, 0.12, 4), p: [0, 0.02, 0.38], r: [Math.PI / 2, 0, 0], c: 0xe8a23a }, { g: fzB(0.22, 0.015, 0.16), p: [0, 0, -0.32], c: WHITE }]);
+  // a wing: broad at the shoulder, tapering to dark tips (y = 0 at the shoulder, reaching out along +x)
+  const wing = sd => fzGeo([{ g: fzB(0.42, 0.02, 0.2), p: [sd * 0.21, 0, 0], c: WHITE }, { g: fzB(0.3, 0.018, 0.13), p: [sd * 0.55, 0, -0.03], r: [0, sd * 0.15, 0], c: 0x888888 }]);
+  BIRDS.ims = { body: new THREE.InstancedMesh(body, mat, N), wl: new THREE.InstancedMesh(wing(1), mat, N), wr: new THREE.InstancedMesh(wing(-1), mat, N) };
+  for (const im of Object.values(BIRDS.ims)) { im.frustumCulled = false; im.count = 0; im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(N * 3).fill(1), 3); scene.add(im); }
+}
+function birdsTick(dt, t) {
+  if (!GG || !koda) return; birdsMake();
+  const px = koda.pos.x, pz = koda.pos.z;
+  BIRDS.flocks = BIRDS.flocks.filter(f => Math.hypot(f.cx - px, f.cz - pz) < 700);
+  while (BIRDS.flocks.length < FAUNA.FLOCKS) {
+    const ang = Math.random() * 6.28, d = 150 + Math.random() * 250, cx = px + Math.cos(ang) * d, cz = pz + Math.sin(ang) * d;
+    let wet = false; for (let k = 0; k < 6 && !wet; k++) if (GGR.at(cx + Math.cos(k) * 120, cz + Math.sin(k) * 120) === "w") wet = true;
+    const kind = wet ? "gull" : ["crow", "swallow", "ibis", "swallow"][Math.floor(Math.random() * 4)], n = FAUNA.BIRDS - Math.floor(Math.random() * 3);
+    BIRDS.flocks.push({ kind, cx, cz, r: 40 + Math.random() * 60, h: 28 + Math.random() * 30, a: Math.random() * 6.28, w: (Math.random() < 0.5 ? 1 : -1) * (0.08 + Math.random() * 0.06), drift: [Math.random() - 0.5, Math.random() - 0.5],
+      birds: Array.from({ length: n }, (_, i) => ({ o: [(Math.random() - 0.5) * 14, (Math.random() - 0.5) * 5, (Math.random() - 0.5) * 14], ph: Math.random() * 6.28, glide: Math.random() * 6 })) });
+  }
+  const I = BIRDS.ims; let n = 0; const M = _zm, L = _zl;
+  for (const f of BIRDS.flocks) {
+    const K = BIRD_KINDS[f.kind]; f.a += f.w * dt; f.cx += f.drift[0] * dt * 2; f.cz += f.drift[1] * dt * 2;
+    for (const b of f.birds) {
+      if (n >= I.body.instanceMatrix.count) break;
+      const a = f.a + b.o[0] * 0.01, x = f.cx + Math.cos(a) * (f.r + b.o[2]), z = f.cz + Math.sin(a) * (f.r + b.o[2]), y = terrainAt(f.cx, f.cz) + f.h + b.o[1] + Math.sin(t * 0.6 + b.ph) * 1.5;
+      const yaw = Math.atan2(-Math.sin(a) * Math.sign(f.w), Math.cos(a) * Math.sign(f.w)), bank = -Math.sign(f.w) * 0.35;
+      _ze.set(0, yaw, bank, "YXZ"); _zq.setFromEuler(_ze); M.compose(_zs.set(x, y, z), _zq, _zv.set(K.s, K.s, K.s));
+      I.body.setMatrixAt(n, M);
+      // flap, then glide a while on still wings
+      const gl = (t * 0.5 + b.glide) % 6 < 2.6, flap = gl ? 0.08 : Math.sin(t * 8 + b.ph) * 0.5 + 0.1;
+      for (const [im, sd] of [[I.wl, 1], [I.wr, -1]]) { _ze.set(0, 0, sd * flap); _zq.setFromEuler(_ze); L.compose(_zv.set(sd * 0.07, 0.04, 0.02), _zq, _zs.set(1, 1, 1)); L.premultiply(M); im.setMatrixAt(n, L); }
+      _zc.set(K.body); I.body.setColorAt(n, _zc); _zc.set(K.wing); I.wl.setColorAt(n, _zc); I.wr.setColorAt(n, _zc);
+      n++;
+    }
+  }
+  for (const im of Object.values(I)) { im.count = n; im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true; }
+}
+
+/* ---------- each moment ---------- */
+function faunaTick(dt) {
+  if (!GG || !koda || state !== "play") return;
+  fzMake();
+  const now = performance.now(), t = now / 1000;
+  if (now - FAUNA.yardAt > 1500) { FAUNA.yardAt = now; try { fzYards(); } catch (e) { } }
+  if (now - FAUNA.herdAt > 4000) { FAUNA.herdAt = now; fzHerds().catch(() => { }); for (const a of LIFE.animals) if (a.stray || a.amb) fzDogCoat(a); }
+  // the ones near you think every frame; the rest less often
+  const px = koda.pos.x, pz = koda.pos.z;
+  for (const a of FAUNA.list) { const d = Math.abs(a.x - px) + Math.abs(a.z - pz); if (d < 90 || (FAUNA.tick = (FAUNA.tick || 0) + 1) % 4 === 0) fzThink(a, d < 90 ? dt : dt * 4); }
+  fzDraw(t);
+  birdsTick(dt, t);
+}
+{ const _tt = townTick; townTick = function (dt) { _tt(dt); try { faunaTick(dt); } catch (e) { } }; }
+
+/* ---------- fish, reefs and crystals ----------
+   Every dam, lake and river has fish in it, as many as its water holds (about one to every FISH.PER square metres,
+   up to FISH.MAX near you): they swim about under the surface, turn away when you wade in, and dart off when you
+   splash past. Water you lay yourself fills with fish the same way, little koi and goldfish once it's big enough
+   for them (FISH.POND square metres). On the beds of the deeper water: coral, in every colour.
+   Up in the mountains and the rocky places, crystals grow out of the rock, faintly glowing after dark.
+   Fishing: hold the rod (on the tool bar) by any water and press ACTION. Koda casts, the float sits on the water,
+   and when it dips (BITE!) press ACTION to reel in. What you catch depends on luck: common ones most of the time,
+   now and then something rare. Sell your catch at Fresh Catch, in the Web app on your phone. */
+const FISH = { PER: 90, MAX: phone ? 7 : 16, POND: 16, at: 0, list: [], src: {}, reefs: [], crystals: [], pond: [] };
+const FISH_KINDS = {
+  tetra: { name: "Tetra", len: 0.12, tier: 0, price: 8 }, goldfish: { name: "Goldfish", len: 0.2, tier: 0, price: 10 }, koi: { name: "Koi", len: 0.45, tier: 0, price: 15 },
+  betta: { name: "Betta", len: 0.1, tier: 0, price: 9 }, piranha: { name: "Piranha", len: 0.3, tier: 1, price: 22 }, clownfish: { name: "Clownfish", len: 0.15, tier: 1, price: 25 },
+  bluetang: { name: "Blue tang", len: 0.25, tier: 1, price: 26 }, yellowtang: { name: "Yellow tang", len: 0.2, tier: 1, price: 24 }, butterflyfish: { name: "Butterflyfish", len: 0.2, tier: 1, price: 24 },
+  redsnapper: { name: "Red snapper", len: 0.6, tier: 1, price: 30 }, puffer: { name: "Pufferfish", len: 0.3, tier: 2, price: 45 }, lionfish: { name: "Lionfish", len: 0.35, tier: 2, price: 50 },
+  flowerhorn: { name: "Flowerhorn", len: 0.3, tier: 2, price: 55 }, tuna: { name: "Tuna", len: 1.1, tier: 2, price: 60 }, sunfish: { name: "Sunfish", len: 1.4, tier: 3, price: 90 },
+  swordfish: { name: "Swordfish", len: 1.6, tier: 3, price: 110 }, shark: { name: "Shark", len: 1.8, tier: 3, price: 140 }, anglerfish: { name: "Anglerfish", len: 0.5, tier: 3, price: 120 }
+};
+const FISH_TIER = ["Common", "Uncommon", "Rare", "Legendary"], FISH_ODDS = [0.6, 0.28, 0.1, 0.02];
+const FRESH = ["koi", "goldfish", "tetra", "betta", "piranha", "redsnapper", "flowerhorn", "puffer", "sunfish", "tuna", "swordfish", "shark", "clownfish", "bluetang", "yellowtang", "butterflyfish", "lionfish", "anglerfish"];
+const POND_FISH = ["koi", "goldfish", "betta", "tetra"];
+function fishRoll() { let r = Math.random(), tier = 0; for (let t = 0; t < 4; t++) { if (r < FISH_ODDS[t]) { tier = t; break; } r -= FISH_ODDS[t]; } const pool = Object.keys(FISH_KINDS).filter(k => FISH_KINDS[k].tier === tier); return pool[Math.floor(Math.random() * pool.length)]; }
+
+// one copy of each fish, loaded once; every fish in the water is a clone of it with its own animation
+function fishModel(k) {
+  if (!FISH.src[k]) FISH.src[k] = loadGLB("models/fish/" + k + ".glb").then(g => { g.scene.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; } }); return g; }).catch(() => null);
+  return FISH.src[k];
+}
+function fishClone(src) {
+  // a skinned model cloned with its own bones (as SkeletonUtils.clone does)
+  const map = new Map(), out = src.clone(true);
+  const a = [], b = []; src.traverse(o => a.push(o)); out.traverse(o => b.push(o)); a.forEach((o, i) => map.set(o, b[i]));
+  out.traverse(o => { if (o.isSkinnedMesh) { const s = o.skeleton; o.skeleton = new THREE.Skeleton(s.bones.map(bn => map.get(bn)), s.boneInverses); o.bind(o.skeleton, o.bindMatrix); } });
+  return out;
+}
+async function fishSpawn(kind, x, z, ymin, ymax, pond) {
+  const g = await fishModel(kind); if (!g) return null;
+  g.scene.updateMatrixWorld(true); const m = fishClone(g.scene), K = FISH_KINDS[kind], box = new THREE.Box3().setFromObject(g.scene), L = Math.max(0.01, box.max.z - box.min.z), s = (pond ? Math.min(K.len, 0.25) : K.len * (0.8 + Math.random() * 0.4)) / L;
+  m.scale.setScalar(s); const root = new THREE.Group(); root.add(m); scene.add(root);
+  const mixer = new THREE.AnimationMixer(m), clip = n => g.animations.find(c => c.name.endsWith(n));
+  const swim = clip("Swimming_Normal") || g.animations[0], fast = clip("Swimming_Fast") || swim; let act = swim ? mixer.clipAction(swim) : null; if (act) { act.play(); act.time = Math.random() * 2; }
+  const f = { kind, root, mixer, swim, fast, act, x, z, y: (ymin + ymax) / 2, ymin, ymax, tx: x, tz: z, ty: (ymin + ymax) / 2, sp: 0.5 + Math.random() * 0.5, pond, wait: 0, home: { x, z } };
+  root.position.set(x, f.y, z); FISH.list.push(f); return f;
+}
+function fishDrop(f) { scene.remove(f.root); const i = FISH.list.indexOf(f); if (i >= 0) FISH.list.splice(i, 1); }
+// deep enough to swim in: wet, and the bed well under the surface
+const WATER_TOP = -0.55;
+const fishWet = (x, z) => GGR && GGR.at(x, z) === "w" && terrainAt(x, z) < WATER_TOP - 0.7;
+function fishWater() {
+  if (!GG || !koda) return;
+  const px = koda.pos.x, pz = koda.pos.z;
+  for (const f of FISH.list.slice()) if (!f.pond && Math.hypot(f.x - px, f.z - pz) > 120) fishDrop(f);
+  // the water round you, in 6 m steps: how much there is, and where
+  const pts = []; for (let dz = -66; dz <= 66; dz += 6) for (let dx = -66; dx <= 66; dx += 6) { const x = px + dx, z = pz + dz; if (fishWet(x, z)) pts.push([x, z]); }
+  const want = Math.min(FISH.MAX, Math.round(pts.length * 36 / FISH.PER)), have = FISH.list.filter(f => !f.pond).length;
+  FISH.wet = pts;
+  for (let i = have; i < want && i < have + 3; i++) {
+    const [x, z] = pts[Math.floor(Math.random() * pts.length)], bed = terrainAt(x, z);
+    fishSpawn(FRESH[Math.floor(Math.pow(Math.random(), 1.6) * FRESH.length)], x, z, WATER_TOP - 0.38, WATER_TOP - 0.12, false);   // just under the surface, where they show through the water
+  }
+  // coral on the bed of the deeper water near you
+  if (pts.length > 20 && FISH.reefs.length < (phone ? 3 : 6) && !FISH.reefBusy) {
+    const deep = pts.filter(([x, z]) => terrainAt(x, z) < WATER_TOP - 1.4); if (deep.length) { FISH.reefBusy = true; const [x, z] = deep[Math.floor(Math.random() * deep.length)];
+      loadGLB("models/reef/reef" + (1 + Math.floor(Math.random() * 6)) + ".glb").then(g => { const m = g.scene; m.updateMatrixWorld(true); const box = new THREE.Box3().setFromObject(m), s = 2.2 / Math.max(0.1, box.max.y - box.min.y);
+        m.scale.setScalar(Math.min(s, 1.2)); m.position.set(x, terrainAt(x, z), z); m.rotation.y = Math.random() * 6.28; scene.add(m); FISH.reefs.push({ m, x, z }); }).finally(() => { FISH.reefBusy = false; }); }
+  }
+  for (const r of FISH.reefs.slice()) if (Math.hypot(r.x - px, r.z - pz) > 200) { scene.remove(r.m); FISH.reefs.splice(FISH.reefs.indexOf(r), 1); }
+  // water you laid: koi and goldfish once there's room for them
+  if (typeof placed !== "undefined") {
+    const tiles = placed.filter(m => m.rec && m.rec.kind === "tile" && /water/i.test((m.rec.label || "") + (m.rec.mat || "")) && Math.hypot(m.rec.x - px, m.rec.z - pz) < 80);
+    const groups = []; for (const t of tiles) { let g = groups.find(g => g.some(o => Math.abs(o.rec.x - t.rec.x) <= 2.1 && Math.abs(o.rec.z - t.rec.z) <= 2.1)); if (!g) groups.push(g = []); g.push(t); }
+    const ponds = groups.filter(g => g.length * 4 >= FISH.POND);
+    for (const g of ponds) {
+      const key = g.map(t => Math.round(t.rec.x) + "," + Math.round(t.rec.z)).sort()[0], n = Math.min(8, Math.floor(g.length * 4 / 10)), here = FISH.list.filter(f => f.pond === key);
+      for (let i = here.length; i < n; i++) { const t = g[Math.floor(Math.random() * g.length)], y = groundAt(t.rec.x, t.rec.z) + (t.rec.h || 0.12) - 0.05;
+        fishSpawn(POND_FISH[Math.floor(Math.random() * POND_FISH.length)], t.rec.x, t.rec.z, y, y, key).then(f => { if (f) f.tiles = g.map(o => [o.rec.x, o.rec.z]); }); }
+    }
+    for (const f of FISH.list.slice()) if (f.pond && !ponds.some(g => g.map(t => Math.round(t.rec.x) + "," + Math.round(t.rec.z)).sort()[0] === f.pond)) fishDrop(f);
+  }
+}
+function fishSwim(dt) {
+  const px = koda.pos.x, pz = koda.pos.z;
+  for (const f of FISH.list) {
+    const d = Math.hypot(f.tx - f.x, f.tz - f.z), kd = Math.hypot(px - f.x, pz - f.z);
+    // Koda in the water nearby: off they go
+    const scared = kd < 3 && !f.pond;
+    if (d < 0.4 || scared || (f.wait -= dt) < -12) {
+      f.wait = 0;
+      for (let t = 0; t < 6; t++) { let x, z;
+        if (f.pond) { const c = f.tiles[Math.floor(Math.random() * f.tiles.length)]; x = c[0] + (Math.random() - 0.5) * 1.6; z = c[1] + (Math.random() - 0.5) * 1.6; }
+        else { const r = scared ? 10 : 6 + Math.random() * 10, a = scared ? Math.atan2(f.z - pz, f.x - px) + (Math.random() - 0.5) : Math.random() * 6.28; x = f.x + Math.cos(a) * r; z = f.z + Math.sin(a) * r; if (!fishWet(x, z)) continue; }
+        f.tx = x; f.tz = z; f.ty = f.ymin + Math.random() * (f.ymax - f.ymin); break; }
+      const fast = scared && f.fast; if (f.act && fast !== f.isFast) { const n = f.mixer.clipAction(fast ? f.fast : f.swim); n.reset().play(); f.act.crossFadeTo(n, 0.3, false); f.act = n; f.isFast = fast; }
+      f.sp = scared ? 2.6 : f.pond ? 0.25 + Math.random() * 0.2 : 0.4 + Math.random() * 0.6;
+    }
+    const dd = Math.max(0.001, Math.hypot(f.tx - f.x, f.tz - f.z)), st = Math.min(dd, f.sp * dt);
+    f.x += (f.tx - f.x) / dd * st; f.z += (f.tz - f.z) / dd * st; f.y += (f.ty - f.y) * Math.min(1, dt * 0.8);
+    f.root.position.set(f.x, f.y, f.z); f.root.rotation.y = angleLerp(f.root.rotation.y, Math.atan2(f.tx - f.x, f.tz - f.z), Math.min(1, dt * 3));
+    // now and then one leaps clear of the water and drops back in
+    if (!f.pond && !f.jump && kd < 60 && Math.random() < dt * 0.01) f.jump = { t: 0 };
+    if (f.jump) { f.jump.t += dt; const u = f.jump.t / 0.9; if (u >= 1) f.jump = null; else { f.root.position.y = WATER_TOP + Math.sin(u * Math.PI) * 0.9 - 0.1; f.root.rotation.x = (u - 0.5) * 1.6; } } else f.root.rotation.x = 0;
+    if (kd < 70) f.mixer.update(dt * (0.6 + f.sp * 0.5));
+  }
+}
+
+/* ---------- crystals in the mountains ---------- */
+const CRYSTAL_MODELS = [1, 3, 5, 8, 12, 15, 19, 22, 26];
+function crystalsTick() {
+  if (!GG || !koda || FISH.crBusy) return;
+  const px = koda.pos.x, pz = koda.pos.z, CAP = phone ? 6 : 16;
+  for (const c of FISH.crystals.slice()) if (Math.hypot(c.x - px, c.z - pz) > 230) { scene.remove(c.m); FISH.crystals.splice(FISH.crystals.indexOf(c), 1); }
+  if (FISH.crystals.length >= CAP) return;
+  // the same spots for everyone: cells of the rock that a hash picks, near you
+  const step = 18, i0 = Math.floor((px - 160) / step), j0 = Math.floor((pz - 160) / step);
+  for (let t = 0; t < 40; t++) {
+    const i = i0 + Math.floor(Math.random() * 18), j = j0 + Math.floor(Math.random() * 18), h = Math.abs(Math.sin(i * 127.1 + j * 311.7) * 43758.5453) % 1;
+    if (h > 0.18) continue; const x = (i + 0.5) * step + (h - 0.09) * 60, z = (j + 0.5) * step + (h - 0.09) * 40;
+    const g = GGR.at(x, z); if (g !== "m" && !(g === "h" && h < 0.05)) continue;
+    if (FISH.crystals.some(c => Math.hypot(c.x - x, c.z - z) < 6) || Math.hypot(x - px, z - pz) > 200) continue;
+    FISH.crBusy = true; const k = CRYSTAL_MODELS[Math.floor(h * 1000) % CRYSTAL_MODELS.length];
+    loadGLB("models/reef/crystal" + k + ".glb").then(gl => { const m = gl.scene; m.updateMatrixWorld(true); const box = new THREE.Box3().setFromObject(m), size = 1.2 + h * 9;
+      m.scale.setScalar(size / Math.max(0.1, box.max.y - box.min.y)); m.position.set(x, terrainAt(x, z) - 0.15, z); m.rotation.y = h * 40;
+      m.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.material.emissive = o.material.color.clone(); o.material.emissiveIntensity = 0.15; o.material.roughness = 0.2; o.material.metalness = 0.1; o.userData.cry = true; } });
+      scene.add(m); FISH.crystals.push({ m, x, z }); }).catch(() => { }).finally(() => { FISH.crBusy = false; });
+    return;
+  }
+}
+// brighter after dark
+function crystalsGlow() { const night = typeof DAY !== "undefined" ? Math.max(0, -Math.sin((DAY.hour - 6) / 12 * Math.PI)) : 0; for (const c of FISH.crystals) c.m.traverse(o => { if (o.userData.cry) o.material.emissiveIntensity = 0.15 + night * 0.9; }); }
+
+/* ---------- fishing: the cast, the float, the bite, the catch ---------- */
+const CAST = { on: null, rod: null };
+function castShow(x, z) {
+  const g = new THREE.Group();
+  if (CAST.rod) g.add(CAST.rod);
+  else loadGLB("models/fish/fishingrod_lvl3.glb").then(gl => { const m = gl.scene; m.updateMatrixWorld(true); const box = new THREE.Box3().setFromObject(m); m.scale.setScalar(1.7 / Math.max(0.1, box.max.y - box.min.y)); m.position.y = -box.min.y * m.scale.y; CAST.rod = m; if (CAST.on) CAST.on.g.add(m); }).catch(() => { });
+  const bob = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), new THREE.MeshStandardMaterial({ color: 0xff3b30, roughness: 0.4 }));
+  const top = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), new THREE.MeshStandardMaterial({ color: 0xffffff })); top.position.y = 0.06; bob.add(top);
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0xe8e8e8, transparent: true, opacity: 0.8 }));
+  scene.add(g); scene.add(bob); scene.add(line);
+  CAST.on = { g, bob, line, x, z, t: 0, ring: null };
+}
+function castHide() { const c = CAST.on; if (!c) return; scene.remove(c.g); scene.remove(c.bob); scene.remove(c.line); if (c.ring) scene.remove(c.ring); CAST.on = null; }
+function castTick(dt) {
+  const c = CAST.on; if (!c) return;
+  if (typeof fishing === "undefined" || !fishing) { castHide(); return; }
+  c.t += dt;
+  // the rod in his hands, held out over the water; the line from its tip down to the float
+  const f = forward(koda), hx = koda.pos.x + f.x * 0.45 + f.y * 0.25, hz = koda.pos.z + f.y * 0.45 - f.x * 0.25, hy = koda.pos.y + 1.05;
+  c.g.position.set(hx, hy, hz); c.g.rotation.set(0, koda.yaw, 0); c.g.rotateX(0.9 + Math.sin(c.t * 1.5) * 0.03 + (fishing.bite ? 0.25 : 0));
+  const tip = new THREE.Vector3(0, 1.7, 0); if (CAST.rod) { c.g.updateMatrixWorld(true); tip.applyMatrix4(c.g.matrixWorld); } else tip.set(hx, hy + 1.4, hz);
+  const wy = c.wy ?? (c.wy = Math.max(WATER_TOP, groundAt(c.x, c.z) + 0.02)), dip = fishing.bite ? -0.12 - Math.abs(Math.sin(c.t * 16)) * 0.08 : Math.sin(c.t * 2.2) * 0.02;
+  c.bob.position.set(c.x, wy + 0.02 + dip, c.z);
+  const p = c.line.geometry.attributes.position; p.setXYZ(0, tip.x, tip.y, tip.z); p.setXYZ(1, c.x, wy + 0.08 + dip, c.z); p.needsUpdate = true;
+}
+// the catch: what it is, shown leaping out of the water, and kept
+async function landCatch() {
+  let kind = null;
+  if (ONLINE && typeof myUid !== "undefined" && myUid) { try { const { data, error } = await ONLINE.rpc("gill_fish_catch"); if (!error && data && data.kind) kind = data.kind; else if (error && !(typeof missingFn === "function" && missingFn(error))) { toast(error.message || "The fish got away.", 2.5); return; } } catch (e) { } }
+  kind = kind || fishRoll();
+  const K = FISH_KINDS[kind] || FISH_KINDS.koi;
+  life.catch = life.catch || {}; life.catch[kind] = (life.catch[kind] || 0) + 1; giveItem("fish"); lifeSave();
+  popText(`${FISH_TIER[K.tier].toUpperCase()}: ${K.name.toUpperCase()}`); sfxUnlock();
+  pushMsg("note", `You caught a ${K.name} (${FISH_TIER[K.tier].toLowerCase()}). Sell your catch at Fresh Catch, in the Web app on your phone.`, 5);
+  // up out of the water and into his hands
+  const c = CAST.on, at = c ? { x: c.x, z: c.z } : { x: koda.pos.x, z: koda.pos.z }, f = await fishSpawn(kind, at.x, at.z, WATER_TOP, WATER_TOP, false); if (!f) return;
+  f.sp = 0; f.tx = f.x; f.tz = f.z; FISH.list.splice(FISH.list.indexOf(f), 1);
+  const t0 = performance.now(), fly = () => { const u = Math.min(1, (performance.now() - t0) / 900), x = at.x + (koda.pos.x - at.x) * u, z = at.z + (koda.pos.z - at.z) * u, y = WATER_TOP + Math.sin(u * Math.PI) * 1.8 + u * (koda.pos.y + 1.2 - WATER_TOP);
+    f.root.position.set(x, y, z); f.root.rotation.z = Math.sin(u * 30) * 0.5; f.mixer.update(0.03); if (u < 1) requestAnimationFrame(fly); else setTimeout(() => scene.remove(f.root), 250); };
+  fly();
+}
+// the old quick fishing gets the rod, the line, the float and a real fish on the end
+{
+  const _act = action;
+  action = function () {
+    if (typeof fishing !== "undefined" && fishing && fishing.bite) { fishing = null; castHide(); landCatch(); return true; }
+    const r = _act.apply(this, arguments);
+    if (typeof fishing !== "undefined" && fishing && !CAST.on && koda) {
+      // the float lands on the water in front of him (the nearest wet spot ahead)
+      const f = forward(koda); let x = koda.pos.x + f.x * 5, z = koda.pos.z + f.y * 5;
+      for (let d = 2; d <= 9; d += 0.5) { const tx = koda.pos.x + f.x * d, tz = koda.pos.z + f.y * d; if (onRiver(tx, tz, 0) || (typeof placed !== "undefined" && placed.some(m => m.rec.kind === "tile" && Math.abs(m.rec.x - tx) < 1.1 && Math.abs(m.rec.z - tz) < 1.1))) { x = tx; z = tz; break; } }
+      castShow(x, z);
+    }
+    return r;
+  };
+}
+
+/* ---------- each moment ---------- */
+{ const _tt = townTick; townTick = function (dt) { _tt(dt); try { if (!GG || !koda || state !== "play") return; const now = performance.now();
+  if (now - FISH.at > 2500) { FISH.at = now; fishWater(); crystalsTick(); crystalsGlow(); }
+  fishSwim(dt); castTick(dt); } catch (e) { } }; }
+
+/* ---------- people in the distance ----------
+   Past the people who walk the streets near you, the towns still look lived in: little groups standing on the
+   pavements, chatting outside the shops and the taxi ranks, and people walking along, all the way out to the edge of
+   what you can see. They are simple figures (shirt, trousers, skin, each their own colours), three drawings for all of
+   them, the same corridor way as the far houses and traffic. Up close (inside CROWD.NEAR) they give way to the real
+   people. Rules (tweak here): CROWD.N how many, CROWD.NEAR / CROWD.FAR where they show. */
+const CROWD = { N: phone ? 140 : 420, NEAR: 70, FAR: phone ? 420 : 700, made: false, list: [], ims: null, at: null };
+function crowdMake() {
+  if (CROWD.made || !GG) return; CROWD.made = true;
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+  const shirt = fzGeo([{ g: fzC(0.2, 0.17, 0.62, 7), p: [0, 1.12, 0], s: [1, 1, 0.7], c: WHITE }, { g: fzC(0.055, 0.05, 0.55, 5), p: [0.24, 1.08, 0], r: [0, 0, 0.12], c: WHITE }, { g: fzC(0.055, 0.05, 0.55, 5), p: [-0.24, 1.08, 0], r: [0, 0, -0.12], c: WHITE }]);
+  const skin = fzGeo([{ g: fzS(0.12, 8, 6), p: [0, 1.63, 0.01], s: [0.9, 1.1, 1], c: WHITE }, { g: fzC(0.05, 0.05, 0.1, 5), p: [0, 1.48, 0], c: WHITE }, { g: fzS(0.05, 5, 4), p: [0.27, 0.78, 0], c: WHITE }, { g: fzS(0.05, 5, 4), p: [-0.27, 0.78, 0], c: WHITE }]);
+  const legs = fzGeo([{ g: fzC(0.08, 0.065, 0.82, 6), p: [0.09, 0.41, 0], c: WHITE }, { g: fzC(0.08, 0.065, 0.82, 6), p: [-0.09, 0.41, 0], c: WHITE }, { g: fzB(0.38, 0.14, 0.22), p: [0, 0.84, 0], c: WHITE }, { g: fzB(0.11, 0.07, 0.24), p: [0.09, 0.035, 0.04], c: 0x222222 }, { g: fzB(0.11, 0.07, 0.24), p: [-0.09, 0.035, 0.04], c: 0x222222 }]);
+  CROWD.ims = [shirt, skin, legs].map(g => { const im = new THREE.InstancedMesh(g, mat, CROWD.N); im.count = 0; im.frustumCulled = false; im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CROWD.N * 3).fill(1), 3); scene.add(im); return im; });
+}
+const CROWD_SHIRTS = [0xe63946, 0xf1faee, 0x1d3557, 0xffb703, 0x2a9d8f, 0x6a4c93, 0xf4a261, 0x111111, 0x8ecae6, 0xd62828, 0x588157, 0xff70a6], CROWD_SKIN = [0x5a3a26, 0x6e4630, 0x8a5a3c, 0x3d2618, 0xa06b47, 0xc68e64], CROWD_PANTS = [0x1f2a44, 0x2b2b2b, 0x5c4a3a, 0x3a5a7a, 0xd8d2c4, 0x4a4a52];
+// where people would be: the pavements of town streets, busiest at the shops, ranks and stations
+function crowdFill(cx, cz) {
+  CROWD.list = []; const rr = rng(Math.floor(cx / 200) * 7919 + Math.floor(cz / 200) * 104729);
+  const busy = GG_HOUSES.filter(h => /mall|shopstrip|taxirank|trainstation|market|spaza|shebeen|tuckshop|filling|clinic|school|church/.test(h.type) && Math.hypot(h.x - cx, h.z - cz) < CROWD.FAR && Math.hypot(h.x - cx, h.z - cz) > CROWD.NEAR * 0.6);
+  for (const h of busy) {
+    if (CROWD.list.length >= CROWD.N - 6) break;
+    if (rr() > (/mall|taxirank|trainstation|market/.test(h.type) ? 0.9 : 0.45)) continue;
+    const yaw = h.yaw ?? (typeof ggFacing === "function" ? ggFacing(h) : 0), out = (h.d || 10) / 2 + 2.5, gx = h.x + Math.sin(yaw) * out, gz = h.z + Math.cos(yaw) * out;
+    if (onRoad(gx, gz, 0.4)) continue;
+    const n = 2 + Math.floor(rr() * (/mall|taxirank|trainstation|market/.test(h.type) ? 6 : 3));
+    for (let i = 0; i < n; i++) { const a = rr() * 6.28, r = 0.6 + rr() * 1.4, x = gx + Math.cos(a) * r, z = gz + Math.sin(a) * r;
+      CROWD.list.push({ x, z, yaw: Math.atan2(gx - x, gz - z) + (rr() - 0.5) * 0.8, s: 0.92 + rr() * 0.16, c: [CROWD_SHIRTS[Math.floor(rr() * 12)], CROWD_SKIN[Math.floor(rr() * 6)], CROWD_PANTS[Math.floor(rr() * 6)]], ph: rr() * 6.28, walk: 0 }); }
+  }
+  // and people walking along the town streets
+  const roads = WD.roads.filter(r => r.town && r.points.length > 1);
+  for (let t = 0; t < 400 && CROWD.list.length < CROWD.N; t++) {
+    const r = roads[Math.floor(rr() * roads.length)]; if (!r) break; const k = Math.floor(rr() * (r.points.length - 1)), [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az); if (L < 6) continue;
+    const u = rr(), ux = (bx - ax) / L, uz = (bz - az) / L, sd = rr() < 0.5 ? 1 : -1, off = r.width / 2 + 1.6, x = ax + ux * L * u - uz * off * sd, z = az + uz * L * u + ux * off * sd, d = Math.hypot(x - cx, z - cz);
+    if (d < CROWD.NEAR || d > CROWD.FAR || onRoad(x, z, 0.2)) continue;
+    const dir = rr() < 0.5 ? 1 : -1;
+    CROWD.list.push({ x, z, yaw: Math.atan2(ux * dir, uz * dir), s: 0.92 + rr() * 0.16, c: [CROWD_SHIRTS[Math.floor(rr() * 12)], CROWD_SKIN[Math.floor(rr() * 6)], CROWD_PANTS[Math.floor(rr() * 6)]], ph: rr() * 6.28, walk: 1.2 + rr() * 0.4, vx: ux * dir, vz: uz * dir, x0: x, z0: z, run: 0 });
+  }
+  const col = new THREE.Color();
+  CROWD.list.forEach((p, i) => CROWD.ims.forEach((im, j) => im.setColorAt(i, col.setHex(p.c[j]))));
+  for (const im of CROWD.ims) im.instanceColor.needsUpdate = true;
+  CROWD.at = { x: cx, z: cz };
+}
+const _crm = new THREE.Matrix4(), _cq2 = new THREE.Quaternion(), _cv2 = new THREE.Vector3(), _cs2 = new THREE.Vector3(), _cu = new THREE.Vector3(0, 1, 0);
+function crowdTick(dt) {
+  if (!GG || !koda || state !== "play") { if (CROWD.ims) for (const im of CROWD.ims) im.visible = false; return; }
+  crowdMake(); if (!CROWD.ims) return;
+  const inside = (typeof INSIDE !== "undefined" && INSIDE.in) || (typeof TUN !== "undefined" && TUN.inside);
+  for (const im of CROWD.ims) im.visible = !inside;
+  const px = koda.pos.x, pz = koda.pos.z;
+  if (!CROWD.at || Math.hypot(px - CROWD.at.x, pz - CROWD.at.z) > 150) crowdFill(px, pz);
+  const t = performance.now() / 1000; let n = 0;
+  for (const p of CROWD.list) {
+    if (p.walk) { p.run += p.walk * dt; if (p.run > 40) { p.run = 0; } p.x = p.x0 + p.vx * p.run; p.z = p.z0 + p.vz * p.run; }
+    const d = Math.hypot(p.x - px, p.z - pz); if (d < CROWD.NEAR || d > CROWD.FAR) continue;   // up close the real people take over
+    const bob = p.walk ? Math.abs(Math.sin(t * 7 + p.ph)) * 0.04 : 0, sway = p.walk ? 0 : Math.sin(t * 0.8 + p.ph) * 0.15;
+    _cq2.setFromAxisAngle(_cu, p.yaw + sway); _crm.compose(_cv2.set(p.x, groundAt(p.x, p.z) + bob, p.z), _cq2, _cs2.set(p.s, p.s, p.s));
+    for (const im of CROWD.ims) im.setMatrixAt(n, _crm);
+    for (let j = 0; j < 3; j++) CROWD.ims[j].setColorAt(n, _zc.setHex(p.c[j]));   // its own colours go with it, whichever slot it's in
+    n++;
+  }
+  for (const im of CROWD.ims) { im.count = n; im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true; }
+}
+{ const _tt = townTick; townTick = function (dt) { _tt(dt); try { crowdTick(dt); } catch (e) { } }; }
 // boot log: the first 40 frames, split into the game's own work and the drawing
 {
   let n = 0; const f0 = frame;

@@ -231,13 +231,17 @@ clues.rooms = (CL.rooms || []).map(r => { const id = r.id.replace("room-", ""), 
       const hx = end[0] - prev[0], hz = end[1] - prev[1], hl = Math.hypot(hx, hz) || 1;
       let best = null;
       for (const o of ground) { if (o === r) continue; const n = nearOn(o, end[0], end[1]); if (!n || n.d > JOIN_MAX) continue;
-        const cos = ((n.x - end[0]) * hx + (n.z - end[1]) * hz) / (hl * (n.d || 1)); if (cos < 0.35) continue;   // ahead of it, not behind or off to the side
+        const cos = ((n.x - end[0]) * hx + (n.z - end[1]) * hz) / (hl * (n.d || 1)); if (cos < (n.d < 46 ? -0.1 : 0.35)) continue;   // ahead of it (or, when it's close, off to the side: a street stopping just short of the one beside it), never behind
         if (!best || n.d < best.d) best = n; }
       if (!best) continue;
       // never through a house: the new stretch must run over open ground
+      // never through a building; a small home standing in the way of a street left short of its junction makes way
+      // for the street (the town's roads must all join up), anything bigger and the street stays as it is
+      const SMALL = new Set(["rdp", "rdp2", "matchbox", "wendy", "townhouse", "tuscan", "spaza", "tuckshop"]), moves = [];
       const L = best.d, clear = (() => { for (let u = 2; u < L - 1; u += 2) { const x = end[0] + (best.x - end[0]) * u / L, z = end[1] + (best.z - end[1]) * u / L;
-        for (const t of G.towns) for (const h of t.houses || []) if (Math.abs(h.x - x) < (h.w || 8) / 2 + 2 && Math.abs(h.z - z) < (h.d || 8) / 2 + 2) return false; } return true; })();
-      if (!clear) continue;
+        for (const t of G.towns) for (const h of t.houses || []) if (Math.abs(h.x - x) < (h.w || 8) / 2 + 1 && Math.abs(h.z - z) < (h.d || 8) / 2 + 1) { if (!SMALL.has(h.type)) return false; if (!moves.some(m => m.h === h)) moves.push({ t, h }); } } return true; })();
+      if (!clear || moves.length > 3) continue;
+      for (const { t, h } of moves) { const i = t.houses.indexOf(h); if (i >= 0) t.houses.splice(i, 1); }
       const pt = [+best.x.toFixed(1), +best.z.toFixed(1)];
       if (e) P.push(pt); else P.unshift(pt);
       (G.joined = G.joined || []).push({ road: r.id, at: pt, gap: +best.d.toFixed(1) });
