@@ -196,6 +196,44 @@ clues.rooms = (CL.rooms || []).map(r => { const id = r.id.replace("room-", ""), 
     }
   }
 }
+// NO JOGS. Two map sheets that meet a little out of line leave a road stepping sideways at the seam (a short
+// square leg between two parallel stretches), which reads as a notch in the tar. The step becomes a long, gentle
+// S-bend instead: the road eases across over several times the offset and meets the next road head on.
+{
+  const ground = G.roads.filter(r => (r.level || "ground") === "ground" && r.points.length >= 2 && r.cls !== "driveway");
+  const ends = []; for (const r of ground) for (const e of [0, 1]) ends.push({ r, e, p: e ? r.points[r.points.length - 1] : r.points[0] });
+  const done = new Set(); let eased = 0;
+  for (const A0 of ends) {
+    const a = A0.r; if (done.has(a.id + A0.e)) continue;
+    const E = A0.p, B0 = ends.find(o => o.r !== a && Math.hypot(o.p[0] - E[0], o.p[1] - E[1]) < 3); if (!B0) continue;
+    // which way the other road leaves the seam
+    const BP = B0.e ? B0.r.points.slice().reverse() : B0.r.points; let q = BP.find(p => Math.hypot(p[0] - E[0], p[1] - E[1]) >= 8); if (!q) continue;
+    let dx = q[0] - E[0], dz = q[1] - E[1], dl = Math.hypot(dx, dz); dx /= dl; dz /= dl;
+    // this road, walked back from the seam: the leg, then the stretch running parallel to the other road
+    const A = A0.e ? a.points.slice() : a.points.slice().reverse(), n = A.length;
+    let i = n - 2, leg = 0;
+    const par = k => { const ux = A[k + 1][0] - A[k][0], uz = A[k + 1][1] - A[k][1], L = Math.hypot(ux, uz) || 1; return (ux * dx + uz * dz) / L >= 0.97 && L > 0.5; };
+    while (i >= 0 && !par(i)) { leg += Math.hypot(A[i + 1][0] - A[i][0], A[i + 1][1] - A[i][1]); i--; }
+    if (i < 0 || leg < 0.5 || leg > 45) continue;
+    const O = A[i + 1], nx = -dz, nz = dx, off = (E[0] - O[0]) * nx + (E[1] - O[1]) * nz, g = (E[0] - O[0]) * dx + (E[1] - O[1]) * dz;
+    if (Math.abs(off) < 1.5 || Math.abs(off) > 40 || g < -5 || g > 45) continue;
+    let k = i, avail = 0; while (k >= 0 && par(k)) { avail += Math.hypot(A[k + 1][0] - A[k][0], A[k + 1][1] - A[k][1]); k--; }
+    const S = Math.min(Math.max(5 * Math.abs(off), 40), avail + g - 1); if (S < 4 * Math.abs(off)) continue;   // too tight to ease gently: leave it
+    const s0 = g - S, sOf = p => (p[0] - O[0]) * dx + (p[1] - O[1]) * dz;
+    let cut = i + 1; while (cut > 0 && sOf(A[cut]) > s0) cut--;
+    const out = A.slice(0, cut + 1), STEPS = Math.max(10, Math.round(S / 6));
+    for (let t = 0; t <= STEPS; t++) { const u = t / STEPS, w = u * u * (3 - 2 * u), s = s0 + u * S; out.push([+(O[0] + dx * s + nx * off * w).toFixed(1), +(O[1] + dz * s + nz * off * w).toFixed(1)]); }
+    out[out.length - 1] = E.slice();
+    // a road joining the old corner would come adrift: leave that seam as it is
+    const gone = A.slice(cut + 1, n - 1);
+    if (ends.some(o => o.r !== a && o.r !== B0.r && gone.some(p => Math.hypot(p[0] - o.p[0], p[1] - o.p[1]) < 8 + (o.r.width || 8) / 2))) continue;
+    // never through a house: the eased stretch must run over open ground
+    const hw = (a.width || 8) / 2 + 1;
+    if (out.slice(cut + 1).some(([x, z]) => G.towns.some(t => (t.houses || []).some(h => Math.abs(h.x - x) < (h.w || 8) / 2 + hw && Math.abs(h.z - z) < (h.d || 8) / 2 + hw)))) continue;
+    a.points = A0.e ? out : out.reverse(); done.add(a.id + A0.e); done.add(B0.r.id + B0.e); eased++;
+    (G.eased = G.eased || []).push({ road: a.id, cls: a.cls, to: B0.r.id, ta: a.town || "", tb: B0.r.town || "", at: E, off: +off.toFixed(1), over: Math.round(S) });
+  }
+}
 // FLOWING CORNERS. Two roads of the same kind that just meet end to end (an L, nothing else joining there) become one
 // road, so its lines run round the bend instead of crossing over each other; then every sharp bend in a road is
 // rounded off (wider roads, wider curves). A bend where another road joins stays a corner, so nothing comes adrift.

@@ -376,7 +376,28 @@ function ridgeAt(x, z) {
   return (D[j * W + i] * (1 - u) + D[j * W + i + 1] * u) * (1 - v) + (D[(j + 1) * W + i] * (1 - u) + D[(j + 1) * W + i + 1] * u) * v;
 }
 const RIDGE = { minX: 0, maxX: 0, minZ: 0, maxZ: 0, top: 999, base: 0, walk: false, ridge: true, mats: [] };
+// The ground you see is one sheet of triangles about 14 m across (buildGround). Everything that stands on the land
+// (roads, paving, grass, Koda, cars) asks terrainAt, so terrainAt reads that same sheet, triangle for triangle:
+// nothing is ever buried under the land or floats over a hollow in it. (The finer 6 m heights are only sampled
+// to make the sheet.)
+const MESHG = GG ? (() => { const pad = 120, W = WORLD_W + pad * 2, H = WORLD_H + pad * 2, sx = Math.round(W / 14), sz = Math.round(H / 14);
+  return { x0: -pad, z0: -pad, dx: W / sx, dz: H / sz, nx: sx + 1, nz: sz + 1, data: new Float32Array((sx + 1) * (sz + 1)), ready: false }; })() : null;
+function meshResample(x0 = -1e9, z0 = -1e9, x1 = 1e9, z1 = 1e9) {
+  const M = MESHG; M.ready = true;
+  const i0 = Math.max(0, Math.floor((x0 - M.x0) / M.dx)), i1 = Math.min(M.nx - 1, Math.ceil((x1 - M.x0) / M.dx)), j0 = Math.max(0, Math.floor((z0 - M.z0) / M.dz)), j1 = Math.min(M.nz - 1, Math.ceil((z1 - M.z0) / M.dz));
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) M.data[j * M.nx + i] = terrainFine(clamp(M.x0 + i * M.dx, 0, WORLD_W), clamp(M.z0 + j * M.dz, 0, WORLD_H));
+}
 function terrainAt(x, z) {
+  if (!MESHG) return terrainFine(x, z);
+  for (const q of S.quadrants) if (x >= q.x0 && x <= q.x0 + q.w && z >= q.z0 && z <= q.z0 + q.d) return q.elev;
+  if (TUNNELS) { const f = tunnelFloor(x, z); if (f !== null) return f; }   // inside a tunnel, its floor
+  const M = MESHG; if (!M.ready) meshResample();
+  const fx = clamp((x - M.x0) / M.dx, 0, M.nx - 1.001), fz = clamp((z - M.z0) / M.dz, 0, M.nz - 1.001), i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j, D = M.data, W = M.nx;
+  const h00 = D[j * W + i], h10 = D[j * W + i + 1], h01 = D[(j + 1) * W + i], h11 = D[(j + 1) * W + i + 1];
+  // the sheet's two triangles per square meet along the diagonal from (i, j+1) to (i+1, j)
+  return u + v <= 1 ? h00 + (h10 - h00) * u + (h01 - h00) * v : h11 + (h01 - h11) * (1 - u) + (h10 - h11) * (1 - v);
+}
+function terrainFine(x, z) {
   for (const q of S.quadrants) if (x >= q.x0 && x <= q.x0 + q.w && z >= q.z0 && z <= q.z0 + q.d) return q.elev;
   const fx = clamp(x / TH.cell, 0, TH.w - 1.001), fz = clamp(z / TH.cell, 0, TH.h - 1.001);
   if (TUNNELS) { const f = tunnelFloor(x, z); if (f !== null) return f; }   // inside a tunnel, its floor
@@ -654,6 +675,13 @@ function streetLampTemplate(poleGeo, poleMat, bulbGeo) {
   return (streetLampTemplate.T = T);
 }
 const lampBulbMat = new THREE.MeshStandardMaterial({ color: 0xffd28a, emissive: 0xffb04a, emissiveIntensity: 0.2 });
+// a round patch of road laid over the land (a road's end)
+function roadCap(x, z, R, y, mat) {
+  const N = 20, pos = [x, terrainAt(x, z) + y, z], uv = [0.5, 0], idx = [];
+  for (let i = 0; i <= N; i++) { const a = i / N * Math.PI * 2, px = x + Math.cos(a) * R, pz = z + Math.sin(a) * R; pos.push(px, terrainAt(px, pz) + y, pz); uv.push(0.5 + Math.cos(a) * 0.5, Math.sin(a) * R / (R * 2)); if (i) idx.push(0, i + 1, i); }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, mat); m.receiveShadow = true; scene.add(m); return m;
+}
 function ribbon(points, width, y, mat, step = 3) {
   // A strip laid over the land along a path of points.
   const pos = [], uv = [], idx = [];
@@ -663,11 +691,18 @@ function ribbon(points, width, y, mat, step = 3) {
     const L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / step));
     if (L < 1e-6) continue;
     const nx = -(bz - az) / L, nz = (bx - ax) / L;
+    // at a bend the edge points sit on the mitre (the two stretches' sides meet there), so the outside of a bend
+    // never opens a notch and the inside never folds over
+    const miter = end => { const j = end ? k + 1 : k, o = end ? points[k + 2] : points[k - 1]; if (!o) return [nx, nz, 1];
+      const ox = end ? o[0] - bx : ax - o[0], oz = end ? o[1] - bz : az - o[1], ol = Math.hypot(ox, oz); if (ol < 1e-6) return [nx, nz, 1];
+      let mx = nx + -oz / ol, mz = nz + ox / ol; const ml = Math.hypot(mx, mz); if (ml < 1e-3) return [nx, nz, 1]; mx /= ml; mz /= ml;
+      return [mx, mz, Math.min(2.5, 1 / Math.max(0.4, mx * nx + mz * nz))]; };
+    const M0 = miter(false), M1 = miter(true);
     for (let s = 0; s <= n; s++) {
       if (k > 0 && s === 0 && pos.length) continue;
-      const t = s / n, cx = ax + (bx - ax) * t, cz = az + (bz - az) * t;
+      const t = s / n, cx = ax + (bx - ax) * t, cz = az + (bz - az) * t, M = s === 0 ? M0 : s === n ? M1 : null, ex = M ? M[0] * M[2] : nx, ez = M ? M[1] * M[2] : nz;
       for (const side of [-1, 1]) {
-        const px = cx + nx * width / 2 * side, pz = cz + nz * width / 2 * side;
+        const px = cx + ex * width / 2 * side, pz = cz + ez * width / 2 * side;
         pos.push(px, terrainAt(px, pz) + y, pz);
         uv.push(side < 0 ? 0 : 1, (run + L * t) / width);
       }
@@ -807,6 +842,8 @@ function buildGround() {
     // Laid right on the land, so feet stand on the road, not in it.
     ribbon(r.points, r.width + 1.2, 0.03, kerbMat);
     ribbon(r.points, r.width, 0.05, roadMat);
+    // round ends: where a road runs into another at an angle its square end left small notches of verge
+    for (const p of [r.points[0], r.points[r.points.length - 1]]) { roadCap(p[0], p[1], (r.width + 1.2) / 2, 0.03, kerbMat); roadCap(p[0], p[1], r.width / 2, 0.05, roadMat); }
     const dm = ribbon(r.points, 0.25, 0.07, dashMat, 3); dm.receiveShadow = false;
     dm.geometry.attributes.uv.array.forEach((v, i, a) => { if (i % 2) a[i] = v * 0.25 / 6; });
   }
@@ -1718,7 +1755,7 @@ BOOTLOG("game_gg.js");
    stand at any time: as you travel, the town ahead is built and the one behind is taken down, so the
    whole of Gauteng fits on a phone. */
 const GG_MODEL = { rdp: ["rdp", 4.2, 9], rdp2: ["rdp2", 4.6, 10], matchbox: ["matchbox", 5, 9], wendy: ["wendy", 2.9, 6], townhouse: ["townhouse", 7, 13], tuscan: ["tuscan", 8, 17],
-  apartments: ["apartments", 16, 15], flats: ["flats", 14, 14], hostelblock: ["hostelblock", 10, 22], office: ["office", 40, 17], warehouse: ["warehouse", 9, 24], shopstrip: ["shopstrip", 5, 20],
+  apartments: ["apartments", 16, 15], flats: ["flats", 14, 14], hostelblock: ["hostelblock", 10, 22], office: ["office", 40, 17], warehouse: ["warehouse", 15, 26], shopstrip: ["shopstrip", 5, 20],
   spaza: ["spaza", 3.4, 7], tuckshop: ["tuckshop", 3.5, 6], shebeen: ["shebeen", 4.6, 11], church: ["church", 11, 18], clinic: ["clinic", 5.2, 15], school: ["school", 5.6, 20], library: ["library", 8, 16],
   hospital: ["hospital", 12, 22], firestation: ["firestation", 8, 16], studio: ["studio", 6, 12], gym: ["gym", 7, 14], mall: ["mall", 12, 30], ghosthouse: ["ghosthouse", 12, 18],
   taxirank: ["taxirank", 6, 24], filling: ["filling", 6, 18], trainstation: ["trainstation", 9, 34], shisanyama: ["shisanyama", 5, 14] };
@@ -1798,6 +1835,11 @@ function ggSignalTick(dt) {
     if (h.type !== "trafficlight" || !h.lens || !h.made || Math.abs(h.x - koda.pos.x) > 160 || Math.abs(h.z - koda.pos.z) > 160) continue;
     // the junction it stands at (the one the cars obey); off on its own, it keeps its own time
     if (h.node === undefined && typeof NET !== "undefined" && NET.nodes.length) { h.node = null; { let bd = 32; for (const n of NET.nodes) { if (!n.lit) continue; const d = Math.hypot(n.x - h.x, n.z - h.z); if (d < bd) { bd = d; h.node = n; } } } }
+    // a light the map maker left where no lit junction is any more (the roads moved), or one standing right where a
+    // junction's own light already is: not shown
+    if (h.hideChecked !== true && h.node !== undefined && (!h.node || h.node.heads)) { h.hideChecked = true; const twin = h.node && h.node.heads.some(o => Math.hypot(o.h.position.x - h.x, o.h.position.z - h.z) < 6);
+      if (!h.node || twin) { ggUnmake(h); h.gone = true; } }
+    if (h.gone) continue;
     const c = h.node && typeof lightFor === "function" ? lightFor(h.node, h.yaw || 0) : (() => { const t = (performance.now() / 1000 + h.x * 0.13) % 30; return t < 13 ? "g" : t < 16 ? "a" : "r"; })();
     for (const k of ["r", "a", "g"]) { const want = k === c ? SIGNAL.on[k] : SIGNAL.off[k]; if (h.lens[k].material !== want) h.lens[k].material = want; }
   }
@@ -1834,9 +1876,19 @@ function ggGroundExtras() {
   for (const t of GG.towns) for (const b of t.blocks) { const kind = PAVE[b.type]; if (!kind) continue;
     // one texture and material per kind of paving (phones only allow so many drawn textures), tiled by the plane's own UVs
     const mat = GG_PAVE_MAT[kind] || (GG_PAVE_MAT[kind] = new THREE.MeshStandardMaterial({ map: groundTexture(kind), roughness: 0.85, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 1.5 }));
-    const geo = new THREE.PlaneGeometry(b.w, b.d), uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * b.w / 8, uv.getY(i) * b.d / 8);
-    const m = new THREE.Mesh(geo, mat);
-    m.rotation.x = -Math.PI / 2; m.position.set(b.x + b.w / 2, terrainAt(b.x + b.w / 2, b.z + b.d / 2) + 0.02, b.z + b.d / 2); m.receiveShadow = true; scene.add(m); }
+    // laid over the land in 2 m squares, following its rise and fall, and only off the roads: the paving runs up to
+    // the kerb and stops, so it never lies over the tar
+    const C = 2, pos = [], uvs = [], idx = [], nx = Math.ceil(b.w / C), nz = Math.ceil(b.d / C);
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const x0 = b.x + i * C, z0 = b.z + j * C, x1 = Math.min(b.x + b.w, x0 + C), z1 = Math.min(b.z + b.d, z0 + C), rd = roadDist((x0 + x1) / 2, (z0 + z1) / 2);
+      const quad = (a0, c0, a1, c1) => { const n = pos.length / 3; for (const [x, z] of [[a0, c0], [a1, c0], [a1, c1], [a0, c1]]) { pos.push(x, terrainAt(x, z) + 0.01, z); uvs.push(x / 8, z / 8); } idx.push(n, n + 2, n + 1, n, n + 3, n + 2); };
+      if (rd.d < rd.half - 1.6) continue;                       // under the road
+      if (rd.d > rd.half + 1.8) { quad(x0, z0, x1, z1); continue; }   // clear of it
+      // along the kerb: in half-metre pieces, so the edge follows the road (the kerb strip covers what's left)
+      for (let v = z0; v < z1 - 1e-6; v += 0.5) for (let u = x0; u < x1 - 1e-6; u += 0.5) { const r2 = roadDist(u + 0.25, v + 0.25); if (r2.d > r2.half + 0.15) quad(u, v, Math.min(x1, u + 0.5), Math.min(z1, v + 0.5)); } }
+    if (!pos.length) continue;
+    const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2)); geo.setIndex(idx); geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; scene.add(m); }
   // parks: trees across the grass, one for about every 500 square metres
   for (const t of GG.towns) for (const b of t.blocks.filter(b => b.type === "park")) { const n = Math.min(30, Math.round(b.w * b.d / 500));
     for (let i = 0; i < n; i++) { const r1 = Math.abs(Math.sin((b.x + i) * 12.9898 + b.z * 78.233) * 43758.5453) % 1, r2 = Math.abs(Math.sin(b.x * 3.1 + (b.z + i) * 17.7) * 9631.17) % 1;
@@ -1927,7 +1979,10 @@ function ggRails() {
     const segs = []; let len = 0; for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az); segs.push({ ax, az, bx, bz, L, s0: len }); len += L; }
     if (len > 60) GG_TRAINS.push({ r, segs, len, s: Math.random() * len, dir: 1, cars: [], made: false, wait: 0 }); }
   // a platform stands off the road: if the road now runs over its spot (roads were widened), it steps aside to the nearest clear ground
-  for (const k of GG.marks.filter(k => k.type === "station")) { const at = { x: k.x, z: k.z }; clearOfRoads(at, 7, 30, false); placeBuilding("x-station", at.x, at.z, (k.rot || 0) * Math.PI / 2, 4.5, 30, true, true); }
+  for (const k of GG.marks.filter(k => k.type === "station")) { const at = { x: k.x, z: k.z }, free = (x, z, r) => !GG_HOUSES.some(h => Math.abs(h.x - x) < (h.w || 8) / 2 + r && Math.abs(h.z - z) < (h.d || 8) / 2 + r);
+    // the whole platform (30 m long) on open ground; where there's no room that big, a short one (12 m) by the street
+    let foot = 30; if (!clearOfRoads(at, 16, 90, false, free)) { at.x = k.x; at.z = k.z; foot = 12; if (!clearOfRoads(at, 7, 60, false, free)) continue; }
+    placeBuilding("x-station", at.x, at.z, (k.rot || 0) * Math.PI / 2, foot === 30 ? 4.5 : 3.2, foot, true, true); }
 }
 function ggTrackAt(t, s) { s = clamp(s, 0, t.len); const g = t.segs.find(g => s <= g.s0 + g.L) || t.segs[t.segs.length - 1], u = (s - g.s0) / (g.L || 1);
   return { x: g.ax + (g.bx - g.ax) * u, z: g.az + (g.bz - g.az) * u, yaw: Math.atan2(g.bx - g.ax, g.bz - g.az) }; }
@@ -1974,11 +2029,12 @@ function ggLampTick() {
 }
 // The map, in the map maker's colours: the land, the water, and every block in its own colour.
 let GG_MAPIMG = null;
+const FOREST_DOT = [16, 54, 26];   // on the big map, forests are speckled with treetops
 function ggMapImage() {
   if (GG_MAPIMG) return GG_MAPIMG;
   const S = 4, c = document.createElement("canvas"); c.width = Math.ceil(WORLD_W / S); c.height = Math.ceil(WORLD_H / S);
-  const g = c.getContext("2d"), img = g.createImageData(c.width, c.height), COL = { m: [90, 74, 107], h: [75, 90, 67], f: [47, 90, 58], v: [107, 106, 58], d: [138, 106, 62], w: [36, 71, 110] };
-  for (let j = 0; j < c.height; j++) for (let i = 0; i < c.width; i++) { const k = (j * c.width + i) * 4, col = COL[GGR.at(i * S, j * S)] || COL.v; img.data[k] = col[0]; img.data[k + 1] = col[1]; img.data[k + 2] = col[2]; img.data[k + 3] = 255; }
+  const g = c.getContext("2d"), img = g.createImageData(c.width, c.height), COL = { m: [90, 74, 107], h: [75, 90, 67], f: [30, 80, 42], v: [107, 106, 58], d: [138, 106, 62], w: [36, 71, 110] };
+  for (let j = 0; j < c.height; j++) for (let i = 0; i < c.width; i++) { const k = (j * c.width + i) * 4, kind = GGR.at(i * S, j * S), col = kind === "f" && ((i * 7 + j * 13) % 5 === 0 || (i * 3 + j * 11) % 7 === 0) ? FOREST_DOT : COL[kind] || COL.v; img.data[k] = col[0]; img.data[k + 1] = col[1]; img.data[k + 2] = col[2]; img.data[k + 3] = 255; }
   g.putImageData(img, 0, 0);
   const BC = { township: "#7d5a3c", suburb: "#4f7a55", cbd: "#5d6578", flats: "#6e5a80", industrial: "#6b6457", market: "#8a4f63", school: "#5f7a8a", park: "#3e6e46", farm: "#7a7a3e", base: "#4a2a8a", services: "#4f7476", land: "#3d6b5e", farmland: "#8f8a3c" };
   for (const t of GG.towns) for (const b of t.blocks) { g.fillStyle = BC[b.type] || "#555"; g.fillRect(b.x / S, b.z / S, b.w / S, b.d / S); }
@@ -2235,7 +2291,8 @@ class Actor {
       const v = this.seated.v || 0, t = performance.now() / 1000, gal = v > 6;
       const bob = v > 0.3 ? Math.abs(Math.sin(t * (gal ? 8.5 : 5.5))) * Math.min(gal ? 0.11 : 0.06, 0.012 + v * 0.006) : Math.sin(t * 1.3) * 0.006;
       this.model.position.y = this.baseY + this.seated.lift + bob; this.model.position.z = -0.12;
-      this.model.rotation.x = (this.model.rotation.x || 0) + ((gal ? 0.22 : v > 0.3 ? 0.08 : 0) + (v > 0.3 ? Math.sin(t * (gal ? 8.5 : 5.5)) * 0.03 : 0) - (this.model.rotation.x || 0)) * 0.2;
+      const lean = (MOUNT_POSE[this.seated.kind] || {}).lean || 0;
+      this.model.rotation.x = (this.model.rotation.x || 0) + (lean + (gal ? 0.22 : v > 0.3 ? 0.08 : 0) + (v > 0.3 ? Math.sin(t * (gal ? 8.5 : 5.5)) * 0.03 : 0) - (this.model.rotation.x || 0)) * 0.2;
       this.model.rotation.z = v > 0.3 ? Math.sin(t * (gal ? 4.25 : 2.75)) * 0.03 : 0;
     } else if (this.model.rotation.x || this.model.rotation.z) { this.model.rotation.x = 0; this.model.rotation.z = 0; }
   }
@@ -4549,6 +4606,13 @@ function driveCar(dt) {
   const fx = Math.sin(CAR.yaw), fz = Math.cos(CAR.yaw);
   // the stick in the car's own terms: how much ahead, how much to the side
   let ahead = input.x * fx + input.z * fz, right = input.x * fz - input.z * fx;
+  // On the keyboard the car drives the same in every view: W/Up goes, S/Down brakes and backs up, A/D steer.
+  // (The stick on a touch screen stays "push the way you want to go", seen from the camera.)
+  if (!stick.mag) { const kv = (a, b) => (keys.has(a) || keys.has(b) ? 1 : 0), kz = kv("KeyW", "ArrowUp") - kv("KeyS", "ArrowDown"), kx = kv("KeyD", "ArrowRight") - kv("KeyA", "ArrowLeft");
+    if (kz || kx) { const m = keys.has("ShiftLeft") || keys.has("ShiftRight") ? 1 : 0.8; ahead = kz * m; right = -kx; }
+    // a key is all or nothing, so the wheel turns in over about half a second and straightens as smoothly when let go
+    const want = kx ? -kx : 0; CAR.keySteer = (CAR.keySteer || 0) + (want - (CAR.keySteer || 0)) * Math.min(1, dt * (want ? 2.2 : 4));
+    if (kz || kx || Math.abs(CAR.keySteer) > 0.02) right = CAR.keySteer; }
   // A controller drives like a racing game: RT goes, LT brakes and, held once stopped, reverses.
   // The stick only steers.
   if (pad.live && performance.now() - pad.live < 500 && !stick.mag) {
@@ -7689,6 +7753,7 @@ function updateHorses(dt) {
 const MOUNT_POSE = {
   horse: { spread: 0.2, thigh: -1.25, shin: 1.35, reach: 0.8, together: 0.45, reins: true },
   scooter: { spread: 0.08, thigh: -1.4, shin: 1.45, reach: 0.7, together: 0.25 },
+  bike: { spread: 0.16, thigh: -1.15, shin: 1.55, reach: 1.05, together: 0.12, lean: 0.22 },   // leaning in over the tank, knees in, hands out on the bars
   slide: { spread: 0.12, thigh: -1.45, shin: 0.15, reach: 0.35, together: 0.3 },
   car: { spread: 0.14, thigh: -1.45, shin: 0.65, reach: 0.55, together: 0.3 }   // legs out under the dash, feet on the pedals, not hanging through the floor
 };
@@ -8804,11 +8869,12 @@ function applyDig(i, j, by) {
     const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= TH.w || jj >= TH.h) continue;
     TH.data[jj * TH.w + ii] -= by * (di === 0 && dj === 0 ? 1 : 0.45);
   }
+  if (typeof MESHG !== "undefined" && MESHG) meshResample(i * TH.cell - 30, j * TH.cell - 30, i * TH.cell + 30, j * TH.cell + 30);   // the land sheet takes the new heights
   const L = window.GILL_LAND; if (!L) return;
   const p = L.geo.attributes.position, cx = i * TH.cell, cz = j * TH.cell;
   for (let k = 0; k < p.count; k++) {
     const wx = p.getX(k) + WORLD_W / 2, wz = p.getZ(k) + WORLD_H / 2;
-    if (Math.abs(wx - cx) <= 6 && Math.abs(wz - cz) <= 6) p.setY(k, terrainAt(clamp(wx, 0, WORLD_W), clamp(wz, 0, WORLD_H)) - 0.05);
+    if (Math.abs(wx - cx) <= 30 && Math.abs(wz - cz) <= 30) p.setY(k, terrainAt(clamp(wx, 0, WORLD_W), clamp(wz, 0, WORLD_H)) - 0.05);
   }
   p.needsUpdate = true; L.geo.computeVertexNormals();
 }
@@ -10275,6 +10341,7 @@ async function makeCar(kind, paint) {
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(kind.len * 0.42, kind.len * 0.95), glowMat); glow.rotation.x = -Math.PI / 2; glow.position.y = -HOVER + 0.05; g.add(glow);
   scene.add(g);
   const car = { g, body, glow, kind, t: Math.random() * 10, v: 0, yaw: 0, roll: 0, pitch: 0 };
+  if (kind.ride) { glow.scale.set(0.8, 0.7, 1); }   // a bike hovers like the cars, with a slimmer glow under it
   if (!phone) { try { fitCabin(car); } catch (e) { /* no cabin, still a car */ } }
   if (!car.kind.ride && !OPEN_CARS.has(car.kind.m)) { try { glassBoxes(car); } catch (e) { /* the old window guess stays */ } }
   if (OPEN_CARS.has(car.kind.m) && car.cab) for (const k in car.cab.parts) for (const p of car.cab.parts[k]) p.visible = false;   // the remade cars have their whole cabin already
@@ -10373,6 +10440,12 @@ function buildTrafficNet() {
     const ang = n.ends.map(en => { const [px, pz] = en.at === 0 ? en.e.pts[1] : en.e.pts[en.e.pts.length - 2]; return Math.atan2(px - n.x, pz - n.z); });
     n.axis = ang[0]; n.phase = (n.id * 7.3) % 40;
   }
+  // lit junctions a few metres apart (a wide crossing drawn as two or three meeting points) are one set of lights:
+  // they share one clock and one main way, so one road is green through all of them while the other waits
+  const lit = nodes.filter(n => n.lit), seen = new Set();
+  for (const n of lit) { if (seen.has(n)) continue; const grp = [n]; seen.add(n);
+    for (let i = 0; i < grp.length; i++) for (const o of lit) if (!seen.has(o) && Math.hypot(o.x - grp[i].x, o.z - grp[i].z) < 35) { seen.add(o); grp.push(o); }
+    for (const o of grp) { o.phase = n.phase; o.axis = n.axis; } }
 }
 // The rule is public/gill/junctions.js (shared with the map maker). A junction the map maker saved with the map
 // (GG.junctions: where it is, what it gets, which ways in stop) is used as it was saved.
@@ -10446,9 +10519,16 @@ async function ggSignalHeads(n) {
     for (let k = 0; k + 1 < pts.length; k++) { const dx = pts[k + 1][0] - pts[k][0], dz = pts[k + 1][1] - pts[k][1], L = Math.hypot(dx, dz) || 1; a = Math.atan2(dx, dz);
       if (L >= left) { sx = pts[k][0] + dx * left / L; sz = pts[k][1] + dz * left / L; left = 0; break; } left -= L; sx = pts[k + 1][0]; sz = pts[k + 1][1]; }
     // on the kerb beside it: past the edge of the widest road there, and further out if that's still on a road
-    let w = Math.max(en.e.width / 2, roadDist(sx, sz).half) + 1.0, ix = sx - Math.cos(a) * w, iz = sz + Math.sin(a) * w;
-    for (let t = 0; t < 12 && onRoad(ix, iz, 0.4); t++) { w += 0.5; ix = sx - Math.cos(a) * w; iz = sz + Math.sin(a) * w; }
-    if (onRoad(ix, iz, 0.4)) continue;   // nowhere off the road to stand it: better no light than one in the traffic
+    // every way in gets its own light: on the driver's left, or on the right if the left corner is taken by
+    // another way's light or there's no ground there
+    const taken = (x, z) => n.heads.some(o => Math.hypot(o.h.position.x - x, o.h.position.z - z) < 3) || STREET_PROPS.some(sp => sp.lens && sp.m.parent && !n.heads.some(o => o.h === sp.m) && Math.hypot(sp.x - x, sp.z - z) < 3 && !(Math.abs(sp.yaw - a) < 0.3));
+    let ix, iz, ok = false;
+    for (const side of [1, -1]) {
+      let w = Math.max(en.e.width / 2, roadDist(sx, sz).half) + 1.0; ix = sx - side * Math.cos(a) * w; iz = sz + side * Math.sin(a) * w;
+      for (let t = 0; t < 12 && onRoad(ix, iz, 0.4); t++) { w += 0.5; ix = sx - side * Math.cos(a) * w; iz = sz + side * Math.sin(a) * w; }
+      if (!onRoad(ix, iz, 0.4) && !taken(ix, iz)) { ok = true; break; }
+    }
+    if (!ok) continue;   // nowhere off the road to stand it: better no light than one in the traffic
     const id = "prop:signal:" + Math.round(ix) + "," + Math.round(iz);
     if (placed.some(p => !p.city && p.rec && p.rec.label === id)) continue;   // moved or removed in the builder
     // already standing (the road network was worked out again, so this is a new junction object for the same place): reuse it
@@ -10750,7 +10830,7 @@ function carAction() {
 const carView = { was: null };
 function leaveCar() {
   const c = driving; if (!c) return; driving = null; c.blinkL = c.blinkR = c.lightsOn = false; if (typeof warpFx === "function") warpFx(koda.pos.x, koda.pos.y, koda.pos.z); if (typeof CAR !== "undefined") CAR.on = false;
-  if (koda.seated && (koda.seated.kind === "scooter" || koda.seated.kind === "car")) { koda.seated = null; koda.model.position.y = koda.baseY; koda.model.position.z = 0; koda.model.position.x = 0; }
+  if (koda.seated && (koda.seated.kind === "scooter" || koda.seated.kind === "bike" || koda.seated.kind === "car")) { koda.seated = null; koda.model.position.y = koda.baseY; koda.model.position.z = 0; koda.model.position.x = 0; }
   if (c.stolenFrom) return stolenPark(c);
   if (carView.was != null) { const w = carView.was; carView.was = null; if (cam.view === 1 && w !== 1) setView(w, true); } if (typeof saveMyFuel === "function") { c.mine = true; saveMyFuel(c); }
   c.x = koda.pos.x; c.z = koda.pos.z; c.mine = true; PARKED_CARS.push(c); setTimeout(coopRetrack, 0);
@@ -10771,7 +10851,13 @@ function updateDriving(dt) {
   if (driving.kind.ride) {
     if (!koda.seated) koda.seated = { kind: "scooter", lift: 1.5 - (koda.hipsH || 0.95) };
     // measured on the scooter: the saddle top is 0.92 m up and runs back from the middle; feet on the footboard ahead
-    if (driving.kind.m === "v-scooter") { koda.seated.lift = driving.g.position.y + 1.0 - koda.pos.y - (koda.hipsH || 0.95); koda.model.position.z = -0.25; koda.model.position.x = 0; }
+    // the saddle, measured once on the bike itself: a ray straight down a little behind its middle finds the seat top
+    if (driving.saddle === undefined) { driving.saddle = null; try { const meshes = []; driving.body.traverse(o => { if (o.isMesh) meshes.push(o); }); driving.g.updateMatrixWorld(true);
+      const bx = new THREE.Box3().setFromObject(driving.body), L = driving.kind.len, f = new THREE.Vector3(Math.sin(driving.yaw), 0, Math.cos(driving.yaw));
+      for (const back of [0.26, 0.22, 0.3, 0.18]) { const o = driving.g.position.clone().addScaledVector(f, -back * L); o.y = bx.max.y + 1; _lr.set(o, new THREE.Vector3(0, -1, 0)); _lr.far = bx.max.y - bx.min.y + 2;
+        const h = _lr.intersectObjects(meshes, false)[0]; if (h) { driving.saddle = { y: h.point.y - driving.g.position.y, z: -back * L }; break; } } } catch (e) { } }
+    const S = driving.saddle || { y: driving.kind.m === "v-scooter" ? 1.0 : 0.85, z: -0.25 };
+    koda.seated.kind = "bike"; koda.seated.lift = driving.g.position.y + S.y - koda.pos.y - (koda.hipsH || 0.95) + 0.04; koda.model.position.z = S.z; koda.model.position.x = 0;
     koda.root.visible = cam.view !== 4;
   } else {
     // In a car he sits in the driver's seat (on the right, as here), seen through the glass.
@@ -11003,13 +11089,14 @@ let HEADLAMP = null;
 // The lamps on each kind of car, found once on the model itself: a ray in from the nose and from the tail at lamp
 // height, a little in from each side, lands on the headlamp and tail-lamp; the indicators sit just outside them.
 // Each car then wears small lenses there, flush with its body, lit when its lights are on.
-const LAMP_FIT = {
+const LAMP_FIT = {   // bikes: one lamp, on the bike's middle
   "v-polo": { h: [0.63, 0.52, 0.1], t: [0.65, 0.73, 0.12] }, "v-golf": { h: [0.6, 0.55, 0.1], t: [0.67, 0.67, 0.12] },
   "v-jetta": { h: [0.62, 0.5, 0.1], t: [0.72, 0.62, 0.1] }, "v-citi": { h: [0.72, 0.32, 0.07], t: [0.67, 0.53, 0.12] },
   "v-corolla": { h: [0.62, 0.52, 0.1], t: [0.68, 0.65, 0.11] }, "v-bakkie": { h: [0.7, 0.54, 0.1], t: [0.85, 0.62, 0.1] },
   "v-police": { h: [0.68, 0.62, 0.1], t: [0.75, 0.8, 0.11] },
   "v-quantum": { f: true, h: [0.75, 0.32], t: [0.82, 0.4] }, "v-kombi": { f: true, h: [0.62, 0.3], t: [0.72, 0.35] }, "v-ambulance": { f: true, h: [0.78, 0.3], t: [0.85, 0.35] },
-  "v-truck": { f: true, h: [0.67, 0.24], t: [0.76, 0.16] }, "v-fire": { f: true, h: [0.75, 0.37], t: [0.85, 0.3] }, "v-bus": { f: true, h: [0.8, 0.22], t: [0.8, 0.3] } };
+  "v-truck": { f: true, h: [0.67, 0.24], t: [0.76, 0.16] },
+  "v-motorbike": { f: true, h: [0, 0.6], t: [0, 0.5] }, "v-scooter": { f: true, h: [0, 0.62], t: [0, 0.48] }, "v-fire": { f: true, h: [0.75, 0.37], t: [0.85, 0.3] }, "v-bus": { f: true, h: [0.8, 0.22], t: [0.8, 0.3] } };
 const KIND_LAMPS = {}, LAMP_MAT = {
   head: new THREE.MeshBasicMaterial({ color: 0xfff6dc, toneMapped: false }), tail: new THREE.MeshBasicMaterial({ color: 0x8a0a0a, toneMapped: false }),
   brake: new THREE.MeshBasicMaterial({ color: 0xff2a1a, toneMapped: false }), amber: new THREE.MeshBasicMaterial({ color: 0xffa21a, toneMapped: false }) };
@@ -14404,8 +14491,15 @@ if (GG) {
 function ggBridges() {
   if (!GG || ggBridges.made) return; ggBridges.made = true;
   const deckM = new THREE.MeshStandardMaterial({ color: 0x8c8780, roughness: 0.85 }), steel = new THREE.MeshStandardMaterial({ color: 0x5a6470, roughness: 0.45, metalness: 0.6 }), cableM = new THREE.MeshStandardMaterial({ color: 0x30343a, roughness: 0.5, metalness: 0.7 });
+  const wet = (x, z) => { try { if (onRiver(x, z, 1)) return true; } catch (e) { } const k = Math.floor(z / GGH.C) * GGH.w + Math.floor(x / GGH.C); return GGH.kind[k] === "w"; };
   for (const m of GG.marks.filter(k => k.type === "bridge")) {
-    const L = m.len || 30, W = 14, g = new THREE.Group(), y = Math.max(0.2, terrainAt(m.x, m.z) + 0.15), add = (geo, mat, x, yy, z, rx = 0, rz = 0) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, yy, z); o.rotation.set(rx, 0, rz); o.castShadow = !phone; o.receiveShadow = true; g.add(o); return o; };
+    // a bridge only stands over water, and runs the way its road runs (a marker left on dry road after the map
+    // changed would leave its railings standing across the lanes)
+    const L0 = m.len || 30, ry = typeof roadDirAt === "function" ? roadDirAt(m.x, m.z) : null, yaw = ry !== null ? ry : (m.rot || 0) % 2 ? Math.PI / 2 : 0;
+    let water = false; for (let u = -0.15; u <= 0.151 && !water; u += 0.05) water = wet(m.x + Math.sin(yaw) * L0 * u, m.z + Math.cos(yaw) * L0 * u);
+    if (!water) continue;
+    m.yaw = yaw;   // and as wide as the road it carries, so its railings stand outside the lanes
+    const L = m.len || 30, W = Math.max(14, (roadDist(m.x, m.z).half || 7) * 2 + 1.5), g = new THREE.Group(), y = Math.max(0.2, terrainAt(m.x, m.z) + 0.15), add = (geo, mat, x, yy, z, rx = 0, rz = 0) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, yy, z); o.rotation.set(rx, 0, rz); o.castShadow = !phone; o.receiveShadow = true; g.add(o); return o; };
     add(new THREE.BoxGeometry(W, 0.6, L), deckM, 0, -0.35, 0);
     for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.25, 1.0, L), steel, s * (W / 2 - 0.1), 0.45, 0);
     const style = m.style || "flat";
@@ -14422,7 +14516,7 @@ function ggBridges() {
         for (let i = 0; i <= n; i++) add(new THREE.BoxGeometry(0.3, h, 0.3), steel, s * (W / 2 - 0.1), h / 2, -L / 2 + i * L / n);
         for (let i = 0; i < n; i++) { const d = add(new THREE.BoxGeometry(0.22, Math.hypot(h, L / n), 0.22), steel, s * (W / 2 - 0.1), h / 2, -L / 2 + (i + 0.5) * L / n); d.rotation.x = (i % 2 ? 1 : -1) * Math.atan2(L / n, h); } }
       for (let i = 0; i <= n; i += 2) add(new THREE.BoxGeometry(W, 0.3, 0.3), steel, 0, h, -L / 2 + i * L / n); }
-    g.position.set(m.x, y, m.z); g.rotation.y = (m.rot || 0) % 2 ? Math.PI / 2 : 0; scene.add(g); if (typeof FAR_CULL !== "undefined") FAR_CULL.push(g);
+    g.position.set(m.x, y, m.z); g.rotation.y = m.yaw; scene.add(g); if (typeof FAR_CULL !== "undefined") FAR_CULL.push(g);
   }
 }
 if (GG) { const _tt3 = townTick; townTick = function (dt) { _tt3(dt); try { ggBridges(); } catch (e) { console.warn(e); } }; }
@@ -15583,6 +15677,15 @@ function tunMake(r) {
   const Y = Math.min(h0, h1, 0) + TUN.D, room = len / 2 - TUN.A - 5;
   const R0 = Math.min(room, Math.max(TUN.R, (h0 - Y) * 6)), R1 = Math.min(room, Math.max(TUN.R, (h1 - Y) * 6));
   if (room < 20) return null;
+  // the open ramps down must run over open ground: a tunnel whose ramp would cut through a street (drawn too
+  // short, or right under a crossing) isn't dug at all; the road stays as the map maker's line only
+  const along = q => { let g = segs.find(g => q <= g.s0 + g.L) || segs[segs.length - 1]; const u = Math.min(1, Math.max(0, (q - g.s0) / g.L)); return [g.ax + (g.bx - g.ax) * u, g.az + (g.bz - g.az) * u]; };
+  const near = (o, x, z) => { let b = 1e9; const P = o.points; for (let k = 0; k + 1 < P.length; k++) { const [ax, az] = P[k], [bx, bz] = P[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)); b = Math.min(b, Math.hypot(ax + vx * t - x, az + vz * t - z)); } return b; };
+  const ends = [r.points[0], r.points[r.points.length - 1]], joins = new Set(WD.roads.filter(o => ends.some(([x, z]) => near(o, x, z) < (o.width || 8) / 2 + 6)));   // the roads it comes up onto
+  const cuts = (x, z) => WD.roads.some(o => { if ((o.level || "ground") !== "ground" || o.cls === "driveway" || joins.has(o)) return false; const P = o.points; for (let k = 0; k + 1 < P.length; k++) { const [ax, az] = P[k], [bx, bz] = P[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)); if (Math.hypot(ax + vx * t - x, az + vz * t - z) < (o.width || 8) / 2 + half + 1) return true; } return false; });
+  if (len < 400) {   // the long tunnels (under the water, across town) were laid out with care; the short town ones are checked
+    for (let q = TUN.A + 12; q < TUN.A + R0; q += 4) if (cuts(...along(q))) return null;
+    for (let q = len - TUN.A - 12; q > len - TUN.A - R1; q -= 4) if (cuts(...along(q))) return null; }
   const t = { r, segs, len, half, R0, R1, Y, h0, h1, bb: [x0 - pad, z0 - pad, x1 + pad, z1 + pad], deck: [], rel: [], wet: [] };
   // sampled every 2 m: the floor's height, how far under the land it is, and whether it's under water
   for (let s = 0; s <= len + 2; s += 2) {
@@ -15641,7 +15744,8 @@ function tunCarCtx(car, x, z) {
 }
 
 var TUNNELS = null;
-if (GG && TUN_ROADS.length) { TUNNELS = TUN_ROADS.map(tunMake).filter(Boolean); if (!TUNNELS.length) TUNNELS = null; }
+if (GG && TUN_ROADS.length) { const made = TUN_ROADS.map(tunMake); for (let i = TUN_ROADS.length - 1; i >= 0; i--) if (!made[i]) TUN_ROADS.splice(i, 1);   // a tunnel not dug isn't road underfoot either
+  TUNNELS = made.filter(Boolean); if (!TUNNELS.length) TUNNELS = null; }
 
 /* the tunnel itself: floor, walls, roof (glass under water), lights, and paving round the open ramps */
 function tunBuild() {
@@ -16137,6 +16241,9 @@ function grassChunk(ci, cj) {
     while (c--) list.push([x + r() * cell, z + r() * cell, k, r(), r(), r()]);
   }
   if (!list.length) return { mesh: null, ci, cj };
+  // shuffled, so a slower device that draws only part of each square (grassThin) thins it evenly all over, not
+  // the back rows of every square (which left bare stripes)
+  for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)), t = list[i]; list[i] = list[j]; list[j] = t; }
   const me = new THREE.InstancedMesh(GRASS.geo, GRASS.mat, list.length); me.frustumCulled = true; me.receiveShadow = true; me.castShadow = false;
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), P = new THREE.Vector3(), Sc = new THREE.Vector3(), C = new THREE.Color();
   list.forEach(([x, z, k, a, b, c], i) => {
@@ -17295,7 +17402,48 @@ if (GG) setTimeout(() => stallsBuild().catch(() => { }), 9000);
   let t2 = 0; const iv2 = setInterval(() => { t2++;   // GILL_DBG is made once the world is up
     try { if (window.GILL_DBG && !window.GILL_DBG.blockers) { Object.assign(window.GILL_DBG, { blockers: () => blockers, koda: () => koda, state: () => state, driving: () => (typeof lifeDriving === "function" ? lifeDriving() : null) }); clearInterval(iv2); } } catch (e) { }
     if (t2 > 300) clearInterval(iv2); }, 1000);
+  // the big map's key names the forests and the water too
+  try { const hill = document.querySelector(".lg-hill"); if (hill && !document.querySelector(".lg-forest")) {
+    const st = document.createElement("style"); st.textContent = ".lg-forest{background:#1e5a2a;background-image:radial-gradient(#10361a 30%,transparent 32%);background-size:5px 5px}.lg-water{background:#24476e}"; document.head.appendChild(st);
+    const row = hill.parentElement; for (const [c, t] of [["lg-water", "Water"], ["lg-forest", "Forest"]]) { const sp = document.createElement("span"); sp.innerHTML = `<i class="${c}"></i>${t}`; row.parentElement.insertBefore(sp, row.nextSibling); } } } catch (e) { }
 })();
+
+/* ---------- bikes: Koda on the seat, lamps on the bike, hands on the bars ----------
+   A scooter or motorbike hovers like the cars, and Koda sits on its seat wherever it rides. Its head and tail lamps
+   are found on the bike's own front and back (the nearest point of the bike, near its middle, at lamp height), not out in the air.
+   Riding, Koda's hands reach for the grips: each arm bends to the end of the handlebar on its side. */
+{
+  // where on a bike, in its own frame: from its vertices
+  const bikeFrame = c => { if (c.bikeF !== undefined) return c.bikeF; c.bikeF = null;
+    try { const shell = c.body.children[0]; c.g.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert(), v = new THREE.Vector3(), pts = [];
+      shell.traverse(o => { if (!o.isMesh || !o.geometry.attributes.position) return; const P = o.geometry.attributes.position, st = Math.max(1, Math.floor(P.count / 6000)); for (let i = 0; i < P.count; i += st) { v.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld).applyMatrix4(inv); pts.push(v.x, v.y, v.z); } });
+      let y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9, w = 0; for (let i = 0; i < pts.length; i += 3) { y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]); z0 = Math.min(z0, pts[i + 2]); z1 = Math.max(z1, pts[i + 2]); w = Math.max(w, Math.abs(pts[i])); }
+      const H = y1 - y0, pick = (yl, yh, front) => { let b = null; for (let i = 0; i < pts.length; i += 3) { const x = pts[i], y = pts[i + 1], z = pts[i + 2]; if (Math.abs(x) > w * 0.35 || y < y0 + H * yl || y > y0 + H * yh) continue; if (!b || (front ? z > b.z : z < b.z)) b = new THREE.Vector3(x, y, z); } return b; };
+      const head = pick(0.45, 0.8, true), tail = pick(0.35, 0.7, false);
+      // the bars: the highest part of the front half; the grips are its two ends
+      let top = -1e9; for (let i = 0; i < pts.length; i += 3) if (pts[i + 2] > z0 + (z1 - z0) * 0.5) top = Math.max(top, pts[i + 1]);
+      let gl = null, gr = null; for (let i = 0; i < pts.length; i += 3) { const x = pts[i], y = pts[i + 1], z = pts[i + 2]; if (z < z0 + (z1 - z0) * 0.45 || y < top - 0.14) continue; if (!gl || x > gl.x) gl = new THREE.Vector3(x, y, z); if (!gr || x < gr.x) gr = new THREE.Vector3(x, y, z); }
+      c.bikeF = { head, tail, gl, gr, r: 0.07 }; } catch (e) { }
+    return c.bikeF; };
+  const _ls = lampSpots;
+  lampSpots = function (c) { if (!c.kind.ride) return _ls(c); const F = bikeFrame(c); if (!F || !F.head || !F.tail) return null;
+    const h = F.head.clone(), t = F.tail.clone(); h.r = 0.075; t.r = 0.06;
+    const bl = (p, sd) => { const q = p.clone(); q.x += sd * 0.16; return q; };
+    return { head: [h], tail: [t], blinkL: [bl(h, 1), bl(t, 1)], blinkR: [bl(h, -1), bl(t, -1)], r: 0.07 }; };
+  // two-bone reach (a few passes, upper arm then forearm), done after the riding pose each frame
+  const _iq = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
+  const bone = (root, n) => { const k = "ik" + n; if (root.userData[k] === undefined) { root.userData[k] = null; root.traverse(o => { if (!root.userData[k] && o.isBone && new RegExp("mixamorig:?" + n + "$").test(o.name)) root.userData[k] = o; }); } return root.userData[k]; };
+  const reach = (root, sd, target) => { const arm = bone(root, sd + "Arm"), fore = bone(root, sd + "ForeArm"), hand = bone(root, sd + "Hand"); if (!arm || !fore || !hand) return;
+    for (let it = 0; it < 4; it++) for (const b of [fore, arm]) { hand.getWorldPosition(_a); b.getWorldPosition(_b); const v1 = _a.sub(_b).normalize(), v2 = _c.copy(target).sub(_b).normalize(); if (v1.dot(v2) > 0.9995) continue;
+      _iq.setFromUnitVectors(v1, v2); b.parent.getWorldQuaternion(_pq); const d = _pq.clone().invert().multiply(_iq).multiply(_pq); b.quaternion.premultiply(d); b.updateMatrixWorld(true); } };
+  const hands = () => { try { const c = GILL_CARS.driving; if (!c || !c.kind.ride || !koda || !koda.seated || koda.seated.kind !== "bike") return; const F = bikeFrame(c); if (!F || !F.gl || !F.gr) return;
+    c.g.position.x = koda.pos.x; c.g.position.z = koda.pos.z; c.g.updateMatrixWorld(true); koda.model.updateMatrixWorld(true);   // where the bike is this frame
+    // lean in over the tank from the waist (a sport bike's bars sit low and forward), then reach
+    const rq = new THREE.Quaternion(); koda.model.getWorldQuaternion(rq); const across = new THREE.Vector3(1, 0, 0).applyQuaternion(rq).normalize();
+    for (const n of ["Spine", "Spine1", "Spine2"]) { const b = bone(koda.model, n); if (!b) continue; b.parent.getWorldQuaternion(_pq); _iq.setFromAxisAngle(across, 0.17); b.quaternion.premultiply(_pq.clone().invert().multiply(_iq).multiply(_pq)); b.updateMatrixWorld(true); }
+    reach(koda.model, "Left", c.body.localToWorld(F.gl.clone())); reach(koda.model, "Right", c.body.localToWorld(F.gr.clone())); } catch (e) { } };
+  let wrapped = false; const iv3 = setInterval(() => { try { if (!wrapped && typeof koda !== "undefined" && koda && koda.update) { const _u = koda.update.bind(koda); koda.update = function (dt) { _u(dt); hands(); }; wrapped = true; clearInterval(iv3); } } catch (e) { } }, 1000);
+}
 // boot log: the first 40 frames, split into the game's own work and the drawing
 {
   let n = 0; const f0 = frame;
