@@ -223,19 +223,19 @@ export default function SchoolSessionsEntryPage() {
           and everything you can DO is on the right, so nothing that matters
           needs scrolling to. Below lg it is one column in the order it
           already had. */}
-      <div className="px-6 pt-14 pb-28 max-w-xl lg:max-w-5xl mx-auto">
+      <div className="px-6 pt-16 pb-28 max-w-xl lg:max-w-5xl mx-auto">
       <div className="space-y-6 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-8 lg:items-start">
       <div className="space-y-6 lg:col-span-7">
         {/* Back goes where they came from. Opened from the voting list, it
             returns to that list where they left it; while voting is open,
             anyone else (a shared link) is sent to all the entries too. */}
         {fromVote ? (
-          <button type="button" onClick={() => navigate(-1)} className="inline-flex items-center gap-1.5 text-xs text-white/40 hover:text-white/70">
-            <ArrowLeft className="w-3.5 h-3.5" /> All entries
+          <button type="button" onClick={() => navigate(-1)} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/10 border border-white/15 text-sm font-semibold text-white hover:bg-white/15">
+            <ArrowLeft className="w-5 h-5" /> All entries
           </button>
         ) : (
-          <Link to={phase === 'open' ? '/sessions/vote' : '/sessions'} className="inline-flex items-center gap-1.5 text-xs text-white/40 hover:text-white/70">
-            <ArrowLeft className="w-3.5 h-3.5" /> {phase === 'open' ? 'All entries' : 'Sessions'}
+          <Link to={phase === 'open' ? '/sessions/vote' : '/sessions'} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/10 border border-white/15 text-sm font-semibold text-white hover:bg-white/15">
+            <ArrowLeft className="w-5 h-5" /> {phase === 'open' ? 'All entries' : 'Sessions'}
           </Link>
         )}
 

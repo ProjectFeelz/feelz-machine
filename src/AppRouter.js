@@ -7,6 +7,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { hasSeenWelcome, needsWelcome } from './pages/Welcome';
 import RequireAdmin from './components/RequireAdmin';
 import { PlayerProvider } from './contexts/PlayerContext';
+import useSchoolSessions from './hooks/useSchoolSessions';
 import { TierProvider } from './contexts/useTier';
 import { OfflineProvider } from './contexts/OfflineContext';
 import { useSessionRefresh } from './useSessionRefresh';
@@ -108,6 +109,19 @@ const RecentlyDiscoveredPage = React.lazy(() => import('./pages/RecentlyDiscover
 const ListenerProfilePage = React.lazy(() => import('./pages/ListenerProfilePage'));
 const SchoolSessionsPage = React.lazy(() => import('./pages/SchoolSessionsPage'));
 const SchoolSessionsVotePage = React.lazy(() => import('./pages/SchoolSessionsVotePage'));
+// /sessions follows the competition: the vote while voting is open, the Sessions page otherwise.
+function SessionsHome() {
+  const gate = useSchoolSessions();
+  const comp = gate.config?.competition;
+  const now = Date.now();
+  const opens = comp?.voting_open_at ? new Date(comp.voting_open_at).getTime() : null;
+  const closes = comp?.voting_close_at ? new Date(comp.voting_close_at).getTime() : null;
+  const voting = !!comp && (!opens || now >= opens) && (!closes || now <= closes);
+  if (gate.loading) return <div className="min-h-screen bg-black" />;
+  return voting
+    ? <PageTitle title="Vote: Sessions"><SchoolSessionsVotePage /></PageTitle>
+    : <PageTitle title="Sessions"><SchoolSessionsPage /></PageTitle>;
+}
 const SessionsLivePage = React.lazy(() => import('./pages/SessionsLivePage'));
 const SchoolSessionsEntryPage = React.lazy(() => import('./pages/SchoolSessionsEntryPage'));
 const SessionsPrizeConsentPage = React.lazy(() => import('./pages/SessionsPrizeConsentPage'));
@@ -574,7 +588,12 @@ export default function AppRouter() {
                     that path has to keep resolving for every card already in
                     somebody's hand. Same components, two paths, nothing to
                     break. New links should use /sessions. */}
-                <Route path="/sessions" element={
+                {/* While voting is open, /sessions IS the vote: the page everyone lands on
+                    is the one with the Vote buttons. The rest of the time it is the
+                    Sessions page. /sessions/about always shows the Sessions page
+                    (prizes, rules, how to enter), so it is never out of reach. */}
+                <Route path="/sessions" element={<SessionsHome />} />
+                <Route path="/sessions/about" element={
                   <PageTitle title="Sessions"><SchoolSessionsPage /></PageTitle>
                 } />
                 <Route path="/sessions/vote" element={
@@ -600,9 +619,7 @@ export default function AppRouter() {
                 <Route path="/sessions/entry-consent/:token" element={<SessionsEntryConsentPage />} />
                 <Route path="/sessions/judge" element={<SchoolSessionsJudgePanel />} />
 
-                <Route path="/schoolsessions" element={
-                  <PageTitle title="Sessions"><SchoolSessionsPage /></PageTitle>
-                } />
+                <Route path="/schoolsessions" element={<SessionsHome />} />
                 <Route path="/schoolsessions/vote" element={
                   <PageTitle title="Vote: Sessions"><SchoolSessionsVotePage /></PageTitle>
                 } />

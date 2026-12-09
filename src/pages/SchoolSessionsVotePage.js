@@ -146,7 +146,7 @@ export default function SchoolSessionsVotePage() {
       <div className="min-h-screen bg-black flex flex-col items-center justify-center px-6 text-center space-y-3">
         <GraduationCap className="w-8 h-8 text-white/20" />
         <h1 className="text-lg font-bold text-white">Voting isn't open here</h1>
-        <p className="text-sm text-white/40 max-w-xs"><Link to="/sessions" className="text-lime-400">Back to Sessions</Link></p>
+        <p className="text-sm text-white/40 max-w-xs"><Link to="/sessions/about" className="text-lime-400">Back to Sessions</Link></p>
       </div>
     );
   }
@@ -164,7 +164,7 @@ export default function SchoolSessionsVotePage() {
 
         {/* header: on a phone the voting badge sits under the name, clear of the app's floating buttons (live, bell, profile) */}
         <div className="flex flex-col items-start gap-2 md:flex-row md:items-center md:justify-between">
-          <Link to="/sessions" className="flex items-center space-x-2.5">
+          <Link to="/sessions/about" className="flex items-center space-x-2.5">
             <div className="w-8 h-8 rounded-lg border border-lime-400 flex items-center justify-center text-lime-400 font-bold text-xs">FM</div>
             <div>
               <p className="font-bold text-sm leading-none">FEELZ MACHINE</p>
@@ -177,6 +177,7 @@ export default function SchoolSessionsVotePage() {
             </span>
           )}
           {phase === 'closed' && <span className="text-[11px] font-bold text-white/40 bg-white/5 px-2.5 py-1 rounded-full">VOTING CLOSED</span>}
+          <Link to="/sessions/about" className="text-[11px] font-semibold text-white/70 border border-white/15 px-2.5 py-1 rounded-full hover:text-white">Prizes, rules and how to enter</Link>
         </div>
 
         {live && (
