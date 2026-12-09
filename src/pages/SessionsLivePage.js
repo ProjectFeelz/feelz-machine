@@ -31,7 +31,9 @@ export default function SessionsLivePage() {
   if (bigScreen) return <ShowScreen live={live} big sound={sound} />;
 
   return (
-    <div className="min-h-screen bg-black text-white px-4 pt-6 pb-32 md:px-0">
+    <div className="min-h-screen bg-black text-white px-4 pb-32 md:px-0 fm-live-final">
+      {/* Below the app's floating header on a phone, so Sound on is never under the bell and profile picture */}
+      <style>{`.fm-live-final { padding-top: calc(max(env(safe-area-inset-top, 0px), 12px) + 56px); } @media (min-width: 768px) { .fm-live-final { padding-top: 1.5rem; } }`}</style>
       <div className="max-w-3xl mx-auto space-y-4">
         <div className="flex items-center justify-between">
           <div>

@@ -367,8 +367,10 @@ function SessionsActionBar({ phase, comp, eligible, rulesRead, onEnter, onRules,
   const label = voting ? (phase === 'done' ? 'Sessions is over: see the results' : 'Voting is open')
     : phase === 'submissions' ? 'Entries are open' : `Season ${season || 1} is coming`;
   return (
-    <div className="sticky top-0 z-30 -mx-6 lg:-mx-10 px-6 lg:px-10 py-3 mb-6 bg-black/90 backdrop-blur border-b border-white/[0.06]"
-      style={{ paddingTop: 'calc(0.75rem + env(safe-area-inset-top, 0px))' }}>
+    <div className="sticky top-0 z-30 -mx-6 lg:-mx-10 px-6 lg:px-10 py-3 mb-6 bg-black/90 backdrop-blur border-b border-white/[0.06] fm-sessions-bar">
+      {/* On a phone the app's floating header (live, bell, profile) sits over the top right of every page,
+          so the bar starts below it and its button is never under the profile picture. */}
+      <style>{`.fm-sessions-bar { padding-top: calc(max(env(safe-area-inset-top, 0px), 12px) + 52px); } @media (min-width: 768px) { .fm-sessions-bar { padding-top: calc(0.75rem + env(safe-area-inset-top, 0px)); } }`}</style>
       <div className="flex items-center gap-3 max-w-7xl mx-auto">
         <div className="flex-1 min-w-0">
           <p className="text-sm font-bold text-white truncate">{label}</p>
@@ -668,6 +670,10 @@ export default function SchoolSessionsPage() {
           <p className="text-3xl lg:text-5xl font-bold text-lime-400">{comp?.prize_description || 'R10,000 CASH'}</p>
           <p className="text-xs lg:text-base text-white/50 mt-2 lg:mt-3 leading-relaxed lg:max-w-md">
             {comp?.prize_breakdown_text || 'R5,000 in cash and R5,000 in studio equipment. Split evenly if you enter as a group.'}
+          </p>
+          <p className="text-xs lg:text-sm text-white/70 mt-3 leading-relaxed">
+            <span className="text-lime-300 font-semibold">Runner-up:</span> 6 months of Feelz Machine Premium.{' '}
+            <span className="text-lime-300 font-semibold">Second runner-up:</span> 3 months of Premium.
           </p>
         </div>
 

@@ -2832,8 +2832,11 @@ let toastT = 0, tipT = 0;
 /* Messages come in on the right, one square bubble each, like texts on a phone, and leave on
    their own: the task when it changes, tips the first time they matter, and quick notes. The
    top of the screen stays clear for the city. */
+// Every message of the session is kept for the phone's Inbox, so one that went by too quickly can be read again.
+const MSG_LOG = [];
 function pushMsg(kind, text, secs) {
   const box = $("msgs"); if (!box || !text) return;
+  if (!MSG_LOG.length || MSG_LOG[MSG_LOG.length - 1].text !== text) { const d = new Date(); MSG_LOG.push({ k: { task: "TASK", tip: "TIP", note: "KODA" }[kind] || "NOTE", text: String(text), t: String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0") }); if (MSG_LOG.length > 200) MSG_LOG.shift(); }
   // long enough to read: about two and a half words a second, and a task stays up for at least ten
   secs = Math.max(secs || 4, String(text).split(/\s+/).length / 2.5 + 2, kind === "task" ? 10 : 0);
   const last = box.lastElementChild;
@@ -12895,6 +12898,10 @@ const PHONE_CHAT = [];
 function phoneApp() {
   const esc2 = s => String(s).replace(/[<>&"]/g, "");
   const inRoom = typeof coop !== "undefined" && !!coop.ch;
+  if (RADIO.app === "inbox") {   // every message from this session, newest first, so nothing you missed is lost
+    const L = (typeof MSG_LOG !== "undefined" ? MSG_LOG : []).slice().reverse();
+    return `<div class="app"><div class="msgs">${L.map(m => `<div class="msg"><b>${esc2(m.k)} · ${esc2(m.t)}</b>${esc2(m.text)}</div>`).join("") || `<p class="note2">Nothing yet. Tasks, tips and notes from this session gather here.</p>`}</div></div>`;
+  }
   if (RADIO.app === "drone") return prankApp();
   if (RADIO.app === "web") return `<div class="app" style="gap:10px;padding-top:6px"><p class="note2" style="margin:0 0 4px">Your browser</p>${[["bank", "Feelz Bank", "Wallet, bank and savings", "linear-gradient(135deg,#24366e,#0d1733)", "#f1d58a"], ["cars", "Kasi Motors", "Cars for sale, and your garage", "linear-gradient(115deg,#e0452b 0 45%,#0c0c0e 45.5%)", "#fff"], ["ownit", "Own It", "Homes, land and bunkers", "linear-gradient(135deg,#fffaf0,#e9f1e3)", "#1f5d3a"], ["fish", "Fresh Catch", "Sell the fish you catch", "linear-gradient(180deg,#0b3a4a,#062430)", "#7fe3d6"]].map(([k, t, d, bg, fg]) => `<button data-p="web" data-i="${k}" style="border:0;border-radius:16px;padding:16px 14px;text-align:left;background:${bg};color:${fg};cursor:pointer;font:900 17px Inter,Arial,sans-serif">${t}<small style="display:block;font:600 11px Inter,Arial,sans-serif;opacity:.75;margin-top:3px">${d}</small></button>`).join("")}</div>`;
   if (RADIO.app && RADIO.app.startsWith("shop") && typeof shopHTML === "function") return `<div style="display:flex;gap:6px;margin:6px 8px 0"><button data-p="shoptab" data-i="shop-tune" class="${RADIO.app === "shop-tune" ? "on" : ""}">Tune shop</button><button data-p="shoptab" data-i="shop-furn" class="${RADIO.app === "shop-furn" ? "on" : ""}">Furniture</button><button data-p="shoptab" data-i="shop-cred" class="${RADIO.app === "shop-cred" ? "on" : ""}">Credits</button></div>` + shopHTML(RADIO.app === "shop-tune" ? "tune" : RADIO.app === "shop-cred" ? "credits" : "furniture");
@@ -12916,7 +12923,7 @@ RADIO.draw = function () {
   const I = { prev: '<svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>', next: '<svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>', play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>', pause: '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>' };
   const ctl = `<div class="ctl"><button data-p="prev" aria-label="previous">${I.prev}</button><button class="big" data-p="play" aria-label="play or pause">${RADIO.paused ? I.play : I.pause}</button><button data-p="next" aria-label="next">${I.next}</button></div>`;
   const top = `<div class="top"><div class="mode"><button data-p="style" data-i="phone" class="${RADIO.style === "phone" ? "on" : ""}">Phone</button><button data-p="style" data-i="walkman" class="${RADIO.style === "walkman" ? "on" : ""}">Walkman</button></div><button class="x" data-p="close">Close</button></div>`;
-  const apps = `<div class="apps">${[["music", "♫ Music"], ["car", "🚗 Car"], ["shop-tune", "🛍 Shop"], ["chat", "💬 Chat"], ["voice", "🎙 Voice"], ["drone", "⚡ Drone"], ["web", "🌐 Web"]].map(([k, t]) => `<button data-p="app" data-i="${k}" class="${(RADIO.app || "music") === k ? "on" : ""}">${t}</button>`).join("")}</div>`;
+  const apps = `<div class="apps">${[["music", "♫ Music"], ["inbox", "🔔 Inbox"], ["car", "🚗 Car"], ["shop-tune", "🛍 Shop"], ["chat", "💬 Chat"], ["voice", "🎙 Voice"], ["drone", "⚡ Drone"], ["web", "🌐 Web"]].map(([k, t]) => `<button data-p="app" data-i="${k}" class="${(RADIO.app || "music") === k ? "on" : ""}">${t}</button>`).join("")}</div>`;
   const tm = `<div class="tm"><span id="plCur">0:00</span><span id="plDur">${RADIO.len ? fmtT(RADIO.len) : "0:00"}</span></div>`;
   $("playerBody").innerHTML = RADIO.style === "phone"
     ? (RADIO.app && RADIO.app !== "music" ? `<div class="ph"><div class="scr" style="--cov:url('${String(cover).replace(/'/g, "%27")}')"><div class="notch"></div>${top}${apps}${phoneApp()}</div></div>` : `<div class="ph"><div class="scr" style="--cov:url('${String(cover).replace(/'/g, "%27")}')"><div class="notch"></div>${top}${apps}<div class="art" style="background-image:url('${String(cover).replace(/'/g, "%27")}')"></div><div class="t">${title.replace(/[<>&"]/g, "")}</div><div class="a">${RADIO.listName.replace(/[<>&"]/g, "")} · Feelz Machine</div><div class="bar"><i id="plBar"></i></div>${tm}${ctl}${lists}</div></div>`)
@@ -13776,8 +13783,8 @@ function styleOffset() {
   .hud-row #btnMusic { position: static !important; }
   #minimap { left: calc(12px + var(--sal)); right: auto; }
   .msgs { left: calc(12px + var(--sal)); right: auto; top: calc(210px + var(--sat)); width: min(250px, 30vw); }
-  @media (pointer: coarse) { .msgs { top: calc(170px + var(--sat)); width: min(220px, 30vw); } }
-  @media (max-height: 520px) { .msgs { top: calc(165px + var(--sat)); } .msgs > :nth-child(n+3) { display: none; } }`;
+  @media (pointer: coarse) { .msgs { left: auto; right: calc(12px + var(--sar)); top: calc(64px + var(--sat)); width: min(250px, 32vw); } .msgs > :not(:last-child) { display: none; } }   /* phones, newest only: the radar sits mid-left, so messages go top right, clear of it (all of them are in the phone's Inbox) */
+  @media (max-height: 520px) and (pointer: fine) { .msgs { top: calc(165px + var(--sat)); } .msgs > :nth-child(n+3) { display: none; } }`;
   document.head.appendChild(css);
   const place = () => {
     const right = document.querySelector("#hud .hud-right"), row = right && right.querySelector(".hud-row");
@@ -20179,8 +20186,15 @@ function frontDress(h) {
   const base = blk.base ?? terrainAt(cx, cz), r = Math.abs(Math.sin(h.x * 12.9898 + h.z * 78.233) * 43758.5453) % 1;
   const put = (geo, mat, along, y) => {
     const px = cx + fx * (half + 3) + (Math.abs(fx) ? 0 : along), pz = cz + fz * (half + 3) + (Math.abs(fx) ? along : 0);
-    rc.set(new THREE.Vector3(px, base + y, pz), new THREE.Vector3(-fx, 0, -fz)); rc.far = half + 4; const hit = rc.intersectObjects(meshes, false)[0]; if (!hit) return;
-    const p = new THREE.Mesh(geo, mat), w = hit.point.clone().addScaledVector(new THREE.Vector3(fx, 0, fz), 0.04);
+    // felt for at its four corners and its middle: it goes up only where the wall is flat behind all of it (no
+    // window recess, pillar or corner cutting it off), standing just proud of the furthest-out point
+    const gw = geo.parameters.width / 2, gh = geo.parameters.height / 2, sx = Math.abs(fx) ? 0 : 1, sz = Math.abs(fx) ? 1 : 0;
+    let near = Infinity, far = -Infinity, hit = null;
+    for (const [a, b] of [[0, 0], [-gw, -gh], [gw, -gh], [-gw, gh], [gw, gh]]) {
+      rc.set(new THREE.Vector3(px + sx * a, base + y + b, pz + sz * a), new THREE.Vector3(-fx, 0, -fz)); rc.far = half + 4; const h2 = rc.intersectObjects(meshes, false)[0]; if (!h2) return;
+      near = Math.min(near, h2.distance); far = Math.max(far, h2.distance); if (!hit || h2.distance < hit.distance) hit = h2; }
+    if (far - near > 0.35) return;
+    const p = new THREE.Mesh(geo, mat), w = new THREE.Vector3(px + sx * 0, base + y, pz).addScaledVector(new THREE.Vector3(-fx, 0, -fz), near - 0.05);
     p.position.copy(mesh.worldToLocal(w)); p.scale.setScalar(1 / mesh.scale.x); p.rotation.y = Math.atan2(fx, fz) - mesh.rotation.y; mesh.add(p);
   };
   const type = FRONT_MENUS[h.type] ? h.type : null;
@@ -20344,6 +20358,26 @@ function stackFocus(which) {
     // the arrow you pressed stays picked, so you can press it again; otherwise the card on top
     const el = $(which === "main" ? "stackMain" : "stackMore"), a = arrow && el.querySelector(`.stack-nav button[data-s="${arrow}"]`);
     if (a) padFocus(a); else stackFocus(which); }; }
+
+// On the start screen the shoulder buttons and the triggers (LB / RB, LT / RT) step along the buttons at the top:
+// Play, Free roam, Play together, All games. Quick to hop between them without the mouse; A presses the one lit.
+const TITLE_PILLS = { prev: [false, false, false, false] };
+setInterval(() => {
+  try {
+    if (state !== "title" || $("title").classList.contains("hidden")) return;
+    const g = typeof getPad === "function" && getPad(); if (!g) return;
+    const btn = i => !!(g.buttons[i] && (g.buttons[i].pressed || g.buttons[i].value > 0.5));
+    const now = [btn(4), btn(5), btn(6), btn(7)];   // LB, RB, LT, RT
+    const back = (now[0] && !TITLE_PILLS.prev[0]) || (now[2] && !TITLE_PILLS.prev[2]), fwd = (now[1] && !TITLE_PILLS.prev[1]) || (now[3] && !TITLE_PILLS.prev[3]);
+    TITLE_PILLS.prev = now;
+    if (!back && !fwd) return;
+    const pills = [...document.querySelectorAll("#title .title-buttons button, #title .title-buttons a")].filter(b => !b.disabled && b.offsetParent !== null && !b.classList.contains("hidden"));
+    if (!pills.length) return;
+    let i = pills.indexOf(padNav.el);
+    i = i < 0 ? (fwd ? 0 : pills.length - 1) : (i + (fwd ? 1 : -1) + pills.length) % pills.length;
+    padFocus(pills[i]);
+  } catch (e) { }
+}, 50);
 
 /* ---------- clothes: what Koda wears, in any colour ----------
    Everyone plays Koda, so what makes him yours is how he looks. Every piece he already wears takes any colour: the
@@ -20738,6 +20772,98 @@ function radarEdges() {
   rc.font = `800 ${7.5 * dpr}px Inter, sans-serif`; const w = rc.measureText(txt).width + 10 * dpr;
   rc.fillStyle = "rgba(10,10,14,.8)"; rc.fillRect(R0 - w / 2, S2 - 34 * dpr, w, 12 * dpr); rc.fillStyle = "#e8e2f5"; rc.fillText(txt, R0, S2 - 28 * dpr);
 }
+
+/* ---------- on the road between places: something always stands in the way ----------
+   In the story missions the four places can be far apart. On the way from one to the next, the road doesn't stay
+   empty: about every GAUNT.EVERY metres you travel, something waits ahead on your route.
+     checkpoint  a Circle roadblock across the street, enforcers on watch: sneak round it, or fight through
+     gate        a Veil gate across the road: three numbered pylons beside it, touch them 1, 2, 3 to open it
+     ambush      enforcers step out of the shadows on the pavement as you come by
+   Mission 2 (Selina, a sneaking mission) gets them closer together and more checkpoints.
+   Rules (tweak here): GAUNT.EVERY metres between encounters; GAUNT.AHEAD how far ahead one is set up. */
+const GAUNT = { EVERY: 260, AHEAD: 130, cur: null, run: 0, lx: null, lz: null, m: null, n: 0, gateMat: null };
+function gauntSpot(dist) {   // the point on your route that far ahead, and the road's direction there
+  if (!guidePath || guidePath.length < 2) return null;
+  let px = koda.pos.x, pz = koda.pos.z, left = dist;
+  for (const p of guidePath) { const L = Math.hypot(p.x - px, p.z - pz); if (L >= left) { const t = left / L; const x = px + (p.x - px) * t, z = pz + (p.z - pz) * t; return { x, z, yaw: Math.atan2(p.x - px, p.z - pz) }; } left -= L; px = p.x; pz = p.z; }
+  return null;
+}
+function gauntClear(all) {
+  const c = GAUNT.cur; if (!c) return;
+  for (const o of c.meshes) scene.remove(o);
+  for (const b of c.blocks) { const i = blockers.indexOf(b); if (i >= 0) blockers.splice(i, 1); }
+  if (all) for (const e of c.foes) { const i = enemies.indexOf(e); if (i >= 0 && e.state !== "alert") { scene.remove(e.a.root); enemies.splice(i, 1); } }
+  GAUNT.cur = null;
+}
+function gauntWall(c, x, z, yaw, width, h, mat) {   // a barrier straight across the road
+  const m = new THREE.Mesh(new THREE.BoxGeometry(width, h, 0.6), mat); m.position.set(x, groundAt(x, z) + h / 2, z); m.rotation.y = yaw; m.castShadow = true; scene.add(m); c.meshes.push(m);
+  const ax = Math.abs(Math.cos(yaw)) * width / 2 + Math.abs(Math.sin(yaw)) * 0.4, az = Math.abs(Math.sin(yaw)) * width / 2 + Math.abs(Math.cos(yaw)) * 0.4;
+  const b = { minX: x - ax, maxX: x + ax, minZ: z - az, maxZ: z + az, top: groundAt(x, z) + h, base: groundAt(x, z), mats: [], faded: false, prop: "barrier" }; blockers.push(b); c.blocks.push(b); return m;
+}
+function gauntFoe(c, x, z, route, alert) {
+  const kind = PATROL_KINDS[Math.floor(Math.random() * PATROL_KINDS.length)];
+  makeActor(kind + ".glb", ENEMIES[kind] || 1.9).then(a => {
+    if (!a || GAUNT.cur !== c) return; const f = freeSpot(x, z, 0.6); a.pos.set(f.x, floorAt(f.x, f.z), f.z); scene.add(a.root); a.play("walk");
+    const e = { a, qd: null, route: route.map(([rx, rz]) => { const s = freeSpot(rx, rz, 0.6); return new THREE.Vector3(s.x, floorAt(s.x, s.z), s.z); }), leg: 1, state: alert ? "alert" : "patrol", meter: alert ? 1 : 0, hp: 8, hidden: false, cool: 0.8, hitT: 0, lastSeen: koda.pos.clone(), searchT: 0, speed: 2.2, kind, shiftT: 0, gaunt: true };
+    enemies.push(e); c.foes.push(e);
+  }).catch(() => null);
+}
+function gauntMake(kind, S) {
+  const c = { kind, x: S.x, z: S.z, yaw: S.yaw, meshes: [], blocks: [], foes: [], pylons: [], next: 1, open: false };
+  const rd = roadDist(S.x, S.z), w = (rd.half || 5) * 2 + 3, across = S.yaw + Math.PI / 2, sx = Math.sin(across), sz = Math.cos(across), side = (rd.half || 5) + 3;
+  GAUNT.cur = c;
+  if (kind === "checkpoint") {
+    const mat = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.8 }), stripe = new THREE.MeshStandardMaterial({ color: 0x7c2bd0, emissive: 0x3a0c66, roughness: 0.6 });
+    gauntWall(c, S.x, S.z, across, w, 1.1, mat); const top = gauntWall(c, S.x, S.z, across, w, 0.25, stripe); top.position.y += 0.6; c.blocks.pop();
+    for (const k of [-1, 1]) { const x = S.x + sx * side * k, z = S.z + sz * side * k; gauntFoe(c, x, z, [[x, z], [x + Math.sin(S.yaw) * 8, z + Math.cos(S.yaw) * 8], [x, z], [x - Math.sin(S.yaw) * 8, z - Math.cos(S.yaw) * 8]], false); }
+    gauntFoe(c, S.x - Math.sin(S.yaw) * 6, S.z - Math.cos(S.yaw) * 6, [[S.x - Math.sin(S.yaw) * 6 + sx * 4, S.z - Math.cos(S.yaw) * 6 + sz * 4], [S.x - Math.sin(S.yaw) * 6 - sx * 4, S.z - Math.cos(S.yaw) * 6 - sz * 4]], false);
+    pushMsg("note", "A Circle checkpoint up ahead. Sneak round it, or take them on.", 5);
+  } else if (kind === "gate") {
+    if (!GAUNT.gateMat) GAUNT.gateMat = new THREE.MeshBasicMaterial({ color: 0xb46cff, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
+    gauntWall(c, S.x, S.z, across, w + 4, 4.5, GAUNT.gateMat);
+    // three pylons on the pavement before the gate, numbered, in a jumbled order along the street
+    const order = [1, 2, 3].sort(() => Math.random() - 0.5);
+    order.forEach((n, i) => {
+      const back = 10 + i * 7, k = i % 2 ? 1 : -1, x = S.x - Math.sin(S.yaw) * back + sx * side * k, z = S.z - Math.cos(S.yaw) * back + sz * side * k, f = freeSpot(x, z, 0.8);
+      const cv = document.createElement("canvas"); cv.width = cv.height = 128; const g = cv.getContext("2d"); g.fillStyle = "#1b0f2b"; g.beginPath(); g.arc(64, 64, 60, 0, 7); g.fill(); g.fillStyle = "#e9d4ff"; g.font = "900 84px Inter, Arial, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(String(n), 64, 70);
+      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.3, 1.6, 12), new THREE.MeshStandardMaterial({ color: 0x3a2a55, emissive: 0x2a0a55 })); post.position.set(f.x, groundAt(f.x, f.z) + 0.8, f.z); scene.add(post); c.meshes.push(post);
+      const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: true })); sign.scale.set(1.1, 1.1, 1); sign.position.set(f.x, groundAt(f.x, f.z) + 2.2, f.z); scene.add(sign); c.meshes.push(sign);
+      c.pylons.push({ n, x: f.x, z: f.z, post, done: false });
+    });
+    pushMsg("note", "A Veil gate blocks the road. Touch the glowing pylons in order: 1, 2, 3.", 6);
+  } else {   // ambush
+    for (const k of [-1, 1]) { const x = S.x + sx * side * k, z = S.z + sz * side * k; gauntFoe(c, x, z, [[x, z], [x + Math.sin(S.yaw) * 6, z + Math.cos(S.yaw) * 6]], false); }
+    c.ambush = true;
+  }
+}
+function gauntTick(dt) {
+  if (!GG || !koda || state !== "play" || !mission || mission.def.free) { if (GAUNT.cur) gauntClear(true); GAUNT.m = null; return; }
+  if (GAUNT.m !== mission) { gauntClear(true); GAUNT.m = mission; GAUNT.run = 0; GAUNT.lx = koda.pos.x; GAUNT.lz = koda.pos.z; GAUNT.n = 0; }
+  const moved = Math.hypot(koda.pos.x - GAUNT.lx, koda.pos.z - GAUNT.lz); GAUNT.lx = koda.pos.x; GAUNT.lz = koda.pos.z; if (moved < 30) GAUNT.run += moved;
+  const inPlace = currentQuad && mission.quads.some(q => q.q === currentQuad && !q.done);
+  const c = GAUNT.cur;
+  if (c) {
+    const d = Math.hypot(c.x - koda.pos.x, c.z - koda.pos.z);
+    // the ambush springs when you come close
+    if (c.ambush && d < 22) { c.ambush = false; for (const e of c.foes) { e.state = "alert"; e.meter = 1; e.lastSeen.copy(koda.pos); } popText("AMBUSH!"); }
+    // the gate's pylons: walk up to the right one and it lights; the wrong one and they all go dark again
+    if (c.pylons.length && !c.open) for (const p of c.pylons) { if (p.done || Math.hypot(p.x - koda.pos.x, p.z - koda.pos.z) > 1.6) continue;
+      if (p.n === c.next) { p.done = true; c.next++; p.post.material.emissive.setHex(0x9cffb0); popText(String(p.n)); if (typeof sfxUnlock === "function") sfxUnlock();
+        if (c.next > 3) { c.open = true; for (const b of c.blocks) { const i = blockers.indexOf(b); if (i >= 0) blockers.splice(i, 1); } c.blocks = []; for (const o of c.meshes) if (o.material === GAUNT.gateMat) o.visible = false; popText("GATE OPEN"); } }
+      else if (!p.done && p.n !== c.next) { c.next = 1; for (const q of c.pylons) { q.done = false; q.post.material.emissive.setHex(0x2a0a55); } popText("WRONG ORDER"); } }
+    // left behind (or never reached): cleared away, and the count starts again
+    if (d > 260 || inPlace) { gauntClear(true); GAUNT.run = 0; }
+    return;
+  }
+  const every = mission.index === 1 ? GAUNT.EVERY * 0.7 : GAUNT.EVERY;
+  if (inPlace || GAUNT.run < every) return;
+  const S = gauntSpot(GAUNT.AHEAD); if (!S || !onRoad(S.x, S.z, 0)) return;
+  if (mission.quads.some(q => !q.done && Math.hypot(zoneCenter(q.q).x - S.x, zoneCenter(q.q).y - S.z) < 90)) return;   // not right at the next place
+  const kinds = mission.index === 1 ? ["checkpoint", "gate", "checkpoint", "ambush"] : ["checkpoint", "gate", "ambush"];
+  gauntMake(kinds[GAUNT.n++ % kinds.length], S); GAUNT.run = 0;
+}
+{ const _tt = townTick; townTick = function (dt) { _tt(dt); try { gauntTick(dt); } catch (e) { console.warn("gauntlet", e); } }; }
 // boot log: the first 40 frames, split into the game's own work and the drawing
 {
   let n = 0; const f0 = frame;

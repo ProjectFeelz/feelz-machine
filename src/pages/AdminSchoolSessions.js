@@ -1180,6 +1180,8 @@ export default function AdminSchoolSessions({ embedded = false }) {
 
         <PayWinnerPanel showToast={showToast} onPaid={loadPrizes} />
 
+        <RunnerUpPremium entries={entries} showToast={showToast} onGiven={loadPrizes} />
+
         {/* Prize money. Nothing here pays anybody: it is the record of what
             was owed and how it was actually sent. */}
         <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4 space-y-3">
@@ -1499,3 +1501,43 @@ export default function AdminSchoolSessions({ embedded = false }) {
     </div>
   );
 }
+
+// Runner-up prizes: Feelz Machine Premium, 6 months for the runner-up and 3 for the second runner-up.
+// Pick each from the entries and press Give. It goes on the entrant's own account and runs out by itself,
+// and a line is written in the prize log below. Goes through admin_sessions_grant_premium (admins only).
+function RunnerUpPremium({ entries, showToast, onGiven }) {
+  const pool = (entries || []).filter(e => !e.is_rejected && !e.is_winner)
+    .sort((a, b) => (b.is_finalist ? 1 : 0) - (a.is_finalist ? 1 : 0) || String(a.entrant_full_name).localeCompare(String(b.entrant_full_name)));
+  const [pick, setPick] = useState({ 6: '', 3: '' });
+  const [busy, setBusy] = useState(0);
+  const give = async (months) => {
+    const id = pick[months]; if (!id) { showToast('Choose who gets it first'); return; }
+    setBusy(months);
+    const { data, error } = await supabase.rpc('admin_sessions_grant_premium', { p_entry_id: id, p_months: months });
+    setBusy(0);
+    if (error) { showToast('Error: ' + error.message); return; }
+    if (data && data.ok === false) { showToast('That entrant has no Feelz Machine account to give Premium to'); return; }
+    showToast(`${months} months of Premium given`);
+    setPick(p => ({ ...p, [months]: '' }));
+    onGiven && onGiven();
+  };
+  return (
+    <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4 space-y-3">
+      <p className="text-xs font-bold text-white/50 uppercase tracking-wide">Runner-up prizes: Premium</p>
+      <p className="text-[11px] text-white/30">The runner-up gets 6 months of Feelz Machine Premium and the second runner-up gets 3. It goes on their own account, ends by itself, and is written in the prize log.</p>
+      {[[6, 'Runner-up · 6 months'], [3, 'Second runner-up · 3 months']].map(([m, label]) => (
+        <div key={m} className="flex items-center gap-2">
+          <span className="text-xs text-white/60 w-48 flex-shrink-0">{label}</span>
+          <select value={pick[m]} onChange={e => setPick(p => ({ ...p, [m]: e.target.value }))}
+            className="flex-1 min-w-0 bg-black border border-white/10 rounded-lg px-2 py-2 text-xs text-white">
+            <option value="">Choose the entrant</option>
+            {pool.map(e => <option key={e.id} value={e.id}>{e.entrant_full_name}{e.is_finalist ? ' · finalist' : ''}</option>)}
+          </select>
+          <button onClick={() => give(m)} disabled={!!busy}
+            className="px-3 py-2 rounded-lg bg-lime-400 text-black text-xs font-bold disabled:opacity-50">{busy === m ? 'Giving…' : 'Give'}</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+

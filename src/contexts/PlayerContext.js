@@ -147,6 +147,15 @@ export function classifyPause({ deliberate, crossfading, ended, hasSrc }) {
 //
 // Returns null when there is no next track, which is the end of a queue that
 // is not repeating.
+// Where repeat-all loops back from: the end of what the listener chose. Songs
+// the player added on its own (suggestions, marked _suggested) sit after that
+// and are never part of the loop, so an album on repeat plays the album again
+// instead of running on into suggestions.
+export function loopLength(q) {
+  const i = q.findIndex(t => t && t._suggested);
+  return i > 0 ? i : q.length;
+}
+
 export function nextSequentialIndex({ length, index, repeat }) {
   if (!length) return null;
   if (repeat === 'one') return null;     // the same track again, already loaded
@@ -620,7 +629,7 @@ export function PlayerProvider({ children }) {
 
     const q   = queueRef.current;
     const nextIdx = nextSequentialIndex({
-      length: q.length,
+      length: repeatRef.current === 'all' ? loopLength(q) : q.length,
       index:  queueIndexRef.current,
       repeat: repeatRef.current,
     });
@@ -693,6 +702,9 @@ export function PlayerProvider({ children }) {
         ...t,
         artist_name: t.artists?.artist_name || t.artist_name || 'Unknown Artist',
         artist_slug: t.artists?.slug || null,
+        // Added by us, not chosen by the listener. Repeat-all loops what they
+        // chose (the album or playlist), never these, so it reads this mark.
+        _suggested: true,
       }));
 
       setQueue(prev => [...prev, ...normalised]);
@@ -775,19 +787,21 @@ export function PlayerProvider({ children }) {
     const rep = repeatRef.current;
     if (q.length === 0) return;
     let nextIndex;
+    // On repeat-all only what the listener chose is in the loop (see loopLength).
+    const span = rep === 'all' ? loopLength(q) : q.length;
     if (isShuffled) {
       // Exclude current track from shuffle pick
-      if (q.length === 1) {
+      if (span === 1) {
         nextIndex = 0;
       } else {
         do {
-          nextIndex = Math.floor(Math.random() * q.length);
+          nextIndex = Math.floor(Math.random() * span);
         } while (nextIndex === idx);
       }
     } else {
       nextIndex = idx + 1;
-      if (nextIndex >= q.length) {
-        if (rep === 'all') { nextIndex = 0; } else { return; }
+      if (nextIndex >= span) {
+        if (rep === 'all') { nextIndex = 0; } else if (nextIndex >= q.length) { return; }
       }
     }
     const nextTrack = q[nextIndex];
@@ -801,6 +815,31 @@ export function PlayerProvider({ children }) {
       // would otherwise survive into the next track.
       currentStreamIdRef.current = null;
       streamLoggedRef.current = false;
+
+      // ── With the screen off, no crossfade. The fade pauses this element and
+      // starts it again a moment later, and a phone with its screen off will not
+      // let a paused page start sound again (iOS refuses outright, some Android
+      // power savers do too), so the music stopped at the end of the song. Here
+      // the element that is already playing simply moves on to the next track,
+      // which every phone allows in the background.
+      if (document.visibilityState === 'hidden') {
+        const el = audioRef.current;
+        el.dataset.feelzTrackId = String(nextTrack.id);
+        el.volume = volumeRef.current;
+        setCurrentTrack(nextTrack);
+        fillArtistName(nextTrack);
+        preloadCover(nextTrack);
+        setQueueIndex(nextIndex);
+        setCurrentTime(0);
+        Promise.resolve(assignPlaybackSrc(el, nextTrack)).then(() => {
+          claimAudioSession();
+          el.play().catch(() => { interruptedRef.current = true; resumeTriesRef.current = 0; });
+        });
+        if (!shuffleRef.current && rep !== 'all' && q.length - nextIndex <= 2) {
+          extendQueueWithSuggestions(nextTrack);
+        }
+        return;
+      }
 
       // ── Crossfade: use a temporary second element to fade out the current
       // track, then switch audioRef (the primary, event-listened element) to
@@ -2039,4 +2078,4 @@ export function PlayerProvider({ children }) {
   );
 }
 
-export const usePlayer = () => useContext(PlayerContext);
+export const usePlayer = () => useContext(PlayerContext);
