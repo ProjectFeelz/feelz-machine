@@ -27,7 +27,7 @@ import UploadDoneCard from '../components/UploadDoneCard';
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 // The messages the database sends when a plan doesn't cover an upload.
-const PLAN_LIMIT_RE = /free plan includes|need an active plan|plan covers \d+ beats|beatmakers can upload up to|upgrade to (pro|premium)/i;
+const PLAN_LIMIT_RE = /free plan includes|plan covers \d+ beats and you have used|need an active plan|plan covers \d+ beats|beatmakers can upload up to|upgrade to (pro|premium)/i;
 const GENRES = [
   'Hip Hop','Trap','Drill','Boom Bap','Lo-Fi','R&B','Neo Soul','Pop',
   'Electronic','House','Deep House','Tech House','Techno','Dubstep',
@@ -1898,6 +1898,16 @@ export default function TrackUploadPanel() {
     }
 
     // Beat upload limit check for free beatmakers
+    // Free beats count every beat ever uploaded (the database keeps the record), so ask it first.
+    if (isBeat) {
+      const { data: bs, error: bsErr } = await supabase.rpc('free_beat_status', { p_artist_id: artist.id });
+      if (!bsErr && bs && bs.can_upload === false) {
+        setLimitHit(bs.free
+          ? `The free plan includes ${bs.limit} beats, and you have used them. Upgrade to Pro for 20 beats or Premium for unlimited.`
+          : `That plan covers ${bs.limit} beats and you have used them. Upgrade to Premium for unlimited beats.`);
+        return;
+      }
+    }
     if (isBeat && isFinite(maxBeats)) {
       const { count } = await supabase.from('tracks').select('*', { count: 'exact', head: true })
         .eq('artist_id', artist.id).eq('is_beat', true);
