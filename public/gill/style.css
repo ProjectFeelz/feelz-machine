@@ -649,3 +649,11 @@ body.no-build #buildBtn, body.no-build #worldsBtn, body.no-build #btnBuildHud { 
 .coop-cols > div { min-width: 0; }
 /* the room you're in, readable on the top bar: gold, dark letters (tap it for the room panel) */
 #coopPill { background: var(--gold) !important; color: #120e1c !important; border-radius: 999px; }
+
+.msgs.msgs-top { position: fixed; z-index: 95; top: 12px; right: 12px; }
+
+/* the pause menu folded away: just the Menu button, on every screen size; the legend sits under it */
+#pause .pause-bar.closed .pause-btns, #pause .pause-bar.closed .vol, #pause .pause-bar.closed .kicker, #pause .pause-bar.closed .pause-travel, #pause .pause-bar.closed .pause-pad { display: none !important; }
+#pause .pause-bar.closed { width: auto !important; bottom: auto !important; overflow: visible !important; }
+#pause .pause-bar.closed ~ #mapLegend { left: calc(10px + env(safe-area-inset-left)) !important; top: 58px !important; }
+@media (max-height: 600px) { #pause .pause-bar.closed ~ #mapLegend { max-height: calc(100% - 100px); } }

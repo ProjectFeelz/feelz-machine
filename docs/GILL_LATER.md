@@ -72,3 +72,8 @@ Build features we've agreed to do later. Tick each one off as it ships.
 ## Feelz Radio
 
 - [ ] Feelz Radio: replay the podcast episodes (already uploaded through Davu's account) like a radio station, with station effects and music breaks between segments. More output, no extra work
+
+## Inside buildings
+
+- [ ] The builder inside your own home (today: ACTION picks a piece up and puts it down, LB / RB turn it)
+- [ ] Meshy models for the shop fittings: a glass-door drinks cooler and a vending machine (today they're drawn in code)

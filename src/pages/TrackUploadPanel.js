@@ -26,6 +26,8 @@ import UploadDoneCard from '../components/UploadDoneCard';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
+// The messages the database sends when a plan doesn't cover an upload.
+const PLAN_LIMIT_RE = /free plan includes|need an active plan|plan covers \d+ beats|beatmakers can upload up to|upgrade to (pro|premium)/i;
 const GENRES = [
   'Hip Hop','Trap','Drill','Boom Bap','Lo-Fi','R&B','Neo Soul','Pop',
   'Electronic','House','Deep House','Tech House','Techno','Dubstep',
@@ -1529,6 +1531,8 @@ export default function TrackUploadPanel() {
   const [loading, setLoading]                   = useState(false);
   const [uploading, setUploading]               = useState(false);
   const [message, setMessage]                   = useState({ type: '', text: '' });
+  // A plan limit (free singles, beats, album tracks) stays on screen with the way to upgrade, until it's closed.
+  const [limitHit, setLimitHit] = useState(null);
   // The card shown once a track or a release is up.
   const [uploadDone, setUploadDone]             = useState(null);
   const closeUploadDone = React.useCallback(() => setUploadDone(null), []);
@@ -1666,6 +1670,10 @@ export default function TrackUploadPanel() {
   }, [searchTerm, tracks]);
 
   const showMessage = (type, text) => {
+    if (type === 'error' && PLAN_LIMIT_RE.test(String(text || ''))) {
+      setLimitHit(String(text).replace(/^Upload failed:\s*/i, ''));
+      return;
+    }
     setMessage({ type, text });
     setTimeout(() => setMessage({ type: '', text: '' }), 5000);
   };
@@ -1895,6 +1903,15 @@ export default function TrackUploadPanel() {
         .eq('artist_id', artist.id).eq('is_beat', true);
       if ((count || 0) >= maxBeats) {
         showMessage('error', `Free beatmakers can upload up to ${maxBeats} beats. Upgrade to Pro for 20 beats or Premium for unlimited.`);
+        return;
+      }
+    }
+
+    // Free singles: checked before the song is uploaded, so nobody waits through an upload the plan won't take.
+    if (!isBeat && !isAlbumRelease) {
+      const { data: st, error: stErr } = await supabase.rpc('free_single_status', { p_artist_id: artist.id });
+      if (!stErr && st && st.can_upload === false) {
+        setLimitHit(`The free plan includes ${st.limit} singles, and you have used them. Upgrade to Pro for unlimited uploads.`);
         return;
       }
     }
@@ -2827,6 +2844,18 @@ export default function TrackUploadPanel() {
         }`}>
           {message.type === 'error' && <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />}
           <span>{message.text}</span>
+        </div>
+      )}
+      {limitHit && (
+        <div className="p-4 rounded-xl border border-[#f1ca78]/40 bg-[#f1ca78]/10 text-sm text-[#f6e2b3]" role="alert">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5 text-[#f1ca78]" />
+            <p className="flex-1">{limitHit}</p>
+          </div>
+          <div className="flex flex-wrap gap-2 mt-3">
+            <a href="/upgrade" className="px-4 py-2 rounded-full bg-[#f1ca78] text-black text-xs font-bold">See plans and upgrade</a>
+            <button type="button" onClick={() => setLimitHit(null)} className="px-4 py-2 rounded-full border border-white/20 text-white/80 text-xs font-semibold">Close</button>
+          </div>
         </div>
       )}
       {converting && <ConversionBanner progress={convProgress} />}

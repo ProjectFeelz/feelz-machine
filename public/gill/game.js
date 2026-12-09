@@ -89,6 +89,8 @@ const WORLD_W = WD.size[0], WORLD_H = WD.size[1];
 // The map maker's world (public/gill/world/gauteng.js), when the game is built from it: towns, roads,
 // every house with its address, plots for sale, spawns, safe places and water, all from one file.
 const GG = window.GILL_GAUTENG || null;
+// Free roam and the story missions are the same city: the same controls, shops, doors, phone and cars in both.
+function cityMode() { return !!mission && (!!mission.def.free || !!GG); }
 // Room to pass: roads between towns are twice as wide as drawn on the map, town streets half as wide again.
 if (GG) for (const r of WD.roads) if (!r.widened) { r.widened = true; r.width = Math.round(r.width * (r.town ? 1.5 : 2)); }
 // Roads laid Underground in the map maker: the tunnels (game_tunnels.js). Kept out of WD.roads, so nothing is put up along them.
@@ -739,8 +741,29 @@ function roadCap(x, z, R, y, mat) {
   const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); upNormals(g);
   const m = new THREE.Mesh(g, mat); m.receiveShadow = true; scene.add(m); return m;
 }
+// A bend in a road, a rail or a river is drawn as a curve, never a point: each kink is cut round on a short arc
+// (up to R metres from the corner, never more than a little under half of either stretch).
+function roundBends(points, R = 9) {
+  if (!points || points.length < 3) return points;
+  const out = [points[0]];
+  for (let i = 1; i + 1 < points.length; i++) {
+    const [ax, az] = points[i - 1], [bx, bz] = points[i], [cx, cz] = points[i + 1];
+    const l1 = Math.hypot(bx - ax, bz - az), l2 = Math.hypot(cx - bx, cz - bz);
+    if (l1 < 1e-3 || l2 < 1e-3) { out.push(points[i]); continue; }
+    const u1x = (bx - ax) / l1, u1z = (bz - az) / l1, u2x = (cx - bx) / l2, u2z = (cz - bz) / l2;
+    const th = Math.acos(Math.max(-1, Math.min(1, u1x * u2x + u1z * u2z)));
+    if (th < 0.12) { out.push(points[i]); continue; }
+    const t = Math.min(R * Math.tan(Math.min(th, 2.6) / 2), l1 * 0.45, l2 * 0.45);
+    const p1 = [bx - u1x * t, bz - u1z * t], p2 = [bx + u2x * t, bz + u2z * t], n = Math.max(2, Math.ceil(th / 0.14));
+    for (let k = 0; k <= n; k++) { const q = k / n, w0 = (1 - q) * (1 - q), w1 = 2 * q * (1 - q), w2 = q * q;
+      out.push([w0 * p1[0] + w1 * bx + w2 * p2[0], w0 * p1[1] + w1 * bz + w2 * p2[1]]); }
+  }
+  out.push(points[points.length - 1]);
+  return out;
+}
 function ribbon(points, width, y, mat, step = 3) {
   // A strip laid over the land along a path of points.
+  points = roundBends(points);
   const pos = [], uv = [], idx = [];
   let run = 0;
   for (let k = 0; k + 1 < points.length; k++) {
@@ -1875,6 +1898,8 @@ function ggGrow(h, blk) {
   const i = blockers.indexOf(blk); if (i >= 0) blockers.splice(i, 1); const b = new THREE.Box3().setFromObject(m); Object.assign(blk, { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, cells: null }); blockers.push(blk);
 }
 async function ggMake(h) {
+  if (!ggTidy.done) ggTidy();
+  if (h.gone) return;
   if (h.made || h.busy) return; h.busy = true;
   const [model, ht, foot] = GG_MODEL[h.type] || ["matchbox", 5, 9];
   h.yaw = h.yaw ?? ggFacing(h);
@@ -2000,7 +2025,44 @@ async function ggBuildCity(onProgress) {
   await Promise.all([worker(), worker(), worker(), worker()]);
 }
 let ggT = 0, ggQueue = 0;
+// Room round every house: once the roads are all down, each house is sized to its own plot, a couple of metres
+// clear of its neighbours and of the kerb. One standing in a road moves off it, a step at a time; one with no room
+// at all (squeezed under another, or in the middle of a road) isn't built. Owned houses always stay.
+function ggTidy() {
+  ggTidy.done = true;
+  const GAP = 2.2, keep = h => typeof GILL_OWNS === "function" && (() => { try { return GILL_OWNS(h.id); } catch (e) { return false; } })();
+  const L = GG_HOUSES.filter(h => !h.gone && GG_MODEL[h.type] && h.type !== "trafficlight" && h.type !== "atm" && !h.atm && !h.kiosk);
+  const nat = h => Math.max(GG_MODEL[h.type][2], Math.max(h.w || 0, h.d || 0));
+  // off the roads first
+  for (const h of L) {
+    const f = nat(h); let r = roadDistRaw(h.x, h.z), edge = r.d - r.half;
+    if (edge < f / 2 + 1) {
+      const b = { x: h.x, z: h.z, foot: f, h: 1 };
+      if (edge < f * 0.3 && clearOfRoads(b, f * 0.36, 12, false)) { h.x = b.x; h.z = b.z; r = roadDistRaw(h.x, h.z); edge = r.d - r.half; }
+      h.room = Math.max(0, 2 * (edge - 1));
+    } else h.room = 99;
+  }
+  // then from each other
+  const C = 40, grid = new Map(), key = (i, j) => j * 100003 + i;
+  for (const h of L) { const k = key(Math.floor(h.x / C), Math.floor(h.z / C)); (grid.get(k) || grid.set(k, []).get(k)).push(h); }
+  for (const h of L) {
+    const fh = nat(h), i0 = Math.floor(h.x / C), j0 = Math.floor(h.z / C);
+    for (let j = j0 - 1; j <= j0 + 1; j++) for (let i = i0 - 1; i <= i0 + 1; i++) for (const o of grid.get(key(i, j)) || []) {
+      if (o === h) continue; const D = Math.hypot(o.x - h.x, o.z - h.z), fo = nat(o);
+      if (D < fh / 2 + fo / 2 + GAP) h.room = Math.min(h.room, 2 * Math.max(0, D - GAP) * fh / (fh + fo));
+    }
+  }
+  let moved = 0, gone = 0;
+  for (const h of L) {
+    const f = nat(h);
+    if (h.room >= f) continue;
+    if (h.room < f * 0.6 && !keep(h) && !h.big && ["rdp", "rdp2", "matchbox", "wendy", "townhouse", "tuscan", "flats", "apartments"].includes(h.type)) { h.gone = true; h.forSale = false; gone++; continue; }
+    h.plot = Math.max(f * 0.6, h.room) + 0.8; moved++;
+  }
+  console.log("[gg] houses tidied:", moved, "sized to their plots,", gone, "with no room left out");
+}
 function ggStreamTick(dt) {
+  if (!ggTidy.done) ggTidy();
   if (!GG || (ggT -= dt) > 0) return; ggT = 0.6;
   const p = koda.pos;
   // take down what's far behind, then build what's ahead, nearest first, a few at a time
@@ -2604,7 +2666,7 @@ const stick = { id: null, x: 0, z: 0, mag: 0 };
   const end = e => { if (e.pointerId !== stick.id) return; stick.id = null; stick.mag = 0; knob.style.transform = ""; };
   el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
   const tap = (id, fn) => $(id).addEventListener("pointerdown", e => { e.preventDefault(); if (state === "play") fn(); });
-  tap("btnAttack", attack); tap("btnAction", action); tap("btnSneak", toggleSneak); tap("btnJump", jump);
+  tap("btnAttack", () => attack()); tap("btnAction", () => action()); tap("btnSneak", () => toggleSneak()); tap("btnJump", () => jump());   // called by name each time, so every later addition to them (doors, shops, the ATM, clothes) works from the touch buttons too
   const hold = (id, key) => { const b = $(id); b.addEventListener("pointerdown", e => { e.preventDefault(); input[key] = true; }); for (const ev of ["pointerup", "pointercancel", "pointerleave"]) b.addEventListener(ev, () => { input[key] = false; }); };
   hold("btnAction", "touchAction"); hold("btnBoost", "boostHeld"); hold("btnJump", "jumpHeld");
 })();
@@ -2615,7 +2677,12 @@ const MENU_OF = { title: "title", card: "card", score: "score", paused: "pause" 
 const shown = id => $(id) && !$(id).classList.contains("hidden");
 // The overlay on top decides where the controller goes: the bag, the style panel, the room and
 // worlds panels, then the screen for the current state.
-const menuId = () => shown("pack") ? "pack" : shown("style") ? "style" : shown("coop") ? "coop" : shown("worlds") ? "worlds" : (typeof RADIO !== "undefined" && RADIO.open && RADIO.el) ? "player" : MENU_OF[state];   // the phone too: the d-pad moves round its buttons
+// The panels that open over the game (the web, the clothes rail, the bank, the market, the till, the crate, a shop):
+// while one is up the controller works that panel, B closes it, and Koda stays put.
+const OVERLAYS = ["web", "ward", "bankPanel", "market", "till", "crate", "shop"];
+const overlayUp = id => { const e = $(id); return !!e && !e.classList.contains("hidden") && e.style.display !== "none" && e.getClientRects().length > 0; };
+function overlayOpen() { for (const id of OVERLAYS) if (overlayUp(id)) return id; return null; }
+const menuId = () => overlayOpen() || (shown("pack") ? "pack" : shown("style") ? "style" : shown("coop") ? "coop" : shown("worlds") ? "worlds" : (typeof RADIO !== "undefined" && RADIO.open && RADIO.el) ? "player" : MENU_OF[state]);
 // B on a controller: closes whatever overlay is open.
 function padBack(menu) {
   if (menu === "pack") { closePack(); return true; }
@@ -2623,9 +2690,27 @@ function padBack(menu) {
   if (menu === "coop") { $("coop").classList.add("hidden"); return true; }
   if (menu === "worlds") { $("worlds").classList.add("hidden"); return true; }
   if (menu === "player") { togglePlayer(false); return true; }
+  if (menu === "web") { webShow(false); return true; }
+  if (menu === "ward") { wardShow(false); return true; }
+  if (menu === "bankPanel") { closeBank(); return true; }
+  if (menu === "market") { closeMarket(); return true; }
+  if (menu === "till") { closeTill(); return true; }
+  if (menu === "crate") { crateShow(false); return true; }
+  if (menu === "shop") { closeShop(); return true; }
   return false;
 }
 const padNav = { dir: "", t: 0, el: null, last: 0 };
+// The right stick scrolls whatever part of an open panel scrolls (the web page, a shop list).
+function padScroll(id, ry) {
+  if (Math.abs(ry) < 0.22) return;
+  const now = performance.now();
+  if (!padScroll.el || padScroll.id !== id || now - padScroll.t > 1000 || !padScroll.el.isConnected) {
+    padScroll.id = id; padScroll.t = now; padScroll.el = null;
+    for (const e of $(id).querySelectorAll("*")) { if (e.scrollHeight > e.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(e).overflowY)) { padScroll.el = e; break; } }
+    if (!padScroll.el && $(id).scrollHeight > $(id).clientHeight + 4) padScroll.el = $(id);
+  }
+  if (padScroll.el) padScroll.el.scrollTop += ry * 14;
+}
 function menuButtons(id) {
   return [...$(id).querySelectorAll("button, a.exit-link, input[type=range]")].filter(b => !b.disabled && b.offsetParent !== null && !b.closest(".hidden"));
 }
@@ -2723,11 +2808,12 @@ function pollPad() {
     let mx = x, mz = z;
     if (btn(14)) mx = -1; if (btn(15)) mx = 1; if (btn(12)) mz = -1; if (btn(13)) mz = 1;
     padMenu(menu, mx, mz, Math.hypot(mx, mz), press(0));
+    if (OVERLAYS.includes(menu)) padScroll(menu, g.axes[3] || 0);   // the right stick scrolls the page
     if (press(1) && padBack(menu)) { pad.prev = g.buttons.map((b, i) => btn(i)); return; }
-    if (["pack", "style", "coop", "worlds", "player"].includes(menu)) { pad.prev = g.buttons.map((b, i) => btn(i)); return; }
+    if (["pack", "style", "coop", "worlds", "player"].includes(menu) || OVERLAYS.includes(menu)) { pad.prev = g.buttons.map((b, i) => btn(i)); return; }
   }
   // In build mode the d-pad picks pieces, so only the stick walks.
-  if (state !== "build" && !(mission && mission.def.free)) { if (btn(14)) x = -1; if (btn(15)) x = 1; if (btn(12)) z = -1; if (btn(13)) z = 1; }
+  if (state !== "build" && !cityMode()) { if (btn(14)) x = -1; if (btn(15)) x = 1; if (btn(12)) z = -1; if (btn(13)) z = 1; }
   const m = Math.hypot(x, z);
   // A dead zone big enough for a worn stick: letting go always means stop.
   if (m > 0.28) { pad.x = x / m; pad.z = z / m; pad.mag = state !== "build" && (btn(7) || btn(10)) ? 1 : Math.min(0.9, (m - 0.28) / 0.72 + 0.15); }
@@ -2912,6 +2998,7 @@ async function decode(url) {
 }
 function stopMusic() {
   music.started = false; music.radioToken = null;
+  if (music.cur) { const c = music.cur; music.cur = null; c.held = false; if (c.r) c.r(); }   // a paused song is let go too
   for (const s of music.sources) { try { s.stop(); } catch (e) { /* stopped */ } try { s.disconnect(); } catch (e) { /* gone */ } }
   music.sources = []; music.parts = []; music.hint = null;
 }
@@ -3030,6 +3117,22 @@ function worldHum(on) {
   if (music.hum) music.hum.g.gain.setTargetAtTime(on ? 0.18 * worldLevel() * worldLevel() / 0.64 : 0, ac.currentTime, 0.4);
 }
 setInterval(() => { try { if (music.ac) worldHum(((state === "play" && mission && mission.def.free) || state === "build") && !document.hidden); } catch (e) { } }, 600);
+// Pausing the music pauses the song only: the cars, the city and everything else keep sounding.
+// The song stops where it is and starts again from the same spot.
+function musicHold(on) {
+  const ac = music.ac, c = music.cur; if (!ac || !c || !c.src) return;
+  if (on && !c.held) {
+    c.held = true; c.at = Math.max(0, Math.min(c.buf.duration, ac.currentTime - (music.t0 || 0)));
+    try { c.src.stop(); } catch (e) { }
+    music.sources = music.sources.filter(x => x !== c.src);
+  } else if (!on && c.held) {
+    if (ac.state !== "running") ac.resume();
+    c.held = false; const s = ac.createBufferSource(); s.buffer = c.buf; s.connect(c.g);
+    const t = ac.currentTime + 0.03; music.t0 = t - c.at; s.start(t, c.at);
+    c.src = s; music.sources.push(s);
+    s.onended = () => { if (c.src === s && !c.held && c.r) c.r(); };
+  }
+}
 // Free roam radio: the album plays song after song, with the city's hum under it.
 async function roamRadio() {
   const ac = audioCtx(); if (!ac) return;
@@ -3059,8 +3162,9 @@ async function roamRadio() {
       // no artwork on hand for this one yet: ask Feelz Machine for the song's own cover
       if (!d.cover && d.trackId && ONLINE) ONLINE.from("tracks").select("cover_artwork_url").eq("id", d.trackId).maybeSingle().then(({ data }) => { if (data && data.cover_artwork_url) { d.cover = data.cover_artwork_url; RADIO.draw && RADIO.draw(); if (typeof miniDraw === "function") miniDraw(); } }).catch(() => null); }
     toast("Now playing: " + d.song, 2.5);
-    await new Promise(r => { src.onended = r; });
-    music.sources = music.sources.filter(s => s !== src);
+    const cur = music.cur = { src, buf, g, r: null, held: false, at: 0 };
+    await new Promise(r => { cur.r = r; src.onended = () => { if (cur.src === src && !cur.held) r(); }; });
+    music.sources = music.sources.filter(s => s !== src && s !== cur.src);
   }
 }
 
@@ -4358,7 +4462,7 @@ function currentTarget() {
 let WAYPOINT = null;
 const objectiveTarget = () => {
   if (WAYPOINT && koda && Math.hypot(WAYPOINT.x - koda.pos.x, WAYPOINT.z - koda.pos.z) < 8) { WAYPOINT = null; popText("YOU'RE THERE"); }
-  return (WAYPOINT && mission && mission.def.free) ? WAYPOINT : currentTarget();
+  return (WAYPOINT && mission && cityMode()) ? WAYPOINT : currentTarget();
 };
 function refreshObjective() {
   if (!mission) return;
@@ -4670,7 +4774,7 @@ function updateKoda(dt) {
   if (attackLock > 0) { attackLock -= dt; koda.update(dt); settle(); return; }
   if (koda.landT > 0) { koda.landT -= dt; if (!input.mag) { koda.update(dt); settle(); return; } koda.landT = 0; }
   // Free roam: standing still and holding ACTION by a tree, rocks or sand gathers it.
-  if (mission && mission.def.free && input.actionHeld && !input.mag && !air && updateGather(dt, true)) { koda.update(dt); settle(); return; }
+  if (cityMode() && input.actionHeld && !input.mag && !air && updateGather(dt, true)) { koda.update(dt); settle(); return; }
   const sneaking = input.sneak;
   const sprint = !sneaking && input.mag > 0.93;
   // A light push walks, further runs, all the way (or RT / Shift) sprints.
@@ -5014,9 +5118,9 @@ function action() {
   if (koda.riding) { dismount(); return; }
   // In a car, or right by one: getting in and out (and the pumps) come before anything else nearby.
   // In a car, ACTION always gets you out, in a mission too (you can't go and talk to anyone from the driver's seat)
-  if (typeof carDriving === "function" && carDriving()) { if (mission && mission.def.free && lifeAction()) return; leaveCar(); return; }
+  if (typeof carDriving === "function" && carDriving()) { if (cityMode() && lifeAction()) return; leaveCar(); return; }
   if (typeof interiorAction === "function" && interiorAction()) return;   // beam pads into buildings, and moving furniture at home
-  if (mission && mission.def.free && typeof carDriving === "function" && carNear() && lifeAction()) return;
+  if (cityMode() && typeof carDriving === "function" && carNear() && lifeAction()) return;
   if (GG && mission && !mission.def.free && typeof carAction === "function" && carNear() && carAction()) return;   // in a story mission: get in a car and drive
   if (mission) for (const qd of mission.quads) if (qd.focus === "rubble" && FOCUS.rubble.tap(qd)) return;
   if (prayNear()) return;
@@ -5956,7 +6060,7 @@ function drawBigMap() {
   const up = e => {
     const p = pts.get(e.pointerId);
     // A tap (not a drag) sets a route to that spot; a tap on the route's end clears it.
-    if (p && pts.size === 1 && !pinch && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) < 8 && performance.now() - p.t0 < 500 && MAPV.toWorld && mission && mission.def.free) {
+    if (p && pts.size === 1 && !pinch && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) < 8 && performance.now() - p.t0 < 500 && MAPV.toWorld && mission && cityMode()) {
       const w = MAPV.toWorld(e.clientX - cv.getBoundingClientRect().left, e.clientY - cv.getBoundingClientRect().top);
       if (WAYPOINT && Math.hypot(w.x - WAYPOINT.x, w.z - WAYPOINT.z) * (MAPV.k || 1) < 22) { WAYPOINT = null; popText("ROUTE CLEARED"); }
       else { WAYPOINT = { x: clamp(w.x, 2, WORLD_W - 2), z: clamp(w.z, 2, WORLD_H - 2), label: "ROUTE" }; popText("ROUTE SET"); }
@@ -6315,7 +6419,7 @@ function tick(dt, now) {
 }
 
 /* ---------- screens ---------- */
-function pause() { if (state !== "play") return; state = "paused"; $("marker").classList.add("hidden"); $("pause").classList.remove("hidden"); if (music.ac) music.ac.suspend(); mapCentreOnKoda(); renderTravel(); drawBigMap(); }
+function pause() { if (state !== "play") return; try { if (typeof RADIO !== "undefined" && RADIO.open) togglePlayer(false); } catch (e) { } state = "paused"; $("marker").classList.add("hidden"); $("pause").classList.remove("hidden"); if (music.ac) music.ac.suspend(); mapCentreOnKoda(); renderTravel(); drawBigMap(); }
 function resume() { $("pause").classList.add("hidden"); state = "play"; lastT = performance.now(); if (music.ac) music.ac.resume(); }
 $("pauseBtn").addEventListener("click", pause);
 $("resumeBtn").addEventListener("click", resume);
@@ -8824,7 +8928,7 @@ function drawHotbar() {
   if (drawHotbar.was === undefined && HOTBAR[life.sel] !== "hand" && !have(HOTBAR[life.sel])) life.sel = Math.max(0, HOTBAR.indexOf("hand"));   // start empty-handed, not holding a tool you don't have
   { const k = HOTBAR[life.sel]; if (k && k !== "hand" && k !== drawHotbar.was && !have(k) && ITEMS[k]) toast(k === "seeds" ? "No seeds yet: hoe some open ground to turn some up." : `You haven't made a ${ITEMS[k][0].toLowerCase()} yet. Craft one on the phone, in the Bag's Craft tab.`, 3); drawHotbar.was = k; }
   const bar = $("hotbar"); if (!bar) return;
-  const show = state === "play" && mission && mission.def.free;
+  const show = state === "play" && cityMode();
   bar.classList.toggle("hidden", !show);
   if (!show) return;
   bar.innerHTML = HOTBAR.map((k, i) => `<button data-i="${i}" class="${i === life.sel ? "on" : ""} ${have(k) ? "" : "off"}" title="${ITEMS[k][0]}">${k === "seeds" ? ITEMS[seedKind() || "seeds_maize"][1] : ITEMS[k][1]}${!["hand", "axe", "pickaxe", "shovel", "hoe", "rod", "brush"].includes(k) && !creative() ? `<i>${count(k)}</i>` : ""}</button>`).join("") + `<button class="mode" title="Backpack, crafting, jobs and houses">BAG · ${money(wallet())}</button>`;
@@ -8892,7 +8996,7 @@ function packClick(e) {
   lifeSave(); drawPack(); drawHotbar();
 }
 addEventListener("keydown", e => {
-  if (state !== "play" || !(mission && mission.def.free)) { if (e.code === "Escape" && !$("pack").classList.contains("hidden")) closePack(); return; }
+  if (state !== "play" || !cityMode()) { if (e.code === "Escape" && !$("pack").classList.contains("hidden")) closePack(); return; }
   if (/^Digit[1-9]$/.test(e.code)) { life.sel = +e.code.slice(5) - 1; lifeSave(); drawHotbar(); }
   if (e.code === "KeyI") openPack();
 });
@@ -8902,9 +9006,9 @@ function lifePadPoll(dt) {
   const g = getPad(); if (!g) return;
   const btn = i => !!(g.buttons[i] && g.buttons[i].pressed), press = i => btn(i) && !lifePad.prev[i];
   // the phone (and the bag on it) or a shop panel open: the pad works them, not the tools in your hands
-  const packOpen = (typeof RADIO !== "undefined" && RADIO.open) || (typeof STREET !== "undefined" && STREET.open) || !$("pack").classList.contains("hidden");
+  const packOpen = !!overlayOpen() || (typeof RADIO !== "undefined" && RADIO.open) || (typeof STREET !== "undefined" && STREET.open) || !$("pack").classList.contains("hidden");
   if (packOpen) { if (press(1) && typeof RADIO !== "undefined" && RADIO.open && !(typeof STREET !== "undefined" && STREET.open)) closePack(); }
-  else if (state === "play" && mission && mission.def.free && typeof carDriving === "function" && carDriving()) {
+  else if (state === "play" && cityMode() && typeof carDriving === "function" && carDriving()) {
     // at the wheel: LB and RB the indicators (both together, the hazards), d-pad left the lights, d-pad down the map
     if (btn(4) && btn(5)) { if (!lifePad.both) { lifePad.both = true; dashCmd("hazard"); } }
     else { if (lifePad.both && !btn(4) && !btn(5)) lifePad.both = false;
@@ -8912,7 +9016,7 @@ function lifePadPoll(dt) {
     if (press(14)) dashCmd("lights");
     if (press(13) && typeof openMapView === "function") openMapView();
   }
-  else if (state === "play" && mission && mission.def.free) {
+  else if (state === "play" && cityMode()) {
     if (press(15)) { life.sel = (life.sel + 1) % HOTBAR.length; drawHotbar(); }
     if (press(14)) { life.sel = (life.sel - 1 + HOTBAR.length) % HOTBAR.length; drawHotbar(); }
     if (press(13) && typeof openMapView === "function") openMapView();   // d-pad down: the big map (the bag is on the phone: d-pad up)
@@ -8928,7 +9032,7 @@ function lifePadPoll(dt) {
 function spotAhead(dist = 1.6) { const f = forward(koda); return { x: koda.pos.x + f.x * dist, z: koda.pos.z + f.y * dist }; }
 const inPlace = (x, z) => S.quadrants.some(q => x >= q.x0 && x <= q.x0 + q.w && z >= q.z0 && z <= q.z0 + q.d);
 function lifeAction() {
-  if (!(mission && mission.def.free)) return false;
+  if (!cityMode()) return false;
   if (!carDriving() && typeof marketNear === "function" && marketNear()) { openMarket(); return true; }
   if (carDriving() && pumpNear()) return openFuel();   // stopped in the circle at the pumps
   if (!carDriving() && dealerNear() && !carNear()) return openDealer();   // Feelz Motors
@@ -9163,7 +9267,7 @@ function playA(a, name, scale = 1) {
 function updateAnimals(dt) {
   const cx = camera.position.x, cz = camera.position.z;
   // The first time he walks up to a stray, say how to win it over.
-  if (koda && !life.toldStray && mission && mission.def.free) {
+  if (koda && !life.toldStray && cityMode()) {
     const d = LIFE.animals.find(a => a.stray && Math.hypot(a.root.position.x - koda.pos.x, a.root.position.z - koda.pos.z) < 9);
     if (d) { life.toldStray = true; lifeSave(); toast("A stray dog. Make a pet treat from a fish or a carrot (BAG, Craft), hold it and press ACTION by the dog to make a friend.", 6); }
   }
@@ -9282,7 +9386,7 @@ function lifeTick(dt) {
   lifePadPoll(dt);
   updateWalkers(dt);
   updateJob(dt); updateTaxi(dt);
-  { const bar = $("hotbar"), show = state === "play" && mission && mission.def.free; if (bar && bar.classList.contains("hidden") === !!show) drawHotbar(); }
+  { const bar = $("hotbar"), show = state === "play" && cityMode(); if (bar && bar.classList.contains("hidden") === !!show) drawHotbar(); }
   if (!koda) return;
   updateAnimals(dt);
   for (const h of horses) { if (!h.q && !h.dressing) { h.dressing = true; dressHorse(h); } horseAnim(h, dt); }
@@ -11923,7 +12027,7 @@ const jumpHeld = () => keys.has("Space") || !!pad.jumpHeld || !!input.jumpHeld;
 // In the air with it on: hold jump to climb, let go to drift down slowly. Free roam only.
 function jetAir(dt) {
   jet.on = false;
-  if (!wearingJet() || !(mission && mission.def.free) || koda.riding || carDriving()) return;
+  if (!wearingJet() || !cityMode() || koda.riding || carDriving()) return;
   const h = koda.pos.y - groundAt(koda.pos.x, koda.pos.z);
   if (jumpHeld() && jet.fuel > 0 && h < 60) {
     jet.on = true; air.vy = Math.min(8, air.vy + 34 * dt); jet.fuel = Math.max(0, jet.fuel - dt / 9);
@@ -12648,9 +12752,9 @@ function engineTick(dt) {
 }
 function streetTick(dt) {
   // No home yet: once he's been out a little while, say how to get one.
-  if (!STREET.homeHint && state === "play" && mission && mission.def.free && !life.home) { STREET.hintT = (STREET.hintT || 0) + dt; if (STREET.hintT > 12) { STREET.homeHint = true; pushMsg("task", "You don't have a house yet. The gold HOUSE FOR SALE pins on your map are homes you can buy. Open the BAG and tap Home.", 9); } }
+  if (!STREET.homeHint && state === "play" && cityMode() && !life.home) { STREET.hintT = (STREET.hintT || 0) + dt; if (STREET.hintT > 12) { STREET.homeHint = true; pushMsg("task", "You don't have a house yet. The gold HOUSE FOR SALE pins on your map are homes you can buy. Open the BAG and tap Home.", 9); } }
   streetTick.scan = (streetTick.scan || 0) - dt; if (streetTick.scan <= 0) { streetTick.scan = 3; placePumps(); }
-  if (!DEALER.made && CITY.length && mission && mission.def.free) placeDealer();
+  if (!DEALER.made && CITY.length && cityMode()) placeDealer();
   fuelTick(dt); engineTick(dt); dashTick(dt); if (typeof radioTick === "function") radioTick(); if (typeof wildTick === "function") wildTick(dt); if (typeof marketTick === "function") marketTick(dt); if (typeof townTick === "function") townTick(dt);
   if (state === "play" && dealerNear() && !streetTick.hinted) { streetTick.hinted = true; popText("ACTION: FEELZ MOTORS"); }
   if (!dealerNear()) streetTick.hinted = false;
@@ -12724,7 +12828,9 @@ function dashTick(dt) {
 }
 BOOTLOG("game_radio.js");
 // the phone and its radio work in free roam and in the builder
-function radioHere() { return (state === "play" && !!(mission && mission.def.free)) || state === "build"; }
+function radioHere() { return (state === "play" && cityMode()) || state === "build"; }
+// The music itself: in a story mission the mission's own song plays, so the phone's player waits for free roam.
+function radioMusicOK() { return (state === "play" && !!(mission && mission.def.free)) || state === "build"; }
 
 /* ---------- the Walkman and the phone ----------
    In free roam, music comes from Feelz Machine itself: pick one of your own playlists (or any
@@ -12831,7 +12937,7 @@ async function albumCovers() {
 })();
 function miniDraw() {
   const m = RADIO.mini; if (!m) return;
-  const free = radioHere();
+  const free = radioMusicOK();
   const on = free && !RADIO.open && !!RADIO.now;
   m.classList.toggle("show", on); if (!on) return;
   m.querySelector("i").style.backgroundImage = `url('${String(RADIO.now.cover || "cover.webp").replace(/'/g, "%27")}')`;
@@ -12890,10 +12996,10 @@ function playerCmd(p, i) {
   if (p === "artist") return playArtist(i);
   if (p === "crate") return crateShow(true);
   if (p === "web") return webShow(true, i);
-  if (!radioHere()) return;
+  if (!radioMusicOK()) { toast("The mission has its own song. Your music plays in free roam.", 3); return; }
   if (p === "next") { RADIO.paused = false; roamRadio(); }
   if (p === "prev") { music.radio = Math.max(0, (music.radio || 1) - 2); RADIO.paused = false; roamRadio(); }
-  if (p === "play") { const ac = music.ac; if (!ac) return; RADIO.paused = !RADIO.paused; RADIO.paused ? ac.suspend() : ac.resume(); }
+  if (p === "play") { const ac = music.ac; if (!ac) return; if (ac.state !== "running") ac.resume(); RADIO.paused = !RADIO.paused; musicHold(RADIO.paused); }
   RADIO.draw();
 }
 // The phone's other apps: chat with the room, and voice for adults.
@@ -12952,12 +13058,12 @@ function radioTick() {
   if (!free && !(state === "build" && mission && mission.def.free) && RADIO.open && !(typeof isBag === "function" && isBag(RADIO.app) && state !== "title")) togglePlayer(false);
   if (!free && typeof CRATE !== "undefined" && CRATE.open) crateShow(false);   // a mission starts: the crate goes away, the mission's song plays
   if ((radioTick.mt = (radioTick.mt || 0) + 1) % 30 === 0) miniDraw();
-  if (RADIO.open && music.ac && RADIO.len) { const bar = $("plBar"); const el = music.ac.currentTime - (music.t0 || 0); if (bar) bar.style.width = Math.min(100, (el / RADIO.len) * 100) + "%"; const cu = $("plCur"); if (cu) cu.textContent = fmtT(Math.min(el, RADIO.len)); const du = $("plDur"); if (du) du.textContent = fmtT(RADIO.len); }
+  if (RADIO.open && music.ac && RADIO.len) { const bar = $("plBar"); const el = music.cur && music.cur.held ? music.cur.at : music.ac.currentTime - (music.t0 || 0); if (bar) bar.style.width = Math.min(100, (el / RADIO.len) * 100) + "%"; const cu = $("plCur"); if (cu) cu.textContent = fmtT(Math.min(el, RADIO.len)); const du = $("plDur"); if (du) du.textContent = fmtT(RADIO.len); }
 }
 
 // A car on call: one of the city's free cars pulls up beside you (the last one you called and left goes back to the city)
 async function callCityCar() {
-  if (!koda || !(mission && mission.def.free) || (typeof carDriving === "function" && carDriving())) return;
+  if (!koda || !cityMode() || (typeof carDriving === "function" && carDriving())) return;
   if (callCityCar.last && callCityCar.last !== GILL_CARS.driving) { const i = PARKED_CARS.indexOf(callCityCar.last); if (i >= 0) { PARKED_CARS.splice(i, 1); scene.remove(callCityCar.last.g); } }
   const kinds = CAR_KINDS.filter(k => !k.ride && ["v-polo", "v-golf", "v-jetta", "v-citi", "v-corolla", "v-bakkie", "v-police"].includes(k.m));
   const c = await makeCar(kinds[Math.floor(Math.random() * kinds.length)]); if (!c) return;
@@ -13046,7 +13152,7 @@ async function makeWild() {
 }
 // ACTION by something that gives: pick, gather, collect an egg (if you've caught the hen), milk, shear.
 function wildAction() {
-  if (!koda || !(mission && mission.def.free)) return false;
+  if (!koda || !cityMode()) return false;
   const near = (x, z, r) => Math.hypot(x - koda.pos.x, z - koda.pos.z) < r;
   const now = performance.now() / 1000;
   for (const s of WILD.spots) {
@@ -13070,7 +13176,7 @@ function wildAction() {
 }
 // Hens peck about and run from him; caught (he gets right up to one) she'll give an egg.
 function wildTick(dt) {
-  if (!WILD.made && state === "play" && mission && mission.def.free) makeWild();
+  if (!WILD.made && state === "play" && cityMode()) makeWild();
   if (!koda) return;
   const t = performance.now() / 1000;
   for (const h of WILD.chickens) {
@@ -13200,7 +13306,7 @@ async function marketCmd(d) {
   MKT.busy = false; await loadMarket(); drawMarket();
 }
 function marketTick() {
-  if (!placeMarkets.done && state === "play" && mission && mission.def.free) placeMarkets();
+  if (!placeMarkets.done && state === "play" && cityMode()) placeMarkets();
   if (state === "play" && marketNear() && !marketTick.hinted) { marketTick.hinted = true; popText("ACTION: MARKET"); }
   if (!marketNear()) marketTick.hinted = false;
 }
@@ -13858,7 +13964,7 @@ async function placeHQ() {
 }
 function kitTick(dt = 1 / 60) {
   if (state === "play" && typeof slideTick === "function") slideTick(dt);
-  if (state !== "play" || !(mission && mission.def.free)) return;
+  if (state !== "play" || !cityMode()) return;
   if (WILD.made && !kitTick.extras) { kitTick.extras = true; setTimeout(wildExtras, 4000); }
   if (!HQ.made) placeHQ();
 }
@@ -14187,7 +14293,7 @@ function flyHud(on) {
   for (const b of FLY.btns) b.style.display = on ? "block" : "none";
 }
 function flyTick(dt) {
-  if (!(mission && mission.def.free)) return;
+  if (!cityMode()) return;
   if (!FLY.made && state === "play") placeAircraft();
   for (const c of FLY.craft) if (c !== FLY.on && c.kind === "heli" && c.disc) { c.rotor = Math.max(0, c.rotor - dt * 0.5); c.disc.rotation.z += dt * 40 * c.rotor; }
   if (!FLY.on || state !== "play") return;
@@ -14199,7 +14305,7 @@ function flyTick(dt) {
   $("flyTip").textContent = c.kind === "plane" && c.ground ? (Math.hypot(c.vx, c.vz) < c.K.takeoff ? "Full throttle to take off" : "Pull up") : c.kind === "plane" && Math.hypot(c.vx, c.vz) < c.K.stall + 2 ? "Too slow: more throttle" : c.ground ? "On the ground" : "";
 }
 // ACTION by an aircraft gets in; in one, it gets out (once landed). V swaps the cockpit view.
-{ const _a = action; action = function () { if (state === "play" && mission && mission.def.free) { if (FLY.on) { leaveCraft(); return; } const c = craftNear(); if (c) { boardCraft(c); return; } } return _a.apply(this, arguments); }; }
+{ const _a = action; action = function () { if (state === "play" && cityMode()) { if (FLY.on) { leaveCraft(); return; } const c = craftNear(); if (c) { boardCraft(c); return; } } return _a.apply(this, arguments); }; }
 { const _v = cycleView; cycleView = function () { if (FLY.on) { FLY.cockpit = !FLY.cockpit; FLY.camP = null; toast(FLY.cockpit ? "Cockpit view" : "Chase view", 1.2); return; } return _v.apply(this, arguments); }; }
 { const _j = jump; jump = function () { if (FLY.on) return; return _j.apply(this, arguments); }; }
 { const _t = attack; attack = function () { if (FLY.on) return; return _t.apply(this, arguments); }; }
@@ -14477,7 +14583,7 @@ pollPad = function () {
   const g0 = getPad();
   if (g0 && (state === "play" || state === "build")) {
     const sel = !!(g0.buttons[8] && g0.buttons[8].pressed), r3 = !!(g0.buttons[11] && g0.buttons[11].pressed), up = !!(g0.buttons[12] && g0.buttons[12].pressed);
-    if (up && !PC.prevUp && state === "play" && mission && mission.def.free && typeof togglePlayer === "function") togglePlayer(!RADIO.open);   // d-pad up: the phone, and again to put it away
+    if (up && !PC.prevUp && state === "play" && cityMode() && !overlayOpen() && typeof togglePlayer === "function") togglePlayer(!RADIO.open);   // d-pad up: the phone, and again to put it away
     if ((sel && !PC.prevSel || r3 && !PC.prevR3) && state === "play" && !(typeof RADIO !== "undefined" && RADIO.open)) cycleView();   // Select (the view button) or the right stick click: the camera view
     PC.prevSel = sel; PC.prevR3 = r3; PC.prevUp = up;
     if (pad.prev) { pad.prev[8] = true; pad.prev[11] = state === "build" ? pad.prev[11] : true; }   // the game doesn't also act on them
@@ -14852,7 +14958,7 @@ function openTrain(st) {
 }
 if (GG) {
   const _act = action;
-  action = function () { const walk = !(typeof carDriving === "function" && carDriving()) && mission && mission.def.free, s = walk && stopNear(), t = walk && !s && stationNear(); if (s) { openRide(s); return; } if (t) { openTrain(t); return; } return _act(); };
+  action = function () { const walk = !(typeof carDriving === "function" && carDriving()) && cityMode(), s = walk && stopNear(), t = walk && !s && stationNear(); if (s) { openRide(s); return; } if (t) { openTrain(t); return; } return _act(); };
   const _tt2 = townTick;
   townTick = function (dt) { _tt2(dt); try { transitTick(); const s = stopNear() || stationNear(); if (s && s !== transitTick.hint) { transitTick.hint = s; popText(s.type === "station" ? "ACTION: TAKE THE TRAIN" : "ACTION: BUS OR TAXI"); } if (!s) transitTick.hint = null; } catch (e) { } };
 }
@@ -15081,7 +15187,7 @@ function legendBuild() {
 }
 if (GG) { const _dbm = drawBigMap; drawBigMap = function () { _dbm(); try { const F = MAPV.focus, cv = $("bigmap"); if (F && cv && MAPV.k) { const dpr = cv.width / (cv.clientWidth || cv.width), g = cv.getContext("2d"), K = MAPV.k * dpr, X = cv.width / 2 + (F.x - MAPV.cx) * K, Y = cv.height / 2 + (F.z - MAPV.cz) * K;
       g.save(); g.strokeStyle = F.col || "#ffd23f"; g.lineWidth = 3 * dpr; for (const r of [14, 24]) { g.globalAlpha = r === 14 ? 1 : 0.5; g.beginPath(); g.arc(X, Y, r * dpr, 0, 7); g.stroke(); } g.restore(); } } catch (e) { }
-    try { legendBuild(); if (LEGEND.el) LEGEND.el.style.display = mission && mission.def.free ? "flex" : "none"; } catch (e) { console.warn(e); } }; }
+    try { legendBuild(); if (LEGEND.el) LEGEND.el.style.display = cityMode() ? "flex" : "none"; } catch (e) { console.warn(e); } }; }
 BOOTLOG("game_coopcar.js");
 
 /* ---------- driving together ----------
@@ -15336,7 +15442,7 @@ const INT_KIND = {
     items: [["couchset", -2.5, 2.2, Math.PI, 0.9], ["tvunit", -2.5, 3.9, Math.PI, 0.9], ["int-rug", -2.5, 2.8, 0, 0.05], ["doublebed", 3.2, 2.4, Math.PI, 1.0], ["wardrobe", 5.0, -0.5, -Math.PI / 2, 2.0],
       ["int-kitchen", -3.8, -3.5, 0, 1.0], ["fridge", -1.6, -3.7, 0, 1.8], ["kitchentable", -2.0, -1.2, 0, 0.8], ["int-bathroom", 3.6, -3.2, 0, 1.6], ["int-lamp", -4.8, 3.6, 0, 1.6], ["int-plant", 0.6, 3.8, 0, 1.2]] },
   shop: { w: 12, d: 9, wall: 0xe8e4da, floor: 0x9c9a94, light: 0xffffff,
-    items: [["int-shopcounter", 0, -2.6, 0, 1.1], ["int-grocershelf", -4, 1.5, Math.PI / 2, 1.9], ["int-grocershelf", -1.2, 2.5, Math.PI, 1.9], ["int-grocershelf", 1.8, 2.5, Math.PI, 1.9], ["fridge", 4.8, 2.6, -Math.PI / 2, 1.9], ["int-plant", 5, -3.6, 0, 1.2]] },
+    items: [["int-shopcounter", 0, -2.6, Math.PI, 1.1], ["int-grocershelf", -4, 1.5, Math.PI / 2, 1.9], ["int-grocershelf", -1.2, 2.5, Math.PI, 1.9], ["int-grocershelf", 1.8, 2.5, Math.PI, 1.9], ["int-cooler", 5.35, 1.6, -Math.PI / 2, 2.0], ["int-cooler", 5.35, 0.1, -Math.PI / 2, 2.0], ["int-vending", -5.3, -2.4, Math.PI / 2, 1.9], ["int-vending", -5.3, -1.2, Math.PI / 2, 1.9], ["int-plant", 5, -3.6, 0, 1.2]] },
   tavern: { w: 13, d: 10, wall: 0x6e4a3a, floor: 0x4a3426, light: 0xffb36b,
     items: [["int-barcounter", 0, -3.2, 0, 1.15], ["int-pooltable", -2.5, 1.5, 0, 0.9], ["int-djbooth", 4.2, 3.4, Math.PI, 1.2], ["couchset", 4.5, -0.5, -Math.PI / 2, 0.9], ["int-arcade", -5.4, 3.6, Math.PI, 1.8], ["int-lamp", 5.6, -4.2, 0, 1.6]] },
   studio: { w: 11, d: 9, wall: 0x2e2a3a, floor: 0x3a3440, light: 0xc9b6ff,
@@ -15439,10 +15545,64 @@ function buildRoom(h) {
   // the way out: a pad by the front wall and one by the back (the delivery door)
   room.front = { x: cx, z: cz + D / 2 - 1.2 }; room.back = { x: cx, z: cz - D / 2 + 1.2 };
   room.frontPad = padMesh(room.front.x, y0, room.front.z); room.backPad = padMesh(room.back.x, y0, room.back.z); g.add(room.frontPad); g.add(room.backPad);
-  // the furniture, as it was left
-  for (const it of intLayout(h)) placeItem(room, it);
+  // the dark all round: from inside you see the room and nothing of the city far below
+  const dark = new THREE.Mesh(new THREE.BoxGeometry(W + 70, 70, D + 70), new THREE.MeshBasicMaterial({ color: 0x06050a, side: THREE.BackSide, fog: false }));
+  dark.position.set(cx, y0 + 12, cz); dark.frustumCulled = false; g.add(dark);
+  // posters on the walls
+  intPosters(room, H);
+  // the furniture, as it was left (an old shop layout with a kitchen fridge gets the shop's own coolers)
+  let lay = intLayout(h); if (INT_OF[h.type] === "shop" && lay.some(it => it[0] === "fridge")) lay = K.items.map(it => it.slice());
+  for (const it of lay) placeItem(room, it);
   return room;
 }
+function intPosters(room, H) {
+  const { W, D, cx, cz, y0, g } = room, list = (window.GILL_POSTERS || ["posters/p1.webp", "posters/p2.webp"]).slice(0, 6);
+  const at = [[cx - W / 2 + 0.03, cz, Math.PI / 2], [cx + W / 2 - 0.03, cz, -Math.PI / 2], [cx - W * 0.3, cz - D / 2 + 0.03, 0], [cx + W * 0.3, cz - D / 2 + 0.03, 0]];
+  const seed = Math.abs(Math.round(cx * 7 + cz * 13));
+  at.forEach(([x, z, ry], i) => {
+    const url = list[(seed + i) % list.length]; if (!url) return;
+    const fr = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 1.52), new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.6 }));
+    fr.position.set(x, y0 + 1.75, z); fr.rotation.y = ry; g.add(fr);
+    const tex = intPosters.cache[url] || (intPosters.cache[url] = new THREE.TextureLoader().load(url, t => { t.colorSpace = THREE.SRGBColorSpace; }));
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.4), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.75 }));
+    p.position.copy(fr.position); p.rotation.y = ry; p.translateZ(0.01); g.add(p);
+  });
+}
+intPosters.cache = {};
+/* ---------- shop fittings drawn in code: the drinks cooler and the vending machine ---------- */
+function fittingTex(kind) {
+  const cv = document.createElement("canvas"); cv.width = 256; cv.height = 512; const c = cv.getContext("2d");
+  const cols = ["#e2231a", "#f6b400", "#2a9d3a", "#1e6fd9", "#ff7a00", "#8a2be2", "#ffffff", "#00b3a4"];
+  if (kind === "cooler") {
+    c.fillStyle = "#cfe9f7"; c.fillRect(0, 0, 256, 512);
+    c.fillStyle = "#e2231a"; c.fillRect(0, 0, 256, 60); c.fillStyle = "#fff"; c.font = "900 30px Inter, Arial, sans-serif"; c.textAlign = "center"; c.fillText("ICE COLD", 128, 42);
+    for (let r = 0; r < 5; r++) { const y = 80 + r * 84; c.fillStyle = "#9fb6c4"; c.fillRect(8, y + 70, 240, 6);
+      for (let k = 0; k < 7; k++) { c.fillStyle = cols[(r * 3 + k) % cols.length]; const x = 16 + k * 33; c.fillRect(x, y + 18, 24, 52); c.fillRect(x + 7, y + 6, 10, 14); c.fillStyle = "rgba(255,255,255,.35)"; c.fillRect(x + 3, y + 24, 4, 40); } }
+    c.strokeStyle = "#8aa3b3"; c.lineWidth = 6; c.strokeRect(3, 63, 250, 446);
+  } else {
+    c.fillStyle = "#b3121b"; c.fillRect(0, 0, 256, 512);
+    c.fillStyle = "#14161c"; c.fillRect(14, 70, 160, 330); c.fillStyle = "#ffd23f"; c.font = "900 34px Inter, Arial, sans-serif"; c.textAlign = "center"; c.fillText("FEELZ", 128, 48);
+    for (let r = 0; r < 5; r++) for (let k = 0; k < 4; k++) { c.fillStyle = cols[(r + k * 2) % cols.length]; c.fillRect(24 + k * 38, 84 + r * 62, 28, 40); c.fillStyle = "#3a3f4a"; c.fillRect(20 + k * 38, 128 + r * 62, 36, 4); }
+    c.fillStyle = "#22252d"; c.fillRect(186, 90, 56, 170); c.fillStyle = "#59f07a"; c.fillRect(192, 98, 44, 20);
+    for (let r = 0; r < 4; r++) for (let k = 0; k < 3; k++) { c.fillStyle = "#c9ccd4"; c.fillRect(193 + k * 15, 130 + r * 26, 11, 16); }
+    c.fillStyle = "#14161c"; c.fillRect(30, 420, 196, 60); c.fillStyle = "#3a3f4a"; c.fillRect(40, 430, 176, 40);
+  }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function fittingTemplate(kind) {
+  const g = new THREE.Group(), cool = kind === "cooler", w = cool ? 1.2 : 1.0, h = cool ? 2.0 : 1.9, d = cool ? 0.75 : 0.8;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color: cool ? 0x2b3038 : 0x9c1018, roughness: 0.5, metalness: 0.3 }));
+  body.position.y = h / 2; g.add(body);
+  const front = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.9, h * 0.92), new THREE.MeshBasicMaterial({ map: fittingTex(kind), toneMapped: false }));
+  front.position.set(0, h / 2, d / 2 + 0.006); g.add(front);
+  if (cool) { const glass = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.9, h * 0.8), new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.12, roughness: 0.05, metalness: 0.2 }));
+    glass.position.set(0, h * 0.44, d / 2 + 0.02); g.add(glass);
+    const hdl = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.6, 0.05), new THREE.MeshStandardMaterial({ color: 0xc0c4cc, metalness: 0.8, roughness: 0.3 })); hdl.position.set(w * 0.38, h * 0.5, d / 2 + 0.05); g.add(hdl); }
+  return g;
+}
+{ const _sm = staticModel; staticModel = function (name) {
+    if (name === "int-cooler" || name === "int-vending") return staticCache[name] || (staticCache[name] = Promise.resolve(fittingTemplate(name === "int-cooler" ? "cooler" : "vending")));
+    return _sm.apply(this, arguments); }; }
 async function placeItem(room, it) {
   const [model, lx, lz, rot, ht] = it;
   const entry = { it, mesh: null, blk: null };
@@ -15523,7 +15683,7 @@ function turnCarry(d) { const e = INSIDE.carry; if (e && e.mesh) e.mesh.rotation
 addEventListener("keydown", e => { if (!INSIDE.carry) return; if (e.code === "KeyQ") turnCarry(1); if (e.code === "KeyE" || e.code === "KeyR") turnCarry(-1); });   // R turns it too, as in the builder
 /* ---------- the ACTION button ---------- */
 function interiorAction() {
-  if (!(GG && mission && mission.def.free) || (typeof carDriving === "function" && carDriving())) return false;
+  if (!cityMode() || (typeof carDriving === "function" && carDriving())) return false;
   const S = INSIDE.in;
   if (S) {
     const R = S.room, near = q => Math.hypot(q.x - koda.pos.x, q.z - koda.pos.z) < 1.3;
@@ -15545,7 +15705,7 @@ function interiorAction() {
   beamIn(P.p.h, P.side); return true;
 }
 function interiorLabel() {
-  if (!(GG && mission && mission.def.free)) return null;
+  if (!cityMode()) return null;
   if (INSIDE.in) { const R = INSIDE.in.room, near = q => Math.hypot(q.x - koda.pos.x, q.z - koda.pos.z) < 1.3;
     if (INSIDE.carry) return "PUT DOWN"; if (near(R.front)) return "GO OUT"; if (near(R.back)) return "BACK DOOR"; if (ownsHouse(INSIDE.in.h.id) && itemNear()) return "MOVE IT"; return null; }
   const P = padNear(); if (!P) return null;
@@ -15559,6 +15719,11 @@ if (GG) {
     const g = typeof getPad === "function" && getPad(); if (g && INSIDE.carry) { const lb = !!(g.buttons[4] && g.buttons[4].pressed), rb = !!(g.buttons[5] && g.buttons[5].pressed); const r3 = !!(g.buttons[11] && g.buttons[11].pressed); if (lb && !INSIDE.lb) turnCarry(1); if ((rb && !INSIDE.rb) || (r3 && !INSIDE.r3)) turnCarry(-1); INSIDE.lb = lb; INSIDE.rb = rb; INSIDE.r3 = r3; }   // pressing the right stick in turns it too
   } catch (e) { console.warn(e); } };
 }
+
+// The builder is for the city outside. Inside, furniture moves with ACTION: say so rather than open a builder that can't reach it.
+{ const _sb = startBuild; startBuild = function () {
+    if (INSIDE.in) { pushMsg("note", ownsHouse(INSIDE.in.h.id) ? "Inside your place, walk up to a piece and press ACTION to pick it up, then ACTION again to put it down. LB / RB (or Q / E) turn it." : "This isn't your place, so the furniture stays where it is. Own It, on your phone, has homes for sale.", 6); return; }
+    return _sb.apply(this, arguments); }; }
 BOOTLOG("game_extras.js");
 /* ---------- G.I.L.L. extras ----------
    Crashes (people knocked flying, cars crumpling), mirrors, the tune shop (underglow, stance, spoilers, bumpers),
@@ -15993,7 +16158,7 @@ function townSongIndex() {
 /* ---------- hooking it all in ---------- */
 if (GG) {
   const _tte = townTick; let n = 0;
-  townTick = function (dt) { _tte(dt); if (!koda || !(mission && mission.def.free)) return;
+  townTick = function (dt) { _tte(dt); if (!koda || !cityMode()) return;
     try { crashTick(dt); } catch (e) { console.warn(e); }
     if (++n % 15 === 0) { try { mirrorsAdd(); } catch (e) { } }
     try { mirrorCamTick(); } catch (e) { }
@@ -16535,12 +16700,12 @@ function phoneHome() {
 {
   const _pc = playerCmd;
   playerCmd = function (p, i) {
-    if (p === "play" && radioHere()) {
+    if (p === "play" && radioMusicOK()) {
       const ac = typeof audioCtx === "function" ? audioCtx() : music.ac;
       const silent = !music.sources || !music.sources.length || !RADIO.now;
       if (!ac || silent) { RADIO.paused = false; if (ac && ac.state === "suspended") ac.resume(); roamRadio(); RADIO.draw(); return; }
-      if (!RADIO.paused && ac.state !== "running") { ac.resume(); RADIO.draw(); return; }   // the browser was holding it: let it play
-      RADIO.paused = !RADIO.paused; RADIO.paused ? ac.suspend() : ac.resume(); RADIO.draw(); miniDraw(); return;
+      if (!RADIO.paused && ac.state !== "running" && !(music.cur && music.cur.held)) { ac.resume(); RADIO.draw(); return; }   // the browser was holding it: let it play
+      if (ac.state !== "running") ac.resume(); RADIO.paused = !RADIO.paused; musicHold(RADIO.paused); RADIO.draw(); miniDraw(); return;
     }
     return _pc.apply(this, arguments);
   };
@@ -16795,6 +16960,7 @@ function cityReach(h, p) {
 }
 ggStreamTick = function (dt) {
   if (!GG) return;
+  if (!ggTidy.done) ggTidy();   // room round every house, once the roads are down (game_gg.js)
   // which way and how fast: smoothed, so a jitter of the stick doesn't swing the city round
   if (koda) {
     const L = CITY2.last; if (L && dt > 0) { const k = Math.min(1, dt * 2); CITY2.vx += ((koda.pos.x - L.x) / dt - CITY2.vx) * k; CITY2.vz += ((koda.pos.z - L.z) / dt - CITY2.vz) * k; }
@@ -18958,6 +19124,7 @@ async function webCmd(w, v, b) {
   if (w === "buycar") { b.disabled = true; const before = garage().length; await buyCar(v); if (garage().length > before) webShow(false); else webDraw(); return; }
   if (w === "callcar") { webShow(false); return callCar(+v); }
   // own it
+  if (w === "htype") { WEB.htype = v; WEB.sel = null; return webDraw(); }
   if (w === "tab") { WEB.tab = v; WEB.page = null; WEB.sel = null; return webDraw(); }
   if (w === "see") { const it = webListing(v); if (it) { WEB.sel = it; WEB.page = { path: it.id }; } return webDraw(); }
   if (w === "way") { const it = webListing(v); if (!it) return; webShow(false); if (it.house) { GG_SEE.plot = { x: it.cx, z: it.cz, until: performance.now() + 60000 }; pushMsg("task", "Follow the gold marker to " + it.address + ".", 6); } else if (typeof GILL_PLOT_SEE === "function") GILL_PLOT_SEE(it.id); return; }
@@ -19001,7 +19168,7 @@ function webCars() {
   const mine = garage().map((g, i) => { const k = CAR_KINDS.find(q => q.m === g.m); return k ? `<div class="car"><div class="ph"><img data-thumb="m:${k.m}" alt=""></div><b>${k.name}</b><div style="display:flex;align-items:center;gap:6px;margin-top:4px"><i style="width:14px;height:14px;border-radius:50%;background:${g.paint}"></i><small style="color:#999">Yours</small></div><button data-w="callcar" data-v="${i}">Call it here</button></div>` : ""; }).join("");
   return `<div class="km"><div class="hero"><h1>Kasi Motors</h1><p>Drive it home today · You have ${money(wallet())}</p></div>
     <div class="bar"><span>Paint</span>${STORE_PAINTS.map(c => `<button class="sw ${paint === c ? "on" : ""}" style="background:${c}" data-w="paint" data-v="${c}" aria-label="paint"></button>`).join("")}</div>
-    <div class="grid">${CAR_KINDS.filter(k => CAR_PRICE[k.m]).sort((a, b) => CAR_PRICE[a.m] - CAR_PRICE[b.m]).map(k => `<div class="car"><div class="ph"><img data-thumb="m:${k.m}" alt=""></div><b>${k.name}</b><div class="pr">${money(CAR_PRICE[k.m])}</div><button data-w="buycar" data-v="${k.m}" ${wallet() >= CAR_PRICE[k.m] ? "" : "disabled"}>${wallet() >= CAR_PRICE[k.m] ? "Buy it" : "Save up"}</button></div>`).join("")}</div>
+    <div class="grid">${CAR_KINDS.filter(k => CAR_PRICE[k.m]).sort((a, b) => CAR_PRICE[a.m] - CAR_PRICE[b.m]).map(k => `<div class="car"><div class="ph"><img data-thumb="m:${k.m}" alt=""></div><b>${k.name}</b><div class="pr">${money(CAR_PRICE[k.m])}</div><button data-w="buycar" data-v="${k.m}" ${wallet() >= CAR_PRICE[k.m] ? "" : "disabled"}>${wallet() >= CAR_PRICE[k.m] ? "Buy it in this paint" : "Need " + money(CAR_PRICE[k.m] - wallet()) + " more"}</button></div>`).join("")}</div>
     ${mine ? `<h2>Your garage</h2><div class="grid">${mine}</div>` : ""}</div>`;
 }
 
@@ -19013,11 +19180,23 @@ function webListings(tab) {
   if (!GG) return [];
   const px = koda ? koda.pos.x : 0, pz = koda ? koda.pos.z : 0, sold = id => typeof GILL_SOLD === "function" && GILL_SOLD(id), owns = id => typeof GILL_OWNS === "function" && GILL_OWNS(id);
   let out = [];
-  if (tab === "homes") out = GG_HOUSES.filter(h => h.forSale && h.price && !sold(h.id) && !owns(h.id)).map(h => ({ id: h.id, kind: "homes", house: h, title: HOME_NAME[h.type] || "Home", address: h.address, price: h.price, cx: h.x, cz: h.z, w: Math.round(h.w || 10), d: Math.round(h.d || 10) }));
+  if (tab === "homes") { homePrices(); out = GG_HOUSES.filter(h => h.forSale && h.price && !sold(h.id) && !owns(h.id) && (!WEB.htype || WEB.htype === "all" || h.type === WEB.htype)).map(h => ({ id: h.id, kind: "homes", house: h, title: HOME_NAME[h.type] || "Home", address: h.address, price: h.price, cx: h.x, cz: h.z, w: Math.round(h.w || 10), d: Math.round(h.d || 10) })); }
   else if (tab === "mine") out = GG.plots.filter(q => owns(q.id)).map(q => webPlot(q)).concat(GG_HOUSES.filter(h => owns(h.id)).map(h => ({ id: h.id, kind: "homes", house: h, title: HOME_NAME[h.type] || "Home", address: h.address, price: h.price || 0, cx: h.x, cz: h.z, w: Math.round(h.w || 10), d: Math.round(h.d || 10), mine: true })));
   else out = GG.plots.filter(q => q.kind === tab && !sold(q.id) && !owns(q.id)).map(q => webPlot(q));
   for (const it of out) it.dist = Math.hypot(it.cx - px, it.cz - pz);
-  return out.sort((a, b) => a.dist - b.dist);
+  out.sort((a, b) => a.dist - b.dist);
+  // every kind of home: the nearest few of each, cheapest kind first, so it's never a page of the same house
+  if (tab === "homes" && (!WEB.htype || WEB.htype === "all")) { const by = new Map(); for (const it of out) { const k = it.house.type, l = by.get(k) || []; if (l.length < 4) { l.push(it); by.set(k, l); } }
+    out = [...by.values()].sort((a, b) => a[0].price - b[0].price).flat(); }
+  return out;
+}
+// What a home costs: what kind it is first (a Tuscan villa is not an RDP house), then where it is.
+const HOME_PRICE = { wendy: 1100, hostelblock: 1400, rdp: 1800, matchbox: 2400, rdp2: 2900, flats: 3800, apartments: 5200, townhouse: 7400, tuscan: 14500 };
+function homePrices() {
+  if (homePrices.done || typeof GG_HOUSES === "undefined") return; homePrices.done = true;
+  const med = {}; for (const h of GG_HOUSES) if (h.forSale && h.price) (med[h.type] = med[h.type] || []).push(h.price);
+  for (const k in med) { const l = med[k].sort((a, b) => a - b); med[k] = l[l.length >> 1]; }
+  for (const h of GG_HOUSES) if (h.forSale && h.price && HOME_PRICE[h.type] && med[h.type]) h.price = Math.round(HOME_PRICE[h.type] * Math.max(0.8, Math.min(1.3, h.price / med[h.type])) / 10) * 10;
 }
 const webPlot = q => ({ id: q.id, kind: q.kind, plot: q, title: { build: "Building plot", farm: "Farmland", land: "Open land", bunker: "Land with a bunker" }[q.kind], address: q.address, price: q.price, cx: q.x + q.w / 2, cz: q.z + q.d / 2, w: q.w, d: q.d, extra: q.extra, ground: q.ground });
 function webListing(id) { for (const t of ["homes", "build", "farm", "land", "bunker", "mine"]) { const it = webListings(t).find(x => x.id === id); if (it) return it; } return null; }
@@ -19038,7 +19217,8 @@ function webOwnIt() {
   }
   if (WEB.tab === "mine") return head + webMine() + `</div>`;
   const list = webListings(WEB.tab).slice(0, 40);
-  return head + `<div class="split"><canvas id="oiMap"></canvas><div class="list">${list.map(it => `<button class="oic" data-w="see" data-v="${it.id}"><span class="sq" style="background:${OI_COL[it.kind]}">${it.w}×${it.d}</span><span><b>${it.title}</b><small>${wesc(it.address)}</small><small>${kmText(it.dist)} from you${it.extra ? " · " + (it.extra === "hilltop" ? "hilltop" : "by a dam") : ""}</small></span><span class="pr">${money(it.price)}</span></button>`).join("") || `<p class="note">Nothing of this kind is for sale right now.</p>`}</div></div></div>`;
+  const kinds = WEB.tab === "homes" ? `<div class="nav" style="padding-top:0">${[["all", "Every kind"]].concat(Object.keys(HOME_PRICE).filter(k => GG_HOUSES.some(h => h.forSale && h.type === k)).map(k => [k, HOME_NAME[k] || k])).map(([k, t]) => `<button data-w="htype" data-v="${k}" class="${(WEB.htype || "all") === k ? "on" : ""}">${t}</button>`).join("")}</div>` : "";
+  return head + kinds + `<div class="split"><canvas id="oiMap"></canvas><div class="list">${list.map(it => `<button class="oic" data-w="see" data-v="${it.id}"><span class="sq" style="background:${OI_COL[it.kind]}">${it.w}×${it.d}</span><span><b>${it.title}</b><small>${wesc(it.address)}</small><small>${kmText(it.dist)} from you${it.extra ? " · " + (it.extra === "hilltop" ? "hilltop" : "by a dam") : ""}</small></span><span class="pr">${money(it.price)}</span></button>`).join("") || `<p class="note">Nothing of this kind is for sale right now.</p>`}</div></div></div>`;
 }
 function webMine() {
   const mine = webListings("mine"), d = webDraft(), online2 = !!(ONLINE && typeof myUid !== "undefined" && myUid);
@@ -19106,6 +19286,7 @@ function webFish() {
     <div style="margin-top:26px;font:800 13px Inter,Arial,sans-serif;letter-spacing:.08em;color:#7fe3d6">TODAY'S PRICES</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px;margin-top:8px;font-size:12px">${Object.entries(FISH_KINDS).map(([k, K]) => `<div style="display:flex;justify-content:space-between;padding:6px 10px;border-radius:8px;background:rgba(255,255,255,.04)"><span style="color:${tierCol[K.tier]}">${K.name}</span><b>${Math.round(K.price * px)} cr</b></div>`).join("")}</div></div>`;
 }
+try { homePrices(); } catch (e) { console.warn(e); }   // every price the same everywhere: the phone, the pads, the web
 
 /* ---------- life in the land: herds, yard animals, birds ----------
    The animals are out where they belong, round wherever you are, coming and going as you travel:
@@ -19853,7 +20034,7 @@ function produceReady(y) { const what = PRODUCE[y.kind]; if (!what) return 0; re
 {
   const _act = action;
   action = function () {
-    if (koda && state === "play" && mission && mission.def.free && !(typeof carDriving === "function" && carDriving())) {
+    if (koda && state === "play" && cityMode() && !(typeof carDriving === "function" && carDriving())) {
       // at a Feelz Supermarket door: in to the counter
       if (storeNearBranch()) { webShow(true, "shop"); storeLoad().then(() => WEB.open && webDraw()); return true; }
       // by one of your own animals with something to collect
@@ -19875,7 +20056,7 @@ function produceReady(y) { const what = PRODUCE[y.kind]; if (!what) return 0; re
   };
   const _al = actionLabel;
   actionLabel = function () {
-    if (koda && state === "play" && mission && mission.def.free && !(typeof carDriving === "function" && carDriving())) {
+    if (koda && state === "play" && cityMode() && !(typeof carDriving === "function" && carDriving())) {
       if (storeNearBranch()) return "SHOP";
       if (typeof FAUNA !== "undefined") { if (FAUNA.list.find(a => a.mine && Math.hypot(a.x - koda.pos.x, a.z - koda.pos.z) < 1.8)) return "COLLECT"; if (FAUNA.list.find(a => !a.mine && CATCHABLE[a.kind] && Math.hypot(a.x - koda.pos.x, a.z - koda.pos.z) < 1.5)) return "CATCH"; }
       if (typeof landPlotAt === "function" && landPlotAt(koda.pos.x, koda.pos.z) && Object.keys(CATCHABLE).some(k => (life.items[k] || 0) > 0)) return "LET IT OUT";
@@ -19929,7 +20110,9 @@ const storeDelivery = () => { if (!koda) return null; const b = STORE.branches.f
    Inside a shop, walk up to any shelf, fridge or the counter and press ACTION: the store's goods are there to buy
    (and eat), at the same prices as every Feelz Supermarket. No circle to stand in: the shelf itself. */
 const shelfNear = () => { if (typeof INSIDE === "undefined" || !INSIDE.in || !INSIDE.in.room || !koda) return null;
-  return INSIDE.in.room.items.find(e => e.blk && /grocershelf|fridge|shopcounter/.test(e.it[0]) && koda.pos.x > e.blk.minX - 1.4 && koda.pos.x < e.blk.maxX + 1.4 && koda.pos.z > e.blk.minZ - 1.4 && koda.pos.z < e.blk.maxZ + 1.4) || null; };
+  const R = INSIDE.in.room; if ([R.front, R.back].some(q => q && Math.hypot(q.x - koda.pos.x, q.z - koda.pos.z) < 1.4)) return null;   // on a pad: the way out comes first
+  if (INSIDE.carry) return null;
+  return INSIDE.in.room.items.find(e => e.blk && /grocershelf|fridge|shopcounter|cooler|vending/.test(e.it[0]) && koda.pos.x > e.blk.minX - 1.4 && koda.pos.x < e.blk.maxX + 1.4 && koda.pos.z > e.blk.minZ - 1.4 && koda.pos.z < e.blk.maxZ + 1.4) || null; };
 { const _act = action; action = function () { if (koda && state === "play" && shelfNear()) { WEB.shopTab = "buy"; webShow(true, "shop"); storeLoad().then(() => WEB.open && webDraw()); return true; } return _act.apply(this, arguments); };
   const _al = actionLabel; actionLabel = function () { if (koda && state === "play" && shelfNear()) return /shopcounter/.test(shelfNear().it[0]) ? "PAY" : "SHOP"; return _al.apply(this, arguments); }; }
 
@@ -19958,7 +20141,7 @@ function cornerLegs(n) {
 // the rounded corner between two neighbouring ways out: the sharp corner P where their edges meet, and the arc
 function cornerFillet(A, B, n, R, out) {
   let gap = B.a - A.a; if (gap <= 0) gap += Math.PI * 2;
-  if (gap < 1.05 || gap > 2.1) return null;   // only true corners, 60 to 120 degrees: a sharp V or a shallow fork keeps its plain edge
+  if (gap < 0.6 || gap > 2.8) return null;   // every corner from a sharp V (35 degrees) to a gentle bend (160): only a near-straight run keeps its plain edge
   const side = (d, toward) => { const nx = -d.dz, nz = d.dx; return nx * toward.dx + nz * toward.dz > 0 ? [nx, nz] : [-nx, -nz]; };
   const nA = side(A, B), nB = side(B, A);
   const meet = (oa, ob) => {   // where line A (pushed out oa) crosses line B (pushed out ob)
@@ -19983,13 +20166,17 @@ function cornersBuild() {
   const parts = { kerb: { pos: [], idx: [], uv: [] }, road: { pos: [], idx: [], uv: [] } };
   for (const n of NETo.nodes) {
     const legs = cornerLegs(n); if (legs.length < 2) continue;
-    const turns = legs.length >= 3 || Math.abs(Math.cos(legs[0].a - legs[1].a)) < 0.85;   // a junction, or a real bend
+    const turns = legs.length >= 3 || Math.abs(Math.cos(legs[0].a - legs[1].a)) < 0.96;   // a junction, or any bend you'd see
     if (!turns) continue;
     CORNER.nodes.push({ x: n.x, z: n.z, legs, r: Math.max(...legs.map(l => l.w)) / 2 + CORNER.R + 2 });
     for (let i = 0; i < legs.length; i++) {
       const A = legs[i], B = legs[(i + 1) % legs.length];
+      // the biggest curve that fits: wide for a gentle bend, tighter where the roads meet at a sharp angle or are short
+      let gp = B.a - A.a; if (gp <= 0) gp += Math.PI * 2;
+      const Rs = (gp > 2.1 ? [CORNER.R * 2.2, CORNER.R * 1.5] : []).concat([CORNER.R, CORNER.R * 0.6, CORNER.R * 0.35]);
+      const Rk = Rs.find(R => cornerFillet(A, B, n, R, 0) && cornerFillet(A, B, n, R, 0.6)); if (!Rk) continue;
       for (const [key, out, y] of [["kerb", 0.6, 0.03], ["road", 0, 0.05]]) {
-        const f = cornerFillet(A, B, n, CORNER.R, out); if (!f) continue;
+        const f = cornerFillet(A, B, n, Rk, out); if (!f) continue;
         const Q = parts[key], base = Q.pos.length / 3;
         Q.pos.push(f.P[0], terrainAt(f.P[0], f.P[1]) + y, f.P[1]); Q.uv.push(f.P[0] / 8, f.P[1] / 8);
         for (const [x, z] of f.arc) { Q.pos.push(x, terrainAt(x, z) + y, z); Q.uv.push(x / 8, z / 8); }
@@ -20586,8 +20773,8 @@ function wardSet(part, colour, live) {
   if (!live) wardDraw(); else { const i = WARD.el.querySelector(`.parts button[data-part="${part}"] i`); if (i) i.style.background = colour; }
 }
 // the store's door: ACTION goes in
-{ const _act = action; action = function () { if (koda && state === "play" && mission && mission.def.free && !(typeof carDriving === "function" && carDriving()) && wardNear()) { wardShow(true); return true; } return _act.apply(this, arguments); };
-  const _al = actionLabel; actionLabel = function () { if (koda && state === "play" && mission && mission.def.free && !(typeof carDriving === "function" && carDriving()) && wardNear()) return "CLOTHES"; return _al.apply(this, arguments); }; }
+{ const _act = action; action = function () { if (koda && state === "play" && cityMode() && !(typeof carDriving === "function" && carDriving()) && wardNear()) { wardShow(true); return true; } return _act.apply(this, arguments); };
+  const _al = actionLabel; actionLabel = function () { if (koda && state === "play" && cityMode() && !(typeof carDriving === "function" && carDriving()) && wardNear()) return "CLOTHES"; return _al.apply(this, arguments); }; }
 // Esc closes it; walking off closes it
 addEventListener("keydown", e => { if (WARD.open && e.key === "Escape") wardShow(false); });
 // the title no longer dresses him: that happens in the stores now
@@ -20856,19 +21043,110 @@ function radarEdges() {
   rc.setTransform(1, 0, 0, 1, 0, 0); rc.textAlign = "center"; rc.textBaseline = "middle";
   for (const { o, d } of best.values()) {
     const dx = o.x - cx, dz = o.z - cz; let px = (dx * c - dz * s) * k, pz = (dx * s + dz * c) * k;
-    const len = Math.hypot(px, pz), lim = R0 - 11 * dpr, out = len > lim; if (out) { px *= lim / len; pz *= lim / len; }
+    // always on the rim, pointing the way, so the map inside stays clear
+    const len = Math.max(0.001, Math.hypot(px, pz)), lim = R0 - 10 * dpr, out = true; px *= lim / len; pz *= lim / len;
     rc.save(); rc.translate(R0 + px, R0 + pz);
     rc.fillStyle = "rgba(10,10,14,.85)"; rc.strokeStyle = o.col; rc.lineWidth = 2 * dpr; rc.beginPath(); rc.arc(0, 0, 8 * dpr, 0, 7); rc.fill(); rc.stroke();
     rc.font = `${10 * dpr}px "Segoe UI Emoji", "Apple Color Emoji", sans-serif`; rc.fillStyle = o.col; rc.fillText(o.glyph || "●", 0, 0.5 * dpr);
-    if (out) { rc.font = `800 ${7.5 * dpr}px Inter, sans-serif`; rc.fillStyle = "#fff"; rc.fillText(d >= 1000 ? (d / 1000).toFixed(1) + "k" : Math.round(d / 10) * 10 + "m", 0, 13 * dpr); }
+    if (out && d > 40) { const ux = -px / lim, uz = -pz / lim; rc.font = `800 ${7 * dpr}px Inter, sans-serif`; rc.lineWidth = 2.5 * dpr; rc.strokeStyle = "rgba(10,10,14,.9)"; const t = d >= 1000 ? (d / 1000).toFixed(1) + "k" : Math.round(d / 10) * 10 + "m"; rc.strokeText(t, ux * 15 * dpr, uz * 15 * dpr); rc.fillStyle = "#fff"; rc.fillText(t, ux * 15 * dpr, uz * 15 * dpr); }
     rc.restore();
   }
   // the GPS: where you are now, as the map reads it, and which way you face
   const hd = ((Math.round(-koda.yaw * 180 / Math.PI + 180) % 360) + 360) % 360, dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
   const txt = `${Math.round(koda.pos.x)}E ${Math.round(koda.pos.z)}S ${dirs[Math.round(hd / 45) % 8]}`;
-  rc.font = `800 ${7.5 * dpr}px Inter, sans-serif`; const w = rc.measureText(txt).width + 10 * dpr;
-  rc.fillStyle = "rgba(10,10,14,.8)"; rc.fillRect(R0 - w / 2, S2 - 34 * dpr, w, 12 * dpr); rc.fillStyle = "#e8e2f5"; rc.fillText(txt, R0, S2 - 28 * dpr);
+  // under the radar, never on it: the arrow in the middle stays clear
+  let el = radarEdges.gps; if (!el) { el = radarEdges.gps = document.createElement("div"); el.id = "gpsLine"; el.style.cssText = "position:fixed;z-index:6;pointer-events:none;transform:translateX(-50%);padding:2px 7px;border-radius:7px;background:rgba(10,10,14,.8);color:#e8e2f5;font:800 10px Inter,Arial,sans-serif;white-space:nowrap"; document.body.appendChild(el); }
+  if ((radarEdges.n = (radarEdges.n || 0) + 1) % 6 === 0) { const r = radarCv.getBoundingClientRect(), on = state === "play" && r.width > 0 && getComputedStyle(radarCv).display !== "none" && radarCv.style.visibility !== "hidden";
+    el.style.display = on ? "block" : "none"; if (on) { el.style.left = (r.left + r.width / 2) + "px"; el.style.top = (r.bottom + 20 < innerHeight ? r.bottom + 3 : r.top - 19) + "px"; if (el.textContent !== txt) el.textContent = txt; } }
 }
+/* ---------- animal calls ----------
+   Walk near an animal and you hear it: hens cluck and the rooster crows, dogs bark and the husky howls, cats mew,
+   cows and bulls moo, horses neigh and snort, donkeys bray, sheep and goats bleat, pigs grunt, pigeons coo and
+   flap, and the flocks overhead chirp and whistle. Every sound is made here, in code (no files to load), on the
+   world channel: the World volume sets how loud, and pausing your music never stops them.
+   Rules (tweak here): CALLS.R how near (metres) you hear an animal; CALLS.GAP the shortest wait between two calls
+   of the same animal (seconds); CALLS.MAX how many can sound at once. */
+const CALLS = { R: 16, GAP: 5, MAX: 3, live: 0, out: null, birdT: 0 };
+function callsOut() {
+  const ac = music.ac; if (!ac) return null;
+  if (!CALLS.out) { CALLS.out = ac.createGain(); CALLS.out.connect(ac.destination); }
+  CALLS.out.gain.value = 0.55 * worldLevel() * worldLevel() / 0.64;
+  return CALLS.out;
+}
+// one voice: an oscillator (or noise) through a filter, with its pitch and loudness drawn over time
+function callVoice(o) {
+  const ac = music.ac, out = callsOut(); if (!ac || !out || ac.state !== "running") return;
+  const t0 = ac.currentTime + (o.at || 0), dur = o.dur;
+  const pan = ac.createStereoPanner ? ac.createStereoPanner() : null; if (pan) { pan.pan.value = Math.max(-1, Math.min(1, o.pan || 0)); pan.connect(out); }
+  const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t0); g.connect(pan || out);
+  const peak = Math.max(0.0002, (o.vol || 0.3) * (o.near == null ? 1 : o.near));
+  g.gain.exponentialRampToValueAtTime(peak, t0 + Math.min(0.04, dur * 0.2));
+  g.gain.setValueAtTime(peak, t0 + dur * 0.7); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  const f = ac.createBiquadFilter(); f.type = o.ft || "lowpass"; f.frequency.value = o.fq || 2400; f.Q.value = o.q || 0.8; f.connect(g);
+  let src;
+  if (o.noise) { const n = ac.createBuffer(1, Math.ceil(ac.sampleRate * dur), ac.sampleRate), d = n.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; src = ac.createBufferSource(); src.buffer = n; }
+  else { src = ac.createOscillator(); src.type = o.type || "sine"; const p = o.pitch; src.frequency.setValueAtTime(p[0], t0); for (let i = 1; i < p.length; i++) src.frequency.linearRampToValueAtTime(p[i], t0 + dur * i / (p.length - 1)); }
+  if (o.vib && !o.noise) { const l = ac.createOscillator(), lg = ac.createGain(); l.frequency.value = o.vib[0]; lg.gain.value = o.vib[1]; l.connect(lg); lg.connect(src.frequency); l.start(t0); l.stop(t0 + dur); }
+  src.connect(f); src.start(t0); src.stop(t0 + dur + 0.02);
+  CALLS.live++; src.onended = () => { CALLS.live = Math.max(0, CALLS.live - 1); try { g.disconnect(); if (pan) pan.disconnect(); } catch (e) { } };
+}
+const rnd = (a, b) => a + Math.random() * (b - a);
+// what each animal sounds like: a list of voices, each with its own start (at) inside the call
+const CALL_OF = {
+  hen: () => { const v = []; const n = 2 + (Math.random() * 3 | 0); for (let i = 0; i < n; i++) v.push({ at: i * 0.16, dur: 0.11, type: "square", pitch: [rnd(620, 700), 520], fq: 1800, vol: 0.12 }); return v; },
+  rooster: () => [{ dur: 0.25, type: "sawtooth", pitch: [520, 700], fq: 2200, vol: 0.14 }, { at: 0.27, dur: 0.22, type: "sawtooth", pitch: [700, 820], fq: 2400, vol: 0.15 }, { at: 0.5, dur: 0.75, type: "sawtooth", pitch: [860, 900, 760], fq: 2600, vol: 0.16, vib: [7, 18] }],
+  dog: () => { const v = [], n = 1 + (Math.random() * 3 | 0), p = rnd(260, 380); for (let i = 0; i < n; i++) { v.push({ at: i * 0.32, dur: 0.16, type: "sawtooth", pitch: [p * 1.3, p], fq: 1400, q: 2, vol: 0.2 }); v.push({ at: i * 0.32, dur: 0.1, noise: true, ft: "bandpass", fq: 900, q: 1.2, vol: 0.12 }); } return v; },
+  husky: () => [{ dur: 1.6, type: "triangle", pitch: [380, 620, 660, 520], fq: 1600, vol: 0.16, vib: [5, 12] }],
+  shibainu: () => [{ dur: 0.14, type: "sawtooth", pitch: [520, 440], fq: 1800, q: 2, vol: 0.16 }, { at: 0.24, dur: 0.14, type: "sawtooth", pitch: [540, 450], fq: 1800, q: 2, vol: 0.16 }],
+  cat: () => [{ dur: 0.7, type: "triangle", pitch: [520, 820, 600], fq: 2000, q: 3, vol: 0.12, vib: [6, 10] }],
+  cow: () => [{ dur: 1.5, type: "sawtooth", pitch: [118, 132, 108], fq: 520, q: 4, vol: 0.28, vib: [4, 3] }],
+  bull: () => [{ dur: 1.7, type: "sawtooth", pitch: [92, 104, 84], fq: 420, q: 4, vol: 0.32, vib: [3, 3] }],
+  horse: () => [{ dur: 1.1, type: "sawtooth", pitch: [600, 900, 520, 380], fq: 1800, q: 2, vol: 0.16, vib: [14, 40] }, { at: 1.15, dur: 0.35, noise: true, ft: "bandpass", fq: 500, q: 0.8, vol: 0.18 }],
+  donkey: () => [{ dur: 0.45, type: "sawtooth", pitch: [520, 640], fq: 1400, q: 3, vol: 0.18 }, { at: 0.48, dur: 0.5, type: "sawtooth", pitch: [180, 150], fq: 700, q: 3, vol: 0.2 }, { at: 1.0, dur: 0.45, type: "sawtooth", pitch: [520, 640], fq: 1400, q: 3, vol: 0.18 }, { at: 1.48, dur: 0.5, type: "sawtooth", pitch: [180, 150], fq: 700, q: 3, vol: 0.2 }],
+  sheep: () => [{ dur: 0.8, type: "sawtooth", pitch: [330, 350, 300], fq: 1200, q: 5, vol: 0.14, vib: [18, 22] }],
+  goat: () => [{ dur: 0.6, type: "sawtooth", pitch: [420, 460, 380], fq: 1500, q: 5, vol: 0.13, vib: [22, 30] }],
+  pig: () => { const v = [], n = 2 + (Math.random() * 3 | 0); for (let i = 0; i < n; i++) v.push({ at: i * 0.22, dur: 0.16, type: "sawtooth", pitch: [rnd(110, 140), 90], fq: 500, q: 6, vol: 0.2 }); return v; },
+  pigeon: () => [{ dur: 0.5, type: "sine", pitch: [300, 360, 280], fq: 900, vol: 0.12, vib: [9, 25] }, { at: 0.6, dur: 0.6, type: "sine", pitch: [280, 330, 260], fq: 900, vol: 0.1, vib: [9, 25] }],
+  deer: () => [{ dur: 0.35, type: "triangle", pitch: [700, 900], fq: 2200, vol: 0.1 }],
+  stag: () => [{ dur: 1.4, type: "sawtooth", pitch: [180, 320, 150], fq: 900, q: 3, vol: 0.2, vib: [5, 8] }],
+  fox: () => [{ dur: 0.3, type: "sawtooth", pitch: [900, 1300, 700], fq: 2600, q: 3, vol: 0.1 }],
+  wolf: () => [{ dur: 2.4, type: "triangle", pitch: [320, 560, 600, 420], fq: 1400, vol: 0.16, vib: [5, 9] }],
+  alpaca: () => [{ dur: 0.9, type: "triangle", pitch: [500, 560, 480], fq: 1400, vol: 0.08, vib: [8, 20] }],
+  // a bird in a flock: a quick whistle or a run of chirps
+  bird: () => { const v = [], n = 2 + (Math.random() * 5 | 0), b = rnd(2400, 4200); for (let i = 0; i < n; i++) v.push({ at: i * rnd(0.08, 0.14), dur: rnd(0.05, 0.09), type: "sine", pitch: [b * rnd(0.9, 1.1), b * rnd(1.2, 1.5)], fq: 8000, ft: "highpass", vol: 0.06 }); return v; },
+  gull: () => [{ dur: 0.35, type: "triangle", pitch: [1400, 1800, 1100], fq: 4000, vol: 0.07 }, { at: 0.4, dur: 0.3, type: "triangle", pitch: [1500, 1700, 1100], fq: 4000, vol: 0.06 }]
+};
+CALL_OF.horse_white = CALL_OF.horse;
+function callPlay(kind, x, z) {
+  const make = CALL_OF[kind]; if (!make || CALLS.live >= CALLS.MAX * 6) return;
+  const dx = x - koda.pos.x, dz = z - koda.pos.z, d = Math.hypot(dx, dz), near = Math.max(0.15, 1 - d / (CALLS.R * 1.4));
+  // left or right of the camera, so you can tell where it is
+  const e = camera.matrixWorld.elements, rl = Math.hypot(e[0], e[2]) || 1, rx = e[0] / rl, rz = e[2] / rl, pan = d > 0.5 ? (dx * rx + dz * rz) / d * 0.8 : 0;
+  for (const v of make()) callVoice(Object.assign(v, { near, pan }));
+}
+function callsTick(dt) {
+  if (!koda || !music.ac || music.ac.state !== "running" || !(state === "play" || state === "build") || worldLevel() <= 0.01) return;
+  if (typeof INSIDE !== "undefined" && INSIDE.in) return;   // inside, the room is quiet
+  const now = performance.now() / 1000, px = koda.pos.x, pz = koda.pos.z;
+  let heard = 0;
+  const hear = (a, kind, x, z) => {
+    if (heard >= CALLS.MAX) return; const d = Math.hypot(x - px, z - pz); if (d > CALLS.R) return;
+    if (now < (a._callT || 0)) return;
+    a._callT = now + CALLS.GAP + Math.random() * 9 + d * 0.3;   // the nearer, the more often
+    if (a._callT0 == null) { a._callT0 = 1; a._callT = now + Math.random() * 3; return; }   // just come into earshot: not all at once
+    callPlay(kind, x, z); heard++;
+  };
+  if (typeof FAUNA !== "undefined") for (const a of FAUNA.list) if (a.mode !== "fly" || a.kind === "pigeon") hear(a, a.kind, a.x, a.z);
+  if (typeof LIFE !== "undefined") for (const a of LIFE.animals) if (a.root) hear(a, a.kind, a.root.position.x, a.root.position.z);
+  // the flocks overhead: chirps from the nearest one, now and then, by day
+  if (typeof BIRDS !== "undefined" && BIRDS.flocks && now > CALLS.birdT) {
+    CALLS.birdT = now + 2.5 + Math.random() * 5;
+    const f = BIRDS.flocks.slice().sort((p, q) => Math.hypot(p.cx - px, p.cz - pz) - Math.hypot(q.cx - px, q.cz - pz))[0];
+    const day = typeof DAY === "undefined" || DAY.light == null || DAY.light > 0.25;
+    if (f && day && Math.hypot(f.cx - px, f.cz - pz) < f.r + 70) callPlay(f.kind === "gull" ? "gull" : "bird", f.cx + Math.sin(now) * 20, f.cz + Math.cos(now) * 20);
+  }
+}
+{ const _tt = townTick; townTick = function (dt) { _tt(dt); try { callsTick(dt); } catch (e) { } }; }
 
 /* ---------- on the road between places: something always stands in the way ----------
    In the story missions the four places can be far apart. On the way from one to the next, the road doesn't stay
@@ -20965,10 +21243,10 @@ function gauntTick(dt) {
 // Standing on a shop's glowing door pad, ACTION always takes you in. The clothing stores, the Feelz Supermarkets and
 // the ATMs are on the same shop fronts, and their own (wider) reach was answering first, so the doors stopped working.
 { const _actP = action; action = function () {
-    try { if (GG && koda && state === "play" && mission && mission.def.free && !INSIDE.in && !(typeof carDriving === "function" && carDriving()) && padNear() && interiorAction()) return; } catch (e) { }
+    try { if (GG && koda && state === "play" && cityMode() && !INSIDE.in && !(typeof carDriving === "function" && carDriving()) && padNear() && interiorAction()) return; } catch (e) { }
     return _actP.apply(this, arguments); };
   const _alP = actionLabel; actionLabel = function () {
-    try { if (GG && koda && state === "play" && mission && mission.def.free && !INSIDE.in && !(typeof carDriving === "function" && carDriving()) && padNear()) { const l = interiorLabel(); if (l) return l; } } catch (e) { }
+    try { if (GG && koda && state === "play" && cityMode() && !INSIDE.in && !(typeof carDriving === "function" && carDriving()) && padNear()) { const l = interiorLabel(); if (l) return l; } } catch (e) { }
     return _alP.apply(this, arguments); }; }
 
 /* ---------- floating signs ----------
@@ -21016,6 +21294,33 @@ function floatTick(dt) {
   }
 }
 { const _ttF = townTick; townTick = function (dt) { _ttF(dt); try { floatTick(dt); } catch (e) { } }; }
+
+/* ---------- panels over the game ----------
+   While the web, the clothes rail, the bank, a market, the till, the crate or a shop is open, the keys and the
+   touch controls work that panel and not Koda, Esc closes it, and messages show on top of it. */
+(function () {
+  const keyStop = e => {
+    const id = overlayOpen(); if (!id) return;
+    const el = $(id);
+    if (e.type === "keydown" && e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); padBack(id); return; }
+    if (el && el.contains(e.target) && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;   // typing in the panel
+    if (id === "till" && /^Digit[1-4]$/.test(e.code)) return;   // the till's own number keys
+    if (id === "crate") return;   // the crate has its own keys
+    if (!(el && el.contains(e.target))) e.stopImmediatePropagation();
+  };
+  addEventListener("keydown", keyStop, true); addEventListener("keyup", keyStop, true);
+  const home = () => $("hud") || ($("msgs") && $("msgs").parentNode);
+  let was = null, hudParent = null;
+  setInterval(() => {
+    const id = overlayOpen(), m = $("msgs"), t = $("touch");
+    document.body.classList.toggle("ovl-open", !!id);
+    if (t) t.style.visibility = id ? "hidden" : "";
+    if (!m) return;
+    if (id && !was) { hudParent = m.parentNode; m.classList.add("msgs-top"); document.body.appendChild(m); }
+    else if (!id && was && hudParent) { m.classList.remove("msgs-top"); hudParent.appendChild(m); }
+    was = id;
+  }, 120);
+})();
 // boot log: the first 40 frames, split into the game's own work and the drawing
 {
   let n = 0; const f0 = frame;
