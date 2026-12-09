@@ -1985,7 +1985,7 @@ function ggGroundExtras() {
       placeTree({ model: "jacaranda", x: b.x + 8 + r1 * (b.w - 16), z: b.z + 8 + r2 * (b.d - 16), h: 6 + r1 * 4, yaw: r2 * 6.28 }); } }
   // water: every wet cell's row joined into strips, one mesh for all of them
   const pos = [], idx = [], add = (x0, z0, x1, z1) => { const n = pos.length / 3; pos.push(x0, -0.55, z0, x1, -0.55, z0, x1, -0.55, z1, x0, -0.55, z1); idx.push(n, n + 2, n + 1, n, n + 3, n + 2); };
-  const strips = (sh, skip) => { for (let j = 0; j < sh.r; j++) { let i0 = -1; for (let i = 0; i <= sh.c; i++) { const x = sh.x0 + i * sh.cell, z = sh.z0 + j * sh.cell, wet = i < sh.c && sh.g[j * sh.c + i] === "w" && !(skip && skip(x, z));
+  const strips = (sh, skip) => { for (let j = 0; j < sh.r; j++) { let i0 = -1; for (let i = 0; i <= sh.c; i++) { const x = sh.x0 + i * sh.cell, z = sh.z0 + j * sh.cell, wet = i < sh.c && sh.g[j * sh.c + i] === "w" && ggHeight(x + sh.cell / 2, z + sh.cell / 2) < -0.75 && !(skip && skip(x, z));   // a wet cell the land was raised over (by a road or a town) is dry ground: no water drawn on it
     if (wet && i0 < 0) i0 = i; if (!wet && i0 >= 0) { add(sh.x0 + i0 * sh.cell, z, x, z + sh.cell); i0 = -1; } } } };
   for (const t of GGR.towns) strips(t);
   strips(GGR.world, (x, z) => GGR.towns.some(t => x >= t.x0 && x < t.x0 + t.w && z >= t.z0 && z < t.z0 + t.h));
@@ -2124,7 +2124,7 @@ function ggMapImage() {
   if (GG_MAPIMG) return GG_MAPIMG;
   const S = 4, c = document.createElement("canvas"); c.width = Math.ceil(WORLD_W / S); c.height = Math.ceil(WORLD_H / S);
   const g = c.getContext("2d"), img = g.createImageData(c.width, c.height), COL = { m: [90, 74, 107], h: [75, 90, 67], f: [30, 80, 42], v: [107, 106, 58], d: [138, 106, 62], w: [36, 71, 110] };
-  for (let j = 0; j < c.height; j++) for (let i = 0; i < c.width; i++) { const k = (j * c.width + i) * 4, kind = GGR.at(i * S, j * S), col = kind === "f" && ((i * 7 + j * 13) % 5 === 0 || (i * 3 + j * 11) % 7 === 0) ? FOREST_DOT : COL[kind] || COL.v; img.data[k] = col[0]; img.data[k + 1] = col[1]; img.data[k + 2] = col[2]; img.data[k + 3] = 255; }
+  for (let j = 0; j < c.height; j++) for (let i = 0; i < c.width; i++) { const k = (j * c.width + i) * 4, kind0 = GGR.at(i * S, j * S), kind = kind0 === "w" && ggHeight(i * S, j * S) >= -0.75 ? "d" : kind0, col = kind === "f" && ((i * 7 + j * 13) % 5 === 0 || (i * 3 + j * 11) % 7 === 0) ? FOREST_DOT : COL[kind] || COL.v; img.data[k] = col[0]; img.data[k + 1] = col[1]; img.data[k + 2] = col[2]; img.data[k + 3] = 255; }
   g.putImageData(img, 0, 0);
   const BC = { township: "#7d5a3c", suburb: "#4f7a55", cbd: "#5d6578", flats: "#6e5a80", industrial: "#6b6457", market: "#8a4f63", school: "#5f7a8a", park: "#3e6e46", farm: "#7a7a3e", base: "#4a2a8a", services: "#4f7476", land: "#3d6b5e", farmland: "#8f8a3c" };
   for (const t of GG.towns) for (const b of t.blocks) { g.fillStyle = BC[b.type] || "#555"; g.fillRect(b.x / S, b.z / S, b.w / S, b.d / S); }
@@ -20315,7 +20315,7 @@ function holoMake() {
     root.add(new THREE.Mesh(slab, new THREE.MeshBasicMaterial({ color: 0x06121e, transparent: true, opacity: 0.85 })));
     root.add(new THREE.LineSegments(new THREE.EdgesGeometry(slab), new THREE.LineBasicMaterial({ color: 0x7fd3ff, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending }))); }
   // the water
-  { const pos = []; const C = 24; for (let z = 0; z < H; z += C) for (let x = 0; x < W; x += C) if (GGR.at(x + C / 2, z + C / 2) === "w") pos.push(x, 0.5, z, x + C, 0.5, z, x + C, 0.5, z + C, x, 0.5, z, x + C, 0.5, z + C, x, 0.5, z + C);
+  { const pos = []; const C = 24; for (let z = 0; z < H; z += C) for (let x = 0; x < W; x += C) if (GGR.at(x + C / 2, z + C / 2) === "w" && ggHeight(x + C / 2, z + C / 2) < -0.75) pos.push(x, 0.5, z, x + C, 0.5, z, x + C, 0.5, z + C, x, 0.5, z, x + C, 0.5, z + C, x, 0.5, z + C);
     if (pos.length) { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); root.add(new THREE.Mesh(g, glow(0x1d4fff, 0.35))); } }
   // the roads, brighter the bigger they are
   for (const [cls, col, op] of [["highway", 0xbff6ff, 0.95], ["main", 0x7fe3ff, 0.75], ["street", 0x48b8e8, 0.5]]) {
@@ -20970,6 +20970,52 @@ function gauntTick(dt) {
   const _alP = actionLabel; actionLabel = function () {
     try { if (GG && koda && state === "play" && mission && mission.def.free && !INSIDE.in && !(typeof carDriving === "function" && carDriving()) && padNear()) { const l = interiorLabel(); if (l) return l; } } catch (e) { }
     return _alP.apply(this, arguments); }; }
+
+/* ---------- floating signs ----------
+   A lit name floats over every door you can go into (the shops, the taverns, the offices), over every clothing store
+   and over every Feelz Supermarket, so you can see from down the street where things are and that they're open. */
+const FLOAT = { tex: new Map(), pads: new Map(), t: 0 };
+function floatSign(text, bg, fg) {
+  const key = text + bg; let mat = FLOAT.tex.get(key);
+  if (!mat) {
+    const c = document.createElement("canvas"); c.width = 512; c.height = 112; const g = c.getContext("2d");
+    let fs = 54; g.font = `900 ${fs}px Inter, Arial, sans-serif`; while (fs > 26 && g.measureText(text).width > 440) { fs -= 2; g.font = `900 ${fs}px Inter, Arial, sans-serif`; }
+    const w = Math.min(500, g.measureText(text).width + 60);
+    g.fillStyle = bg; g.beginPath(); g.roundRect((512 - w) / 2, 8, w, 96, 26); g.fill(); g.strokeStyle = "rgba(255,255,255,.75)"; g.lineWidth = 4; g.stroke();
+    g.fillStyle = fg || "#fff"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, 256, 59);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    mat = new THREE.SpriteMaterial({ map: t, toneMapped: false, depthTest: true }); FLOAT.tex.set(key, mat);
+  }
+  const sp = new THREE.Sprite(mat); sp.scale.set(3.2, 0.7, 1); sp.renderOrder = 4; return sp;
+}
+const FLOAT_NAMES = { spaza: "SPAZA SHOP", tuckshop: "TUCK SHOP", shopstrip: "SHOPS", mall: "MALL", filling: "FUEL SHOP", shebeen: "TAVERN", studio: "STUDIO", gym: "GYM", office: "OFFICES", warehouse: "WAREHOUSE", church: "CHURCH", clinic: "CLINIC", school: "SCHOOL", library: "LIBRARY", hospital: "HOSPITAL", firestation: "FIRE STATION", taxirank: "TAXI RANK", trainstation: "STATION", ghosthouse: "GHOST HOUSE" };
+function floatTick(dt) {
+  if (!GG || !koda || (FLOAT.t -= dt) > 0) return; FLOAT.t = 0.5;
+  // over the doors you can go into (homes keep to themselves)
+  const live = new Set();
+  if (typeof INSIDE !== "undefined") for (const p of INSIDE.pads) {
+    if (!p.h || HOME_TYPES.has(p.h.type) || !FLOAT_NAMES[p.h.type]) continue;
+    const fx = p.P.front.x, fz = p.P.front.z, named = (typeof WARD !== "undefined" && WARD.stores.some(s => s.h === p.h || Math.hypot(s.x - fx, s.z - fz) < 9)) || (typeof STORE !== "undefined" && STORE.branches && STORE.branches.some(b => b.h === p.h || Math.hypot(b.x - fx, b.z - fz) < 9));
+    if (named) continue;   // the clothing store or supermarket's own sign is already over this door
+    live.add(p);
+    if (!FLOAT.pads.has(p)) { const sp = floatSign(FLOAT_NAMES[p.h.type] + " · GO IN", "#3b2477"); sp.position.set(p.P.front.x, groundAt(p.P.front.x, p.P.front.z) + 3, p.P.front.z); scene.add(sp); FLOAT.pads.set(p, sp); }
+  }
+  for (const [p, sp] of FLOAT.pads) if (!live.has(p)) { scene.remove(sp); FLOAT.pads.delete(p); }
+  // the clothing stores
+  if (typeof WARD !== "undefined") for (const s of WARD.stores) {
+    const d = Math.hypot(s.x - koda.pos.x, s.z - koda.pos.z);
+    if (d < 300 && !s.float) { s.float = floatSign("KODA'S THREADS · CLOTHES", "#6b2fb8"); s.float.position.set(s.x, groundAt(s.x, s.z) + 3.4, s.z); scene.add(s.float); }
+    else if (d > 380 && s.float) { scene.remove(s.float); s.float = null; }
+    if (s.float) s.float.visible = !s.posts;   // the sign on its own posts already names it
+  }
+  // the Feelz Supermarkets
+  if (typeof STORE !== "undefined" && STORE.branches) for (const b of STORE.branches) {
+    const d = Math.hypot(b.x - koda.pos.x, b.z - koda.pos.z);
+    if (d < 300 && !b.float) { b.float = floatSign("FEELZ SUPERMARKET", "#1f8f47"); b.float.position.set(b.x, groundAt(b.x, b.z) + 3.4, b.z); scene.add(b.float); }
+    else if (d > 380 && b.float) { scene.remove(b.float); b.float = null; }
+  }
+}
+{ const _ttF = townTick; townTick = function (dt) { _ttF(dt); try { floatTick(dt); } catch (e) { } }; }
 // boot log: the first 40 frames, split into the game's own work and the drawing
 {
   let n = 0; const f0 = frame;
