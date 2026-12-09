@@ -3628,7 +3628,7 @@ function makeCart(x, z) {
   staticModel("handcart").then(src => {
     if (!src) return;
     const m = src.clone(true), box = new THREE.Box3().setFromObject(m), sz = box.getSize(new THREE.Vector3());
-    m.scale.setScalar(2.2 / Math.max(sz.x, sz.z)); m.rotation.y = sz.x > sz.z ? Math.PI / 2 : 0;
+    m.scale.setScalar(2.2 / Math.max(sz.x, sz.z)); m.rotation.y = (sz.x > sz.z ? Math.PI / 2 : 0) + Math.PI;   // turned round: the handles toward him, the wheel out in front
     const b2 = new THREE.Box3().setFromObject(m), c = b2.getCenter(new THREE.Vector3()); m.position.set(-c.x, -b2.min.y, -c.z + 0.1);
     m.traverse(o => { if (o.isMesh) o.castShadow = true; });
     for (const o of group.children.slice()) if (o !== load) o.visible = false;
@@ -8245,7 +8245,7 @@ function coopRender() {
   $("coopColours").innerHTML = COOP_COLOURS.map((c, i) => `<button class="${i === coop.colour ? "on" : ""}" data-i="${i}" style="background:${hexCol(c)}" aria-label="${["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][i]}"></button>`).join("");
   $("coopStatus").innerHTML = coop.ch ? `In room${"<big>" + coop.code + (coop.shard > 1 ? " " + coop.shard : "") + "</big>"}${coopCount()} other${coopCount() === 1 ? "" : "s"} here` : (ONLINE ? "" : "Playing together works on feelzmachine.com.");
   $("coopPill").classList.toggle("hidden", !coop.ch);
-  $("coopPill").textContent = coop.ch ? `ROOM ${coop.code}${coop.shard > 1 ? " " + coop.shard : ""} · ${coopCount() + 1}` : "";
+  $("coopPill").textContent = coop.ch ? `ROOM ${coop.code}${coop.shard > 1 ? " " + coop.shard : ""} · ${coopCount() + 1} ${coopCount() ? "PLAYERS" : "PLAYER"}` : "";
   $("coopClose").textContent = coop.ch && state === "title" ? "Start playing together" : "Done";
   $("coopClose").classList.toggle("primary", !!(coop.ch && state === "title"));
   showBuildBtn();
@@ -8253,7 +8253,7 @@ function coopRender() {
 function nameTag(text, colour) {
   const c = document.createElement("canvas"); c.width = 256; c.height = 64;
   const g = c.getContext("2d"); g.fillStyle = "rgba(0,0,0,.75)"; g.beginPath(); g.roundRect(8, 8, 240, 48, 24); g.fill();
-  g.fillStyle = hexCol(colour); g.font = "900 30px Inter, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, 128, 33);
+  g.fillStyle = hexCol(colour); let fs = 30; g.font = `900 ${fs}px Inter, sans-serif`; while (fs > 14 && g.measureText(text).width > 220) { fs -= 2; g.font = `900 ${fs}px Inter, sans-serif`; } g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, 128, 33);
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true }));
   sp.scale.set(1.6, 0.4, 1); sp.renderOrder = 5; return sp;
 }
@@ -8337,19 +8337,22 @@ async function coopPos(m) {
     o.root.position.set(m.x, m.y, m.z); o.loading = false; coopRender();
   }
   o.c = m.c; o.dv = m.dv || null; o.ps = m.ps || null;
+  // how fast they are moving, so between updates they carry on moving instead of stopping and jumping
+  { const now = performance.now(), dts = o.lastAt ? (now - o.lastAt) / 1000 : 0; if (dts > 0.02 && dts < 0.6) { o.vx = (m.x - o.mx) / dts; o.vz = (m.z - o.mz) / dts; } else { o.vx = 0; o.vz = 0; } o.lastAt = now; o.mx = m.x; o.mz = m.z; }
   o.tx = m.x; o.ty = m.y; o.tz = m.z; o.yaw = m.yaw; o.anim = m.an; o.rh = m.rh || null; o.pk = m.pk || null; o.seen = performance.now(); coopGear(o, m);
 }
 function updateCoop(dt) {
   if (!coop.ch) return;
   coop.sendT -= dt;
   if (coop.sendT <= 0 && koda) {
-    coop.sendT = 0.12;
+    coop.sendT = 0.1;
     const an = koda.current ? koda.current.getClip().name : "idle";
     coop.ch.send({ type: "broadcast", event: "pos", payload: { id: coop.id, c: coop.colour, x: +koda.pos.x.toFixed(2), y: +koda.pos.y.toFixed(2), z: +koda.pos.z.toFixed(2), yaw: +koda.yaw.toFixed(2), an, rh: koda.riding ? koda.riding.key : null, pk: LIFE.pet ? LIFE.pet.kind : null, gr: gearSig(), jf: jet.on ? 1 : 0, dv: typeof coopDriveSig === "function" ? coopDriveSig() : null, ps: typeof PASSENGER !== "undefined" ? PASSENGER.of : null } });
   }
   for (const [id, o] of coop.others) {
     if (!o.a) continue;
     const k = Math.min(1, dt * 10);
+    if (o.lastAt && performance.now() - o.lastAt < 350) { o.tx += (o.vx || 0) * dt; o.tz += (o.vz || 0) * dt; }   // carried on along their way until the next update lands
     o.root.position.x += (o.tx - o.root.position.x) * k; o.root.position.y += (o.ty - o.root.position.y) * k; o.root.position.z += (o.tz - o.root.position.z) * k;
     o.a.face(o.yaw, Math.min(1, dt * 10));
     if (o.anim && o.a.has(o.anim)) o.a.play(o.anim, { once: /^(punch|combo|elbowup|knee|hurricane|roundhouse|spinflip|crescent|frontflip|backflip|roll|dodge|jump|vault|takedown|kick|flykick)$/.test(o.anim) && o.a.current && o.a.current.getClip().name !== o.anim });
@@ -15034,7 +15037,7 @@ function legendCats() {
   if (LEGEND.cats) return LEGEND.cats;
   const cats = new Map();
   for (const o of mapPlaces()) { const key = o.kind === "fuel" ? "FUEL" : /STATION/.test(o.label) || o.glyph === "🚆" ? "STATION" : o.label;
-    if (!cats.has(key)) cats.set(key, { key, col: o.col, glyph: o.glyph || "●", title: { FUEL: "Fuel", STATION: "Train stations", BUS: "Bus stops", "TAXI RANK": "Taxi ranks", MALL: "Malls", CLINIC: "Clinics", HOSPITAL: "Hospitals", PLANE: "Bush plane", HELICOPTER: "Helicopter", CLOTHES: "Clothing stores", SUPERMARKET: "Feelz Supermarket" }[key] || key, spots: [] });
+    if (!cats.has(key)) cats.set(key, { key, col: o.col, glyph: o.glyph || "●", title: { FUEL: "Fuel", STATION: "Train stations", BUS: "Bus stops", "TAXI RANK": "Taxi ranks", MALL: "Malls", CLINIC: "Clinics", HOSPITAL: "Hospitals", PLANE: "Bush plane", HELICOPTER: "Helicopter", CLOTHES: "Clothing stores", SUPERMARKET: "Feelz Supermarket", ATM: "ATMs" }[key] || key, spots: [] });
     cats.get(key).spots.push(o); }
   return (LEGEND.cats = [...cats.values()]);
 }
@@ -15091,7 +15094,10 @@ function seatIn(a, car, side) {
   const F = typeof seatFit === "function" && car.cab ? seatFit(car) : {}, D = car.cab && car.cab.D;
   const seatX = F.x ?? (F.wheel ? F.wheel[0] : D ? D.seatX : -0.35), z = F.z ?? (D ? D.eyeZ - 0.4 : 0), y = F.y ?? (D ? D.seatTop + 0.05 : 0.7);
   a.seated = a.seated && a.seated.kind === "car" ? a.seated : { kind: "car", lift: 0 };
-  a.seated.lift = car.g.position.y + y - a.root.position.y - (a.hipsH || 0.95);
+  // measured from where the body really stands in the world: a friend's body sits in a group that is itself placed in
+  // the world, and measuring from the body's own (zero) height lifted them the whole height of the land, out of sight
+  const standY = a.root.parent && a.root.parent !== scene ? a.root.parent.position.y + a.root.position.y : a.root.position.y;
+  a.seated.lift = car.g.position.y + y - standY - (a.hipsH || 0.95);
   a.model.position.x = side < 0 ? seatX : -seatX; a.model.position.z = z;   // the driver where the wheel is, the passenger opposite
 }
 function coopCarTick(id, o, dt) {
@@ -15099,7 +15105,11 @@ function coopCarTick(id, o, dt) {
   if (o.dv) {
     if ((!o.car || o.car.kind.m !== o.dv.m) && !o.carLoading) { const k = CAR_KINDS.find(q => q.m === o.dv.m); if (k) { o.carLoading = true;
       makeCar(k, o.dv.paint).then(c => { o.carLoading = false; if (!c) return; if (o.car) scene.remove(o.car.g); try { fitCabin(c); } catch (e) { } o.car = c; }); } }
-    if (o.car) { hoverPose(o.car, dt, o.root.position.x, o.root.position.z, o.dv.yaw, Math.hypot(o.tx - o.root.position.x, o.tz - o.root.position.z) / Math.max(dt, 1e-3)); seatIn(o.a, o.car, -1); }
+    if (o.car) { hoverPose(o.car, dt, o.root.position.x, o.root.position.z, o.dv.yaw, Math.hypot(o.tx - o.root.position.x, o.tz - o.root.position.z) / Math.max(dt, 1e-3)); seatIn(o.a, o.car, -1);
+      // the parked car they got into is my copy of the same car: it goes, so there are never two cars in one spot
+      // (which is what pushed both of you about and stopped the driving)
+      for (let i = PARKED_CARS.length - 1; i >= 0; i--) { const p = PARKED_CARS[i], px = p.g ? p.g.position.x : p.x, pz = p.g ? p.g.position.z : p.z;
+        if (Math.hypot(px - o.car.g.position.x, pz - o.car.g.position.z) < 3.5) { if (p.g) scene.remove(p.g); PARKED_CARS.splice(i, 1); } } }
   } else if (o.car) { scene.remove(o.car.g); o.car = null; o.a.seated = null; o.a.model.position.set(0, o.a.baseY, 0); }
   // they're riding in my car
   if (o.ps && o.ps === coop.id && GILL_CARS.driving && !o.dv) { const c = GILL_CARS.driving; o.root.position.set(c.g.position.x, terrainAt(c.g.position.x, c.g.position.z), c.g.position.z); o.a.face(c.yaw, 1); seatIn(o.a, c, 1); o.rideSeat = true; }
@@ -17059,8 +17069,8 @@ const LOBBY = { open: false, btn: null, box: null, t: 0 };
 function lobbyMake() {
   if (LOBBY.btn) return;
   const css = document.createElement("style");
-  css.textContent = `#lobbyBtn { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 54px); right: 14px; z-index: 46; display: none; padding: 7px 12px; border-radius: 999px; border: 1px solid rgba(163,230,53,.6); background: rgba(10,10,14,.85); color: #a3e635; font: 900 11px Inter, Arial, sans-serif; letter-spacing: .08em; cursor: pointer; }
-    #lobbyBox { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 92px); right: 14px; z-index: 46; width: min(340px, calc(100vw - 28px)); max-height: 60vh; overflow: auto; display: none; padding: 12px; border-radius: 16px; background: rgba(10,10,14,.94); border: 1px solid rgba(255,255,255,.12); color: #fff; font: 600 12px Inter, Arial, sans-serif; }
+  css.textContent = `#lobbyBtn { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 54px); left: calc(14px + env(safe-area-inset-left, 0px)); right: auto; z-index: 46; display: none; padding: 7px 12px; border-radius: 999px; border: 1px solid rgba(163,230,53,.6); background: rgba(10,10,14,.85); color: #a3e635; font: 900 11px Inter, Arial, sans-serif; letter-spacing: .08em; cursor: pointer; }
+    #lobbyBox { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 92px); left: calc(14px + env(safe-area-inset-left, 0px)); right: auto; z-index: 46; width: min(340px, calc(100vw - 28px)); max-height: 60vh; overflow: auto; display: none; padding: 12px; border-radius: 16px; background: rgba(10,10,14,.94); border: 1px solid rgba(255,255,255,.12); color: #fff; font: 600 12px Inter, Arial, sans-serif; }
     #lobbyBox .row { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,.07); }
     #lobbyBox .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
     #lobbyBox .who { flex: 1; min-width: 0; } #lobbyBox .who b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -17667,6 +17677,44 @@ function drawBank() { if (BANK.el) BANK.el.innerHTML = bankHTML(BANK.state, BANK
 function closeBank() { if (BANK.el) BANK.el.classList.add("hidden"); if (BANK.paused) { BANK.paused = false; state = "play"; lastT = performance.now(); } }
 { const _actB = action; action = function () { const walk = !(typeof carDriving === "function" && carDriving()); if (walk && atmNear()) { openBank(); return; } return _actB.apply(this, arguments); }; }
 { const _ttB = townTick; townTick = function (dt) { _ttB(dt); try { const a = atmNear(); if (a && a !== BANK.hint) { BANK.hint = a; popText("ACTION: ATM"); } if (!a) BANK.hint = null; } catch (e) { } }; }
+
+/* ---------- ATMs you can find ----------
+   Each ATM near you carries a lit green ATM sign above it, so it can be seen from down the street, and the ATMs are
+   on the map and the radar. If the ATM machine itself can't stand where it was planned (something else is there),
+   a simple cash machine is put up in its place, so there is always something to walk up to. */
+const ATM_SIGN = { mat: null, list: new Map(), t: 0 };
+function atmSignMat() {
+  if (ATM_SIGN.mat) return ATM_SIGN.mat;
+  const c = document.createElement("canvas"); c.width = 256; c.height = 112; const g = c.getContext("2d");
+  g.fillStyle = "#0f7a3a"; g.beginPath(); g.roundRect(4, 4, 248, 104, 18); g.fill(); g.strokeStyle = "#bff5c9"; g.lineWidth = 5; g.stroke();
+  g.fillStyle = "#fff"; g.font = "900 64px Inter, Arial, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("ATM", 128, 60);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return ATM_SIGN.mat = new THREE.SpriteMaterial({ map: t, depthTest: true, toneMapped: false });
+}
+function atmKiosk(a) {   // the stand-in cash machine
+  const g = new THREE.Group(), body = new THREE.MeshStandardMaterial({ color: 0x2d3440, roughness: 0.5, metalness: 0.4 }), scr = new THREE.MeshBasicMaterial({ color: 0x5ee08a });
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.9, 0.6), body); box.position.y = 0.95; g.add(box);
+  const s = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.35), scr); s.position.set(0, 1.35, 0.31); g.add(s);
+  g.position.set(a.x, groundAt(a.x, a.z), a.z); g.rotation.y = a.yaw || 0; scene.add(g);
+  const b = { minX: a.x - 0.45, maxX: a.x + 0.45, minZ: a.z - 0.45, maxZ: a.z + 0.45, top: groundAt(a.x, a.z) + 1.9, base: groundAt(a.x, a.z), mats: [], faded: false, prop: "atm" }; blockers.push(b);
+  return { g, b };
+}
+function atmSignTick(dt) {
+  if (!GG || !koda || !BANK.atms || (ATM_SIGN.t -= dt) > 0) return; ATM_SIGN.t = 1;
+  for (const a of BANK.atms) {
+    const d = Math.hypot(a.x - koda.pos.x, a.z - koda.pos.z), on = ATM_SIGN.list.get(a);
+    if (d < 260 && !on) {
+      const sp = new THREE.Sprite(atmSignMat()); sp.scale.set(1.6, 0.7, 1); sp.position.set(a.x, groundAt(a.x, a.z) + 3.1, a.z); scene.add(sp);
+      ATM_SIGN.list.set(a, { sp, seen: performance.now(), kiosk: null });
+    } else if (d > 320 && on) { scene.remove(on.sp); if (on.kiosk) { scene.remove(on.kiosk.g); const i = blockers.indexOf(on.kiosk.b); if (i >= 0) blockers.splice(i, 1); } ATM_SIGN.list.delete(a); }
+    else if (on && !a.made && !on.kiosk && d < 90 && performance.now() - on.seen > 6000) on.kiosk = atmKiosk(a);
+    else if (on && a.made && on.kiosk) { scene.remove(on.kiosk.g); const i = blockers.indexOf(on.kiosk.b); if (i >= 0) blockers.splice(i, 1); on.kiosk = null; }
+  }
+}
+{ const _ttA = townTick; townTick = function (dt) { _ttA(dt); try { atmSignTick(dt); } catch (e) { } }; }
+if (typeof mapPlaces === "function") { const _mpA = mapPlaces; mapPlaces = function () { const out = _mpA.apply(this, arguments);
+  if (BANK.atms && BANK.atms.length && !out.some(o => o.label === "ATM")) for (const a of BANK.atms) out.push({ x: a.x, z: a.z, col: "#3ccf6e", label: "ATM", glyph: "🏧", small: true, radar: true });
+  return out; }; }
 /* ---------- industry: stacks that smoke, valves and vents that steam ----------
    Every industrial block in the city gets its works: a tall plain stack (the towers, in bare concrete, no names on
    them) with smoke drifting off the top into the sky, pipe valves and steam vents hissing white steam, a generator.
@@ -20545,6 +20593,27 @@ addEventListener("keydown", e => { if (WARD.open && e.key === "Escape") wardShow
 // the title no longer dresses him: that happens in the stores now
 { const sb = document.getElementById("styleBtn"); if (sb) sb.classList.add("hidden"); }
 
+// Every clothing store can be found on the ground: a glowing purple circle at its door (stand in it, press ACTION),
+// and if its building can't stand there, the Koda's Threads sign goes up on its own two posts at the spot instead.
+const WARD_MARK = { t: 0, ring: null };
+function wardMarkTick(dt) {
+  if (!GG || !koda || (WARD_MARK.t -= dt) > 0) return; WARD_MARK.t = 0.8;
+  if (!WARD_MARK.ring) WARD_MARK.ring = new THREE.MeshBasicMaterial({ color: 0xc9a0ff, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+  for (const s of WARD.stores) {
+    const d = Math.hypot(s.x - koda.pos.x, s.z - koda.pos.z);
+    if (d < 300 && !s.ring) { const r = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.35, 40), WARD_MARK.ring); r.rotation.x = -Math.PI / 2; r.position.set(s.x, groundAt(s.x, s.z) + 0.05, s.z); scene.add(r); s.ring = r; s.seenAt = performance.now(); }
+    else if (d > 380 && s.ring) { scene.remove(s.ring); s.ring = null; }
+    if (s.ring && !s.h.made && !s.posts && d < 150 && performance.now() - (s.seenAt || 0) > 6000) {
+      const g = new THREE.Group(), pole = new THREE.MeshStandardMaterial({ color: 0x23252b, metalness: 0.5, roughness: 0.5 });
+      for (const k of [-1.6, 1.6]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 3.4, 8), pole); p.position.set(k, 1.7, 0); g.add(p); }
+      const sign = wardSign({ h: { x: 0, z: 0, d: 0, yaw: 0, type: "x" }, town: s.town }); scene.remove(sign); sign.scale.setScalar(0.55); sign.position.set(0, 3.5, 0); sign.rotation.y = 0; g.add(sign);
+      g.position.set(s.x + Math.sin(s.yaw) * 1.8, groundAt(s.x, s.z), s.z + Math.cos(s.yaw) * 1.8); g.rotation.y = s.yaw; scene.add(g); s.posts = g;
+    }
+    if (s.posts && s.h.made) { scene.remove(s.posts); s.posts = null; }
+  }
+}
+{ const _ttW = townTick; townTick = function (dt) { _ttW(dt); try { wardMarkTick(dt); } catch (e) { } }; }
+
 /* ---------- your organisation: one name for all your businesses ----------
    Register a name once, with a colour, at the Company Registry (in the Web app on your phone). Every business you
    run carries it: your farm van says "<NAME> FARMS", your taxi "<NAME> TAXIS", in your colour. The name is yours
@@ -20742,6 +20811,34 @@ const buildQuiet = () => state === "build";
   const _md = miniDraw; miniDraw = function () { const r = _md.apply(this, arguments); if (buildQuiet() && RADIO.mini) RADIO.mini.classList.remove("show"); return r; };
   const _cs2 = crateShow; crateShow = function (on) { if (buildQuiet() && on) return; return _cs2.apply(this, arguments); }; }
 
+/* ---------- your name over your head ----------
+   Playing together, everyone sees you by your own Feelz Machine name: your artist name if you have one, your
+   listener name if not (a colour name only when you're not signed in). */
+const COOP_ME = { name: null, asked: false };
+async function coopMyName() {
+  if (COOP_ME.asked || typeof ONLINE === "undefined" || !ONLINE) return; COOP_ME.asked = true;
+  try {
+    const { data: s } = await ONLINE.auth.getSession(); const uid = s && s.session && s.session.user && s.session.user.id; if (!uid) return;
+    const { data: ar } = await ONLINE.from("artists").select("artist_name").eq("user_id", uid).limit(1).maybeSingle();
+    let nm = ar && ar.artist_name;
+    if (!nm) { const { data: li } = await ONLINE.from("listeners").select("display_name").eq("user_id", uid).limit(1).maybeSingle(); nm = li && li.display_name; }
+    if (nm) { COOP_ME.name = String(nm).trim().slice(0, 18); if (coop.ch) try { coop.ch.track(coopMeta()); } catch (e) { } }
+  } catch (e) { }
+}
+{ const _cn = coopName; coopName = function () { return COOP_ME.name || _cn.apply(this, arguments); }; }
+{ const _uc = updateCoop; updateCoop = function (dt) {
+    if (!COOP_ME.asked) coopMyName();
+    _uc.apply(this, arguments);
+    if (!coop.ch) return;
+    for (const [id, o] of coop.others) {
+      if (!o.a || !o.root) continue;
+      const w = coopWho(id), want = (w && w.name) || ["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][(o.c || 0) % 6];
+      if (o.nm === want) continue; o.nm = want;
+      o.root.children.filter(ch => ch.isSprite && ch.position.y > 2).forEach(ch => o.root.remove(ch));   // the old name tag
+      const tag = nameTag(want, o.colour || COOP_COLOURS[(o.c || 0) % COOP_COLOURS.length]); tag.position.y = 2.15; o.root.add(tag);
+    }
+  }; }
+
 /* ---------- places nearby on the radar's edge, and the GPS reading ----------
    On foot or driving, the places worth knowing about (the supermarket, clothing stores, fuel, clinics, malls,
    the station) show on the radar: inside it when they're close, pinned to its edge, pointing the way, when
@@ -20864,6 +20961,15 @@ function gauntTick(dt) {
   gauntMake(kinds[GAUNT.n++ % kinds.length], S); GAUNT.run = 0;
 }
 { const _tt = townTick; townTick = function (dt) { _tt(dt); try { gauntTick(dt); } catch (e) { console.warn("gauntlet", e); } }; }
+
+// Standing on a shop's glowing door pad, ACTION always takes you in. The clothing stores, the Feelz Supermarkets and
+// the ATMs are on the same shop fronts, and their own (wider) reach was answering first, so the doors stopped working.
+{ const _actP = action; action = function () {
+    try { if (GG && koda && state === "play" && mission && mission.def.free && !INSIDE.in && !(typeof carDriving === "function" && carDriving()) && padNear() && interiorAction()) return; } catch (e) { }
+    return _actP.apply(this, arguments); };
+  const _alP = actionLabel; actionLabel = function () {
+    try { if (GG && koda && state === "play" && mission && mission.def.free && !INSIDE.in && !(typeof carDriving === "function" && carDriving()) && padNear()) { const l = interiorLabel(); if (l) return l; } } catch (e) { }
+    return _alP.apply(this, arguments); }; }
 // boot log: the first 40 frames, split into the game's own work and the drawing
 {
   let n = 0; const f0 = frame;

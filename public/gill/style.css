@@ -614,3 +614,38 @@ body.no-build #buildBtn, body.no-build #worldsBtn, body.no-build #btnBuildHud { 
 .pause-pad { margin: 0; font: 600 11px Inter, Arial, sans-serif; color: rgba(255, 255, 255, .6); line-height: 1.4; }
 .stack-head span { background: linear-gradient(180deg, #7c4ddb, #5b2a86); color: #fff; padding: 5px 10px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0, 0, 0, .35); }
 .stack-head em { align-self: center; }
+
+/* ---------- one screen, no scrolling: phones and short windows ----------
+   Things sit side by side instead of in a long column you have to scroll. */
+@media (max-height: 600px) {
+  /* the pause menu: the buttons two to a row, the sliders below them, all on one screen */
+  #pause .pause-bar { width: min(340px, 46vw); gap: 6px; overflow-y: auto; padding-top: max(8px, env(safe-area-inset-top)); padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  #pause .pause-bar .pause-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  #pause .pause-bar .pause-btns > * { padding: 8px 6px; font-size: 13px; min-height: 0; }
+  #pause .pause-bar .pause-btns > .primary { grid-column: 1 / -1; }
+  #pause .pause-bar .vol { display: grid; grid-template-columns: 1fr 1fr; margin: 2px 0; gap: 6px; }
+  #pause .pause-bar .vol label { padding: 4px 8px; font-size: 10.5px; flex-direction: column; align-items: stretch; gap: 2px; }
+  #pause .pause-bar .vol input { width: 100%; }
+  #pause .pause-bar .pause-pad { display: none; }
+  #pause .pause-bar .pause-travel { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  #pause .pause-bar .pause-travel > * { padding: 6px; font-size: 11.5px; min-height: 0; }
+  #pause .pause-bar .vol label { padding: 3px 8px; }
+  #pause .pause-bar:not(.closed) ~ .map-legend, #pause .pause-bar:not(.closed) ~ #mapLegend { left: calc(min(340px, 46vw) + 10px) !important; }
+  /* the map key along the bottom: one small line */
+  #pause .map-legend { flex-wrap: nowrap; overflow-x: auto; max-width: calc(100% - 24px); gap: 8px; font-size: 10px; padding: 4px 8px; bottom: 6px; scrollbar-width: none; }
+  #pause .pause-bar:not(.closed) ~ .map-legend { max-width: calc(100% - min(340px, 46vw) - 90px); }
+  /* the places: small round buttons in columns, the name shows when you point at one */
+  #mapLegend { display: grid !important; grid-auto-flow: column; grid-template-rows: repeat(auto-fill, 38px); gap: 6px 10px !important; top: 10px !important; max-height: calc(100% - 56px); }
+  #mapLegend .ic { width: 34px !important; height: 34px !important; font-size: 15px !important; }
+  #mapLegend .nm { display: none; position: absolute; left: 62px; z-index: 3; }
+  #mapLegend .lg:hover .nm, #mapLegend .lg:focus-within .nm { display: block; }
+  /* play together: two halves side by side */
+  .coop-card { width: min(860px, 94vw) !important; max-height: 94vh; padding-top: 14px !important; padding-bottom: 14px !important; }
+  .coop-card h2 { margin: 2px 0 8px; font-size: 22px; }
+  .coop-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: center; }
+  .coop-colours button { width: 34px; height: 34px; }
+  .coop-status big { font-size: 26px; }
+}
+.coop-cols > div { min-width: 0; }
+/* the room you're in, readable on the top bar: gold, dark letters (tap it for the room panel) */
+#coopPill { background: var(--gold) !important; color: #120e1c !important; border-radius: 999px; }

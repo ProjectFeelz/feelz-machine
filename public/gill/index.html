@@ -9,7 +9,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <title>G.I.L.L.</title>
   <meta name="description" content="Koda goes after Zora across a city that plays Big Feelz' Good Intentions Last Longest. A Feelz Machine game.">
-  <link rel="stylesheet" href="style.css?v=80">
+  <link rel="stylesheet" href="style.css?v=81">
 </head>
 <body>
   <div id="stage"></div>
@@ -129,17 +129,23 @@
       <button class="card-x" id="coopX" aria-label="Close">&times;</button>
       <p class="kicker">PLAY TOGETHER</p>
       <h2 id="coopTitle">Make a room or join one</h2>
-      <div class="coop-colours" id="coopColours"></div>
-      <div class="coop-row">
-        <button class="primary" id="coopMake">Make a room</button>
+      <div class="coop-cols">
+        <div>
+          <div class="coop-colours" id="coopColours"></div>
+          <div class="coop-row">
+            <button class="primary" id="coopMake">Make a room</button>
+          </div>
+          <p class="coop-or">or type a friend's room code</p>
+          <div class="coop-row">
+            <input id="coopCode" maxlength="4" autocomplete="off" spellcheck="false" placeholder="CODE" aria-label="Room code">
+            <button class="ghost" id="coopJoin">Join</button>
+          </div>
+        </div>
+        <div>
+          <p class="coop-status" id="coopStatus"></p>
+          <div class="coop-row"><button class="ghost" id="coopClose">Done</button></div>
+        </div>
       </div>
-      <p class="coop-or">or type a friend's room code</p>
-      <div class="coop-row">
-        <input id="coopCode" maxlength="4" autocomplete="off" spellcheck="false" placeholder="CODE" aria-label="Room code">
-        <button class="ghost" id="coopJoin">Join</button>
-      </div>
-      <p class="coop-status" id="coopStatus"></p>
-      <div class="coop-row"><button class="ghost" id="coopClose">Done</button></div>
     </div>
   </div>
 
@@ -245,6 +251,6 @@
     if (!/[?&]world=classic/.test(location.search)) document.write('<script src="world/build_world.js?v=10"><\/script><script src="world/live.js?v=10"><\/script><script src="world/gauteng.js?v=1"><\/script>');
   </script>
   <script src="story.js"></script>
-  <script type="module" src="game.js?v=85"></script>
+  <script type="module" src="game.js?v=86"></script>
 </body>
 </html>
