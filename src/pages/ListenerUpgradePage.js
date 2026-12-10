@@ -84,19 +84,38 @@ function PayPalSubscribeButton({ planId, tierSlug, billingCycle, onSuccess, onEr
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    if (window.paypal) { setReady(true); return; }
-    const existing = document.querySelector('script[src*="paypal.com/sdk"]');
+  // THE PAYPAL SDK CAN ONLY BE LOADED ONCE PER PAGE.
+  //
+  // This app loads it with five different parameter sets across eight files.
+  // Order pages ask for `currency=USD` (capture); this page asks for
+  // `vault=true&intent=subscription`. They are not interchangeable: an SDK
+  // built for orders has no subscription support and vice versa.
+  //
+  // The old guard was `if (window.paypal) { setReady(true); return; }`. So
+  // anybody who opened a track or album first had already loaded the ORDERS
+  // SDK, this page skipped loading, and createSubscription was then called on
+  // an SDK that cannot do subscriptions. The button silently never rendered.
+  // No error, nothing in the console, just an empty space where Subscribe
+  // should be. The reverse broke the album page's Buy button the same way.
+  //
+  // data-namespace is PayPal's own answer: this SDK lands on
+  // window.paypalSubs instead of window.paypal, so both can exist at once and
+  // neither can be mistaken for the other.
+    if (window.paypalSubs) { setReady(true); return; }
+    const existing = document.getElementById('paypal-sdk-subs');
     if (existing) { existing.addEventListener('load', () => setReady(true)); return; }
     const script = document.createElement('script');
+    script.id = 'paypal-sdk-subs';
+    script.setAttribute('data-namespace', 'paypalSubs');
     script.src = `https://www.paypal.com/sdk/js?client-id=${PAYPAL_CLIENT_ID}&vault=true&intent=subscription`;
     script.addEventListener('load', () => setReady(true));
     document.head.appendChild(script);
   }, []);
 
   useEffect(() => {
-    if (!ready || !buttonRef.current || !window.paypal || !planId) return;
+    if (!ready || !buttonRef.current || !window.paypalSubs || !planId) return;
     buttonRef.current.innerHTML = '';
-    window.paypal.Buttons({
+    window.paypalSubs.Buttons({
       style: { shape: 'pill', color: 'white', layout: 'vertical', label: 'subscribe' },
       createSubscription: (data, actions) => actions.subscription.create({ plan_id: planId }),
       onApprove: (data) => onSuccess(data.subscriptionID, billingCycle),

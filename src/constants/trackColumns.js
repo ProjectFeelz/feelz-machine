@@ -28,7 +28,7 @@
 // app reads the nested shape, so the nested shape must never leave the
 // function that fetched it.
 
-export const TRACK_COLUMNS = 'id, title, slug, short_code, is_podcast, is_competition_entry, genre, mood, cover_artwork_url, file_url, youtube_url, duration, lyrics, lyrics_theme, artist_id, is_beat, stream_count, like_count, bpm, beat_key, beat_scale, download_price, engagement_score, is_published, is_preorder, release_date, ai_content, ai_content_admin_override, artists!tracks_artist_id_fkey(artist_name, slug, profile_image_url)';
+export const TRACK_COLUMNS = 'id, title, slug, short_code, is_podcast, is_competition_entry, genre, mood, cover_artwork_url, file_url, youtube_url, duration, lyrics, lyrics_theme, artist_id, is_beat, stream_count, like_count, bpm, beat_key, beat_scale, download_price, engagement_score, is_published, is_preorder, release_date, ai_content, ai_content_admin_override, artists!tracks_artist_id_fkey(artist_name, slug, profile_image_url, is_verified)';
 
 // 'Unknown' rather than an empty string, and null for the two that are
 // genuinely optional. The card falls back to the handle when artist_slug is
@@ -41,6 +41,9 @@ export function flattenTrack(row) {
     artist_name:  row.artists?.artist_name || 'Unknown',
     artist_slug:  row.artists?.slug || null,
     artist_image: row.artists?.profile_image_url || null,
+    // The tick, carried through to the cards. It was already a column on
+    // artists and was never selected here, so no track card could show it.
+    artist_verified: row.artists?.is_verified === true,
   };
 }
 

@@ -32,8 +32,27 @@ const supabase = createClient(
 // Settled with Steve, 24 Sep: 16 slots, a slot lasts a week, earning is
 // measured over the last 7 days, and "small" means under 2,000 total streams
 // so a big catalogue cannot win the risers category on volume alone.
-const BOARD_SIZE     = 16;
-const SLOT_DAYS      = 7;
+//
+// WIDENED 10 DEC. The platform passed 500 artists and 16 slots a week was
+// rationing a board that nothing else limits: BrowsePage asks for featured
+// tracks with .limit(200) and renders every one it gets, so the only thing
+// capping what anybody saw was this number.
+//
+// What the two numbers do together, per month:
+//
+//   BOARD_SIZE x (30 / SLOT_DAYS) = placements a month
+//     16 slots, 7 days   ->   68    (about 1 artist in 7 gets a turn)
+//     32 slots, 4 days   ->  240    (most of the catalogue sees the board)
+//
+// Both moved, because either alone is half a fix: more slots held for a week
+// still turns over slowly, and faster turnover on 16 slots still only ever
+// shows 16 things at once.
+//
+// WINDOW_DAYS stays at 7. It is how far back earning is measured, not how
+// long a slot lasts, and a 4 day slot judged on 4 days of listening would
+// swing on a single good night.
+const BOARD_SIZE     = 32;
+const SLOT_DAYS      = 4;
 const WINDOW_DAYS    = 7;
 const SMALL_CEILING  = 2000;
 

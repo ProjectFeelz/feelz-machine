@@ -18,6 +18,7 @@ import { Helmet } from 'react-helmet-async';
 import ReactPlayer from 'react-player';
 import { supabase } from '../supabaseClient';
 import { TRACK_COLUMNS } from '../constants/trackColumns';
+import VerifiedBadge from '../components/VerifiedBadge';
 import { visibleNow } from '../utils/stories';
 import { resolveStreamSrc, resolveVideoSrc, warmStreamUrls } from '../utils/streamUrl';
 import { parseLyrics, activeLineIndex, wordProgress, lyricTheme } from '../utils/lyrics';
@@ -1103,6 +1104,12 @@ function ForYouCard({ track, isActive, user, navigate, onOpenSheet, onShare, onN
                 ? { background: 'rgba(236,72,153,0.10)', border: '1px solid rgba(244,114,182,0.28)' }
                 : { background: 'rgba(255,255,255,0.10)', border: '1px solid rgba(255,255,255,0.16)' }}>
             {artistLabel}
+            {/* Earned and never shown. The tick was a column on artists that
+                no track card selected, so the one screen everybody uses was
+                the one screen it could not appear on. */}
+            {track.artist_verified && (
+              <span className="ml-1 inline-flex align-middle"><VerifiedBadge size="sm" /></span>
+            )}
           </button>
           {user && !isOwnTrack && following === false && (
             <button onClick={e => { e.stopPropagation(); handleFollow(); }}
@@ -1751,6 +1758,7 @@ export default function ForYouPage() {
                   artist_name:  t.artists?.artist_name || 'Unknown',
                   artist_slug:  t.artists?.slug || null,
                   artist_image: t.artists?.profile_image_url || null,
+                  artist_verified: t.artists?.is_verified === true,
                   reason:       r.reason || 'recommended',
                   reason_label: REASON_LABELS_RANKED[r.reason] || 'For you',
                 };
@@ -1787,6 +1795,7 @@ export default function ForYouPage() {
             artist_name:  r.tracks.artists?.artist_name || 'Unknown',
             artist_slug:  r.tracks.artists?.slug || null,
             artist_image: r.tracks.artists?.profile_image_url || null,
+            artist_verified: r.tracks.artists?.is_verified === true,
             reason:       r.reason,
             reason_label: REASON_LABELS[r.reason] || 'For you',
           }));
