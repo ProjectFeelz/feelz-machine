@@ -16,6 +16,7 @@ import {
   ExternalLink, Settings,
 } from 'lucide-react';
 import useNotifications from '../contexts/useNotifications';
+import { useTier } from '../contexts/useTier';
 import NotificationPreferences from '../components/NotificationPreferences';
 import { downloadTrack } from '../utils/downloadTrack';
 import WrappedCard from '../components/WrappedCard';
@@ -66,8 +67,23 @@ function familyOf(type) {
 // thing a colour code must never do.
 function cardTone(type, isRead) {
   const rgb = FAMILY_RGB[familyOf(type)] || FAMILY_RGB.report;
-  const a = isRead ? 0.045 : 0.11;
-  return `linear-gradient(135deg, rgba(${rgb},${a}) 0%, rgba(0,0,0,0) 62%)`;
+  const a = isRead ? 0.07 : 0.18;
+  return `linear-gradient(135deg, rgba(${rgb},${a}) 0%, rgba(${rgb},${a * 0.28}) 58%, rgba(0,0,0,0) 100%)`;
+}
+
+// THE RAIL IS WHERE THE COLOUR ACTUALLY LANDS.
+//
+// A wash across a card at 18% is still mostly black, so the page read as grey
+// whatever the tint was doing. A solid 3px edge at full strength is a small
+// amount of colour in one place instead of a large amount of colour spread
+// thin, and it is the thing the eye picks up while scrolling past.
+//
+// It also survives the thing a wash does not: a card with artwork or an avatar
+// on it has something competing with the background, and the rail sits outside
+// all of it.
+function cardRail(type, isRead) {
+  const rgb = FAMILY_RGB[familyOf(type)] || FAMILY_RGB.report;
+  return `3px solid rgba(${rgb},${isRead ? 0.3 : 0.85})`;
 }
 
 const TYPE_CONFIG = {
@@ -580,6 +596,93 @@ function FollowBackButton({ artistId }) {
   );
 }
 
+// ─── Did you know ─────────────────────────────────────────────────────────────
+// THE FIRST NUDGE ON THIS PLATFORM THAT DOES NOT WAIT TO BE TRIPPED OVER.
+//
+// There are thirty eight upgrade prompts in the app and every one of them is
+// reactive: it fires when somebody walks into a wall. That works for an artist
+// with forty songs who keeps hitting the upload cap. It does nothing at all
+// for a student who put up one song and never came close to a limit, and that
+// is most of the five hundred. They never see a wall, so they never see a
+// reason, so twenty four of them reached the plans page in a month.
+//
+// This one arrives on a page they already open, says one plain thing they
+// cannot do yet, and goes away when they say so. It is not a paywall, because
+// nothing is being blocked here. It is the part nobody told them.
+//
+// Rules it follows, so it stays a nudge and not nagging:
+//   - free accounts only, and nothing at all while the tier is still loading
+//   - one card, at the top, never between somebody's real notifications
+//   - dismissed is permanent for that line, kept per browser
+//   - the line rotates weekly, so the same sentence is not the first thing
+//     you read every single day
+const ARTIST_NUDGES = [
+  { id: 'a_album',    line: 'You can put up a whole album, not just singles.',
+    sub: 'Albums need Pro. Your songs stay yours either way.' },
+  { id: 'a_sell',     line: 'You can sell your songs as downloads and keep the money.',
+    sub: 'Pro turns on download sales.' },
+  { id: 'a_chat',     line: 'You can open a chat room and talk to the people who listen.',
+    sub: 'Pro gives you one room. Premium gives you as many as you want.' },
+  { id: 'a_browse',   line: 'Paid artists get pushed higher in browse.',
+    sub: 'Pro gets some priority. Premium goes to the top.' },
+  { id: 'a_tipgoal',  line: 'You can set a tip goal and let people help you reach it.',
+    sub: 'Tip goals come with Premium.' },
+  { id: 'a_merch',    line: 'You can sell merch straight from your page.',
+    sub: 'Merch comes with Premium.' },
+  { id: 'a_live',     line: 'You can go live from the app.',
+    sub: 'Live streaming comes with Premium.' },
+];
+
+const FAN_NUDGES = [
+  { id: 'f_offline',  line: 'You can keep songs on your phone and play them with no signal.',
+    sub: 'Free gives you three. Fan Pro takes the cap off.' },
+  { id: 'f_stats',    line: 'You can see your full top artists list, not just your number one.',
+    sub: 'Fan Pro opens the rest of it.' },
+  { id: 'f_gill',     line: 'You can build your own missions in G.I.L.L.',
+    sub: 'Building comes with Fan Pro. Playing is free.' },
+];
+
+const NUDGE_HIDDEN_KEY = 'fm_nudge_hidden';
+
+function readHiddenNudges() {
+  // Wrapped because storage throws outright in a locked down browser, and a
+  // notification page that crashes over a nudge is a bad trade.
+  try { return JSON.parse(localStorage.getItem(NUDGE_HIDDEN_KEY) || '[]'); }
+  catch { return []; }
+}
+
+function DidYouKnowCard({ nudge, onDismiss, onGo }) {
+  const rgb = FAMILY_RGB.platform;
+  return (
+    <div
+      style={{
+        background: `linear-gradient(135deg, rgba(${rgb},0.22) 0%, rgba(${rgb},0.07) 58%, rgba(0,0,0,0) 100%)`,
+        borderLeft: `3px solid rgba(${rgb},0.9)`,
+      }}
+      className="relative w-full px-4 py-3.5 rounded-xl border border-purple-400/20"
+    >
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label="Hide this"
+        className="absolute top-2.5 right-2.5 p-1 text-white/25 hover:text-white/70 transition-colors"
+      >
+        <X className="w-3.5 h-3.5" />
+      </button>
+      <p className="text-[10px] uppercase tracking-wider text-purple-300/70 font-semibold mb-1">Did you know</p>
+      <p className="text-[15px] leading-snug font-semibold text-white pr-7">{nudge.line}</p>
+      {nudge.sub && <p className="text-[12px] text-white/45 mt-1 pr-7">{nudge.sub}</p>}
+      <button
+        type="button"
+        onClick={onGo}
+        className="mt-2.5 px-3 py-1.5 rounded-lg bg-purple-500 hover:bg-purple-400 transition-colors text-[12px] font-bold text-white"
+      >
+        See what you get
+      </button>
+    </div>
+  );
+}
+
 // ─── Main page ────────────────────────────────────────────────────────────────
 export default function NotificationsPage() {
   // One line, and the reports on /admin/app-usage have something to say.
@@ -591,7 +694,12 @@ export default function NotificationsPage() {
   // every tapped push notification. See src/hooks/useGoBack.js.
   const goBack = useGoBack('/hub');
   const { artist, user } = useAuth();
+  const { isFree, tierLoading } = useTier();
   const { playTrack, replaceQueue, showNotice } = usePlayer();
+  // Seeded from storage once, so a dismissal taken on a previous visit is
+  // already applied on the first paint rather than flashing the card and
+  // then pulling it away.
+  const [hiddenNudges, setHiddenNudges] = useState(readHiddenNudges);
   // The settings sheet. See where it renders, near the filter tabs.
   const [showPrefs, setShowPrefs] = useState(false);
   const { unreadCount, markAsRead, markAllRead, clearAll } = useNotifications();
@@ -842,6 +950,27 @@ export default function NotificationsPage() {
     const m = n.metadata || {};
     const subject = m.track_id || m.track_title || m.playlist_id || m.post_id || '';
     return `${n.type}::${subject}`;
+  };
+
+  // WHICH LINE TO SHOW, IF ANY.
+  //
+  // Weekly rotation rather than random, so the card is the same all week. A
+  // line that changes on every visit reads as an advert; one that sits still
+  // for a week reads as a notice you have not got round to.
+  const nudge = useMemo(() => {
+    if (tierLoading || !isFree) return null;
+    const pool = artist ? ARTIST_NUDGES : FAN_NUDGES;
+    const open = pool.filter(n => !hiddenNudges.includes(n.id));
+    if (!open.length) return null;
+    const week = Math.floor(Date.now() / 604800000);
+    return open[week % open.length];
+  }, [artist, isFree, tierLoading, hiddenNudges]);
+
+  const dismissNudge = (id) => {
+    const next = [...new Set([...hiddenNudges, id])];
+    setHiddenNudges(next);
+    try { localStorage.setItem(NUDGE_HIDDEN_KEY, JSON.stringify(next)); } catch { /* fine */ }
+    tap('nudge_dismissed', { id });
   };
 
   // Date buckets, built once per change rather than on every render. This was
@@ -1466,10 +1595,22 @@ export default function NotificationsPage() {
         </div>
       ) : (
         <div className="space-y-6">
-          {Object.entries(grouped).map(([date, notifs]) => (
+          {Object.entries(grouped).map(([date, notifs], groupIndex) => (
             <div key={date}>
               <p className="text-[10px] uppercase tracking-wider text-white/20 font-semibold mb-2 px-1">{date}</p>
               <div className="space-y-1">
+                {/* Top of the newest day only. Putting it between real
+                    notifications is how a nudge becomes an advert. */}
+                {groupIndex === 0 && nudge && (
+                  <DidYouKnowCard
+                    nudge={nudge}
+                    onDismiss={() => dismissNudge(nudge.id)}
+                    onGo={() => {
+                      tap('nudge_opened', { id: nudge.id });
+                      navigate(artist ? '/upgrade' : '/listener/upgrade');
+                    }}
+                  />
+                )}
                 {notifs.map((notif) => {
                   // An unknown type used to borrow new_stream's icon and
                   // label, so anything not in the map arrived claiming to be a
@@ -1533,7 +1674,7 @@ export default function NotificationsPage() {
                     <div
                       key={notif.id}
                       onClick={() => handleClick(notif)}
-                      style={{ background: cardTone(notif.type, isRead) }}
+                      style={{ background: cardTone(notif.type, isRead), borderLeft: cardRail(notif.type, isRead) }}
                       className={`group relative w-full flex items-start space-x-3 px-4 py-3.5 rounded-xl transition-all text-left border ${
                         isInert(notif) ? 'cursor-default' : 'cursor-pointer'
                       } ${

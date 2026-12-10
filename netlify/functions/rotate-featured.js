@@ -33,26 +33,31 @@ const supabase = createClient(
 // measured over the last 7 days, and "small" means under 2,000 total streams
 // so a big catalogue cannot win the risers category on volume alone.
 //
-// WIDENED 10 DEC. The platform passed 500 artists and 16 slots a week was
-// rationing a board that nothing else limits: BrowsePage asks for featured
-// tracks with .limit(200) and renders every one it gets, so the only thing
-// capping what anybody saw was this number.
+// REVISED 10 DEC, twice, and the second time on real numbers.
 //
-// What the two numbers do together, per month:
+// First pass said: the platform passed 500 artists, so go to 32 slots. That
+// was wrong, because 500 is the number of ARTIST ACCOUNTS. The catalogue is
+// 227 published tracks from 122 artists who have actually released anything.
+// A 32 slot board is a quarter of them on display at once, and a badge a
+// quarter of people hold is not a badge.
+//
+// The real problem was never the board size. Half the board was being eaten
+// by competition entries the app refuses to draw (see migration 261), so 16
+// slots were really about 7. Fixing that gives the slots back without
+// printing more of them.
+//
+// So the board stays at 16 and only the TURNOVER changes:
 //
 //   BOARD_SIZE x (30 / SLOT_DAYS) = placements a month
-//     16 slots, 7 days   ->   68    (about 1 artist in 7 gets a turn)
-//     32 slots, 4 days   ->  240    (most of the catalogue sees the board)
+//     16 slots, 7 days   ->   68    (about 1 artist in 2 per month)
+//     16 slots, 4 days   ->  120    (nearly every releasing artist, monthly)
 //
-// Both moved, because either alone is half a fix: more slots held for a week
-// still turns over slowly, and faster turnover on 16 slots still only ever
-// shows 16 things at once.
+// Same 16 names on screen at any moment, a different 16 twice as often. That
+// is more artists reached and a board that still means something.
 //
 // WINDOW_DAYS stays at 7. It is how far back earning is measured, not how
 // long a slot lasts, and a 4 day slot judged on 4 days of listening would
 // swing on a single good night.
-const BOARD_SIZE     = 32;
-const SLOT_DAYS      = 4;
 const WINDOW_DAYS    = 7;
 const SMALL_CEILING  = 2000;
 
