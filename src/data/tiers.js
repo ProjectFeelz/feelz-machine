@@ -70,7 +70,7 @@ export const BEATMAKER_TIER_FEATURES = {
       { text: 'Collaboration & revenue splits', included: true },
       { text: 'Custom theme & branding', included: true },
       { text: 'Priority placement in beats feed', included: true },
-      { text: 'Featured beat placement', included: true },
+      { text: 'First in line for featured beat placement', included: true },
       { text: 'Competition entry', included: true },
       { text: 'Offline listening, play with no signal', included: true },
       { text: 'Merch store with Printful', included: true },
@@ -127,7 +127,16 @@ export const TIER_FEATURES = {
       { text: 'YouTube video backdrop', included: false },
       { text: 'Live streaming', included: false },
       { text: 'Your song playable in Feelz Run', included: false },
-      { text: 'Merch store, tip goals, featured placement', included: false },
+      // "featured placement" used to sit in this not-included line, which told
+      // every Pro artist they could not be on the Featured board. They always
+      // could: the rotation reads streams, likes and recency and never looked
+      // at a tier at all. The line was wrong the day it was written.
+      //
+      // What Premium actually buys now is PRIORITY, so that is what the two
+      // cards say, in the same shape as the browse line above it: Pro can earn
+      // a place, Premium goes to the front of the queue for one.
+      { text: 'Can earn a place on the Featured board', included: true },
+      { text: 'Merch store, tip goals, Featured board priority', included: false },
     ],
   },
   premium: {
@@ -142,7 +151,11 @@ export const TIER_FEATURES = {
       // Only on Premium
       { text: 'Merch store with Printful', included: true },
       { text: 'Tip goals & fan fundraising', included: true },
-      { text: 'Featured track placement', included: true },
+      // Migration 261 is what makes this line true. Premium artists sort
+      // first in the rotation, so one with music that qualifies is
+      // effectively always on the board. Priority, not exclusivity: a free
+      // artist can still earn a place, which is what keeps the board full.
+      { text: 'First in line for the Featured board', included: true },
       { text: 'Live streaming to followers', included: true },
       { text: 'YouTube video backdrop', included: true },
       { text: 'Your song playable in Feelz Run', included: true },

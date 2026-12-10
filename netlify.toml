@@ -247,6 +247,12 @@
 [functions."rotate-featured"]
   schedule = "20 0 * * *"
 
+# Tops up the Stories rail when the artists have been quiet. Runs after
+# rotate-featured above, so the Featured card names a board that has already
+# turned over for the day rather than yesterday's.
+[functions."platform-stories"]
+  schedule = "10 5 * * *"
+
 # hourly, at 41 past
 #
 # Was daily at 02:00. A story is HIDDEN from the app the moment it expires,

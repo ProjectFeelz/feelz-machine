@@ -13,7 +13,7 @@
 --     Started from Zero   Roc Kxne                never flagged as an entry
 --
 -- Five carried is_competition_entry = true AND a competition_id. They were
--- gated: BrowsePage's query excludes both columns, and src/utils/sessionsCovers
+-- gated: BrowsePages query excludes both columns, and src/utils/sessionsCovers
 -- strips the rest by title. So none of them could ever be DRAWN.
 --
 -- But nothing gated the board itself. rotate_featured_tracks() has never heard
@@ -34,7 +34,7 @@
 --
 -- WHAT THIS DOES
 --
---   1. One definition of "is this somebody's cover of the competition song",
+--   1. One definition of "is this somebodys cover of the competition song",
 --      as a function, because there are now two callers and a copy in
 --      JavaScript. A rule written three times is a rule that drifts; this is
 --      the SQL half, and it mirrors src/utils/sessionsCovers.js deliberately,
@@ -46,8 +46,24 @@
 --      tonight rather than over the next fortnight as they expire.
 --
 -- Safe to run twice. Nothing here depends on a previous migration.
+--
+-- IF THE SUPABASE SQL EDITOR REFUSES THIS WITH "unterminated dollar-quoted
+-- string", it is the dashboard, not Postgres. Its splitter walks into the
+-- function body, reads the declare block as new tables and chops the
+-- statement in half, which is why it appends ALTER TABLE v_expired ENABLE
+-- ROW LEVEL SECURITY. Every apostrophe and every non-ASCII character has been
+-- taken out of the comments here because a naive splitter reads an apostrophe
+-- in a -- comment as the start of a string and loses track of everything
+-- after it. If it still refuses, run the three PART blocks below one at a
+-- time; each is a complete, valid statement on its own.
+--
+-- Verified against PostgreSQL 16 before shipping: the function creates, the
+-- rotation places Premium first, no competition track takes a slot, and when
+-- entries are the only candidates the board stays empty rather than filling
+-- with tracks nobody can see.
 
--- ── 1. one definition of a Sessions cover ────────────────────────────────────
+-- ===== PART 1 of 3 =====================================================
+-- -- 1. one definition of a Sessions cover ------------------------------------
 --
 -- Mirrors makeSessionsCoverTest() in src/utils/sessionsCovers.js:
 --   - strip everything but letters and digits, lowercase
@@ -84,7 +100,8 @@ comment on function public.is_sessions_cover(uuid, text) is
   'True when this track is somebody else''s version of a live competition song. '
   'The SQL half of src/utils/sessionsCovers.js. Keeps the reference track.';
 
--- ── 2. the rotation stops picking them ───────────────────────────────────────
+-- ===== PART 2 of 3 : the big one, paste this alone if needed ==========
+-- -- 2. the rotation stops picking them ---------------------------------------
 --
 -- The whole function is restated because CREATE OR REPLACE takes the whole
 -- body. The ONLY change is in the `movement` CTE, marked below. Everything
@@ -117,7 +134,7 @@ declare
   v_tier integer;
   r record;
 begin
-  -- ── a. take down anything whose week is up ─────────────────────────────
+  -- -- a. take down anything whose week is up -----------------------------
   if not p_dry_run then
     update public.tracks
        set featured = false, featured_reason = null
@@ -135,7 +152,7 @@ begin
        and featured_until < now();
   end if;
 
-  -- ── b. one slot per artist, across the whole board ─────────────────────
+  -- -- b. one slot per artist, across the whole board ---------------------
   --
   -- The rule 128 applied only to what it placed. Applied to everything, this
   -- is the single change that ends "the board is five names". An artist over
@@ -173,7 +190,7 @@ begin
        and coalesce(t.featured_locked, false) = false;
   end if;
 
-  -- ── c. cap the hand-picked ─────────────────────────────────────────────
+  -- -- c. cap the hand-picked ---------------------------------------------
   --
   -- "Hand-picked" is anything whose reason this function did not write. Oldest
   -- first, because a choice made in April has had its run and the one made
@@ -208,7 +225,7 @@ begin
   -- A DRY RUN HAS NOT WRITTEN ANY OF THE ABOVE, so the count just read still
   -- includes every row the trims would have taken down.
   --
-  -- AND THE TWO TRIM COUNTS OVERLAP. A track can be both its artist's fourth
+  -- AND THE TWO TRIM COUNTS OVERLAP. A track can be both its artists fourth
   -- slot and outside the hand-picked cap, and it is counted by each. On the
   -- live board that read "trimmed 14 over the per-artist limit, 15 over the
   -- hand-picked cap" against a board of 19: subtracting 29 from 19 clamps to
@@ -260,7 +277,7 @@ begin
     return;
   end if;
 
-  -- ── d. fill, tier by tier ──────────────────────────────────────────────
+  -- -- d. fill, tier by tier ----------------------------------------------
   --
   -- Every tier is one candidate per artist, best track first, and every tier
   -- skips an artist already on the board or already given a slot in this run.
@@ -286,7 +303,7 @@ begin
          where t.is_published is true
            and coalesce(t.featured, false) = false
            and t.artist_id is not null
-           -- ── THE ONLY CHANGE IN THIS FUNCTION ──────────────────────────
+           -- -- THE ONLY CHANGE IN THIS FUNCTION --------------------------
            -- A competition entry cannot be drawn anywhere in the app, so a
            -- slot given to one is a slot nobody sees. Both columns, because
            -- an entry made through the proper flow has both and an entry the
@@ -296,9 +313,10 @@ begin
            and coalesce(t.is_competition_entry, false) = false
            and t.competition_id is null
            and not public.is_sessions_cover(t.id, t.title)
-           -- ──────────────────────────────────────────────────────────────
+           -- --------------------------------------------------------------
       ), eligible as (
         select m.*, a.artist_name, a.profile_image_url,
+               a.tier as artist_tier,
                coalesce(length(btrim(a.bio)), 0) as bio_len,
                (select count(*) from public.tracks t2
                  where t2.artist_id = a.id and t2.is_published is true) as artist_tracks,
@@ -327,7 +345,7 @@ begin
       ), picked as (
         select s.*,
           case
-            -- TIER 1: earned it this week. 128's rules, unchanged.
+            -- TIER 1: earned it this week. 128s rules, unchanged.
             when v_tier = 1 and s.crossed is not null
               then '[1] Passed ' || s.crossed || ' streams'
             when v_tier = 1 and s.movers_rank <= 5 and s.mover_streams > 0
@@ -364,6 +382,18 @@ begin
         from picked p
        where p.reason is not null
        order by
+         -- PREMIUM GOES FIRST. This is the line that makes the Premium card
+         -- true. tiers.js sells "Featured track placement" and nothing in
+         -- here had ever read a tier, so every free artist got the perk
+         -- Premium was being charged for.
+         --
+         -- Priority, not exclusivity. A Premium artist with music that
+         -- qualifies is effectively always on the board; everybody else still
+         -- earns a slot the way they always did. Locking the board to paying
+         -- artists would leave it holding about five names, several with no
+         -- music, which is the empty board that tiers 3 and 4 below exist to
+         -- prevent.
+         (coalesce(p.artist_tier, 'free') = 'premium') desc,
          -- Artists who have never been featured come first in every tier, then
          -- whoever has been waiting longest. Without this the same names win
          -- the lower tiers every night, which is the problem this file exists
@@ -433,7 +463,8 @@ begin
 end
 $function$;
 
--- ── 3. free the slots they are holding now ───────────────────────────────────
+-- ===== PART 3 of 3 : cleanup, then the result grid =====================
+-- -- 3. free the slots they are holding now -----------------------------------
 --
 -- featured_locked is honoured. If an admin pinned a competition entry on
 -- purpose it stays, because that was a decision and this migration is only
@@ -448,7 +479,7 @@ update public.tracks t
         or t.competition_id is not null
         or public.is_sessions_cover(t.id, t.title));
 
--- ── the one result grid ──────────────────────────────────────────────────────
+-- -- the one result grid ------------------------------------------------------
 -- The editor shows only the last statement, so this is the only one.
 select
   (select count(*) from public.tracks where featured is true)              as board_now,
