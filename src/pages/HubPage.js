@@ -87,7 +87,25 @@ export default function HubPage() {
   };
 
   const { user, artist, isAdmin, isArtist, signOut } = useAuth();
-  const { tierSlug, tierLoading, isPremium } = useTier();
+  const { tierSlug, tierLoading, isPremium, trackCount, uploadsRemaining, isFree } = useTier();
+
+  // WHAT THE PLAN CARD SAYS.
+  //
+  // It used to say "Upgrade to unlock more features", which tells the reader
+  // nothing they did not know and sounds like a paywall. This is the only
+  // place every artist passes, so it says where they actually are instead.
+  //
+  // Somebody with no songs up is NOT asked for money. Telling an artist about
+  // a paid plan before they have put anything out is asking before giving.
+  const planLine = () => {
+    if (!isFree) return 'Manage your subscription';
+    const used = Number(trackCount) || 0;
+    const left = typeof uploadsRemaining === 'function' ? Number(uploadsRemaining()) : null;
+    if (used === 0)  return 'Your first two songs are free. Put one up.';
+    if (left === 1)  return 'One free upload left. Pro makes it unlimited.';
+    if (left === 0)  return 'Both free uploads used. Pro makes it unlimited.';
+    return 'Albums, download sales and chat rooms come with Pro.';
+  };
   const { streak } = useStreakContext();
   const [activeTab, setActiveTab] = useState('home');
   const [isRetailVenue, setIsRetailVenue] = useState(false);
@@ -288,9 +306,7 @@ export default function HubPage() {
                 <TierIcon className={`w-5 h-5 ${tier.color}`} />
                 <div className="text-left">
                   <p className={`text-sm font-semibold ${tier.color}`}>{tier.label} Plan</p>
-                  <p className="text-[11px] text-white/30">
-                    {tierSlug === 'free' ? 'Upgrade to unlock more features' : 'Manage your subscription'}
-                  </p>
+                  <p className="text-[11px] text-white/30">{planLine()}</p>
                 </div>
               </div>
               <ChevronRight className="w-4 h-4 text-white/20" />
