@@ -141,9 +141,29 @@ exports.handler = async (event) => {
   const isPwyw = track.pay_what_you_want === true;
   const pwywFloor = isPwyw ? (Number(track.minimum_price) || 0) : 0;
 
-  // A PWYW track with a floor is never "free", whatever download_price says.
-  // A PWYW track with no floor genuinely is: the artist chose to allow $0.
-  const trackIsFree = isPwyw ? pwywFloor <= 0 : effectivePrice <= 0;
+  // A PWYW TRACK IS NEVER FREE, FLOOR OR NO FLOOR.
+  //
+  // This used to read `isPwyw ? pwywFloor <= 0 : ...`, on the reasoning that a
+  // pay-what-you-want track with no minimum means the artist chose to allow
+  // $0. They did not choose it. Leaving the minimum blank is the DEFAULT, and
+  // on 10 December 138 published songs and one beat, across 93 artists, were
+  // sitting in exactly that state: the row read "Pay What You Want · you
+  // choose", the price worked out to zero, this function took the free branch
+  // and handed over the file. Nobody was ever asked for an amount. Those
+  // artists believed their music was for sale.
+  //
+  // "Name your price" is a QUESTION. A question nobody is asked has not been
+  // answered, so it cannot be treated as the answer $0. Pay-what-you-want now
+  // always takes the paid branch, which means no purchase row, no file, and
+  // the client is told purchase_required and shows the amount screen.
+  //
+  // An artist who genuinely wants a track given away still can, and more
+  // plainly than before: turn pay-what-you-want off and leave the price at 0.
+  // That is a real choice, made on purpose, and it reads as free everywhere.
+  //
+  // This changes nothing for anyone who already bought: the branch below
+  // honours any completed purchase or grant at whatever price is set now.
+  const trackIsFree = isPwyw ? false : effectivePrice <= 0;
 
   // ── Listener download quota check ───────────────────────────────────────────
   // Free listeners cannot download. Pro listeners get 3 free downloads/month.

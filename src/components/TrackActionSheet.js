@@ -134,6 +134,28 @@ export default function TrackActionSheet({ track, artist, onClose, initialView =
     const releaseDate = track?.release_date || null;
     const isNotYetReleased = isPreorder && releaseDate && new Date(releaseDate) > new Date();
     const [alreadyPreordered, setAlreadyPreordered] = useState(false);
+    // Somebody who already paid for a pay-what-you-want track must not be
+    // asked a second time, so their purchase is looked up when the sheet
+    // opens. A failed read leaves this false, which asks again rather than
+    // handing the file over: the wrong answer costs a buyer one extra tap,
+    // the other wrong answer costs the artist the sale.
+    const [pwywOwned, setPwywOwned] = useState(false);
+
+    useEffect(() => {
+        if (!user?.id || !track?.id || !isPWYW) { setPwywOwned(false); return; }
+        let cancelled = false;
+        (async () => {
+            let q = supabase.from('purchases').select('id')
+                .eq('user_id', user.id).eq('status', 'completed');
+            q = track.album_id
+                ? q.or(`track_id.eq.${track.id},album_id.eq.${track.album_id}`)
+                : q.eq('track_id', track.id);
+            const { data, error } = await q.limit(1);
+            if (error) { console.error('[TrackActionSheet] purchase check failed:', error.code, error.message); return; }
+            if (!cancelled) setPwywOwned((data?.length || 0) > 0);
+        })();
+        return () => { cancelled = true; };
+    }, [user?.id, track?.id, track?.album_id, isPWYW]);
 
     useEffect(() => {
         if (!track) return;
@@ -439,6 +461,18 @@ export default function TrackActionSheet({ track, artist, onClose, initialView =
     const handleDownload = async () => {
         if (!user) { navigate('/login'); onClose(); return; }
         setDownloadError(null);
+
+        // The amount screen is the only place the question gets asked, so a
+        // pay-what-you-want track goes there FIRST rather than asking the
+        // server for a file and reacting to the refusal. The server now
+        // refuses these (see get-download-url.js), so without this the buyer
+        // would watch a spinner, get an error, and only then be shown the
+        // price. Somebody who already bought it skips straight past.
+        if (isPWYW && !pwywOwned) {
+            setView('purchase');
+            return;
+        }
+
         setDownloading(true);
         try {
             const { data: { session } } = await supabase.auth.getSession();
@@ -681,7 +715,13 @@ export default function TrackActionSheet({ track, artist, onClose, initialView =
                                                     className="w-full pl-7 pr-4 py-3 bg-white/[0.06] rounded-xl text-white text-lg font-semibold outline-none focus:bg-white/[0.1] transition placeholder:text-white/20 text-center" />
                                             </div>
                                             {fanPriceError && <p className="text-xs text-red-400 text-center">{fanPriceError}</p>}
-                                            {minimumPrice === 0 && <p className="text-xs text-white/30 text-center">Enter $0 to download free</p>}
+                                            {/* This used to read "Enter $0 to download free", which was the
+                                                invitation half of the same hole the server had: a track the
+                                                artist put up for sale, telling the buyer how to not pay for
+                                                it. If an artist wants a track given away they turn pay what
+                                                you want off and leave the price at zero, and then it reads
+                                                as free everywhere instead of only to whoever typed a nought. */}
+                                            {minimumPrice === 0 && <p className="text-xs text-white/30 text-center">Any amount. The artist keeps most of it.</p>}
                                             <div className="flex space-x-2">
                                                 {[1, 2, 5, 10].filter(v => v >= minimumPrice).map(v => (
                                                     <button key={v} type="button" onClick={() => { setFanPrice(v.toFixed(2)); setFanPriceError(''); }}
@@ -707,20 +747,17 @@ export default function TrackActionSheet({ track, artist, onClose, initialView =
                                                     </PayOptions>
                                                 </>
                                             ) : (
-                                                <button onClick={async () => {
-                                                    if (!validateFanPrice()) return;
-                                                    try {
-                                                        const { data: { session } } = await supabase.auth.getSession();
-                                                        if (!(isPreorder && isNotYetReleased)) {
-                                                            await downloadTrack(track.id, track.title, session?.access_token);
-                                                        } else {
-                                                            setAlreadyPreordered(true);
-                                                        }
-                                                        onClose();
-                                                    } catch {}
-                                                }} className="w-full py-3 bg-white text-black font-semibold rounded-xl hover:bg-white/90 transition flex items-center justify-center space-x-2">
-                                                    <Download className="w-4 h-4" />
-                                                    <span>{isPreorder && isNotYetReleased ? 'Confirm Pre-order (Free)' : 'Download Free'}</span>
+                                                /* WAS A "DOWNLOAD FREE" BUTTON.
+                                                   It called downloadTrack with the amount left at zero, so the
+                                                   buyer took the file and the artist was paid nothing, on a
+                                                   track the artist had listed for sale. The server no longer
+                                                   hands out a pay-what-you-want file (see get-download-url.js),
+                                                   so this button could only have failed into an empty catch and
+                                                   looked broken. It is the question instead. */
+                                                <button type="button" disabled
+                                                    className="w-full py-3 bg-white/[0.06] text-white/35 font-semibold rounded-xl flex items-center justify-center space-x-2 cursor-default">
+                                                    <DollarSign className="w-4 h-4" />
+                                                    <span>Enter an amount to continue</span>
                                                 </button>
                                             )}
                                         </div>
