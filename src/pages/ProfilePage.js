@@ -31,7 +31,7 @@ import {
   PROFILE_IMAGE_BUCKET, BIO_MAX,
 } from './profile/profileShared';
 
-export default function ProfilePage() {
+export default function ProfilePage({ embedded = false }) {
   const nav = useNavigate();
   const {
     user, profile, artist, isAdmin, isArtist, isBeatmaker, signOut, refreshProfile,
@@ -353,9 +353,14 @@ export default function ProfilePage() {
         <link rel="canonical" href="https://www.feelzmachine.com/profile" />
       </Helmet>
 
-      <div className="sticky top-0 z-20 bg-black/95 backdrop-blur-xl md:relative md:top-auto md:bg-transparent md:backdrop-blur-none pt-14 md:pt-4 pb-3 -mx-4 px-4 border-b border-white/[0.04] md:border-none mb-5">
-        <h1 className="text-2xl font-bold text-white">Settings</h1>
-      </div>
+      {/* Its own header only when it is its own page. Inside the artist
+          page this would be a second sticky bar under the first, and a
+          heading called Settings under a tab called Profile. */}
+      {!embedded && (
+        <div className="sticky top-0 z-20 bg-black/95 backdrop-blur-xl md:relative md:top-auto md:bg-transparent md:backdrop-blur-none pt-14 md:pt-4 pb-3 -mx-4 px-4 border-b border-white/[0.04] md:border-none mb-5">
+          <h1 className="text-2xl font-bold text-white">Settings</h1>
+        </div>
+      )}
 
       <ProfileCompletionBanner compact />
 
@@ -808,11 +813,7 @@ export default function ProfilePage() {
       <SettingsGroup title="Payments">
         {isArtist
           ? <NavRow icon={DollarSign} label="Payouts and subscription" onClick={() => { setActiveTab('payments'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
-          // The listener branch, so it goes to the page that sells Fan Pro. It
-          // pointed at /upgrade, which sells artist plans, so somebody tapped
-          // the row called Fan Pro in their own settings and landed on a page
-          // with no Fan Pro on it.
-          : <NavRow icon={Crown} label="Fan Pro" iconColor="text-amber-400" onClick={() => nav('/listener/upgrade')} />}
+          : <NavRow icon={Crown} label="Fan Pro" iconColor="text-amber-400" onClick={() => nav('/upgrade')} />}
         <NavRow icon={Download} label="Your downloads" onClick={() => nav('/library/downloads')} border />
         <NavRow icon={Link} label="Affiliate programme" iconColor="text-green-400" onClick={() => nav('/affiliates')} border badge="Earn" />
       </SettingsGroup>

@@ -6,9 +6,10 @@ import { useAuth } from '../contexts/AuthContext';
 import {
   BarChart3, Download, Music, Loader, DollarSign,
   Upload, ChevronLeft, ChevronRight, Headphones, Heart, TrendingUp,
-  Users, Trophy, Zap, MessageCircle, ArrowUp, ArrowDown, Minus, Bug
+  Users, Trophy, Zap, MessageCircle, ArrowUp, ArrowDown, Minus, Bug, User
 } from 'lucide-react';
 import TrackUploadPanel from './TrackUploadPanel';
+import ProfilePage from './ProfilePage';
 import CollabRequests, { CollabBadge } from '../components/CollabRequests';
 import TierGate, { UploadGate, TierBadge } from '../components/TierGate';
 import ArtistListenerStats from '../components/artist/ArtistListenerStats';
@@ -487,9 +488,14 @@ export default function ArtistDashboard() {
   const navigate = useNavigate();
   const { artist, isMaster, isBeatmaker } = useAuth();
 
-  const [activeTab, setActiveTab] = useState(
-    new URLSearchParams(window.location.search).get('tab') || 'analytics'
-  );
+  // 'upload' was this tab's key until it became Catalog. The create menu,
+  // Welcome, Competitions, the artist profile and schoolPhase all still send
+  // people here with ?tab=upload, and so do bookmarks. Aliased rather than
+  // renamed everywhere, so none of them lands on an empty page.
+  const [activeTab, setActiveTab] = useState(() => {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    return t === 'upload' ? 'catalog' : (t || 'analytics');
+  });
   const [highlightSection, setHighlightSection] = useState(
     new URLSearchParams(window.location.search).get('section') || null
   );
@@ -849,8 +855,15 @@ export default function ArtistDashboard() {
     { icon: DollarSign,   label: 'Tips Received',  value: `$${(stats.totalTipsUSD||0).toFixed(2)}`, color: 'text-green-400', isText: true, section: 'earnings' },
   ];
 
+  // CATALOG, NOT UPLOAD.
+  //
+  // The tab is where songs are uploaded AND edited, so calling it Upload
+  // undersold it and sent people looking elsewhere for somewhere to manage
+  // what they had already put out. Profile joins it so everything an artist
+  // sets up lives behind one row of tabs instead of three pages.
   const tabs = [
-    { key: 'upload',     label: 'Upload',     icon: Upload },
+    { key: 'catalog',    label: 'Catalog',    icon: Upload },
+    { key: 'profile',    label: 'Profile',    icon: User },
     { key: 'collabs',    label: 'Collabs',    icon: Users, hasBadge: true },
     { key: 'analytics',  label: isBeatmaker ? 'Beat Analytics' : 'Analytics',  icon: BarChart3 },
   ];
@@ -917,7 +930,9 @@ export default function ArtistDashboard() {
         </div>
 
         {/* ── Upload Tab ── */}
-        {activeTab === 'upload' && (
+        {activeTab === 'profile' && <ProfilePage embedded />}
+
+        {activeTab === 'catalog' && (
           <UploadGate>
             <TrackUploadPanel />
           </UploadGate>
