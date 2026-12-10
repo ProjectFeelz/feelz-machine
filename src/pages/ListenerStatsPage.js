@@ -227,13 +227,32 @@ export default function ListenerStatsPage() {
             </div>
           )}
 
+{/* SHOWN, NOT HIDDEN.
+              These three sections used to render only for Fan Pro, so a free
+              listener was told they were missing "your top artists, tracks and
+              genre breakdown" and had never seen one. You cannot want a thing
+              you have never seen. The numbers were always computed for
+              everybody; they were simply not drawn.
+              Now everyone sees their real number one, and the real shape of
+              the rest behind a blur. It is their own listening, not a mock-up.
+              The same reasoning the tip goal pill already uses: a control that
+              is simply absent tells an artist nothing. */}
+          <style>{`
+            .fm-teased > *:not(:first-child) {
+              filter: blur(5px);
+              opacity: 0.45;
+              pointer-events: none;
+              user-select: none;
+            }
+          `}</style>
+
           {/* ── Pro gate ── */}
           {!isPro && (
             <div className="rounded-xl p-4 text-center"
               style={{ background: 'rgba(88,28,135,0.08)', border: '1px solid rgba(139,92,246,0.2)' }}>
               <Lock className="w-5 h-5 text-purple-400/60 mx-auto mb-2" />
-              <p className="text-sm font-semibold text-white mb-1">Fan Pro Feature</p>
-              <p className="text-xs text-white/40 mb-3">Upgrade to see your top artists, tracks and genre breakdown</p>
+              <p className="text-sm font-semibold text-white mb-1">You are seeing your number one</p>
+              <p className="text-xs text-white/40 mb-3">Fan Pro brings back the rest of your artists and tracks, and your genre breakdown.</p>
               <button onClick={() => navigate('/listener/upgrade')}
                 className="px-4 py-2 rounded-xl text-xs font-semibold text-white transition active:scale-95"
                 style={{ background: 'linear-gradient(135deg, #a78bfa, #7c3aed)' }}>
@@ -243,10 +262,10 @@ export default function ListenerStatsPage() {
           )}
 
           {/* ── Top Artists ── */}
-          {isPro && topArtists.length > 0 && (
+          {topArtists.length > 0 && (
             <div>
               <p className="text-[10px] uppercase tracking-wider text-white/20 font-semibold mb-3">Your Top Artists</p>
-              <div className="space-y-2">
+              <div className={`space-y-2 ${!isPro ? 'fm-teased' : ''}`}>
                 {topArtists.map((a, i) => (
                   <button key={a.id}
                     onClick={() => a.slug && navigate(`/artist/${a.slug}`)}
@@ -275,10 +294,10 @@ export default function ListenerStatsPage() {
           )}
 
           {/* ── Top Tracks ── */}
-          {isPro && topTracks.length > 0 && (
+          {topTracks.length > 0 && (
             <div>
               <p className="text-[10px] uppercase tracking-wider text-white/20 font-semibold mb-3">Most Played Tracks</p>
-              <div className="space-y-2">
+              <div className={`space-y-2 ${!isPro ? 'fm-teased' : ''}`}>
                 {topTracks.map((t, i) => (
                   <div key={t.id} className="flex items-center space-x-3 p-3 rounded-xl bg-white/[0.02] border border-white/[0.04]">
                     <span className="text-xs font-bold text-white/20 w-4 flex-shrink-0">{i + 1}</span>
@@ -301,10 +320,10 @@ export default function ListenerStatsPage() {
           )}
 
           {/* ── Genre breakdown ── */}
-          {isPro && topGenres.length > 0 && (
+          {topGenres.length > 0 && (
             <div>
               <p className="text-[10px] uppercase tracking-wider text-white/20 font-semibold mb-3">Genre Breakdown</p>
-              <div className="space-y-2.5">
+              <div className={`space-y-2.5 ${!isPro ? 'fm-teased' : ''}`}>
                 {topGenres.map((g, i) => (
                   <div key={g.genre}>
                     <div className="flex justify-between text-xs mb-1">
