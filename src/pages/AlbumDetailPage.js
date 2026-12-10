@@ -7,6 +7,7 @@ import useGoBack from '../hooks/useGoBack';
 import { supabase } from '../supabaseClient';
 import { screen } from '../utils/track';
 import { useAuth } from '../contexts/AuthContext';
+import useRandQuote from '../hooks/useRandQuote';
 import { usePlayer } from '../contexts/PlayerContext';
 import { usePaidPlayLimit } from '../hooks/usePaidPlayLimit';
 import PaidPlayGate from '../components/PaidPlayGate';
@@ -450,6 +451,29 @@ export default function AlbumDetailPage() {
   const allDownloadable = tracks.some(t => t.is_downloadable);
   const albumPrice      = album?.price || 0;
 
+  // THE PRICE ON THE BUTTON IS THE PRICE AT THE TILL.
+  //
+  // This button said "$12.00" and then the card sheet asked for rand, so the
+  // buyer was quoted one currency and charged another. Converting it here
+  // would not fix that: a second conversion, from a different rate source,
+  // lands a rand or two away from what Paystack actually takes, and being
+  // shown R53 then charged R54 is the same broken promise in smaller type.
+  //
+  // So this asks for the SAME quote the payment uses and prints it exactly as
+  // PayInRandButton does. The two numbers cannot disagree, because there is
+  // only one number.
+  //
+  // Dollars remain the fallback, for a seller who is not paid in rand or when
+  // the quote cannot be had. Above the early returns on purpose: hooks cannot
+  // sit behind a conditional.
+  const { quote: albumQuote } = useRandQuote({
+    albumId: album?.id || null,
+    amount:  albumPrice,
+  });
+  const albumPriceLabel = albumQuote && albumQuote.zar > 0
+    ? `R${albumQuote.zar}`
+    : `$${albumPrice.toFixed(2)}`;
+
   if (loading) return (
     <div className="min-h-screen bg-black flex items-center justify-center">
       <Loader className="w-6 h-6 animate-spin text-white/30" />
@@ -542,7 +566,7 @@ export default function AlbumDetailPage() {
               ? <Loader className="w-4 h-4 animate-spin" />
               : albumPrice > 0 ? <ShoppingCart className="w-4 h-4" /> : <Download className="w-4 h-4" />}
             <span>
-              {downloadingAll ? 'Downloading...' : albumPrice > 0 ? `Buy Album · $${albumPrice.toFixed(2)}` : 'Download All'}
+              {downloadingAll ? 'Downloading...' : albumPrice > 0 ? `Buy Album · ${albumPriceLabel}` : 'Download All'}
             </span>
           </button>
         )}
