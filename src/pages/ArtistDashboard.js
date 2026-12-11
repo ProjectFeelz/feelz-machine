@@ -484,7 +484,7 @@ function EarningsSection({ artist, sectionRef, downloadsRef, highlight }) {
   );
 }
 
-export default function ArtistDashboard() {
+export default function ArtistDashboard({ defaultTab = 'analytics' }) {
   const navigate = useNavigate();
   const { artist, isMaster, isBeatmaker } = useAuth();
 
@@ -494,7 +494,10 @@ export default function ArtistDashboard() {
   // renamed everywhere, so none of them lands on an empty page.
   const [activeTab, setActiveTab] = useState(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
-    return t === 'upload' ? 'catalog' : (t || 'analytics');
+    // ?tab= still beats everything, so every existing deep link is unchanged.
+    // defaultTab is what the address itself implies: /profile opens on the
+    // profile tab without needing a query string. See ArtistSurface.js.
+    return t === 'upload' ? 'catalog' : (t || defaultTab);
   });
   const [highlightSection, setHighlightSection] = useState(
     new URLSearchParams(window.location.search).get('section') || null

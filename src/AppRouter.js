@@ -7,7 +7,6 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { hasSeenWelcome, needsWelcome } from './pages/Welcome';
 import RequireAdmin from './components/RequireAdmin';
 import { PlayerProvider } from './contexts/PlayerContext';
-import useSchoolSessions from './hooks/useSchoolSessions';
 import { TierProvider } from './contexts/useTier';
 import { OfflineProvider } from './contexts/OfflineContext';
 import { useSessionRefresh } from './useSessionRefresh';
@@ -67,6 +66,7 @@ const PrivacyPolicy = React.lazy(() => import('./pages/PrivacyPolicy'));
 const TermsOfUse = React.lazy(() => import('./pages/TermsOfUse'));
 const NotificationsPage = React.lazy(() => import('./pages/NotificationsPage'));
 const HubPage = React.lazy(() => import('./pages/HubPage'));
+const ArtistSurface = React.lazy(() => import('./pages/ArtistSurface'));
 const ProfileSetup = React.lazy(() => import('./pages/ProfileSetup'));
 const ListenerStatsPage = React.lazy(() => import('./pages/ListenerStatsPage'));
 const ListenerUpgradePage = React.lazy(() => import('./pages/ListenerUpgradePage'));
@@ -109,23 +109,8 @@ const RecentlyDiscoveredPage = React.lazy(() => import('./pages/RecentlyDiscover
 const ListenerProfilePage = React.lazy(() => import('./pages/ListenerProfilePage'));
 const SchoolSessionsPage = React.lazy(() => import('./pages/SchoolSessionsPage'));
 const SchoolSessionsVotePage = React.lazy(() => import('./pages/SchoolSessionsVotePage'));
-// /sessions follows the competition: the vote while voting is open, the Sessions page otherwise.
-function SessionsHome() {
-  const gate = useSchoolSessions();
-  const comp = gate.config?.competition;
-  const now = Date.now();
-  const opens = comp?.voting_open_at ? new Date(comp.voting_open_at).getTime() : null;
-  const closes = comp?.voting_close_at ? new Date(comp.voting_close_at).getTime() : null;
-  const voting = !!comp && (!opens || now >= opens) && (!closes || now <= closes);
-  if (gate.loading) return <div className="min-h-screen bg-black" />;
-  return voting
-    ? <PageTitle title="Vote: Sessions"><SchoolSessionsVotePage /></PageTitle>
-    : <PageTitle title="Sessions"><SchoolSessionsPage /></PageTitle>;
-}
-const SessionsLivePage = React.lazy(() => import('./pages/SessionsLivePage'));
 const SchoolSessionsEntryPage = React.lazy(() => import('./pages/SchoolSessionsEntryPage'));
 const SessionsPrizeConsentPage = React.lazy(() => import('./pages/SessionsPrizeConsentPage'));
-const SessionsEntryConsentPage = React.lazy(() => import('./pages/SessionsEntryConsentPage'));
 const SchoolSessionsTermsPage = React.lazy(() => import('./pages/SchoolSessionsTermsPage'));
 const SchoolSessionsJudgePanel = React.lazy(() => import('./pages/SchoolSessionsJudgePanel'));
 const AdminSchoolSessions = React.lazy(() => import('./pages/AdminSchoolSessions'));
@@ -434,8 +419,8 @@ function PaymentCancel() {
 // ── When a screen's code is not there ────────────────────────────────────────
 //
 // This app lazy-loads its routes, so opening a screen fetches that screen's
-// JavaScript. If that fetch fails (offline, or mid-deploy when the old file
-// names have gone), the lazy component rejects, React unmounts the tree, and
+// JavaScript. If that fetch fails — offline, or mid-deploy when the old file
+// names have gone — the lazy component rejects, React unmounts the tree, and
 // what is left on screen is the Suspense fallback below: a black div, one
 // hundred viewport units tall, forever.
 //
@@ -445,7 +430,7 @@ function PaymentCancel() {
 //
 // React cannot recover from this on its own, and only an error boundary gets
 // told it happened. So this catches it and says the true thing, which offline
-// is not "something went wrong" but "this screen is not on your phone", and
+// is not "something went wrong" but "this screen is not on your phone" — and
 // then points at the music that IS, because saved tracks live in IndexedDB and
 // do not need the network or this screen.
 class RouteBoundary extends React.Component {
@@ -541,8 +526,6 @@ export default function AppRouter() {
                   renders at all, which is the whole idea of the screen.
                   PlayerProvider wraps the entire route table, so the audio
                   element and the queue carry straight through. */}
-              {/* The judges' live tally as a clean full-screen page, for OBS on the night of the final. */}
-              <Route path="/sessions/live/screen" element={<PageTitle title="Sessions: Live final"><SessionsLivePage /></PageTitle>} />
               <Route path="/driving" element={<DrivingPage />} />
               {/* Feelz Run lives in public/run as a static game. */}
               <Route path="/run" element={<GameRedirect />} />
@@ -588,20 +571,11 @@ export default function AppRouter() {
                     that path has to keep resolving for every card already in
                     somebody's hand. Same components, two paths, nothing to
                     break. New links should use /sessions. */}
-                {/* While voting is open, /sessions IS the vote: the page everyone lands on
-                    is the one with the Vote buttons. The rest of the time it is the
-                    Sessions page. /sessions/about always shows the Sessions page
-                    (prizes, rules, how to enter), so it is never out of reach. */}
-                <Route path="/sessions" element={<SessionsHome />} />
-                <Route path="/sessions/about" element={
+                <Route path="/sessions" element={
                   <PageTitle title="Sessions"><SchoolSessionsPage /></PageTitle>
                 } />
                 <Route path="/sessions/vote" element={
                   <PageTitle title="Vote: Sessions"><SchoolSessionsVotePage /></PageTitle>
-                } />
-                {/* The judges' live vote on the day of the final. */}
-                <Route path="/sessions/live" element={
-                  <PageTitle title="Live final: Sessions"><SessionsLivePage /></PageTitle>
                 } />
                 <Route path="/sessions/terms" element={
                   <PageTitle title="Sessions: Terms"><SchoolSessionsTermsPage /></PageTitle>
@@ -616,15 +590,13 @@ export default function AppRouter() {
                     winner box. But it still needs a route, or the link we send
                     a parent 404s and a minor's prize cannot be signed for. */}
                 <Route path="/sessions/prize-consent/:token" element={<SessionsPrizeConsentPage />} />
-                <Route path="/sessions/entry-consent/:token" element={<SessionsEntryConsentPage />} />
                 <Route path="/sessions/judge" element={<SchoolSessionsJudgePanel />} />
 
-                <Route path="/schoolsessions" element={<SessionsHome />} />
+                <Route path="/schoolsessions" element={
+                  <PageTitle title="Sessions"><SchoolSessionsPage /></PageTitle>
+                } />
                 <Route path="/schoolsessions/vote" element={
                   <PageTitle title="Vote: Sessions"><SchoolSessionsVotePage /></PageTitle>
-                } />
-                <Route path="/schoolsessions/live" element={
-                  <PageTitle title="Live final: Sessions"><SessionsLivePage /></PageTitle>
                 } />
                 <Route path="/schoolsessions/terms" element={
                   <PageTitle title="Sessions: Terms"><SchoolSessionsTermsPage /></PageTitle>
@@ -660,11 +632,16 @@ export default function AppRouter() {
                     way back into the app. ProfileSetup has no shell of its
                     own, so it needed the route moved, nothing else. */}
                 <Route path="/setup" element={<ProfileSetup />} />
-                <Route path="/profile" element={<ProfilePage />} />
+                <Route path="/profile" element={<ArtistSurface tab="profile" fallback={<ProfilePage />} />} />
                 <Route path="/settings" element={<ProfilePage />} />
                 <Route path="/profile/edit" element={<UserProfilePage />} />
                 <Route path="/notifications" element={<NotificationsPage />} />
-                <Route path="/hub" element={<HubPage />} />
+                {/* /hub and /profile render the unified artist page on the
+                    tab the address implies. 75 links still point at the old
+                    three addresses and all of them keep working; see
+                    src/pages/ArtistSurface.js for why they were not edited.
+                    A listener at /profile still gets ProfilePage. */}
+                <Route path="/hub" element={<ArtistSurface tab="analytics" fallback={<HubPage />} />} />
                 <Route path="/about" element={<AboutPage />} />
                 <Route path="/learn" element={<LearnPage />} />
                 <Route path="/vs/:platform" element={<ComparisonPage />} />
