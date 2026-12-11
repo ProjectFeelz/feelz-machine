@@ -485,6 +485,10 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
                       ? { id: 'share', icon: Megaphone, label: 'Share with fans', sub: 'A story, a voice memo or a message' }
                       : { id: 'share_locked', icon: Megaphone, label: 'Share with fans', sub: 'Pro only, upgrade to unlock' },
                     { id: 'chats', icon: MessagesSquare, label: 'Chat Rooms', sub: 'Your rooms and artist chats' },
+                    // Was under Reach your fans, where it was the one item not
+                    // about your audience. It finds people to MAKE things with,
+                    // so it belongs with the making.
+                    { id: 'radar', icon: Radar, label: 'Collab Radar', sub: 'Find artists to work with' },
                   ],
                 },
                 {
@@ -497,6 +501,14 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
                     { id: 'splits', icon: HeartHandshake, label: 'Splits', sub: 'Collab shares owed to you and by you' },
                     { id: 'retail', icon: Store, label: 'Feelz Retail', sub: 'Put your music in venues and get paid for it' },
                     { id: 'affiliates', icon: Coins, label: 'Affiliate Programme', sub: 'Earn by bringing people to the platform' },
+                    // Merch was under Your profile, which made this group every
+                    // way you get paid EXCEPT the one where you sell something.
+                    // Your profile is how your page looks; this is how you earn.
+                    MERCH_PARKED
+                      ? { id: 'merch_parked', icon: ShoppingBag, label: 'Merch Store', sub: 'Paused, tap to see why' }
+                      : isPremium
+                        ? { id: 'merch', icon: ShoppingBag, label: 'Merch Store', sub: 'Connect Printful · sell to your fans' }
+                        : { id: 'merch_locked', icon: ShoppingBag, label: 'Merch Store', sub: 'Premium only, upgrade to unlock' },
                   ],
                 },
                 {
@@ -507,7 +519,6 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
                     ...(canNewsletter
                       ? [{ id: 'newsletter', icon: Mail, label: 'Newsletter', sub: 'Write an update for the app or venues' }]
                       : []),
-                    { id: 'radar', icon: Radar, label: 'Collab Radar', sub: 'Find artists to work with' },
                     // Moved up out of Account. Somebody who wants fewer emails
                     // and cannot find the switch marks the next one as spam
                     // instead, which costs every artist on the platform their
@@ -522,11 +533,6 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
                   items: [
                     { id: 'edit',    icon: Pencil, label: 'Edit Profile', sub: 'Update your bio, photo and links' },
                     { id: 'toppick', icon: Star, label: 'Top Pick',     sub: 'Choose the track or album your profile leads with' },
-                    MERCH_PARKED
-                      ? { id: 'merch_parked', icon: ShoppingBag, label: 'Merch Store', sub: 'Paused, tap to see why' }
-                      : isPremium
-                        ? { id: 'merch', icon: ShoppingBag, label: 'Merch Store', sub: 'Connect Printful · sell to your fans' }
-                        : { id: 'merch_locked', icon: ShoppingBag, label: 'Merch Store', sub: 'Premium only, upgrade to unlock' },
                   ],
                 },
                 // ACCOUNT IS GONE, AND IT WAS THREE DOORS TO ONE ROOM.

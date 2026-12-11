@@ -246,9 +246,25 @@ export default function BrowsePage() {
         .order('position', { ascending: true })
         .limit(12);
 
+      // THE ONE RAIL THAT WAS NOT FILTERING COMPETITION ENTRIES.
+      //
+      // Every other list on this page runs through noCovers, and the queries
+      // behind them exclude is_competition_entry and competition_id outright.
+      // This one checked is_published and file_url and nothing else, so it
+      // recommended music the rest of the page refuses to draw: on 11 Dec,
+      // six of the eight Recommended For You slots were covers of one
+      // competition song.
+      //
+      // The engine is doing it on purpose, which is the deeper half of this.
+      // compute-recommendations.js scores every published track, competition
+      // entries included, and line 519 adds +10 to them for anyone tagged
+      // competition_fan. Voting in a competition therefore turns your
+      // recommendations into that competition. Fixed here so the rail is
+      // right today; the scoring is the thing to settle next.
       const picks = (recRows || [])
         .map(r => r.tracks)
         .filter(t => t && t.is_published && t.file_url)
+        .filter(t => !t.is_competition_entry && !t.competition_id && !isSessionsCover(t))
         .map(t => ({ ...t, artist_name: t.artists?.artist_name || 'Unknown' }));
 
       if (picks.length >= 4) {
