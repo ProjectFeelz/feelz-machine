@@ -58,6 +58,8 @@ const supabase = createClient(
 // WINDOW_DAYS stays at 7. It is how far back earning is measured, not how
 // long a slot lasts, and a 4 day slot judged on 4 days of listening would
 // swing on a single good night.
+const BOARD_SIZE     = 16;
+const SLOT_DAYS      = 4;
 const WINDOW_DAYS    = 7;
 const SMALL_CEILING  = 2000;
 
