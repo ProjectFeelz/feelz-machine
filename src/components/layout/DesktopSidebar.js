@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Home, Search, Library, User, Info, Sparkles, Gamepad2, Radio, LayoutDashboard } from 'lucide-react';
+import { Home, Search, Library, User, Info, Sparkles, Gamepad2, Radio, Coins } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { Bell } from 'lucide-react';
 import useNotifications from '../../contexts/useNotifications';
@@ -50,7 +50,7 @@ function DesktopNotifButton() {
 export default function DesktopSidebar() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, artist, listener, isBeatmaker, isAdmin } = useAuth();
+  const { user, artist, listener, isBeatmaker } = useAuth();
 
   const navItems = [
     { path: '/',             icon: Sparkles,        label: 'For You' },
@@ -65,20 +65,25 @@ export default function DesktopSidebar() {
     { path: '/games',        icon: Gamepad2,        label: 'Games' },
     // HUB IS GONE FROM HERE, NOT FROM THE APP.
     //
-    // /hub and /profile now render the same unified page, so this was two
-    // doors into one room sitting next to each other in the nav. Profile is
-    // the one that means something to everybody, artist or not, so it stays
-    // and Hub goes.
+    // /hub and /profile render the same unified page, so this was two doors
+    // into one room sitting side by side. It was briefly restored for admins,
+    // which was worse: it looked like a link to the admin area and went to
+    // the artist dashboard instead. Admins reach the admin panel from the
+    // Admin row inside Profile, which says what it is.
     //
-    // The /hub ROUTE still works and every link to it still lands correctly,
-    // so bookmarks, the tours and the admin back-buttons are untouched. This
-    // only stops the sidebar offering the same destination twice.
+    // The /hub ROUTE still works, so bookmarks, the tours and the 22 admin
+    // back-buttons are untouched.
+    //
+    // Affiliates takes the slot. It is the one way to earn here that a person
+    // cannot stumble across: it pays for bringing people in, and it was
+    // buried three taps deep inside Settings where only somebody already
+    // looking for it would ever find it.
     { path: '/profile',      icon: User,            label: isBeatmaker ? 'Studio' : 'Profile' },
     // Hub is the same destination as Profile now, so for everybody else it
     // was the nav offering one room through two doors. Admins keep it: it is
     // a working shortcut and the only person it clutters is the one who
     // asked for it.
-    ...(isAdmin ? [{ path: '/hub', icon: LayoutDashboard, label: 'Hub' }] : []),
+    { path: '/affiliates',   icon: Coins,           label: 'Affiliates' },
   ];
 
   // The Live item says when somebody is live or about to be.

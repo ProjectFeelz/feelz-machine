@@ -509,6 +509,24 @@ export default function ArtistDashboard({ defaultTab = 'analytics', profileTab =
     // profile tab without needing a query string. See ArtistSurface.js.
     return t === 'upload' ? 'catalog' : (t || defaultTab);
   });
+
+  // THE INITIALISER RUNS ONCE. THE ADDRESS CAN CHANGE AFTER IT.
+  //
+  // /hub, /profile and /profile/edit all render this component, so moving
+  // between them in a client-side navigation can reuse the same mounted
+  // instance. useState would keep whatever tab the FIRST of them asked for,
+  // which is why tapping Profile in the sidebar could land on Analytics: the
+  // dashboard was already mounted from /hub and never heard that the address
+  // had changed.
+  //
+  // Only follows defaultTab, never ?tab=, because a person clicking the tab
+  // bar is also changing activeTab and this must not fight them.
+  const firstTab = useRef(true);
+  useEffect(() => {
+    if (firstTab.current) { firstTab.current = false; return; }
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (!t) setActiveTab(defaultTab);
+  }, [defaultTab]);
   const [highlightSection, setHighlightSection] = useState(
     new URLSearchParams(window.location.search).get('section') || null
   );

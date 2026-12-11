@@ -137,6 +137,20 @@ exports.handler = async (event) => {
       // on genre, mood, bpm and key, none of which an episode has, so it would
       // be matched on nothing and still take a slot from a song.
       .eq('is_podcast', false)
+      // COMPETITION ENTRIES ARE NOT CANDIDATES EITHER, AND FOR THE SAME REASON
+      // AS PODCASTS: a slot given to one is a slot nobody can use.
+      //
+      // Every rail that would draw them filters them out, so scoring them
+      // produced rows that Browse then refused to render. On 11 Dec six of the
+      // eight Recommended For You slots were covers of one competition song,
+      // which is what sent us looking.
+      //
+      // Only the FLAGGED ones can be excluded here: a PostgREST filter cannot
+      // call is_sessions_cover(), so somebody who covered the song without
+      // finding the entry toggle still gets scored. BrowsePage drops those at
+      // render with the same test the rest of the page uses.
+      .or('is_competition_entry.is.null,is_competition_entry.eq.false')
+      .is('competition_id', null)
       .order('engagement_score', { ascending: false })
       .limit(1000);
 
@@ -516,7 +530,10 @@ exports.handler = async (event) => {
             if (behaviorTags.has('deep_listener') && (track.duration || 0) > 180) score += 20;
             if (behaviorTags.has('supporter')     && (track.like_count || 0) > 10) score += 15;
             if (behaviorTags.has('collector')     && track.is_downloadable)        score += 15;
-            if (behaviorTags.has('competition_fan') && track.is_competition_entry) score += 10;
+            // The competition_fan bonus that was here could never fire: the
+            // select above does not fetch is_competition_entry, so the test
+            // read undefined every time. It is gone rather than fixed, because
+            // entries are no longer candidates at all.
             if (behaviorTags.has('skip_heavy')    && (track.duration || 0) > 240)  score -= 10;
 
             // ── PENALTIES ─────────────────────────────────────────────────
