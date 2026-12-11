@@ -596,6 +596,52 @@ function FollowBackButton({ artistId }) {
   );
 }
 
+// ─── The digest strip ─────────────────────────────────────────────────────────
+// What is waiting, and the way into each of it.
+//
+// This is the half of the old summary worth keeping. The counts were the
+// useful part; burying the actual notifications behind them was not. It shows
+// only categories that have something unread, so a quiet week renders nothing
+// at all rather than a row of zeroes.
+const FILTER_FAMILY = {
+  collabs: 'collab', social: 'social', milestones: 'milestone', money: 'money',
+};
+
+function DigestStrip({ notifs, active, onPick }) {
+  const rows = FILTERS.slice(1)
+    .map(f => ({
+      ...f,
+      unread: notifs.filter(n => !n.read && !HIDDEN_TYPES.has(n.type) && filterMatch(n.type, f.key)).length,
+    }))
+    .filter(r => r.unread > 0);
+
+  if (rows.length < 2) return null;   // one category is not a digest
+
+  return (
+    <div className="flex flex-wrap gap-2 mb-1">
+      {rows.map(r => {
+        const rgb = FAMILY_RGB[FILTER_FAMILY[r.key]] || FAMILY_RGB.report;
+        const on  = active === r.key;
+        return (
+          <button
+            key={r.key}
+            type="button"
+            onClick={() => onPick(r.key)}
+            style={{
+              background: `linear-gradient(135deg, rgba(${rgb},${on ? 0.28 : 0.14}) 0%, rgba(0,0,0,0) 85%)`,
+              borderLeft: `3px solid rgba(${rgb},${on ? 1 : 0.75})`,
+            }}
+            className="flex items-center space-x-2 pl-3 pr-3.5 py-2 rounded-lg border border-white/[0.06] hover:border-white/[0.14] transition"
+          >
+            <span className="text-[15px] font-black text-white leading-none">{r.unread}</span>
+            <span className="text-[12px] font-semibold text-white/55">{r.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 // ─── Did you know ─────────────────────────────────────────────────────────────
 // THE FIRST NUDGE ON THIS PLATFORM THAT DOES NOT WAIT TO BE TRIPPED OVER.
 //
@@ -919,18 +965,20 @@ export default function NotificationsPage() {
       // Newest first is preserved: the groups come out in the order their
       // newest member arrived, so the most recent thing that happened is
       // still the first thing you see.
-      const seen = new Set();
-      const out = [];
-      for (const n of list) {
-        const group = FILTERS.slice(1).find(f => filterMatch(n.type, f.key))?.key || 'social';
-        if (seen.has(group)) continue;
-        seen.add(group);
-        const moreInGroup = list.filter(
-          x => x.id !== n.id && (FILTERS.slice(1).find(f => filterMatch(x.type, f.key))?.key || 'social') === group
-        ).length;
-        out.push({ ...n, _group: group, _moreInGroup: moreInGroup });
-      }
-      return out;
+      // ALL IS THE PAGE NOW, NOT A TABLE OF CONTENTS.
+      //
+      // The rule above was: show the most recent of each kind and a "26 more
+      // in Social" pill. On paper that is a tidy summary. In practice it
+      // meant twenty unread notifications rendered as TWO cards, both of
+      // which mostly said "your news is somewhere else", and you had to pick
+      // a tab before you could read anything. A landing page whose whole job
+      // is to send you somewhere else is a menu, not a page.
+      //
+      // So All is the full list, newest first, already grouped by day below.
+      // The tabs still narrow it, and the digest strip above the list carries
+      // the counts and the one-tap route into each one. Nothing is hidden and
+      // nothing needs a tap before it can be read.
+      return list;
     },
     [allNotifs, filter]
   );
@@ -1595,6 +1643,14 @@ export default function NotificationsPage() {
         </div>
       ) : (
         <div className="space-y-6">
+          {/* Only on All. Inside a category the count is the list. */}
+          {filter === 'all' && (
+            <DigestStrip
+              notifs={allNotifs}
+              active={filter}
+              onPick={(key) => { tap('notif_digest_open', key); setFilter(key); }}
+            />
+          )}
           {Object.entries(grouped).map(([date, notifs], groupIndex) => (
             <div key={date}>
               <p className="text-[10px] uppercase tracking-wider text-white/20 font-semibold mb-2 px-1">{date}</p>
