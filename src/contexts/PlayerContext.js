@@ -689,6 +689,16 @@ export function PlayerProvider({ children }) {
         .from('tracks')
         .select('*, artists!tracks_artist_id_fkey(artist_name, slug, profile_image_url)')
         .eq('is_published', true)
+        // NOT COMPETITION ENTRIES.
+        //
+        // This runs by itself when somebody nears the end of their queue and
+        // appends ten tracks, so it is the quietest way anything gets played
+        // on this platform. Filtered on is_published alone, it was dealing
+        // Sessions entries into the queues of people who never went near the
+        // competition, and then PLAYING them. Every list that would show an
+        // entry excludes it; the one that plays without asking did not.
+        .or('is_competition_entry.is.null,is_competition_entry.eq.false')
+        .is('competition_id', null)
         .not('id', 'in', `(${existingIds.join(',')})`)
         .order('engagement_score', { ascending: false })
         .limit(10);

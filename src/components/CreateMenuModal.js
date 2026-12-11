@@ -500,7 +500,7 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
                     { id: 'earnings', icon: TrendingUp, label: 'Earnings and stats', sub: 'What you have made and who is listening' },
                     { id: 'splits', icon: HeartHandshake, label: 'Splits', sub: 'Collab shares owed to you and by you' },
                     { id: 'retail', icon: Store, label: 'Feelz Retail', sub: 'Put your music in venues and get paid for it' },
-                    { id: 'affiliates', icon: Coins, label: 'Affiliate Programme', sub: 'Earn by bringing people to the platform' },
+                    { id: 'affiliates', icon: Coins, label: 'Affiliate Programme', sub: 'Earn by bringing people to the platform', tint: MENU_TINTS.earn },
                     // Merch was under Your profile, which made this group every
                     // way you get paid EXCEPT the one where you sell something.
                     // Your profile is how your page looks; this is how you earn.

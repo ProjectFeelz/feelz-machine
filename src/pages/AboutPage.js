@@ -10,7 +10,7 @@ import { Helmet } from 'react-helmet-async';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Check, Mic2, Headphones, Store, Sparkles, Disc3, SlidersHorizontal, ChevronRight,
+  Check, Mic2, Headphones, Store, Sparkles, Disc3, SlidersHorizontal, ChevronRight, Coins,
 } from 'lucide-react';
 import {
   BASE_USD, TIER_FEATURES, BEATMAKER_TIER_FEATURES,
@@ -26,6 +26,11 @@ const TABS = [
   { key: 'beatmaker', label: 'Beat Makers' },
   { key: 'listener',  label: 'Listeners' },
   { key: 'venue',     label: 'Venues' },
+  // Affiliates earns a tab of its own because it is the one way to make money
+  // here that does not require making anything. Somebody with an audience and
+  // no music still has something to do on this platform, and until now the
+  // only way to find that out was to already know.
+  { key: 'affiliate', label: 'Affiliates' },
 ];
 const TIERS = ['free', 'pro', 'premium'];
 
@@ -99,6 +104,21 @@ const STATIC_PAGES = {
       'Share any track as a video to Instagram',
     ],
     cta: { label: 'Start listening', to: '/' },
+  },
+  affiliate: {
+    icon: Coins, color: '#22C55E',
+    eyebrow: 'For anyone with an audience',
+    title: 'Bring people in. Get paid for it.',
+    blurb: 'You do not need to make music to earn here. Share the platform, and a cut of what the people you bring spend comes back to you.',
+    price: { big: 'Free', small: 'no card needed' },
+    items: [
+      'Get a link that is yours',
+      'Earn a share of what the people you bring spend',
+      'Works whether they come to listen or to upload',
+      'See who signed up and what you have earned',
+      'Open to artists, listeners and anyone else',
+    ],
+    cta: { label: 'Get your link', to: '/affiliates' },
   },
   venue: {
     icon: Store, color: '#F59E0B',

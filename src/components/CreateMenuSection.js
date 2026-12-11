@@ -38,6 +38,10 @@ export const MENU_TINTS = {
   more:    [148, 163, 184],   // slate
   now:     [251, 146, 60],    // orange: something running right now
   money:   [52, 211, 153],    // green: what you earn
+  // Solid green, deliberately a shade off the money emerald above. Used by
+  // one item, Affiliates, which is the only thing in that group that starts
+  // money rather than reporting it.
+  earn:    [34, 197, 94],
 };
 
 // Folding groups. `collapsible` groups show as one tile (their name, a peek at
@@ -66,7 +70,19 @@ export default function CreateMenuSection({ heading, icon: groupIcon, tint, item
   const folds = collapsible && rows.length > 1;
   const showRows = !folds || open;
 
-  const rowButtons = rows.map(({ id, icon, label, sub, onClick }) => (
+  // ONE ITEM MAY BREAK ITS GROUP'S COLOUR.
+  //
+  // Colour was per group, which is right nearly always: it is what makes the
+  // menu learnable at a glance. The exception is an item that is not like the
+  // others around it, and Affiliates is the one. Everything else under Your
+  // money reports money you have already earned; Affiliates is the only way
+  // to START earning, and nobody finds it by accident. A different green says
+  // "this one is not a report" without leaving the group it belongs to.
+  //
+  // Optional, so every existing item is untouched.
+  const rowButtons = rows.map(({ id, icon, label, sub, onClick, tint: itemTint }) => {
+    const [r, g, b] = itemTint || tint;
+    return (
     <button key={id} onClick={onClick}
       className="w-full flex items-center space-x-3 p-3.5 rounded-2xl border transition active:scale-[0.98] text-left"
       style={{
@@ -75,7 +91,7 @@ export default function CreateMenuSection({ heading, icon: groupIcon, tint, item
       }}>
       <span className="w-10 h-10 flex-shrink-0 flex items-center justify-center rounded-xl"
             style={{ background: `rgba(${r},${g},${b},0.16)` }}>
-        <Glyph icon={icon} tint={tint} />
+        <Glyph icon={icon} tint={itemTint || tint} />
       </span>
       {/* min-w-0 so a long subtitle wraps inside the row instead of
           pushing the button wider than the sheet. */}
@@ -84,7 +100,8 @@ export default function CreateMenuSection({ heading, icon: groupIcon, tint, item
         <p className="text-xs text-white/35 mt-0.5">{sub}</p>
       </div>
     </button>
-  ));
+    );
+  });
 
   if (!folds) {
     // An always-open group with several things in it is a grid of tiles
@@ -98,20 +115,23 @@ export default function CreateMenuSection({ heading, icon: groupIcon, tint, item
         </p>
         {tiles ? (
           <div className="grid grid-cols-2 gap-2">
-            {rows.map(({ id, icon, label, onClick }) => (
+            {rows.map(({ id, icon, label, onClick, tint: itemTint }) => {
+              const [tr, tg, tb] = itemTint || tint;
+              return (
               <button key={id} onClick={onClick}
                 className="flex items-center gap-2.5 p-3 rounded-2xl border transition active:scale-[0.97] text-left"
                 style={{
-                  borderColor: `rgba(${r},${g},${b},0.2)`,
-                  background: `linear-gradient(135deg, rgba(${r},${g},${b},0.15) 0%, rgba(${r},${g},${b},0.04) 70%)`,
+                  borderColor: `rgba(${tr},${tg},${tb},0.2)`,
+                  background: `linear-gradient(135deg, rgba(${tr},${tg},${tb},0.15) 0%, rgba(${tr},${tg},${tb},0.04) 70%)`,
                 }}>
                 <span className="w-9 h-9 flex-shrink-0 flex items-center justify-center rounded-xl"
-                      style={{ background: `rgba(${r},${g},${b},0.18)` }}>
-                  <Glyph icon={icon} tint={tint} />
+                      style={{ background: `rgba(${tr},${tg},${tb},0.18)` }}>
+                  <Glyph icon={icon} tint={itemTint || tint} />
                 </span>
                 <span className="text-[13px] font-semibold text-white leading-tight min-w-0">{label}</span>
               </button>
-            ))}
+              );
+            })}
           </div>
         ) : rowButtons}
       </div>
