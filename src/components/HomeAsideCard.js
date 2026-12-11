@@ -186,14 +186,18 @@ export function NewsOverlay({ news, trending, loaded, isAdmin, onClose, onPlay, 
   const rest   = news.filter(n => !n.pinned);
 
   return (
+    /* overflow-x-hidden, not just -y. A single long word, a pasted URL or an
+       image wider than the panel made this whole sheet scroll sideways, and
+       because it is fixed inset-0 the header and the close button went with
+       it. It scrolls up and down and nowhere else now. */
     <div
-      className="fixed inset-0 z-[900] flex items-start justify-center overflow-y-auto scrollbar-hide"
+      className="fixed inset-0 z-[900] flex items-start justify-center overflow-y-auto overflow-x-hidden overscroll-contain scrollbar-hide"
       style={{ background: 'rgba(0,0,0,0.72)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)' }}
       onClick={onClose}
       data-feelz-scroll
     >
       <div
-        className="relative w-full max-w-2xl my-10 mx-4 rounded-3xl"
+        className="relative w-full max-w-2xl min-w-0 my-10 mx-4 rounded-3xl break-words"
         style={{
           background: T.panel,
           border: `1px solid ${T.edge}`,

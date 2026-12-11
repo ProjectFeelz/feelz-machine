@@ -44,7 +44,61 @@ const MAX_HOPS = 3;
 // says plainly what it is instead of pretending to be a browser.
 const UA = 'FeelzMachineBot/1.0 (+https://www.feelzmachine.com)';
 
-async function resolveId(url) {
+// WHAT PEOPLE ACTUALLY PASTE.
+//
+// This function used to hand the raw column straight to fetch(), which works
+// only when the entrant pasted a bare URL and nothing else. The December
+// season showed what else arrives:
+//
+//   "Check out Siyabonga's video! #TikTok https://vm.tiktok.com/ZSps6Vsud/
+//    This post is shared via TikTok Lite. Download TikTok Lite to enjoy
+//    more posts: https://www.tiktok.com/tiktoklite"
+//
+// That is one tap of TikTok Lite's share button. fetch() on the whole
+// sentence throws, so the entry resolved to nothing and the entrant was told
+// their video was live when it was not.
+//
+//   tiktok.com/@alavator_avee   no scheme, fetch refuses it
+//   None                        the string, written where a null belonged
+//
+// So the value is cleaned before anything is requested. The raw column is
+// never touched: it stays exactly as it was typed, and this is derived.
+//
+// NOTE: src/utils/tiktokUrl.js holds the same rules for the entry form, which
+// is an ES module and cannot be required from here. Change both together.
+function cleanUrl(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  // Python's None, stringified somewhere upstream, and its friends.
+  if (!s || /^(none|null|undefined|n\/a|-)$/i.test(s)) return null;
+
+  // Every http(s) URL in the text, trailing punctuation stripped.
+  const found = (s.match(/https?:\/\/[^\s<>"')\]]+/gi) || [])
+    .map(u => u.replace(/[.,;:!?)\]]+$/, ''));
+
+  // A post link beats a short link beats anything else. TikTok Lite's blurb
+  // carries tiktok.com/tiktoklite as well as the real one, and taking the
+  // first URL blindly is how a download advert becomes somebody's entry.
+  const post  = found.find(u => LONG.test(u));
+  if (post) return post;
+  const short = found.find(u => /(?:vm|vt)\.tiktok\.com\//i.test(u));
+  if (short) return short;
+  const anyTt = found.find(u => /tiktok\.com/i.test(u));
+  if (anyTt) return anyTt;
+  if (found.length) return null;   // URLs, but none of them TikTok
+
+  // No scheme. Accept a bare tiktok.com/... and nothing else: a bare
+  // username like "iperson01" is not a link and guessing a profile from it
+  // would resolve to a page with no video on it.
+  const bare = s.match(/(?:^|\s)((?:www\.)?(?:vm\.|vt\.)?tiktok\.com\/[^\s<>"')\]]+)/i);
+  return bare ? `https://${bare[1].replace(/^www\./i, '')}` : null;
+}
+
+async function resolveId(raw) {
+  const url = cleanUrl(raw);
+  // Nothing usable in there. Returning null leaves tiktok_video_id null,
+  // which is exactly what the judges page and the vote page already handle.
+  if (!url) return null;
+
   const direct = String(url).match(LONG);
   if (direct) return direct[1];
 
