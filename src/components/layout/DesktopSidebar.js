@@ -179,9 +179,22 @@ export default function DesktopSidebar() {
           items.length === 0 ? null : (
           <div key={heading || 'top'} className={heading ? 'pt-3 first:pt-0' : ''}>
             {heading && (
-              <p className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/20">
-                {heading}
-              </p>
+              // White at 20 percent over black is not a colour, it is a
+              // smudge. The headings are the only thing telling you the nav
+              // is grouped, so they get the brand green and enough size to
+              // land, with a hairline to carry the eye across.
+              <div className="flex items-center gap-2 px-3 pb-2 pt-1">
+                <p
+                  className="text-[11px] font-bold uppercase tracking-[0.14em] whitespace-nowrap"
+                  style={{ color: '#A6C73A' }}
+                >
+                  {heading}
+                </p>
+                <span
+                  className="h-px flex-1"
+                  style={{ background: 'linear-gradient(90deg, rgba(166,199,58,0.30), rgba(166,199,58,0))' }}
+                />
+              </div>
             )}
             <div className="space-y-1">
         {items.map(({ path, icon: Icon, label }) => {
