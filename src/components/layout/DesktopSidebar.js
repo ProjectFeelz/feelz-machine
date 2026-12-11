@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Home, Search, Library, User, Info, Sparkles, Gamepad2, Radio } from 'lucide-react';
+import { Home, Search, Library, User, Info, Sparkles, Gamepad2, Radio, LayoutDashboard } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { Bell } from 'lucide-react';
 import useNotifications from '../../contexts/useNotifications';
@@ -50,7 +50,7 @@ function DesktopNotifButton() {
 export default function DesktopSidebar() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, artist, listener, isBeatmaker } = useAuth();
+  const { user, artist, listener, isBeatmaker, isAdmin } = useAuth();
 
   const navItems = [
     { path: '/',             icon: Sparkles,        label: 'For You' },
@@ -74,6 +74,11 @@ export default function DesktopSidebar() {
     // so bookmarks, the tours and the admin back-buttons are untouched. This
     // only stops the sidebar offering the same destination twice.
     { path: '/profile',      icon: User,            label: isBeatmaker ? 'Studio' : 'Profile' },
+    // Hub is the same destination as Profile now, so for everybody else it
+    // was the nav offering one room through two doors. Admins keep it: it is
+    // a working shortcut and the only person it clutters is the one who
+    // asked for it.
+    ...(isAdmin ? [{ path: '/hub', icon: LayoutDashboard, label: 'Hub' }] : []),
   ];
 
   // The Live item says when somebody is live or about to be.

@@ -5,7 +5,7 @@ import { supabase } from '../supabaseClient';
 import { slugForNameChange } from '../utils/artistSlug';
 import { useAuth } from '../contexts/AuthContext';
 import {
-  LogOut, ChevronRight, User, Music, Shield,
+  LogOut, ChevronRight, User, Shield,
   Loader,
   Save, Palette, ExternalLink, DollarSign, Camera, Check,
   Link, Zap, Crown, Star, Trash2, AlertTriangle, Plus, Mic, Sparkles, Info, Send,
@@ -816,19 +816,19 @@ export default function ProfilePage({ embedded = false, initialTab = null }) {
 
       <SettingsGroup title="Account">
         {!isArtist && <NavRow icon={User} label="Edit profile" onClick={() => nav('/profile/edit')} />}
-        {isArtist && <NavRow icon={User} label="Edit artist profile" onClick={() => { setActiveTab('edit'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />}
         {/* Birth year: optional, nothing depends on it. Everyone sees it,
             artists included, since an artist is also a listener. */}
         <div className="px-4 border-t border-white/[0.04]"><BirthYearField compact /></div>
-        {isArtist && <NavRow icon={Music} label="Artist dashboard" iconColor="text-purple-400" onClick={() => nav('/dashboard')} border />}
         {!isArtist && <NavRow icon={BarChart2} label="Your listening" onClick={() => nav('/listener/stats')} border />}
         {isAdmin && <NavRow icon={Shield} label="Admin" iconColor="text-yellow-400" onClick={() => nav('/admin')} border />}
       </SettingsGroup>
 
       <SettingsGroup title="Payments">
-        {isArtist
-          ? <NavRow icon={DollarSign} label="Payouts and subscription" onClick={() => { setActiveTab('payments'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
-          : <NavRow icon={Crown} label="Fan Pro" iconColor="text-amber-400" onClick={() => nav('/upgrade')} />}
+        {/* The artist row that was here jumped to the Payments TAB, which is
+            already on screen a few inches above. Three of these existed, one
+            per tab, so the settings list was a second copy of the tab bar
+            wearing different words. Listeners have no tabs, so Fan Pro stays. */}
+        {!isArtist && <NavRow icon={Crown} label="Fan Pro" iconColor="text-amber-400" onClick={() => nav('/upgrade')} />}
         <NavRow icon={Download} label="Your downloads" onClick={() => nav('/library/downloads')} border />
         <NavRow icon={Link} label="Affiliate programme" iconColor="text-green-400" onClick={() => nav('/affiliates')} border badge="Earn" />
       </SettingsGroup>
@@ -857,15 +857,17 @@ export default function ProfilePage({ embedded = false, initialTab = null }) {
           <ListenerThemeAndFanProSection isListenerPro={isListenerPro} nav={nav} />
         </SettingsGroup>
       )}
-      {isArtist && (
-        <SettingsGroup title="Appearance">
-          <NavRow icon={Palette} label="Your artist page theme" onClick={() => { setActiveTab('theme'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
-        </SettingsGroup>
-      )}
 
+      {/* Privacy is a thing you CHANGE. The three policies are things you
+          READ, and they were sitting in the same box, so a setting that hides
+          an artist looked like a document and the documents looked like
+          settings. They are two groups now. */}
       <SettingsGroup title="Privacy">
         <NavRow icon={EyeOff} label="Hidden tracks and artists" onClick={() => nav('/hidden')} />
-        <NavRow icon={FileText} label="Privacy policy" onClick={() => nav('/privacy-policy')} border />
+      </SettingsGroup>
+
+      <SettingsGroup title="Legal">
+        <NavRow icon={FileText} label="Privacy policy" onClick={() => nav('/privacy-policy')} />
         <NavRow icon={FileText} label="Terms of use" onClick={() => nav('/terms-of-use')} border />
         <NavRow icon={FileText} label="Acceptable use policy" onClick={() => nav('/legal/acceptable-use')} border />
       </SettingsGroup>
