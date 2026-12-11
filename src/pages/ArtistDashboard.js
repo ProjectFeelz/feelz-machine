@@ -494,7 +494,7 @@ const TAB_TITLES = {
   collabs:   'Collabs',
 };
 
-export default function ArtistDashboard({ defaultTab = 'analytics' }) {
+export default function ArtistDashboard({ defaultTab = 'analytics', profileTab = null }) {
   const navigate = useNavigate();
   const { artist, isMaster, isBeatmaker } = useAuth();
 
@@ -947,7 +947,7 @@ export default function ArtistDashboard({ defaultTab = 'analytics' }) {
         </div>
 
         {/* ── Upload Tab ── */}
-        {activeTab === 'profile' && <ProfilePage embedded />}
+        {activeTab === 'profile' && <ProfilePage embedded initialTab={profileTab} />}
 
         {activeTab === 'catalog' && (
           <UploadGate>

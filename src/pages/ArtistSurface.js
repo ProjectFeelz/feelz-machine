@@ -37,7 +37,7 @@ import React from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import ArtistDashboard from './ArtistDashboard';
 
-export default function ArtistSurface({ tab = 'analytics', fallback = null }) {
+export default function ArtistSurface({ tab = 'analytics', profileTab = null, fallback = null }) {
   const { artist, loading } = useAuth();
 
   // Nothing is known yet. Rendering the fallback here would flash a
@@ -48,5 +48,5 @@ export default function ArtistSurface({ tab = 'analytics', fallback = null }) {
 
   if (!artist) return fallback;
 
-  return <ArtistDashboard defaultTab={tab} />;
+  return <ArtistDashboard defaultTab={tab} profileTab={profileTab} />;
 }

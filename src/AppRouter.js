@@ -640,7 +640,7 @@ export default function AppRouter() {
                     profile row when !isArtist: the app already knew this route
                     was not for them, and two entry points sent them anyway.
                     A listener still gets UserProfilePage, unchanged. */}
-                <Route path="/profile/edit" element={<ArtistSurface tab="profile" fallback={<UserProfilePage />} />} />
+                <Route path="/profile/edit" element={<ArtistSurface tab="profile" profileTab="edit" fallback={<UserProfilePage />} />} />
                 <Route path="/notifications" element={<NotificationsPage />} />
                 {/* /hub and /profile render the unified artist page on the
                     tab the address implies. 75 links still point at the old
