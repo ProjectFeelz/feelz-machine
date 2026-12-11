@@ -61,70 +61,71 @@ export default function DesktopSidebar() {
   // to load. The whole sidebar, and the page with it, went down.
   const sessionsGate = useSchoolSessions();
 
-  const navItems = [
-    // UPLOADING HAD NO FRONT DOOR ON THE WEB, AND IT GOES FIRST.
-    //
-    // On a phone the create menu has Upload Track in it. On a desktop there
-    // is no create menu, so the only way in was Profile, then the Catalog
-    // tab, which nobody works out on their own. The one thing an artist comes
-    // here to DO was the one thing with no button.
-    //
-    // Above For You on purpose. Everything below this is somewhere to listen;
-    // this is the reason a creator opened the app, so it should not be the
-    // ninth thing they read.
-    //
-    // Artists and beat makers only, so a listener never sees it: it would be
-    // a dead end for them, and the nav stays short for the people who are
-    // here to listen. The route is unchanged, this is only its place in the
-    // list.
-    ...(artist || isBeatmaker
-      ? [{ path: '/dashboard?tab=catalog', icon: Upload, label: isBeatmaker ? 'Upload Beat' : 'Upload' }]
-      : []),
-    { path: '/',             icon: Sparkles,        label: 'For You' },
-    { path: '/home',         icon: Home,            label: 'Home' },
-    { path: '/browse',       icon: Search,          label: 'Browse' },
-    { path: '/library',      icon: Library,         label: 'Library' },
-    // Live and Games sit with the other places you go to listen or play,
-    // directly under Library. They were at the bottom, under Profile, which
-    // put two things people come to the site FOR below the two things they
-    // visit to manage their own account.
-    { path: '/live',         icon: Radio,           label: 'Live' },
-    { path: '/games',        icon: Gamepad2,        label: 'Games' },
-    // SESSIONS EARNED THIS OFF THE NUMBERS.
-    //
-    // Over 60 days app_events recorded 4,650 views across sessions,
-    // sessions_entry and sessions_vote, out of roughly 7,800 tracked views in
-    // total. The most used thing on the platform had no entry in the nav at
-    // all, and the only way in was a banner that comes down the moment the
-    // competition ends.
-    //
-    // Gated exactly as the create menu gates it, so it appears while a
-    // competition is open to this person and disappears afterwards rather
-    // than becoming a permanent link to a finished event.
-    ...(sessionsGate.enabled && sessionsGate.allowed && !sessionsGate.loading
-      ? [{ path: '/sessions', icon: Trophy, label: 'Sessions' }]
-      : []),
-    // HUB IS GONE FROM HERE, NOT FROM THE APP.
-    //
-    // /hub and /profile render the same unified page, so this was two doors
-    // into one room sitting side by side. It was briefly restored for admins,
-    // which was worse: it looked like a link to the admin area and went to
-    // the artist dashboard instead. Admins reach the admin panel from the
-    // Admin row inside Profile, which says what it is.
-    //
-    // The /hub ROUTE still works, so bookmarks, the tours and the 22 admin
-    // back-buttons are untouched.
-    //
-    // Affiliates takes the slot. It is the one way to earn here that a person
-    // cannot stumble across: it pays for bringing people in, and it was
-    // buried three taps deep inside Settings where only somebody already
-    // looking for it would ever find it.
-    { path: '/profile',      icon: User,            label: isBeatmaker ? 'Studio' : 'Profile' },
-    // Hub is the same destination as Profile now, so for everybody else it
-    // was the nav offering one room through two doors. Admins keep it: it is
-    // a working shortcut and the only person it clutters is the one who
-    // asked for it.
-    { path: '/affiliates',   icon: Coins,           label: 'Affiliates' },
+  // GROUPED, BECAUSE TEN ITEMS IN A COLUMN IS A LIST, NOT A STRUCTURE.
+  //
+  // The nav grew from six to ten tonight and every one of them sat at the
+  // same weight, so finding anything meant reading all of it. The groups are
+  // the three reasons somebody opens this app, in the order they apply:
+  // make something, listen to something, see what is on right now, then your
+  // own things.
+  //
+  // Upload has no heading and sits above the first one. It is the only item
+  // that is an ACTION rather than a place, and giving it a heading of its own
+  // would be a label on a group of one.
+  const navGroups = [
+    {
+      heading: null,
+      // UPLOADING HAD NO FRONT DOOR ON THE WEB, AND IT GOES FIRST.
+      //
+      // On a phone the create menu has Upload Track in it. On a desktop there
+      // is no create menu, so the only way in was Profile, then the Catalog
+      // tab, which nobody works out on their own. The one thing an artist
+      // comes here to DO was the one thing with no button.
+      //
+      // Artists and beat makers only, so a listener never sees it and the nav
+      // stays short for the people who are here to listen.
+      items: artist || isBeatmaker
+        ? [{ path: '/dashboard?tab=catalog', icon: Upload, label: isBeatmaker ? 'Upload Beat' : 'Upload' }]
+        : [],
+    },
+    {
+      heading: 'Listen',
+      items: [
+        { path: '/',        icon: Sparkles, label: 'For You' },
+        { path: '/home',    icon: Home,     label: 'Home' },
+        { path: '/browse',  icon: Search,   label: 'Browse' },
+        { path: '/library', icon: Library,  label: 'Library' },
+      ],
+    },
+    {
+      heading: 'Happening',
+      items: [
+        { path: '/live',  icon: Radio,    label: 'Live' },
+        // SESSIONS EARNED THIS OFF THE NUMBERS.
+        //
+        // Over 60 days app_events recorded 4,650 views across sessions,
+        // sessions_entry and sessions_vote, out of roughly 7,800 tracked
+        // views in total. The most used thing on the platform had no entry
+        // in the nav at all.
+        //
+        // Gated exactly as the create menu gates it, so it appears while a
+        // competition is open to this person and disappears afterwards
+        // rather than becoming a permanent link to a finished event.
+        ...(sessionsGate.enabled && sessionsGate.allowed && !sessionsGate.loading
+          ? [{ path: '/sessions', icon: Trophy, label: 'Sessions' }]
+          : []),
+        { path: '/games', icon: Gamepad2, label: 'Games' },
+      ],
+    },
+    {
+      heading: 'Yours',
+      items: [
+        { path: '/profile',    icon: User,  label: isBeatmaker ? 'Studio' : 'Profile' },
+        // The one way to earn here that nobody stumbles across: it pays for
+        // bringing people in, and it was buried three taps deep in Settings.
+        { path: '/affiliates', icon: Coins, label: 'Affiliates' },
+      ],
+    },
   ];
 
   // The Live item says when somebody is live or about to be.
@@ -174,7 +175,16 @@ export default function DesktopSidebar() {
 
       {/* Nav links */}
       <nav className="relative flex-1 px-4 space-y-1 overflow-y-auto">
-        {navItems.map(({ path, icon: Icon, label }) => {
+        {navGroups.map(({ heading, items }) => (
+          items.length === 0 ? null : (
+          <div key={heading || 'top'} className={heading ? 'pt-3 first:pt-0' : ''}>
+            {heading && (
+              <p className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/20">
+                {heading}
+              </p>
+            )}
+            <div className="space-y-1">
+        {items.map(({ path, icon: Icon, label }) => {
           const isActive = location.pathname === path || (path !== '/' && location.pathname.startsWith(path)) || (path === '/' && location.pathname === '/for-you');
           return (
             <button
@@ -215,6 +225,10 @@ export default function DesktopSidebar() {
             </button>
           );
         })}
+            </div>
+          </div>
+          )
+        ))}
       </nav>
 
       {/* Bottom section */}
