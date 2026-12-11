@@ -109,6 +109,47 @@ export function schoolSessionsFormValid(enabled, form) {
   return true;
 }
 
+// WHICH ONE THING IS WRONG.
+//
+// TrackUploadPanel has imported and called this since the entry form was
+// built, and it was never written. An "Attempted import error" is only a
+// warning in development, so the form worked locally and the production
+// build failed the moment one was attempted, which is why this surfaced on a
+// deploy rather than in use.
+//
+// It mirrors schoolSessionsFormValid above, same checks in the same order,
+// and returns the FIRST failure as a phrase that completes the caller's
+// sentence: "Almost there. For your Sessions entry, ...". Null when the form
+// is fine, so the caller's `|| 'check the Sessions entry details'` fallback
+// stays as the belt and braces it was meant to be.
+//
+// CHANGE BOTH TOGETHER. A check added above without a phrase here means
+// somebody is told to "check the Sessions entry details" with no idea which
+// one, which is the exact problem this function exists to solve.
+export function schoolSessionsMissing(enabled, form) {
+  if (!enabled) return null;
+  if (!form.entrantFullName.trim()) return 'we still need your full name';
+  if (!/^\S+@\S+\.\S+$/.test(form.entrantEmail.trim())) return 'that email address does not look right';
+  if (!form.tiktokHandle.trim()) return 'we still need your TikTok handle';
+  if (!form.tiktokVideoUrl.trim()) return 'we still need the link to your TikTok video';
+  if (!isPlayableTikTok(form.tiktokVideoUrl)) {
+    return 'that TikTok link does not point at a video, open the video itself, tap Share, then Copy link';
+  }
+  if (!form.tiktokTaggedConfirmed) return 'tick the box to confirm you tagged us in the post';
+  if (!form.youtubeSubscribedConfirmed) return 'tick the box to confirm you subscribed on YouTube';
+  if (!form.songId) return 'pick which song you covered';
+  if (form.isGroup && form.groupMembers.filter(m => m.trim()).length === 0) {
+    return 'add at least one group member';
+  }
+  if (!form.termsAccepted) return 'accept the competition terms';
+  if (form.isMinor) {
+    if (!form.guardianName.trim()) return 'we need a parent or guardian name';
+    if (!form.guardianContact.trim()) return 'we need a parent or guardian contact';
+    if (!form.guardianConsented) return 'your parent or guardian needs to give consent';
+  }
+  return null;
+}
+
 export { BLANK_FORM as SCHOOL_SESSIONS_BLANK_FORM };
 
 export default function SchoolSessionsEntry({ enabled, setEnabled, form, setForm }) {
