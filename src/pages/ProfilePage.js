@@ -867,7 +867,10 @@ export default function ProfilePage({ embedded = false, initialTab = null }) {
       </SettingsGroup>
 
       <SettingsGroup title="Legal">
-        <NavRow icon={FileText} label="Privacy policy" onClick={() => nav('/privacy-policy')} />
+        {/* About came out of the sidebar, where it held a permanent slot next
+            to things people use daily for a page read once if ever. */}
+        <NavRow icon={Info} label="About Feelz Machine" onClick={() => nav('/about')} />
+        <NavRow icon={FileText} label="Privacy policy" onClick={() => nav('/privacy-policy')} border />
         <NavRow icon={FileText} label="Terms of use" onClick={() => nav('/terms-of-use')} border />
         <NavRow icon={FileText} label="Acceptable use policy" onClick={() => nav('/legal/acceptable-use')} border />
       </SettingsGroup>

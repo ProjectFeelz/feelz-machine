@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Home, Search, Library, User, Info, Sparkles, Gamepad2, Radio, Coins } from 'lucide-react';
+import { Home, Search, Library, User, Sparkles, Gamepad2, Radio, Coins, Upload } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { Bell } from 'lucide-react';
 import useNotifications from '../../contexts/useNotifications';
@@ -83,6 +83,17 @@ export default function DesktopSidebar() {
     // was the nav offering one room through two doors. Admins keep it: it is
     // a working shortcut and the only person it clutters is the one who
     // asked for it.
+    // UPLOADING HAD NO FRONT DOOR ON THE WEB.
+    //
+    // On a phone the create menu has Upload Track in it. On a desktop there
+    // is no create menu, so the only way in is Profile, then the Catalog tab,
+    // which nobody works out on their own. The one thing an artist comes here
+    // to DO was the one thing with no button.
+    //
+    // Artists and beat makers only: it would be a dead end for a listener.
+    ...(artist || isBeatmaker
+      ? [{ path: '/dashboard?tab=catalog', icon: Upload, label: isBeatmaker ? 'Upload Beat' : 'Upload' }]
+      : []),
     { path: '/affiliates',   icon: Coins,           label: 'Affiliates' },
   ];
 
@@ -139,8 +150,16 @@ export default function DesktopSidebar() {
             <button
               key={path}
               onClick={() => handleNav(path)}
+              // Profile carries a visible edge even when it is not the page
+              // you are on. Everything above it is somewhere to go; Profile is
+              // YOUR stuff, and it was reading as one more item in a list of
+              // nine. A border is enough to separate it without shouting.
               className={`relative w-full flex items-center space-x-3 px-3 py-2.5 rounded-xl transition-all text-left group border ${
-                isActive ? 'text-white border-white/[0.09]' : 'text-white/60 hover:text-white/85 border-transparent hover:bg-white/[0.04] hover:border-white/[0.05]'
+                isActive
+                  ? 'text-white border-white/[0.09]'
+                  : path === '/profile'
+                    ? 'text-white/75 hover:text-white border-white/[0.14] hover:border-white/[0.22] hover:bg-white/[0.04]'
+                    : 'text-white/60 hover:text-white/85 border-transparent hover:bg-white/[0.04] hover:border-white/[0.05]'
               }`}
               style={isActive ? {
                 background: 'linear-gradient(90deg, rgba(144,175,47,0.16), rgba(255,255,255,0.05) 70%)',
@@ -175,14 +194,10 @@ export default function DesktopSidebar() {
         {/* Notifications */}
         <DesktopNotifButton />
 
-        {/* About link */}
-        <button
-          onClick={() => navigate('/about')}
-          className="w-full flex items-center justify-between px-3 py-2 rounded-xl hover:bg-white/[0.04] transition"
-          style={location.pathname === '/about' ? { background: 'rgba(255,255,255,0.06)' } : {}}>
-          <span className="text-xs text-white/55 font-medium">About</span>
-          <Info className="w-4 h-4 text-white/55" />
-        </button>
+        {/* About moved into Profile, under Legal. It is read once, if ever,
+            and it was holding a permanent slot next to things people use every
+            day. Affiliates took the space, which somebody can actually earn
+            from. */}
 
         {/* Account card.
             Was gated on `{artist && ...}`, so a listener got no card at all:
