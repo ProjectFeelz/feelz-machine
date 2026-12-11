@@ -52,8 +52,34 @@ export default function DesktopSidebar() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, artist, listener, isBeatmaker } = useAuth();
+  // ABOVE navItems, NOT BELOW IT.
+  //
+  // This sat next to useLiveStreams further down, which is where the other
+  // hooks live, and navItems reads it. A const is in the temporal dead zone
+  // until its own line runs, so building the array threw "Cannot access 'd'
+  // before initialization" and the router caught it as a screen that failed
+  // to load. The whole sidebar, and the page with it, went down.
+  const sessionsGate = useSchoolSessions();
 
   const navItems = [
+    // UPLOADING HAD NO FRONT DOOR ON THE WEB, AND IT GOES FIRST.
+    //
+    // On a phone the create menu has Upload Track in it. On a desktop there
+    // is no create menu, so the only way in was Profile, then the Catalog
+    // tab, which nobody works out on their own. The one thing an artist comes
+    // here to DO was the one thing with no button.
+    //
+    // Above For You on purpose. Everything below this is somewhere to listen;
+    // this is the reason a creator opened the app, so it should not be the
+    // ninth thing they read.
+    //
+    // Artists and beat makers only, so a listener never sees it: it would be
+    // a dead end for them, and the nav stays short for the people who are
+    // here to listen. The route is unchanged, this is only its place in the
+    // list.
+    ...(artist || isBeatmaker
+      ? [{ path: '/dashboard?tab=catalog', icon: Upload, label: isBeatmaker ? 'Upload Beat' : 'Upload' }]
+      : []),
     { path: '/',             icon: Sparkles,        label: 'For You' },
     { path: '/home',         icon: Home,            label: 'Home' },
     { path: '/browse',       icon: Search,          label: 'Browse' },
@@ -98,23 +124,11 @@ export default function DesktopSidebar() {
     // was the nav offering one room through two doors. Admins keep it: it is
     // a working shortcut and the only person it clutters is the one who
     // asked for it.
-    // UPLOADING HAD NO FRONT DOOR ON THE WEB.
-    //
-    // On a phone the create menu has Upload Track in it. On a desktop there
-    // is no create menu, so the only way in is Profile, then the Catalog tab,
-    // which nobody works out on their own. The one thing an artist comes here
-    // to DO was the one thing with no button.
-    //
-    // Artists and beat makers only: it would be a dead end for a listener.
-    ...(artist || isBeatmaker
-      ? [{ path: '/dashboard?tab=catalog', icon: Upload, label: isBeatmaker ? 'Upload Beat' : 'Upload' }]
-      : []),
     { path: '/affiliates',   icon: Coins,           label: 'Affiliates' },
   ];
 
   // The Live item says when somebody is live or about to be.
   const liveNow = useLiveStreams();
-  const sessionsGate = useSchoolSessions();
 
   const handleNav = (path) => {
     if ((path === '/library' || path === '/profile') && !user) {
