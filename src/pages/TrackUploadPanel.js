@@ -1109,6 +1109,7 @@ function AddTrackToAlbum({
         cover: data[0].cover_artwork_url || album?.cover_artwork_url || null,
         published: !!data[0].is_published,
         href: data[0].slug ? `/track/${data[0].slug}` : null,
+        trackId: data[0].id || null,
       });
       onTrackAdded(data[0]);
 
@@ -1638,6 +1639,33 @@ export default function TrackUploadPanel() {
       try { sessionsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {}
     }, 400);
   }, []);
+
+  // ?manage=<track id> opens Manage Tracks with that song already unfolded.
+  // The completion card after an upload uses it to hand the artist straight
+  // to the Feelz Run section on the song they just put up, instead of asking
+  // them to find it again in a list.
+  //
+  // Same housekeeping as the sessions param above: read it once, strip it, so
+  // a refresh or a shared link does not keep reopening an edit row.
+  useEffect(() => {
+    let params;
+    try { params = new URLSearchParams(window.location.search); } catch { return; }
+    const wanted = params.get('manage');
+    if (!wanted) return;
+    params.delete('manage');
+    const qs = params.toString();
+    try {
+      window.history.replaceState({}, '',
+        window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
+    } catch { /* the tab change below still matters */ }
+    setActiveTab('manage');
+    // 'manage=1' only opens the tab. An id also unfolds that one song, but
+    // not here: setEditingId on its own would open the edit form with an
+    // EMPTY editForm, and a save from that state wipes the track. The song
+    // has to be loaded first, so we only remember what we are waiting for.
+    if (wanted !== '1') setPendingManageId(wanted);
+  }, []);
+
   const [albumCollaborators, setAlbumCollaborators] = useState([]);
   const [albumTrackQueue, setAlbumTrackQueue]   = useState([]);
   const [sessionAlbumId, setSessionAlbumId]     = useState(null);
@@ -1647,6 +1675,9 @@ export default function TrackUploadPanel() {
   const [addingAnother, setAddingAnother]       = useState(false);
 
   // Edit state
+  // pendingManageId: a song the address bar asked us to open, held until the
+  // list has actually loaded it. See the ?manage= effect above.
+  const [pendingManageId, setPendingManageId]   = useState(null);
   const [editingId, setEditingId]               = useState(null);
   const [editForm, setEditForm]                 = useState({});
   const [editCollaborators, setEditCollaborators] = useState([]);
@@ -2275,6 +2306,7 @@ export default function TrackUploadPanel() {
             cover: data[0].cover_artwork_url || null,
             published: !!data[0].is_published,
             href: data[0].slug ? `/track/${data[0].slug}` : null,
+            trackId: data[0].id || null,
           });
         }
         resetAll();
@@ -2436,6 +2468,20 @@ export default function TrackUploadPanel() {
       _origStatus: c.status,
     })));
   };
+
+  // The song named by ?manage= opens as soon as the list carries it, through
+  // startEdit so the form is filled rather than blank. One shot: the pending
+  // id is cleared either way, so a song that is not there (deleted, or not
+  // this artist's) quietly leaves them on the list instead of retrying.
+  useEffect(() => {
+    if (!pendingManageId || tracks.length === 0) return;
+    const match = tracks.find(t => t.id === pendingManageId);
+    setPendingManageId(null);
+    if (match) startEdit(match);
+  // startEdit is stable for this purpose and re-running on it would reopen
+  // the row every render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingManageId, tracks]);
 
   const saveEdit = async (id) => {
     if (!artist) {

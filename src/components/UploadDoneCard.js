@@ -6,7 +6,7 @@
 
 import React, { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle, X, ExternalLink, Gift, Plus, Copy } from 'lucide-react';
+import { CheckCircle, X, ExternalLink, Gift, Plus, Copy, Radio, Gamepad2 } from 'lucide-react';
 import { tap } from '../utils/track';
 
 const BASE_URL = 'https://www.feelzmachine.com';
@@ -19,8 +19,29 @@ const BASE_URL = 'https://www.feelzmachine.com';
  *   published: boolean
  *   href:      string | null   (in-app path to it, e.g. /track/<slug>)
  *   count:     number | undefined  (tracks on a release)
+ *   trackId:   string | undefined  (a single song, so we can deep link to it)
  * }
  */
+
+// A small nudge under the main buttons. Two of these sit side by side when
+// both apply, so the card stays short.
+function NudgeTile({ icon: Icon, title, line, cta, tint, onClick }) {
+  return (
+    <button onClick={onClick}
+      className="w-full text-left rounded-2xl p-3 border transition active:scale-[0.98]"
+      style={{ borderColor: `${tint}44`, background: `linear-gradient(135deg, ${tint}26, ${tint}0f)` }}>
+      <div className="flex items-center gap-2">
+        <span className="w-8 h-8 flex-shrink-0 rounded-lg flex items-center justify-center"
+          style={{ background: `${tint}33` }}>
+          <Icon className="w-4 h-4" style={{ color: tint }} />
+        </span>
+        <p className="text-sm font-black text-white leading-tight">{title}</p>
+      </div>
+      <p className="text-[11px] text-white/60 mt-2 leading-snug">{line}</p>
+      <p className="text-[11px] font-bold mt-2" style={{ color: tint }}>{cta} →</p>
+    </button>
+  );
+}
 export default function UploadDoneCard({ done, onClose }) {
   const navigate = useNavigate();
   const [copied, setCopied] = React.useState(false);
@@ -63,6 +84,28 @@ export default function UploadDoneCard({ done, onClose }) {
     navigate(done.href);
   };
 
+  // Going live about a release is the thing that actually moves it, and the
+  // moment it goes up is the moment they care. The studio is where a stream
+  // is started or scheduled.
+  const goLive = () => {
+    tap('upload_done_live', done.kind);
+    onClose();
+    navigate('/live/studio');
+  };
+
+  // Feelz Run takes one released song and makes a level of it. The section
+  // that sets it up lives on the song in Manage, so we open it there.
+  const goRun = () => {
+    tap('upload_done_run', done.kind);
+    onClose();
+    navigate(`/dashboard?tab=catalog&manage=${done.trackId}`);
+  };
+
+  // Only live things are worth shouting about, and only a song can be a
+  // level. A draft gets neither nudge.
+  const canGoLive = !!done.published;
+  const canRun = !!done.published && done.kind === 'track' && !!done.trackId;
+
   return (
     <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4"
       role="dialog" aria-modal="true" aria-label={heading}>
@@ -103,6 +146,32 @@ export default function UploadDoneCard({ done, onClose }) {
               className="flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-white/[0.07] border border-white/[0.08] text-sm font-semibold text-white">
               <Copy className="w-4 h-4" /> {copied ? 'Copied!' : 'Copy link'}
             </button>
+          </div>
+        )}
+
+        {/* Now do something with it */}
+        {(canGoLive || canRun) && (
+          <div className={`mt-3 grid gap-2 ${canGoLive && canRun ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {canGoLive && (
+              <NudgeTile
+                icon={Radio}
+                tint="#DC2626"
+                title="Go live about it"
+                line="Play it, talk about it, take requests. Your followers get a heads up."
+                cta="Open live studio"
+                onClick={goLive}
+              />
+            )}
+            {canRun && (
+              <NudgeTile
+                icon={Gamepad2}
+                tint="#60A5FA"
+                title="Put it in the game"
+                line="Fans run a level to your song in Feelz Run, start to finish."
+                cta="Set it up"
+                onClick={goRun}
+              />
+            )}
           </div>
         )}
 
