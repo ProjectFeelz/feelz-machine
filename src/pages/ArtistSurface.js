@@ -37,14 +37,45 @@ import React from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import ArtistDashboard from './ArtistDashboard';
 
+// WHAT A COLD LOAD LOOKS LIKE.
+//
+// This returned null while auth was still loading, which is a blank screen.
+// Tolerable on a lazy route nobody links to directly, but /hub and /profile
+// are in the sidebar and in the tours, so they ARE loaded cold, and a blank
+// frame on the page you just tapped reads as the app failing rather than the
+// app loading.
+//
+// Shaped like the page it is standing in for: the back chevron, the name
+// line, and the four tab bar. The eye lands where the real thing will be, so
+// the swap is a fill rather than a jump. Nothing animates in a direction,
+// because a skeleton that moves draws more attention than the content.
+function SurfaceSkeleton() {
+  return (
+    <div className="animate-pulse px-4 md:px-0 pt-4" aria-hidden="true">
+      <div className="flex items-center space-x-3 mb-5">
+        <div className="w-9 h-9 rounded-full bg-white/[0.06] flex-shrink-0" />
+        <div className="flex-1 min-w-0">
+          <div className="h-5 w-40 rounded bg-white/[0.08] mb-1.5" />
+          <div className="h-3 w-24 rounded bg-white/[0.05]" />
+        </div>
+      </div>
+      <div className="flex space-x-1 bg-white/[0.03] rounded-xl p-1">
+        {[0, 1, 2, 3].map(i => (
+          <div key={i} className="flex-1 h-9 rounded-lg bg-white/[0.04]" />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function ArtistSurface({ tab = 'analytics', profileTab = null, fallback = null }) {
   const { artist, loading } = useAuth();
 
-  // Nothing is known yet. Rendering the fallback here would flash a
-  // listener's profile page at an artist for a frame before swapping, which
-  // reads as a glitch. The app is already behind a Suspense boundary, so a
-  // blank moment is what every other lazy route does.
-  if (loading) return null;
+  // Nothing is known yet. The fallback cannot be rendered here either: that
+  // would flash a listener's profile page at an artist for a frame before
+  // swapping, which is a worse glitch than a pause. So neither page, and a
+  // skeleton of the one that is coming.
+  if (loading) return <SurfaceSkeleton />;
 
   if (!artist) return fallback;
 
