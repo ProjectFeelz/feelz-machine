@@ -6,10 +6,9 @@ import { useAuth } from '../contexts/AuthContext';
 import {
   BarChart3, Download, Music, Loader, DollarSign,
   Upload, ChevronLeft, ChevronRight, Headphones, Heart, TrendingUp,
-  Users, Trophy, Zap, MessageCircle, ArrowUp, ArrowDown, Minus, Bug, User
+  Users, Trophy, Zap, MessageCircle, ArrowUp, ArrowDown, Minus, Bug
 } from 'lucide-react';
 import TrackUploadPanel from './TrackUploadPanel';
-import ProfilePage from './ProfilePage';
 import CollabRequests, { CollabBadge } from '../components/CollabRequests';
 import TierGate, { UploadGate, TierBadge } from '../components/TierGate';
 import ArtistListenerStats from '../components/artist/ArtistListenerStats';
@@ -490,11 +489,21 @@ function EarningsSection({ artist, sectionRef, downloadsRef, highlight }) {
 const TAB_TITLES = {
   analytics: 'Analytics',
   catalog:   'Catalog',
-  profile:   'Profile',
   collabs:   'Collabs',
 };
 
-export default function ArtistDashboard({ defaultTab = 'analytics', profileTab = null }) {
+// THE DASHBOARD IS YOUR WORK. PROFILE IS YOUR ACCOUNT.
+//
+// This page briefly carried a Profile tab, so /profile and the dashboard
+// rendered the same component and the sidebar had two doors into one room.
+// Worse, the four things inside Profile (profile, edit, theme, payments) sat
+// in a tab bar next to Catalog, Collabs and Analytics, which are a different
+// kind of thing entirely: one set is who you are, the other is what you have
+// made. Seven tabs, two meanings, no line between them.
+//
+// The line is back. Catalog, Collabs and Analytics live here. Profile, Edit,
+// Theme and Payments live on /profile, which renders ProfilePage directly.
+export default function ArtistDashboard({ defaultTab = 'analytics' }) {
   const navigate = useNavigate();
   const { artist, isMaster, isBeatmaker } = useAuth();
 
@@ -894,7 +903,6 @@ export default function ArtistDashboard({ defaultTab = 'analytics', profileTab =
   // sets up lives behind one row of tabs instead of three pages.
   const tabs = [
     { key: 'catalog',    label: 'Catalog',    icon: Upload },
-    { key: 'profile',    label: 'Profile',    icon: User },
     { key: 'collabs',    label: 'Collabs',    icon: Users, hasBadge: true },
     { key: 'analytics',  label: isBeatmaker ? 'Beat Analytics' : 'Analytics',  icon: BarChart3 },
   ];
@@ -965,7 +973,6 @@ export default function ArtistDashboard({ defaultTab = 'analytics', profileTab =
         </div>
 
         {/* ── Upload Tab ── */}
-        {activeTab === 'profile' && <ProfilePage embedded initialTab={profileTab} />}
 
         {activeTab === 'catalog' && (
           <UploadGate>

@@ -632,7 +632,7 @@ export default function AppRouter() {
                     way back into the app. ProfileSetup has no shell of its
                     own, so it needed the route moved, nothing else. */}
                 <Route path="/setup" element={<ProfileSetup />} />
-                <Route path="/profile" element={<ArtistSurface tab="profile" fallback={<ProfilePage />} />} />
+                <Route path="/profile" element={<ProfilePage />} />
                 <Route path="/settings" element={<ProfilePage />} />
                 {/* The create menu's "Edit Profile" and the onboarding profile
                     stage both land here. For an artist that meant the LISTENER
@@ -640,14 +640,14 @@ export default function AppRouter() {
                     profile row when !isArtist: the app already knew this route
                     was not for them, and two entry points sent them anyway.
                     A listener still gets UserProfilePage, unchanged. */}
-                <Route path="/profile/edit" element={<ArtistSurface tab="profile" profileTab="edit" fallback={<UserProfilePage />} />} />
+                <Route path="/profile/edit" element={<ArtistSurface artistView={<ProfilePage initialTab="edit" />} fallback={<UserProfilePage />} />} />
                 <Route path="/notifications" element={<NotificationsPage />} />
                 {/* /hub and /profile render the unified artist page on the
                     tab the address implies. 75 links still point at the old
                     three addresses and all of them keep working; see
                     src/pages/ArtistSurface.js for why they were not edited.
                     A listener at /profile still gets ProfilePage. */}
-                <Route path="/hub" element={<ArtistSurface tab="analytics" fallback={<HubPage />} />} />
+                <Route path="/hub" element={<ArtistSurface artistView={<ArtistDashboard />} fallback={<HubPage />} />} />
                 <Route path="/about" element={<AboutPage />} />
                 <Route path="/learn" element={<LearnPage />} />
                 <Route path="/vs/:platform" element={<ComparisonPage />} />

@@ -35,7 +35,6 @@
 
 import React from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import ArtistDashboard from './ArtistDashboard';
 
 // WHAT A COLD LOAD LOOKS LIKE.
 //
@@ -68,7 +67,7 @@ function SurfaceSkeleton() {
   );
 }
 
-export default function ArtistSurface({ tab = 'analytics', profileTab = null, fallback = null }) {
+export default function ArtistSurface({ artistView = null, fallback = null }) {
   const { artist, loading } = useAuth();
 
   // Nothing is known yet. The fallback cannot be rendered here either: that
@@ -79,5 +78,5 @@ export default function ArtistSurface({ tab = 'analytics', profileTab = null, fa
 
   if (!artist) return fallback;
 
-  return <ArtistDashboard defaultTab={tab} profileTab={profileTab} />;
+  return artistView;
 }
