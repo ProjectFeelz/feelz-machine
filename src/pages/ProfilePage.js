@@ -8,7 +8,7 @@ import {
   LogOut, ChevronRight, User, Shield,
   Loader,
   Save, Palette, ExternalLink, DollarSign, Camera, Check,
-  Link, Zap, Crown, Star, Trash2, AlertTriangle, Plus, Mic, Sparkles, Info, Send,
+  Link, Zap, Crown, Star, Trash2, AlertTriangle, Sparkles, Info, Send,
   Bell, Mail, EyeOff, Download, BarChart2, FileText
 } from 'lucide-react';
 import NotificationPreferences from '../components/NotificationPreferences';
@@ -34,7 +34,7 @@ import {
 export default function ProfilePage({ embedded = false, initialTab = null }) {
   const nav = useNavigate();
   const {
-    user, profile, artist, isAdmin, isArtist, isBeatmaker, signOut, refreshProfile,
+    user, profile, artist, isAdmin, isArtist, signOut, refreshProfile,
     rawIsAdmin, rawIsArtist, rawIsMaster, viewAs, setViewAs, deleteAccount,
   } = useAuth();
   const { tierSlug, listenerTierSlug, isListenerPro } = useTier();

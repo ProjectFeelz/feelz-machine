@@ -23,7 +23,7 @@ import CreateMenuSection, { MENU_TINTS } from './CreateMenuSection';
 import {
   Trophy, Camera, Mic, TrendingUp, HeartHandshake, Store, Coins, Wallet,
   Megaphone, MessagesSquare, Mail, Radar, Pencil, Star, ShoppingBag, User,
-  Home, Settings, Inbox, GraduationCap, Calendar,
+  Settings, Inbox, GraduationCap, Calendar,
 } from 'lucide-react';
 
 // Exact copy of the "+" create menu from ArtistProfilePage.js — same
@@ -62,7 +62,7 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
   const directCfg = useDirectLive();
   // Once direct streaming is switched on it is the first choice.
   useEffect(() => { if (directCfg.canHost) setLiveMode(m => (m === 'youtube' ? 'direct' : m)); }, [directCfg.canHost]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { isAdmin, isBeatmaker } = useAuth();
+  const { isAdmin } = useAuth();
   // Story, voice memo and message fans share one panel, with a switch at the top.
   const [shareTab, setShareTab] = useState('story');
   // Newsletter shortcut, shown only to admins and newsletter editors so
@@ -508,6 +508,11 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
                       ? [{ id: 'newsletter', icon: Mail, label: 'Newsletter', sub: 'Write an update for the app or venues' }]
                       : []),
                     { id: 'radar', icon: Radar, label: 'Collab Radar', sub: 'Find artists to work with' },
+                    // Moved up out of Account. Somebody who wants fewer emails
+                    // and cannot find the switch marks the next one as spam
+                    // instead, which costs every artist on the platform their
+                    // deliverability. It belongs where mail is on your mind.
+                    { id: 'contactprefs', icon: Inbox, label: 'Email preferences', sub: 'Choose what reaches your inbox' },
                   ],
                 },
                 {
@@ -524,19 +529,16 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
                         : { id: 'merch_locked', icon: ShoppingBag, label: 'Merch Store', sub: 'Premium only, upgrade to unlock' },
                   ],
                 },
-                {
-                  heading: 'Account',
-                  icon: Settings,
-                  tint: MENU_TINTS.account,
-                  items: [
-                    // The Hub moved here from the bottom bar on phones, where Games now sits.
-                    { id: 'hub', icon: Home, label: isBeatmaker ? 'Studio' : 'Hub', sub: 'All your tools in one place' },
-                    { id: 'settings', icon: Settings, label: 'Settings', sub: 'Payments, theme and account' },
-                    // Somebody who wants fewer emails and cannot find the switch marks the
-                    // next one as spam instead, which costs every artist deliverability.
-                    { id: 'contactprefs', icon: Inbox, label: 'Email preferences', sub: 'Choose what reaches your inbox' },
-                  ],
-                },
+                // ACCOUNT IS GONE, AND IT WAS THREE DOORS TO ONE ROOM.
+                //
+                // Hub, Settings and Edit Profile all land on the same unified
+                // artist page now. A menu that offers the same destination
+                // three times under three names is not giving you three
+                // choices, it is making you work out that they are the same.
+                // Edit Profile in Your profile is the one that says what it
+                // does, so it is the one that stays. Email preferences moved
+                // up to Reach your fans. Hub is still in the sidebar for
+                // admins.
                 {
                   heading: 'Help',
                   icon: GraduationCap,
