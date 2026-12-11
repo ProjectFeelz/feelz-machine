@@ -1,11 +1,12 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Home, Search, Library, User, Sparkles, Gamepad2, Radio, Coins, Upload } from 'lucide-react';
+import { Home, Search, Library, User, Sparkles, Gamepad2, Radio, Coins, Upload, Trophy } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { Bell } from 'lucide-react';
 import useNotifications from '../../contexts/useNotifications';
 import { myAvatar, myName, myInitial } from '../../utils/me';
 import useLiveStreams from '../../hooks/useLiveStreams';
+import useSchoolSessions from '../../hooks/useSchoolSessions';
 
 // navItems built dynamically in component based on role
 
@@ -63,6 +64,20 @@ export default function DesktopSidebar() {
     // visit to manage their own account.
     { path: '/live',         icon: Radio,           label: 'Live' },
     { path: '/games',        icon: Gamepad2,        label: 'Games' },
+    // SESSIONS EARNED THIS OFF THE NUMBERS.
+    //
+    // Over 60 days app_events recorded 4,650 views across sessions,
+    // sessions_entry and sessions_vote, out of roughly 7,800 tracked views in
+    // total. The most used thing on the platform had no entry in the nav at
+    // all, and the only way in was a banner that comes down the moment the
+    // competition ends.
+    //
+    // Gated exactly as the create menu gates it, so it appears while a
+    // competition is open to this person and disappears afterwards rather
+    // than becoming a permanent link to a finished event.
+    ...(sessionsGate.enabled && sessionsGate.allowed && !sessionsGate.loading
+      ? [{ path: '/sessions', icon: Trophy, label: 'Sessions' }]
+      : []),
     // HUB IS GONE FROM HERE, NOT FROM THE APP.
     //
     // /hub and /profile render the same unified page, so this was two doors
@@ -99,6 +114,7 @@ export default function DesktopSidebar() {
 
   // The Live item says when somebody is live or about to be.
   const liveNow = useLiveStreams();
+  const sessionsGate = useSchoolSessions();
 
   const handleNav = (path) => {
     if ((path === '/library' || path === '/profile') && !user) {

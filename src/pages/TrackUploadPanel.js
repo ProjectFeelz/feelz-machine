@@ -740,25 +740,12 @@ function LyricsEditor({ lyrics, onChange, audioFile, audioUrl }) {
   if (mode === 'paste') {
     return (
       <div>
-        {/* LRC Studio banner */}
-        <div className="flex items-center justify-between mb-2 p-2.5 rounded-xl"
-          style={{ background: 'rgba(167,139,250,0.06)', border: '1px solid rgba(167,139,250,0.15)' }}>
-          <div className="flex items-center space-x-2 min-w-0">
-            <Zap className="w-3.5 h-3.5 text-purple-400 flex-shrink-0" />
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-white leading-tight">Create synced lyrics in 5 min</p>
-              <p className="text-[10px] text-white/35 leading-tight">AI transcribes your track, you tap to sync</p>
-            </div>
-          </div>
-          <div className="flex items-center space-x-1.5 flex-shrink-0 ml-2">
-            <a href="https://lyrics.feelzmachine.com" target="_blank" rel="noopener"
-              className="text-[10px] font-bold px-2.5 py-1.5 rounded-lg transition"
-              style={{ background: 'rgba(167,139,250,0.2)', color: '#c4b5fd', border: '1px solid rgba(167,139,250,0.3)' }}>
-              Open Studio ↗
-            </a>
-          </div>
-        </div>
-
+        {/* The "Create synced lyrics in 5 min · Open Studio" banner was here.
+            It sent people to lyrics.feelzmachine.com, a different site, in a
+            new tab, in the middle of filling in a form. Whatever they did
+            there had to be carried back by hand, and the banner never said
+            so. Transcription belongs inside this editor; until it is, no
+            banner is better than a door out of the app. */}
         <div className="flex items-center justify-between mb-1.5">
           <FieldLabel>Lyrics (optional)</FieldLabel>
           <div className="flex items-center space-x-2">
