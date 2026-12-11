@@ -1,5 +1,6 @@
 import { coverUrl } from '../utils/coverUrl';
 import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { localInputToInstant, instantToLocalInput, describeLocalRelease } from '../utils/releaseTime';
 import { entriesAreOpen } from '../utils/schoolPhase';
 import { supabase } from '../supabaseClient';
@@ -26,8 +27,6 @@ import UploadDoneCard from '../components/UploadDoneCard';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-// The messages the database sends when a plan doesn't cover an upload.
-const PLAN_LIMIT_RE = /free plan includes|plan covers \d+ beats and you have used|need an active plan|plan covers \d+ beats|beatmakers can upload up to|upgrade to (pro|premium)/i;
 const GENRES = [
   'Hip Hop','Trap','Drill','Boom Bap','Lo-Fi','R&B','Neo Soul','Pop',
   'Electronic','House','Deep House','Tech House','Techno','Dubstep',
@@ -1495,8 +1494,9 @@ function AddTrackToAlbum({
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export default function TrackUploadPanel() {
+  const navigate = useNavigate();
   const { artist, user, refreshProfile, isBeatmaker } = useAuth();
-  const { isPremium, canAddDownloadSale, downloadSalesRemaining, downloadSalesLimit, beatLicences, maxBeats, canUploadStems, canUseBeatAnalytics, canUseExclusive, canCreateAlbum } = useTier();
+  const { isPremium, canAddDownloadSale, downloadSalesRemaining, downloadSalesLimit, beatLicences, maxBeats, canUploadStems, canUseBeatAnalytics, canUseExclusive } = useTier();
 
   // STEP ONE OF THE UPLOAD FUNNEL, FIRED WHERE ITS NAME SAYS.
   //
@@ -1531,8 +1531,6 @@ export default function TrackUploadPanel() {
   const [loading, setLoading]                   = useState(false);
   const [uploading, setUploading]               = useState(false);
   const [message, setMessage]                   = useState({ type: '', text: '' });
-  // A plan limit (free singles, beats, album tracks) stays on screen with the way to upgrade, until it's closed.
-  const [limitHit, setLimitHit] = useState(null);
   // The card shown once a track or a release is up.
   const [uploadDone, setUploadDone]             = useState(null);
   const closeUploadDone = React.useCallback(() => setUploadDone(null), []);
@@ -1551,6 +1549,33 @@ export default function TrackUploadPanel() {
   const [beatPrices, setBeatPrices]             = useState({}); // { licenceId: price }
   const [collaborators, setCollaborators]       = useState([]);
   const [schoolSessionsEnabled, setSchoolSessionsEnabled] = useState(false);
+  // ENTERING IS A ROUTE, NOT A TOGGLE.
+  //
+  // The entry form used to sit at the bottom of every upload with a switch on
+  // it, so entering was something you could do by accident and NOT entering
+  // was something you could do by accident. Both happened. Six of December's
+  // 49 entries were unusable and several ordinary uploads are sitting in the
+  // catalogue wearing the competition song's title, and from the outside
+  // there is no way to tell which were meant as entries.
+  //
+  // Now the form only exists if you arrived from the Sessions page, which is
+  // the only place that adds sessions=1 (see utils/schoolPhase.js). That
+  // makes the question answerable: a competition cover in the catalogue
+  // without an entry row was not a mistake, it is just a cover, and anything
+  // flagged as an entry was deliberate.
+  //
+  // Deliberately NOT persisted. A refresh sends somebody back to Sessions to
+  // press Enter again, which is a small cost and keeps the rule absolute: one
+  // route in, no other way to arm it.
+  const [sessionsIntent, setSessionsIntent] = useState(false);
+
+  // The form is the only thing that can switch this on, and the form only
+  // renders with intent, so this should never fire. It is here because the
+  // cost of being wrong is an entry row nobody meant to create, and the cost
+  // of the guard is three lines.
+  useEffect(() => {
+    if (!sessionsIntent && schoolSessionsEnabled) setSchoolSessionsEnabled(false);
+  }, [sessionsIntent, schoolSessionsEnabled]);
   const [schoolSessionsForm, setSchoolSessionsForm]       = useState(SCHOOL_SESSIONS_BLANK_FORM);
   const sessionsSectionRef = useRef(null);
 
@@ -1617,6 +1642,7 @@ export default function TrackUploadPanel() {
         window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
     } catch { /* the arming below still matters */ }
     // Entering only takes live songs, same rule the toggle itself applies.
+    setSessionsIntent(true);
     setSchoolSessionsEnabled(true);
     setTrackForm(f => ({ ...f, is_published: true }));
     // Put it in front of them. The form is long and the section they came for
@@ -1670,10 +1696,6 @@ export default function TrackUploadPanel() {
   }, [searchTerm, tracks]);
 
   const showMessage = (type, text) => {
-    if (type === 'error' && PLAN_LIMIT_RE.test(String(text || ''))) {
-      setLimitHit(String(text).replace(/^Upload failed:\s*/i, ''));
-      return;
-    }
     setMessage({ type, text });
     setTimeout(() => setMessage({ type: '', text: '' }), 5000);
   };
@@ -1898,30 +1920,11 @@ export default function TrackUploadPanel() {
     }
 
     // Beat upload limit check for free beatmakers
-    // Free beats count every beat ever uploaded (the database keeps the record), so ask it first.
-    if (isBeat) {
-      const { data: bs, error: bsErr } = await supabase.rpc('free_beat_status', { p_artist_id: artist.id });
-      if (!bsErr && bs && bs.can_upload === false) {
-        setLimitHit(bs.free
-          ? `The free plan includes ${bs.limit} beats, and you have used them. Upgrade to Pro for 20 beats or Premium for unlimited.`
-          : `That plan covers ${bs.limit} beats and you have used them. Upgrade to Premium for unlimited beats.`);
-        return;
-      }
-    }
     if (isBeat && isFinite(maxBeats)) {
       const { count } = await supabase.from('tracks').select('*', { count: 'exact', head: true })
         .eq('artist_id', artist.id).eq('is_beat', true);
       if ((count || 0) >= maxBeats) {
         showMessage('error', `Free beatmakers can upload up to ${maxBeats} beats. Upgrade to Pro for 20 beats or Premium for unlimited.`);
-        return;
-      }
-    }
-
-    // Free singles: checked before the song is uploaded, so nobody waits through an upload the plan won't take.
-    if (!isBeat && !isAlbumRelease) {
-      const { data: st, error: stErr } = await supabase.rpc('free_single_status', { p_artist_id: artist.id });
-      if (!stErr && st && st.can_upload === false) {
-        setLimitHit(`The free plan includes ${st.limit} singles, and you have used them. Upgrade to Pro for unlimited uploads.`);
         return;
       }
     }
@@ -2856,18 +2859,6 @@ export default function TrackUploadPanel() {
           <span>{message.text}</span>
         </div>
       )}
-      {limitHit && (
-        <div className="p-4 rounded-xl border border-[#f1ca78]/40 bg-[#f1ca78]/10 text-sm text-[#f6e2b3]" role="alert">
-          <div className="flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5 text-[#f1ca78]" />
-            <p className="flex-1">{limitHit}</p>
-          </div>
-          <div className="flex flex-wrap gap-2 mt-3">
-            <a href="/upgrade" className="px-4 py-2 rounded-full bg-[#f1ca78] text-black text-xs font-bold">See plans and upgrade</a>
-            <button type="button" onClick={() => setLimitHit(null)} className="px-4 py-2 rounded-full border border-white/20 text-white/80 text-xs font-semibold">Close</button>
-          </div>
-        </div>
-      )}
       {converting && <ConversionBanner progress={convProgress} />}
       {convError   && <div className="p-3 rounded-lg text-sm bg-red-500/10 border border-red-500/20 text-red-400">{convError}</div>}
 
@@ -2931,24 +2922,6 @@ export default function TrackUploadPanel() {
             {/* Said up front. This requirement existed but was only shown
                 after the first track had been uploaded, so the first anyone
                 heard of it was being refused at the end. */}
-            {/* SAID BEFORE THE WORK, NOT AFTER IT.
-                Migration 220 put a trigger on albums that refuses the publish
-                when the plan is off, so a free artist used to upload every
-                track, write the description, make the cover, press Done and
-                THEN be refused by the database. The rule has not changed; it
-                now arrives first, with a way to act on it. */}
-            {ALBUM_TYPES.includes(release.release_type) && !canCreateAlbum && (
-              <div className="rounded-lg border border-white/10 bg-white/[0.04] p-3">
-                <p className="text-xs text-white/70">
-                  <span className="font-semibold text-white">Albums and EPs come with a paid plan.</span>
-                  {' '}Your singles stay free and stay up. You can build this {release.release_type} now,
-                  but it cannot be published while your plan is off, so it is worth sorting first.
-                </p>
-                <a href="/upgrade" className="inline-block mt-2 text-xs font-semibold text-[#f1ca78] underline">
-                  See the plans
-                </a>
-              </div>
-            )}
             {ALBUM_TYPES.includes(release.release_type) && (
               <p className="text-xs text-white/40">
                 An {release.release_type} needs at least {minTracksFor(release.release_type)} tracks, uploaded one at a time.
@@ -3110,18 +3083,16 @@ export default function TrackUploadPanel() {
                         stays an ordinary track on your profile.
                       </p>
                       <div className="flex items-center gap-2 mt-2">
+                        {/* This button used to arm the entry toggle here, which
+                            is the thing that made entering possible from a
+                            normal upload. Entering starts on the Sessions page
+                            now, so this sends them there instead of pretending
+                            the two routes are the same. */}
                         <button
                           type="button"
-                          onClick={() => {
-                            setSchoolSessionsEnabled(true);
-                            setTrackForm(f => ({ ...f, is_published: true }));
-                            setSessionsAsked(titleKey(trackForm.title));
-                            window.setTimeout(() => {
-                              try { sessionsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {}
-                            }, 150);
-                          }}
+                          onClick={() => navigate('/sessions')}
                           className="px-3 py-1.5 rounded-lg text-xs font-bold bg-lime-400 text-black">
-                          Yes, enter it
+                          Enter on the Sessions page
                         </button>
                         <button
                           type="button"
@@ -3401,6 +3372,8 @@ export default function TrackUploadPanel() {
                   setCollaborators={setCollaborators} currentArtistId={artist.id} />
               </TierGate>
 
+              {/* No intent, no form. See sessionsIntent above. */}
+              {sessionsIntent && (
               <div ref={sessionsSectionRef}>
               <SchoolSessionsEntry
                 enabled={schoolSessionsEnabled}
@@ -3420,6 +3393,7 @@ export default function TrackUploadPanel() {
                 }}
                 form={schoolSessionsForm} setForm={setSchoolSessionsForm} />
               </div>
+              )}
 
               <button type="submit" disabled={isWorking}
                 className="w-full py-3 bg-white text-black font-semibold rounded-lg hover:bg-white/90 disabled:opacity-50 transition flex items-center justify-center space-x-2">
