@@ -1356,7 +1356,19 @@ export default function ArtistProfilePage() {
           the green ran on past the socials and Popular kept getting covered.
           Mobile is untouched: the banner keeps its fixed height and the
           avatar stays absolutely positioned and centred. */}
-      <div className="lg:flex lg:items-end lg:gap-7 lg:px-8 pb-4 lg:pb-5 lg:relative">
+      {/* THE BANNERS BELOW ARE CHILDREN OF THIS ROW, AND THEY WERE CRUSHING IT.
+          Measured on the live page at 1536 wide: this row held three children,
+          the avatar at 192px, the name-and-buttons column at FORTY EIGHT, and
+          the scheduled stream banner at 808. The banner asks for
+          w-[calc(100%-3rem)], and with nowrap the only way to grant that is to
+          take it off the column beside it, which is why Play, Shuffle, Radio
+          and Share stacked into a thin vertical strip.
+          flex-wrap here plus basis-full on each banner puts them on their own
+          line underneath, which is where they were always meant to be, and
+          gives the column its width back. Done in CSS rather than by moving
+          the JSX, because the banners sit between the column and this row's
+          closing tag and re-nesting them risks far more than it fixes. */}
+      <div className="lg:flex lg:flex-wrap lg:items-end lg:gap-7 lg:px-8 pb-4 lg:pb-5 lg:relative">
       {/* MOBILE BANNER HEIGHT
           220px put roughly 155px of empty green above the avatar and pushed
           Popular below the fold, on a phone you landed on a wall of colour
@@ -1708,7 +1720,7 @@ export default function ArtistProfilePage() {
 
       {/* 🔴 LIVE NOW BANNER, rendered here, below the profile image */}
       {liveSession && (
-        <div className="mx-6 mb-4 w-[calc(100%-3rem)] flex items-center space-x-2">
+        <div className="mx-6 mb-4 w-[calc(100%-3rem)] lg:basis-full flex items-center space-x-2">
           <button
             onClick={() => navigate(`/session/${liveSession.id}`)}
             className="flex-1 flex items-center justify-between px-4 py-3 rounded-2xl border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 transition active:scale-[0.98]"
@@ -1762,7 +1774,7 @@ export default function ArtistProfilePage() {
         // a tap opens the stream's page (the waiting room until it starts); Sessions streams open the live show
         <button type="button"
           onClick={() => navigate(/sessions/i.test(scheduledSession.title || '') ? '/sessions/live' : `/session/${scheduledSession.id}`)}
-          className="mx-6 mt-5 mb-4 w-[calc(100%-3rem)] flex items-center justify-between px-4 py-3 rounded-2xl border border-purple-500/25 bg-purple-500/8 hover:bg-purple-500/15 active:scale-[0.99] transition text-left">
+          className="mx-6 mt-5 mb-4 w-[calc(100%-3rem)] lg:basis-full flex items-center justify-between px-4 py-3 rounded-2xl border border-purple-500/25 bg-purple-500/8 hover:bg-purple-500/15 active:scale-[0.99] transition text-left">
           <div className="flex items-center space-x-2.5">
             <Calendar className="w-4 h-4 text-purple-400 flex-shrink-0" />
             <div>
