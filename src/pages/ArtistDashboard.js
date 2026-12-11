@@ -484,6 +484,16 @@ function EarningsSection({ artist, sectionRef, downloadsRef, highlight }) {
   );
 }
 
+// What each tab is called in the subheading. Kept beside the component
+// rather than read off the tab bar below, because those labels are JSX and
+// this is a string.
+const TAB_TITLES = {
+  analytics: 'Analytics',
+  catalog:   'Catalog',
+  profile:   'Profile',
+  collabs:   'Collabs',
+};
+
 export default function ArtistDashboard({ defaultTab = 'analytics' }) {
   const navigate = useNavigate();
   const { artist, isMaster, isBeatmaker } = useAuth();
@@ -889,11 +899,15 @@ export default function ArtistDashboard({ defaultTab = 'analytics' }) {
           </button>
           <div className="flex-1">
             <div className="flex items-center space-x-2">
-              <h1 className="text-xl font-bold text-white">Dashboard</h1>
+              {/* Was the literal word "Dashboard". This page is reached from
+                  /hub, /profile and /dashboard now, so a fixed title was wrong
+                  at two of the three addresses. The artist's name is true at
+                  all of them, and which tab you are on is said underneath. */}
+              <h1 className="text-xl font-bold text-white">{artist.artist_name}</h1>
               <TierBadge size="xs" />
             </div>
             <p className="text-xs text-white/40">
-              {artist.artist_name} {isMaster ? '(Master)' : ''}
+              {TAB_TITLES[activeTab] || 'Dashboard'} {isMaster ? '· Master' : ''}
             </p>
           </div>
           {/* The bug room is kept out of the chat lobby on purpose. This and

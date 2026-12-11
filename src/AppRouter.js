@@ -634,7 +634,13 @@ export default function AppRouter() {
                 <Route path="/setup" element={<ProfileSetup />} />
                 <Route path="/profile" element={<ArtistSurface tab="profile" fallback={<ProfilePage />} />} />
                 <Route path="/settings" element={<ProfilePage />} />
-                <Route path="/profile/edit" element={<UserProfilePage />} />
+                {/* The create menu's "Edit Profile" and the onboarding profile
+                    stage both land here. For an artist that meant the LISTENER
+                    editor, which is why ProfilePage:798 only offers the Edit
+                    profile row when !isArtist: the app already knew this route
+                    was not for them, and two entry points sent them anyway.
+                    A listener still gets UserProfilePage, unchanged. */}
+                <Route path="/profile/edit" element={<ArtistSurface tab="profile" fallback={<UserProfilePage />} />} />
                 <Route path="/notifications" element={<NotificationsPage />} />
                 {/* /hub and /profile render the unified artist page on the
                     tab the address implies. 75 links still point at the old

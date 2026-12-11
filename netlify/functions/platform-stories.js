@@ -42,9 +42,18 @@
  * artists post, this does nothing at all, which is the point. The platform
  * talking over its own artists is worse than a short rail.
  *
- * Manual run: POST to /.netlify/functions/platform-stories
- * Dry run:    POST with { "dryRun": true } - reports what it WOULD post and
- *             writes nothing, no storage upload and no story row.
+ * YOU CANNOT RUN THIS BY HAND OVER HTTP.
+ *
+ * This said "Manual run: POST to /.netlify/functions/platform-stories" and that is
+ * not true. Netlify reserves a SCHEDULED function for its own scheduler: a
+ * direct POST comes back 403 with an empty body, which reads exactly like an
+ * auth failure and is not one. Verified against production on 11 December,
+ * where the unscheduled tiktok-resolve answered the same kind of request with
+ * a 200 and this one did not.
+ *
+ * To run it on demand, either take its schedule out of netlify.toml and
+ * deploy, or invoke it locally with the Netlify CLI. The dryRun flag below
+ * still works on both of those paths and still writes nothing.
  *
  * Required env vars:
  *   SUPABASE_URL
@@ -75,6 +84,9 @@ const CARDS = {
   // Red, not the amber the Featured board uses elsewhere. Amber at 38% over
   // black renders brown, and brown is off the palette.
   featured:        { tint: '#DC2626', kicker: 'On the Featured board' },
+  // Indigo, so it does not read as either the purple weekly card or the red
+  // featured one. A competition deadline is its own kind of news.
+  sessions:        { tint: '#6366F1', kicker: 'Sessions' },
 };
 
 // ── drawing ──────────────────────────────────────────────────────────────────
@@ -149,10 +161,59 @@ function card({ kicker, headline, sub, tint }) {
 </svg>`;
 }
 
+// "15 December", not an ISO string. en-GB because that is the audience.
+function readableDate(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+}
+
 // ── what there is to say tonight ─────────────────────────────────────────────
 
 async function gather(since) {
   const out = [];
+
+  // 0. SESSIONS, AND IT LEADS WHEN THERE IS ONE.
+  //
+  // A deadline is the only card here that stops being true at a known moment,
+  // so it is unshifted to the front below rather than competing with "14 new
+  // songs" for a slot. Both windows are read off the competition row, so
+  // moving a date in the admin panel moves what this says without a deploy.
+  //
+  // Nothing is said between the phases, or after voting closes. A card
+  // telling people to vote in a competition that finished is worse than no
+  // card.
+  const now = Date.now();
+  const { data: comps, error: compErr } = await supabase
+    .from('competitions')
+    .select('id, title, entries_open_at, entries_close_at, voting_open_at, voting_close_at')
+    .eq('is_school_sessions', true)
+    .order('created_at', { ascending: false })
+    .limit(5);
+  if (compErr) console.error('[platform-stories] competitions:', compErr.code, compErr.message);
+  else for (const c of comps || []) {
+    const within = (a, b) => a && b && Date.parse(a) <= now && now < Date.parse(b);
+    if (within(c.voting_open_at, c.voting_close_at)) {
+      const when = readableDate(c.voting_close_at);
+      out.unshift({
+        kind: 'sessions',
+        headline: 'Voting is open',
+        sub: `Watch the covers and pick your favourite${when ? `. Closes ${when}` : ''}.`,
+        trackId: null,
+      });
+      break;
+    }
+    if (within(c.entries_open_at, c.entries_close_at)) {
+      const when = readableDate(c.entries_close_at);
+      out.unshift({
+        kind: 'sessions',
+        headline: 'Sessions is open for entries',
+        sub: `Record your version and enter${when ? `. Closes ${when}` : ''}.`,
+        trackId: null,
+      });
+      break;
+    }
+  }
 
   // 1. How much went up this week. Plain count, no embellishment.
   const { count: newCount, error: newErr } = await supabase

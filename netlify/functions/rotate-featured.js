@@ -11,9 +11,18 @@
  * without a deploy. This file's only job is to call it on a timer and say what
  * happened in the log.
  *
- * Manual run: POST to /.netlify/functions/rotate-featured
- * Dry run:    POST with { "dryRun": true } — reports what it WOULD do and
- *             changes nothing.
+ * YOU CANNOT RUN THIS BY HAND OVER HTTP.
+ *
+ * This said "Manual run: POST to /.netlify/functions/rotate-featured" and that is
+ * not true. Netlify reserves a SCHEDULED function for its own scheduler: a
+ * direct POST comes back 403 with an empty body, which reads exactly like an
+ * auth failure and is not one. Verified against production on 11 December,
+ * where the unscheduled tiktok-resolve answered the same kind of request with
+ * a 200 and this one did not.
+ *
+ * To run it on demand, either take its schedule out of netlify.toml and
+ * deploy, or invoke it locally with the Netlify CLI. The dryRun flag below
+ * still works on both of those paths and still writes nothing.
  *
  * Required env vars:
  *   SUPABASE_URL

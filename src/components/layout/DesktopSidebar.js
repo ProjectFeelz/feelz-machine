@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Home, Search, Library, LayoutDashboard, User, Info, Sparkles, Gamepad2, Radio } from 'lucide-react';
+import { Home, Search, Library, User, Info, Sparkles, Gamepad2, Radio } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { Bell } from 'lucide-react';
 import useNotifications from '../../contexts/useNotifications';
@@ -50,7 +50,7 @@ function DesktopNotifButton() {
 export default function DesktopSidebar() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, artist, listener, isBeatmaker, isArtist } = useAuth();
+  const { user, artist, listener, isBeatmaker } = useAuth();
 
   const navItems = [
     { path: '/',             icon: Sparkles,        label: 'For You' },
@@ -63,10 +63,17 @@ export default function DesktopSidebar() {
     // visit to manage their own account.
     { path: '/live',         icon: Radio,           label: 'Live' },
     { path: '/games',        icon: Gamepad2,        label: 'Games' },
-    ...(isArtist || isBeatmaker
-      ? [{ path: '/hub', icon: LayoutDashboard, label: isBeatmaker ? 'Studio' : 'Hub' }]
-      : []),
-    { path: '/profile',      icon: User,            label: 'Profile' },
+    // HUB IS GONE FROM HERE, NOT FROM THE APP.
+    //
+    // /hub and /profile now render the same unified page, so this was two
+    // doors into one room sitting next to each other in the nav. Profile is
+    // the one that means something to everybody, artist or not, so it stays
+    // and Hub goes.
+    //
+    // The /hub ROUTE still works and every link to it still lands correctly,
+    // so bookmarks, the tours and the admin back-buttons are untouched. This
+    // only stops the sidebar offering the same destination twice.
+    { path: '/profile',      icon: User,            label: isBeatmaker ? 'Studio' : 'Profile' },
   ];
 
   // The Live item says when somebody is live or about to be.
