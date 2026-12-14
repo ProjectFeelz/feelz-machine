@@ -5856,7 +5856,7 @@ function drawRadar(dt) {
   rc.lineCap = "round"; rc.lineJoin = "round";
   const roadLine = r => { rc.beginPath(); r.points.forEach(([x, z], i) => i ? rc.lineTo(x, z) : rc.moveTo(x, z)); };
   for (const r of WD.roads) { rc.strokeStyle = "rgba(0,0,0,.7)"; rc.lineWidth = r.width + 2.5 / k; roadLine(r); rc.stroke(); }
-  for (const r of WD.roads) { rc.strokeStyle = "rgba(225,222,214,.55)"; rc.lineWidth = r.width; roadLine(r); rc.stroke(); }
+  for (const r of WD.roads) { rc.strokeStyle = "#a9a69f"; rc.lineWidth = r.width; roadLine(r); rc.stroke(); }   // one solid colour, so where two roads join there is no seam
   rc.fillStyle = "rgba(140,96,56,.95)";
   for (const m of muds) rc.fillRect(m.minX, m.minZ, m.maxX - m.minX, m.maxZ - m.minZ);
   for (const b of nearBlocks(RC.x, RC.z, range + 10)) {
@@ -8410,6 +8410,7 @@ async function coopJoin(code, shard = 1) {
   ch.on("broadcast", { event: "caught" }, ({ payload: m }) => caughtHeard(m));
   // farm plots and crops friends plant show for everyone in the room (see game_life.js)
   ch.on("broadcast", { event: "farm" }, ({ payload }) => { try { if (typeof farmFromFriend === "function") for (const q of [].concat(payload || [])) farmFromFriend(q); } catch (e) { } });
+  ch.on("broadcast", { event: "race" }, ({ payload: m }) => { try { raceRemote(m); } catch (e) { } });
   ch.on("broadcast", { event: "start" }, () => { if (state === "title" && !$("playBtn").disabled) { $("coop").classList.add("hidden"); startFreeRoam(); } });
   ch.on("presence", { event: "leave" }, ({ key }) => { const o = coop.others.get(key); if (o && o.horse) { o.horse.remoteBy = null; o.horse = null; } if (o) dropRemotePet(o); if (o) { scene.remove(o.root); coop.others.delete(key); coopRender(); } });
   voiceCheck();
@@ -15274,8 +15275,9 @@ function passengerOut() {
 { const _act2 = action;
   action = function () {
     if (PASSENGER.of) { passengerOut(); return; }
-    if (coop.ch && !(GILL_CARS.driving)) for (const [id, o] of coop.others) if (o.car && Math.hypot(o.car.g.position.x - koda.pos.x, o.car.g.position.z - koda.pos.z) < 3.4) {
-      PASSENGER.of = id; pushMsg("note", `Riding with ${(coopWho(id) || {}).name || "your friend"}. ACTION to get out.`, 4); return; }
+    // playing together, everyone drives their own car (riding along made two copies of one car shimmer apart)
+    if (coop.ch && !(GILL_CARS.driving) && !(typeof carNear === "function" && carNear())) for (const [id, o] of coop.others) if (o.car && Math.hypot(o.car.g.position.x - koda.pos.x, o.car.g.position.z - koda.pos.z) < 3.4) {
+      pushMsg("note", "Everyone drives their own car. Take one from the street, or call yours from the phone, and race them.", 5); return; }
     return _act2();
   };
   const _uc = updateCoop;
@@ -15523,6 +15525,27 @@ function intPads(h) {
 }
 const padMat = new THREE.MeshBasicMaterial({ color: 0x8fe8ff, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -6 });
 const padGeo = new THREE.RingGeometry(0.75, 0.95, 40);
+// a real doorway at each way in, instead of a glowing circle: a frame, the dark doorway, and the door itself, standing
+// open where you may go in and shut where you may not
+const DOOR_MAT = { frame: new THREE.MeshStandardMaterial({ color: 0x2c2a33, roughness: 0.6, metalness: 0.3 }), hole: new THREE.MeshBasicMaterial({ color: 0x0d0b12 }),
+  door: new THREE.MeshStandardMaterial({ color: 0x6b4428, roughness: 0.7 }), knob: new THREE.MeshStandardMaterial({ color: 0xd9b25a, metalness: 0.8, roughness: 0.3 }) };
+function doorMesh(x, y, z, yaw, open, blk) {
+  if (yaw == null) return padMesh(x, y, z);
+  const g = new THREE.Group(), W = 1.5, H = 2.35, T = 0.12;
+  for (const k of [-1, 1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(T, H, T * 1.6), DOOR_MAT.frame); post.position.set(k * (W / 2 + T / 2), H / 2, 0); g.add(post); }
+  const top = new THREE.Mesh(new THREE.BoxGeometry(W + T * 2, T * 1.4, T * 1.6), DOOR_MAT.frame); top.position.y = H + T * 0.7; g.add(top);
+  const hole = new THREE.Mesh(new THREE.PlaneGeometry(W, H), DOOR_MAT.hole); hole.position.set(0, H / 2, -0.06); g.add(hole);
+  const leaf = new THREE.Group(), panel = new THREE.Mesh(new THREE.BoxGeometry(W, H - 0.04, 0.06), DOOR_MAT.door); panel.position.set(W / 2, H / 2, 0); leaf.add(panel);
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), DOOR_MAT.knob); knob.position.set(W - 0.15, 1.0, 0.06); leaf.add(knob);
+  leaf.position.set(-W / 2, 0, -0.02); leaf.rotation.y = open ? -1.75 : 0; g.add(leaf);   // hinged on the left, swung back against the wall
+  // in the wall itself: felt for from the spot you stand on, straight in toward the building (shop fronts set back
+  // under a canopy too); with nothing found, a step in front of the spot
+  let px = x - Math.sin(yaw) * 0.85, pz = z - Math.cos(yaw) * 0.85;
+  try { const meshes = []; if (blk && blk.mesh) { blk.mesh.updateMatrixWorld(true); blk.mesh.traverse(o => { if (o.isMesh) meshes.push(o); }); }
+    if (meshes.length) { const rc = new THREE.Raycaster(new THREE.Vector3(x, y + 1.1, z), new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), 0, 8); const hit = rc.intersectObjects(meshes, false)[0];
+      if (hit) { px = hit.point.x + Math.sin(yaw) * 0.16; pz = hit.point.z + Math.cos(yaw) * 0.16; } } } catch (e) { }
+  g.position.set(px, y, pz); g.rotation.y = yaw; g.userData.door = true; scene.add(g); return g;
+}
 function padMesh(x, y, z) { const m = new THREE.Mesh(padGeo, padMat); m.rotation.x = -Math.PI / 2; m.position.set(x, y + 0.06, z); scene.add(m); return m; }
 // pads at the buildings close by, put up and taken down as you walk
 function intPadsTick() {
@@ -15532,7 +15555,7 @@ function intPadsTick() {
     if (!h.made || h.type === "trafficlight" || !INT_OF[h.type] || Math.abs(h.x - koda.pos.x) > 16 || Math.abs(h.z - koda.pos.z) > 16) continue;   // only the doors next to you glow
     if (!enterable(h)) continue;
     let p = INSIDE.pads.find(q => q.h === h && q.blk === h.made);
-    if (!p) { const P = intPads(h); if (!P) continue; p = { h, blk: h.made, P, front: padMesh(P.front.x, groundAt(P.front.x, P.front.z) + (h.padLift || 0), P.front.z), back: padMesh(P.back.x, groundAt(P.back.x, P.back.z) + (h.padLift || 0), P.back.z) }; INSIDE.pads.push(p); }
+    if (!p) { const P = intPads(h); if (!P) continue; p = { h, blk: h.made, P, front: doorMesh(P.front.x, groundAt(P.front.x, P.front.z) + (h.padLift || 0), P.front.z, P.yaw, mayEnter(h) || (typeof GILL_HOME_SALE === "function" && GILL_HOME_SALE(h).forSale), h.made), back: doorMesh(P.back.x, groundAt(P.back.x, P.back.z) + (h.padLift || 0), P.back.z, (P.yaw || 0) + Math.PI, mayEnter(h), h.made) }; INSIDE.pads.push(p); }
     p.keep = true;
   }
   for (let i = INSIDE.pads.length - 1; i >= 0; i--) { const p = INSIDE.pads[i]; if (p.keep) continue; scene.remove(p.front); scene.remove(p.back); INSIDE.pads.splice(i, 1); }
@@ -20280,7 +20303,7 @@ function farmLivery(c) {
   const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.1, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -4 });
   c.g.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert(), bx = new THREE.Box3().setFromObject(c.body.children[0]).applyMatrix4(inv);
   const L = (bx.max.z - bx.min.z) * 0.62, H = L * 320 / 1024, y = bx.min.y + (bx.max.y - bx.min.y) * 0.42, zc = (bx.max.z + bx.min.z) / 2 - 0.15;
-  for (const s of [-1, 1]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(L, H), mat); p.position.set(s * (bx.max.x + 0.015), y, zc); p.rotation.y = s * Math.PI / 2; c.body.add(p); }
+  for (const s of [-1, 1]) { const p = carDecal(c, bx, L, H, y, zc, s, mat); c.body.add(p); }
 }
 function farmVanNear(x, z, r) {
   if (typeof GILL_CARS === "undefined") return null; const d = GILL_CARS.driving;
@@ -21044,7 +21067,7 @@ farmLivery = function (c, word) {
   const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.1, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -4 });
   c.g.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert(), bx = new THREE.Box3().setFromObject(c.body.children[0]).applyMatrix4(inv);
   const L = (bx.max.z - bx.min.z) * 0.62, H = L * 320 / 1024, y = bx.min.y + (bx.max.y - bx.min.y) * 0.42, zc = (bx.max.z + bx.min.z) / 2 - 0.15;
-  c.liveryMeshes = []; for (const s of [-1, 1]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(L, H), mat); p.position.set(s * (bx.max.x + 0.015), y, zc); p.rotation.y = s * Math.PI / 2; c.body.add(p); c.liveryMeshes.push(p); }
+  c.liveryMeshes = []; for (const s of [-1, 1]) { const p = carDecal(c, bx, L, H, y, zc, s, mat); c.body.add(p); c.liveryMeshes.push(p); }
 };
 // your own taxi (and bakkie, truck, bus) carries your name too, once you've registered
 { const _st = storeTick; storeTick = function () { _st(); if (!ORG.loaded) orgLoad();
@@ -21656,3 +21679,190 @@ for (const ty of ["keydown", "keyup"]) addEventListener(ty, e => { if (PRELOAD.o
     for (const h of GG_HOUSES) { if (h.made || h.gone || h.type === "trafficlight") continue; const dx = h.x - koda.pos.x, dz = h.z - koda.pos.z, a = dx * fx + dz * fz; if (a > 0 && a < 140 && Math.abs(dx * fz - dz * fx) < 80 && ++behind > 8) break; }
     if (behind > 8) CAR.v -= Math.sign(CAR.v) * Math.min(Math.abs(CAR.v) - 18, 10 * dt);
   } catch (e) { } }; }
+
+/* ---------- groups of things drawn together never vanish as you turn ----------
+   Rocks, boulders, hedges and the like are drawn many at a time, and the renderer skips a whole group when the
+   round space it thinks they fill is off screen. That space was only worked out once, so after the group moved to
+   where you are now, turning the camera could make all of it disappear. Whenever a group moves, its space is
+   worked out again. */
+{
+  const INST = { list: [], t: 0 };
+  const _r = renderer.render.bind(renderer);
+  renderer.render = function (s, c) {
+    try {
+      if ((INST.t -= 1) <= 0) { INST.t = 120; INST.list = []; s.traverse(o => { if (o.isInstancedMesh && o.frustumCulled) INST.list.push(o); }); }
+      for (const m of INST.list) { const v = m.instanceMatrix.version + ":" + m.count; if (m.userData._bsv !== v) { m.userData._bsv = v; m.boundingSphere = null; } }
+    } catch (e) { }
+    return _r(s, c);
+  };
+}
+
+/* ---------- racing ----------
+   Chequered flags stand at race spots along the main roads (on the map as RACE). Drive up to one and press ACTION:
+   a course is laid out along the roads to another race spot, with glowing gates every few hundred metres. A
+   countdown, then go: through every gate to the finish, against the clock. Playing together, everyone in your room
+   who is driving near the start gets the same countdown and the same course, and the finish times come up for all.
+   Your best time on each course is kept. Rules (tweak here): RACE.SPOTS how many race spots; RACE.GATE metres
+   between gates; RACE.MIN and RACE.MAX how long a course is. */
+const RACE = { SPOTS: 10, GATE: 260, MIN: 900, MAX: 2200, spots: null, cur: null, el: null, gates: [], flags: [] };
+function raceSpots() {
+  if (RACE.spots || !GG) return RACE.spots || [];
+  const big = WD.roads.filter(r => r.cls !== "lane" && r.cls !== "driveway" && r.cls !== "gravel" && (r.level || "ground") === "ground" && r.points.length > 1);
+  const out = []; let seed = 7; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+  for (let t = 0; t < 400 && out.length < RACE.SPOTS; t++) {
+    const r = big[Math.floor(rnd() * big.length)]; if (!r) break; const i = Math.floor(rnd() * (r.points.length - 1)), [ax, az] = r.points[i], [bx, bz] = r.points[i + 1];
+    const x = (ax + bx) / 2, z = (az + bz) / 2; if (out.some(o => Math.hypot(o.x - x, o.z - z) < 700)) continue;
+    out.push({ x, z, id: out.length, yaw: Math.atan2(bx - ax, bz - az) });
+  }
+  return (RACE.spots = out);
+}
+// the flag at each race spot near you, and the spots on the map
+function raceFlagTick() {
+  if (!GG || !koda) return;
+  for (const s of raceSpots()) {
+    const d = Math.hypot(s.x - koda.pos.x, s.z - koda.pos.z);
+    if (d < 300 && !s.g) {
+      const g = new THREE.Group(), cv = document.createElement("canvas"); cv.width = 128; cv.height = 64; const c = cv.getContext("2d");
+      for (let y = 0; y < 4; y++) for (let x = 0; x < 8; x++) { c.fillStyle = (x + y) % 2 ? "#111" : "#fff"; c.fillRect(x * 16, y * 16, 16, 16); }
+      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+      for (const k of [-1, 1]) { const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 4, 8), new THREE.MeshStandardMaterial({ color: 0x222222 })); pole.position.set(k * 1.2, 2, 0); g.add(pole); }
+      const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.3), new THREE.MeshStandardMaterial({ map: tex, side: THREE.DoubleSide })); flag.position.y = 3.4; g.add(flag);
+      const rd = roadDist(s.x, s.z), off = (rd.half || 4) + 2; g.position.set(s.x + Math.cos(s.yaw) * off, groundAt(s.x, s.z), s.z - Math.sin(s.yaw) * off); g.rotation.y = s.yaw; scene.add(g); s.g = g;
+    } else if (d > 360 && s.g) { scene.remove(s.g); s.g = null; }
+  }
+}
+if (typeof mapPlaces === "function") { const _mpR = mapPlaces; mapPlaces = function () { const out = _mpR.apply(this, arguments);
+  if (GG && !out.some(o => o.label === "RACE")) for (const s of raceSpots()) out.push({ x: s.x, z: s.z, col: "#ffffff", label: "RACE", glyph: "🏁", small: true, radar: true });
+  return out; }; }
+const raceSpotNear = () => koda && raceSpots().find(s => Math.hypot(s.x - koda.pos.x, s.z - koda.pos.z) < 14);
+// a course from a spot: the race spot at a good distance, along the roads, gates spaced out along the way
+function raceCourse(from, seed) {
+  const opts = raceSpots().filter(s => s !== from).map(s => ({ s, d: Math.hypot(s.x - from.x, s.z - from.z) })).filter(o => o.d > RACE.MIN && o.d < RACE.MAX);
+  const pool = opts.length ? opts : raceSpots().filter(s => s !== from).map(s => ({ s, d: Math.hypot(s.x - from.x, s.z - from.z) })).sort((a, b) => a.d - b.d).slice(0, 3);
+  if (!pool.length) return null;
+  const to = pool[seed % pool.length].s;
+  let way = []; try { way = roadRoute(from.x, from.z, to.x, to.z); } catch (e) { }
+  if (!way || way.length < 2) way = [{ x: from.x, z: from.z }, { x: to.x, z: to.z }];
+  const gates = []; let run = 0, px = from.x, pz = from.z;
+  for (const p of way) { run += Math.hypot(p.x - px, p.z - pz); px = p.x; pz = p.z; if (run >= RACE.GATE) { gates.push({ x: p.x, z: p.z }); run = 0; } }
+  const last = gates[gates.length - 1]; if (!last || Math.hypot(last.x - to.x, last.z - to.z) > 40) gates.push({ x: to.x, z: to.z }); else { last.x = to.x; last.z = to.z; }
+  return { from: from.id, to: to.id, key: from.id + ">" + to.id, gates };
+}
+function raceHud(html) {
+  if (!RACE.el) { const el = document.createElement("div"); el.id = "raceHud"; el.style.cssText = "position:fixed;left:50%;top:calc(58px + env(safe-area-inset-top));transform:translateX(-50%);z-index:30;padding:8px 16px;border-radius:14px;background:rgba(10,10,14,.85);color:#fff;font:900 18px Inter,Arial,sans-serif;text-align:center;pointer-events:none;display:none;min-width:180px"; document.body.appendChild(el); RACE.el = el; }
+  RACE.el.style.display = html ? "block" : "none"; if (html) RACE.el.innerHTML = html;
+}
+function raceGates(course) {
+  for (const g of RACE.gates) scene.remove(g); RACE.gates = [];
+  const mat = new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
+  course.gates.forEach((p, i) => { const g = new THREE.Mesh(new THREE.TorusGeometry(5, 0.35, 8, 40), i === course.gates.length - 1 ? new THREE.MeshBasicMaterial({ color: 0x7fe39a, toneMapped: false }) : mat);
+    const nx = course.gates[i + 1] || p, pv = course.gates[i - 1] || { x: p.x - 1, z: p.z }; g.rotation.y = Math.atan2((nx.x - pv.x), (nx.z - pv.z)) + Math.PI / 2;
+    g.position.set(p.x, terrainAt(p.x, p.z) + 4, p.z); g.visible = i < 2; scene.add(g); RACE.gates.push(g); });
+}
+function raceStart(course, at) {
+  RACE.cur = { course, at, next: 0, done: false, times: [] }; raceGates(course);
+  WAYPOINT = { x: course.gates[0].x, z: course.gates[0].z, label: "GATE 1" };
+}
+function raceBegin() {
+  const s = raceSpotNear(); if (!s) return false;
+  if (!(typeof carDriving === "function" && carDriving())) { toast("Races are driven: get in a car, then ACTION at the flag.", 3); return true; }
+  const seed = Math.floor(Math.random() * 1000), course = raceCourse(s, seed); if (!course) { toast("No course from here yet.", 2.5); return true; }
+  const at = Date.now() + 4000;   // the countdown: everyone starts on the same second
+  raceStart(course, at);
+  if (typeof coop !== "undefined" && coop.ch) coop.ch.send({ type: "broadcast", event: "race", payload: { kind: "start", from: s.id, seed, at, by: coop.id } });
+  return true;
+}
+// a friend started one: if you're driving near the same start, you're in it too
+function raceRemote(m) {
+  if (!m || !koda) return;
+  if (m.kind === "start") { const s = raceSpots()[m.from]; if (!s || RACE.cur || !(typeof carDriving === "function" && carDriving()) || Math.hypot(s.x - koda.pos.x, s.z - koda.pos.z) > 150) return;
+    const course = raceCourse(s, m.seed); if (course) { raceStart(course, m.at); pushMsg("note", "A race is starting from the flag. Get to the line!", 4); } }
+  if (m.kind === "finish" && RACE.last && RACE.last.key === m.key) { RACE.last.times.push({ name: m.name, t: m.t }); raceBoard(); }
+}
+function raceBoard() {
+  const L = RACE.last; if (!L) return; L.times.sort((a, b) => a.t - b.t);
+  pushMsg("task", "Race results: " + L.times.map((r, i) => `${i + 1}. ${r.name} ${(r.t / 1000).toFixed(1)}s`).join(" · "), 10);
+}
+function raceTick() {
+  const R = RACE.cur; if (!R || !koda) { raceHud(null); return; }
+  const now = Date.now();
+  if (!(typeof carDriving === "function" && carDriving())) { raceHud(null); RACE.cur = null; for (const g of RACE.gates) scene.remove(g); RACE.gates = []; pushMsg("note", "Out of the car: race over.", 3); return; }
+  if (now < R.at) { raceHud(`<div style="font-size:42px">${Math.ceil((R.at - now) / 1000)}</div>`); if (GILL_CARS.driving) { const c = GILL_CARS.driving; c.v = 0; if (typeof CAR !== "undefined") CAR.v = 0; } return; }
+  const t = now - R.at, gates = R.course.gates, g = gates[R.next];
+  raceHud(`${(t / 1000).toFixed(1)}s <span style="opacity:.6;font-size:13px">· gate ${R.next + 1} of ${gates.length}</span>`);
+  if (Math.hypot(g.x - koda.pos.x, g.z - koda.pos.z) < 9) {
+    RACE.gates[R.next].visible = false; R.next++; if (typeof sfxUnlock === "function") sfxUnlock();
+    if (R.next >= gates.length) {
+      const key = R.course.key; life.races = life.races || {}; const best = life.races[key], pb = !best || t < best; if (pb) { life.races[key] = t; lifeSave(); }
+      popText(pb ? "NEW BEST!" : "FINISH"); pushMsg("task", `Finished in ${(t / 1000).toFixed(1)} seconds${best && !pb ? `. Your best here: ${(best / 1000).toFixed(1)}` : ""}.`, 6);
+      const name = (typeof COOP_ME !== "undefined" && COOP_ME.name) || (typeof coopName === "function" ? coopName() : "You");
+      RACE.last = { key, times: [{ name, t }] };
+      if (typeof coop !== "undefined" && coop.ch) { coop.ch.send({ type: "broadcast", event: "race", payload: { kind: "finish", key, name, t } }); setTimeout(raceBoard, 20000); }
+      RACE.cur = null; WAYPOINT = null; for (const x of RACE.gates) scene.remove(x); RACE.gates = []; raceHud(null); return;
+    }
+    if (RACE.gates[R.next + 1]) RACE.gates[R.next + 1].visible = true;
+    WAYPOINT = { x: gates[R.next].x, z: gates[R.next].z, label: "GATE " + (R.next + 1) };
+  }
+}
+{ const _a = action; action = function () { if (koda && state === "play" && cityMode() && !RACE.cur && raceSpotNear() && raceBegin()) return; return _a.apply(this, arguments); };
+  const _l = actionLabel; actionLabel = function () { if (koda && state === "play" && cityMode() && !RACE.cur && raceSpotNear()) return "RACE"; return _l.apply(this, arguments); };
+  const _tt = townTick; townTick = function (dt) { _tt(dt); try { raceFlagTick(); raceTick(); } catch (e) { console.warn("race", e); } }; }
+
+/* ---------- stickers that sit on the car ----------
+   A livery on a car's side (the farm van, a company's name) is laid onto the body itself: a fine sheet the size of the
+   sticker is pressed in against the side, every point of it felt for along the car, so it follows the doors' curve
+   and sits a couple of millimetres off the paint instead of standing out flat beside the car. */
+function carDecal(c, bx, L, H, y, zc, s, mat) {
+  const NU = 28, NV = 8, meshes = [];
+  c.body.traverse(o => { if (o.isMesh && !(c.liveryMeshes || []).includes(o) && !(o.material && o.material.map && o.material.map.isCanvasTexture)) meshes.push(o); });
+  c.body.updateMatrixWorld(true);
+  const rc = new THREE.Raycaster(), P = new THREE.Vector3(), D = new THREE.Vector3(), pos = [], uv = [], idx = [], xs = [];
+  const outX = s * (bx.max.x + 1.5);
+  for (let j = 0; j <= NV; j++) for (let i = 0; i <= NU; i++) {
+    const u = i / NU, v = j / NV, lz = zc - L / 2 + u * L, ly = y - H / 2 + v * H;
+    P.set(outX, ly, lz); c.body.localToWorld(P); D.set(-s, 0, 0).transformDirection(c.body.matrixWorld);
+    rc.set(P, D); rc.far = bx.max.x * 2 + 3; const hit = rc.intersectObjects(meshes, false)[0];
+    let lx = null; if (hit) { const q = c.body.worldToLocal(hit.point.clone()); if (Math.abs(q.x) > bx.max.x * 0.55) lx = q.x + s * 0.025; }
+    xs.push(lx); pos.push(0, ly, lz); uv.push(s > 0 ? 1 - u : u, v);
+  }
+  // a point that found no paint (a wheel arch, a window) takes its neighbours' depth
+  const W = NU + 1, fallback = s * (bx.max.x + 0.015);
+  for (let k = 0; k < xs.length; k++) { let x = xs[k]; if (x === null) { const row = Math.floor(k / W), near = []; for (let d = 1; d < W && !near.length; d++) for (const kk of [k - d, k + d]) if (Math.floor(kk / W) === row && xs[kk] != null) near.push(xs[kk]); x = near.length ? near[0] : fallback; } pos[k * 3] = x; }
+  for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) { const a = j * W + i, b = a + 1, c2 = a + W, d = c2 + 1; if (s > 0) idx.push(a, c2, b, b, c2, d); else idx.push(a, b, c2, b, d, c2); }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  mat.side = THREE.DoubleSide; const m = new THREE.Mesh(g, mat); m.userData.decal = true; return m;
+}
+
+/* ---------- walking in and out ----------
+   Walk into a doorway and you're inside; walk back out through it and you're outside. ACTION at the door still works.
+   No glowing circles and no warp: the screen dips to black for a moment, the way your eyes adjust going indoors. */
+const WALKIN = { cool: 0, el: null };
+function walkFade(then) {
+  if (!WALKIN.el) { const el = document.createElement("div"); el.style.cssText = "position:fixed;inset:0;z-index:88;background:#000;opacity:0;pointer-events:none;transition:opacity .22s"; document.body.appendChild(el); WALKIN.el = el; }
+  WALKIN.el.style.opacity = "1";
+  setTimeout(() => { const keep = typeof warpFx === "function" ? warpFx : null; try { warpFx = () => {}; then(); } finally { if (keep) warpFx = keep; } setTimeout(() => { WALKIN.el.style.opacity = "0"; }, 120); }, 220);
+}
+function walkInTick(dt) {
+  if ((WALKIN.cool -= dt) > 0 || !koda || state !== "play" || !GG || !cityMode() || (typeof carDriving === "function" && carDriving()) || !input || !(input.mag > 0.3)) return;
+  const fx = Math.sin(koda.yaw), fz = Math.cos(koda.yaw);
+  if (INSIDE.in) {   // inside: walking into the front doorway takes you out
+    const R = INSIDE.in.room; if (INSIDE.carry) return;
+    if (Math.hypot(R.front.x - koda.pos.x, R.front.z - koda.pos.z) < 1.1 && fz > 0.5) { WALKIN.cool = 2; walkFade(() => beamOut("front")); }
+    return;
+  }
+  const P = padNear(); if (!P) return;
+  const q = P.p.P[P.side], yaw = P.side === "back" ? (P.p.P.yaw || 0) + Math.PI : (P.p.P.yaw || 0);
+  if (fx * -Math.sin(yaw) + fz * -Math.cos(yaw) < 0.5) return;   // only walking toward the door, not past it
+  const h = P.p.h;
+  if (!mayEnter(h)) return;   // a locked home: ACTION at the door says whose it is, or offers it for sale
+  WALKIN.cool = 2; walkFade(() => beamIn(h, P.side));
+}
+{ const _tt = townTick; townTick = function (dt) { _tt(dt); try { walkInTick(dt); } catch (e) { } }; }
+// inside, the front wall has an open doorway with the light of the street in it
+{ const _br = buildRoom; buildRoom = function (h) { const room = _br.apply(this, arguments);
+    try { const W = 1.6, H = 2.4, f = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ color: 0xdfeeff, toneMapped: false }));
+      f.position.set(room.front.x, room.y0 + H / 2, room.cz + room.D / 2 - 0.03); f.rotation.y = Math.PI; room.g.add(f);
+      for (const k of [-1, 1]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.12, H, 0.2), DOOR_MAT.frame); p.position.set(room.front.x + k * (W / 2 + 0.06), room.y0 + H / 2, room.cz + room.D / 2 - 0.1); room.g.add(p); }
+      const t = new THREE.Mesh(new THREE.BoxGeometry(W + 0.24, 0.14, 0.2), DOOR_MAT.frame); t.position.set(room.front.x, room.y0 + H + 0.07, room.cz + room.D / 2 - 0.1); room.g.add(t);
+      if (room.frontPad) room.frontPad.visible = false; if (room.backPad) room.backPad.visible = false; } catch (e) { }
+    return room; }; }

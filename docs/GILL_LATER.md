@@ -83,6 +83,7 @@ Build features we've agreed to do later. Tick each one off as it ships.
 - [ ] Every building, interior fitting, prop, animal, crop, NPC body and road drawn in code, copied from the Meshy models so each one keeps its look. Cars, Koda and the other players stay as real 3D models (Meshy is better at those)
 - [ ] Goal: the whole city loads fast and runs on a Raspberry Pi. Build one building type first, measure the load time and frame rate against the model, then roll out
 - [ ] Our own rigging system for people and animals, built in code, so the pipeline needs no Meshy or Mixamo for characters
+- [x] Side liveries pressed onto the body (first pass, farm vans and company cars)
 - [ ] Vehicle stickers and liveries painted onto the car body itself (a marked area of the body takes the decal, the way a chroma key does), never floating beside it. Pass over every car in the catalogue
 - [ ] Every car broken into parts (doors, lights, interior, seats). Each seat tagged with a sitting pose, and the driver's hands placed on the wheel, checked car by car
 
@@ -103,12 +104,13 @@ Build features we've agreed to do later. Tick each one off as it ships.
 - [ ] Everything fades in instead of popping: trees, grass, mountains, rocks and buildings grow or fade in over a second, and the far pictures cross-fade into the real models (cars too)
 - [ ] Traffic that drives whole routes: cars leave by driving off somewhere out of sight and new ones come in from far away, never turning round in view
 - [ ] Keep: plants growing through the off-road trails (a nice quirk)
-- [ ] Roads: old road edges showing through new ones (double kerbs), and the minimap showing joins instead of one continuous street grid
+- [x] Minimap joins: roads drawn as one solid colour
+- [ ] Roads: old road edges showing through new ones (double kerbs): needs the spot (a screenshot with the GPS reading)
 
 ## Co-op and racing
 
-- [ ] Co-op cars: everyone drives their own car (no passenger seats), so there's no shimmer between two copies of one car
-- [ ] Racing: start a race on the spot with friends, and race spots on the map to drive to for different kinds of race
+- [x] Co-op cars: everyone drives their own car (no passenger seats), so there's no shimmer between two copies of one car
+- [x] Racing (first version: race flags on the map, gates along the roads, room races with shared results): start a race on the spot with friends, and race spots on the map to drive to for different kinds of race
 
 ## Farming and food (a full session)
 

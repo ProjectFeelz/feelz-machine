@@ -137,7 +137,10 @@ export function useSessionsLive(compId, { onVote, onCue } = {}) {
   const crowd = useMemo(() => { const m = {}; (state?.crowd || []).forEach(t => { m[t.entry_id] = Number(t.votes); }); return m; }, [state]);
   const tj = useMemo(() => Object.values(tally).reduce((a, b) => a + b, 0), [tally]);
   const ta = useMemo(() => Object.values(crowd).reduce((a, b) => a + b, 0), [crowd]);
-  const pts = useCallback(id => score(id, tally, crowd, tj, ta), [tally, crowd, tj, ta]);
+  // round 1 (the top 20 down to 10): half judges, half audience. The final round: the judges decide the winner,
+  // as the Sessions terms say; the audience's votes still show, as the crowd favourite.
+  const final = (state?.round || 1) > 1;
+  const pts = useCallback(id => final ? (tj ? 100 * (tally[id] || 0) / tj : 0) : score(id, tally, crowd, tj, ta), [final, tally, crowd, tj, ta]);
   const byId = useMemo(() => Object.fromEntries(entries.map(e => [e.id, e])), [entries]);
 
   return { state, setState: take, entries, ballot, tally, crowd, tj, ta, pts, publicVotes, pcRank, byId, reload: loadEntries, poll };
@@ -293,7 +296,7 @@ export function ShowScreen({ live, big = false, sound = false }) {
         })}
       </div>
       {!showList.length && <p className="text-white/40 text-sm">The acts appear here when the show starts.</p>}
-      <p className={`${big ? 'text-base mt-5' : 'text-[10px] mt-3'} text-white/40`}>Points: half from the judges, half from everyone watching. Every act starts on 0 and the board moves as the votes come in.</p>
+      <p className={`${big ? 'text-base mt-5' : 'text-[10px] mt-3'} text-white/40`}>{state.round > 1 ? 'The final: the judges choose the winner. The audience votes show the crowd favourite.' : 'Points: half from the judges, half from everyone watching. Every act starts on 0 and the board moves as the votes come in.'}</p>
 
       {/* the moments */}
       {moment === 'drumroll' && (
@@ -463,8 +466,8 @@ export function CrowdPad({ live }) {
         <span className="flex gap-1.5">{Array.from({ length: per }).map((_, i) => <span key={i} className={`w-3.5 h-3.5 rounded-full ${i < mine.size ? 'bg-lime-400' : 'border border-white/30'}`} />)}</span>
       </div>
       <p className={`text-xs ${state.open ? 'text-lime-300' : 'text-white/45'}`}>
-        {!state.signed_in ? 'Sign in to vote. Everyone watching gets ' + per + ' votes a round, and the audience counts for half the score.'
-          : state.open ? (left > 0 ? `${left} of ${per} left. Tap Vote, tap again to take it back. The audience counts for half the score.` : 'All your votes are in. Tap one to take it back.')
+        {!state.signed_in ? `Sign in to vote. Everyone watching gets ${per} votes a round. ${state.round > 1 ? 'In the final your votes pick the crowd favourite; the judges choose the winner.' : 'The audience counts for half the score.'}`
+          : state.open ? (left > 0 ? `${left} of ${per} left. Tap Vote, tap again to take it back. ${state.round > 1 ? 'Your votes pick the crowd favourite.' : 'The audience counts for half the score.'}` : 'All your votes are in. Tap one to take it back.')
             : 'Voting opens when the host opens it. Play any act to hear it now.'}
       </p>
       {err && <p className="text-xs text-red-400">{err}</p>}
