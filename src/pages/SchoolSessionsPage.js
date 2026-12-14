@@ -669,7 +669,7 @@ export default function SchoolSessionsPage() {
         <div className="rounded-xl border border-white/10 bg-lime-400/[0.04] p-5 lg:p-8">
           <p className="text-3xl lg:text-5xl font-bold text-lime-400">{comp?.prize_description || 'R10,000 CASH'}</p>
           <p className="text-xs lg:text-base text-white/50 mt-2 lg:mt-3 leading-relaxed lg:max-w-md">
-            {comp?.prize_breakdown_text || 'R5,000 in cash and R5,000 in studio equipment. Split evenly if you enter as a group.'}
+            {comp?.prize_breakdown_text || 'R5,000 in cash and R5,000 in studio equipment. Split evenly if you enter as a group.'} Delivered 3 to 5 days after the final.
           </p>
           <p className="text-xs lg:text-sm text-white/70 mt-3 leading-relaxed">
             <span className="text-lime-300 font-semibold">Runner-up:</span> 6 months of Feelz Machine Premium.{' '}
@@ -789,7 +789,7 @@ export default function SchoolSessionsPage() {
         <Panel tone="judging" className="flex items-start space-x-3">
           <ThumbsUp className="w-4 h-4 text-lime-400 flex-shrink-0 mt-0.5" />
           <p className="text-xs lg:text-base text-white/50 leading-relaxed">
-            <span className="text-white font-semibold">Your votes pick the top 20.</span> The judges cut them to 10 and pick the winner <span className="text-white font-semibold">live on the stream</span>. Post your cover on TikTok and rally votes.
+            <span className="text-white font-semibold">Your votes pick the top 20.</span> The judges and everyone watching cut them to 10, and the judges pick the winner <span className="text-white font-semibold">live on the stream</span>. Post your cover on TikTok and rally votes.
           </p>
         </Panel>
 
@@ -821,7 +821,7 @@ export default function SchoolSessionsPage() {
                 desc: 'Download the backing track, record your verses over it, and toggle "Enter into Sessions" when you upload.' },
               { key: 'voting', icon: ThumbsUp, title: 'Voting',
                 when: comp?.voting_close_at ? `Ends ${phaseDate(comp.voting_close_at)}` : null,
-                desc: 'The public vote picks the top 20. The judges cut them to 10 and choose the winner, live on the stream.' },
+                desc: 'The public vote picks the top 20. The judges and the live audience cut them to 10, then the judges choose the winner, live on the stream.' },
             ].map((p, i) => {
               const active = eligible && p.key === phase;
               return (

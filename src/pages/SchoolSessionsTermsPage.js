@@ -6,7 +6,7 @@ import { ArrowLeft } from 'lucide-react';
 
 const COMPANY      = 'Feelz Machine';
 const CONTACT      = 'legal@projectfeelz.com';
-const LAST_UPDATED = 'November 2026';
+const LAST_UPDATED = 'December 2026';
 const BASE_URL     = 'https://www.feelzmachine.com';
 
 function Section({ title, children }) {
@@ -61,8 +61,11 @@ export default function SchoolSessionsTermsPage() {
         </Section>
 
         <Section title="4. Judging & Voting">
-          <p>A judging panel selects finalists from all valid entries, and separately decides the competition winner. This decision is final.</p>
-          <p>The public vote (announced as "People's Choice") is a separate, parallel recognition and does not determine or override the judges' decision on finalists or the winner.</p>
+          <p>Sessions is decided in three stages.</p>
+          <p><strong>People's Choice.</strong> Anyone with a {COMPANY} account can vote while voting is open. The 20 entries with the most votes when voting closes go through to the live final.</p>
+          <p><strong>The top 10, live.</strong> In the first round of the live final, the judging panel and the live audience vote together, and each counts for half. An act's score is 50 times its share of the judges' votes plus 50 times its share of the audience's votes. The 10 acts with the highest scores become the finalists. Ties go to the act placed higher on People's Choice.</p>
+          <p><strong>The winner and runners-up.</strong> In the final round, the judging panel alone chooses the winner, the runner-up and the second runner-up. The audience can still vote in the final round to name a crowd favourite, but those votes do not decide any prize. The judges' decision is final.</p>
+          <p>Each account gets its votes once; using more than one account to vote, or any other attempt to manipulate a vote, can lead to the votes being removed and the entry disqualified.</p>
         </Section>
 
         <Section title="5. Prizes">
@@ -75,6 +78,8 @@ export default function SchoolSessionsTermsPage() {
           <p>The winner also receives one song recorded professionally in Steve C-SA's studio, at no cost to them. The winner picks the song. Steve C-SA features on the hook and produces the recording, and it is released on {COMPANY}.</p>
           <p>That recording is released as a collaboration, and the split is set now, before anyone enters, so nothing is sprung on the winner later: <strong className="text-white/70">65% to the winner</strong>, <strong className="text-white/70">20% to Steve C-SA</strong> for the feature, the production and the studio, and <strong className="text-white/70">15% to Epsilon</strong>, who made the Season 1 instrumental that Sessions is built on. The split covers money the recording earns and runs for three years from release, after which the full 100% returns to the winner. The winner keeps all of the songwriting, and {COMPANY} waives its usual platform fee on that recording. The winner signs a short agreement setting all of this out before the session.</p>
           <p>The VIP card, a seat in a judging round, is a separate prize open to anyone with a {COMPANY} account, awarded on how many people they bring to the platform. You do not have to enter a cover to earn one. The number of cards available each season and the thresholds are shown on the Sessions page and may change between seasons.</p>
+          <p>The runner-up receives 6 months of {COMPANY} Premium and the second runner-up receives 3 months of {COMPANY} Premium.</p>
+          <p><strong>When prizes arrive.</strong> The winner is announced live on the day of the final, but prizes are not handed over on the day. The cash prize and the studio equipment are delivered 3 to 5 days after the final: the equipment is delivered in person, and the cash is paid by bank transfer, which can take a little longer to clear depending on the bank. Premium for the runners-up is switched on within the same period.</p>
           <p>Prizes are paid at {COMPANY}'s reasonable discretion regarding timing and method, and may require the winner (or a guardian, for minors) to provide payment details and identity confirmation before payout. Prizes have no cash-equivalent alternative unless {COMPANY} offers one.</p>
         </Section>
 

@@ -226,7 +226,7 @@ export default function SchoolSessionsVotePage() {
             <p className="text-[11px] font-bold tracking-[0.25em] text-lime-400">COVER COMPETITION · SEASON 1</p>
             <h1 className="text-3xl md:text-5xl font-extrabold leading-tight mt-1">People's Choice</h1>
             <p className="text-sm md:text-base text-white/60 mt-2 max-w-2xl">
-              Your vote decides who goes through. The top {SHORTLIST_SIZE} go to the judges, who cut them to 10 live on the stream and pick the winner on the day.
+              Your vote decides who goes through. The top {SHORTLIST_SIZE} go to the live final, where the judges and everyone watching cut them to 10, and the judges pick the winner.
             </p>
           </div>
           <ol className="grid grid-cols-3 gap-2 md:gap-4 text-center">

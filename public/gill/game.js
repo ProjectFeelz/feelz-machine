@@ -14725,6 +14725,38 @@ BOOTLOG("game_forest.js");
    off. Each kind of tree is one instanced mesh, refilled as you move, so thousands of trees cost a handful
    of draws. You walk between the trunks, not round the crowns. */
 const FOREST = { ready: false, near: [], grass: [], rocks: [], far: null, at: null, trunks: new Map(), busy: false };
+// Nothing pops in or out: where the real trees and grass hand over to their pictures further off there's a band where
+// both are drawn, the real ones fading out as the pictures fade in (dithered, so it costs no sorting), and the far
+// edges thin away to nothing instead of ending on a line. FADE.B is the half-width of that band, in metres.
+const FADE = { B: phone ? 10 : 14,
+  T: { uC: { value: new THREE.Vector2() }, uR: { value: FOREST_NEAR_V() }, uB: { value: phone ? 10 : 14 }, uO: { value: 1e6 } },
+  G: { uC: { value: new THREE.Vector2() }, uR: { value: 80 }, uB: { value: phone ? 10 : 14 }, uO: { value: 1e6 } },
+  GF: { uC: { value: new THREE.Vector2() }, uR: { value: 80 }, uB: { value: phone ? 10 : 14 }, uO: { value: 280 } },
+  K: { uC: { value: new THREE.Vector2() }, uR: { value: 0 }, uB: { value: 25 }, uO: { value: 260 } } };
+function FOREST_NEAR_V() { return phone ? 70 : 110; }
+function fadeMat(mt, U, mode) {
+  const m = mt.clone(), prev = mt.onBeforeCompile, key = mt.customProgramCacheKey ? mt.customProgramCacheKey.bind(mt) : () => "";
+  m.alphaHash = true;
+  m.onBeforeCompile = (sh, r) => { try { if (prev) prev.call(m, sh, r); } catch (e) { } Object.assign(sh.uniforms, { uFC: U.uC, uFR: U.uR, uFB: U.uB, uFO: U.uO });
+    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vFadeW;").replace("#include <begin_vertex>", `#include <begin_vertex>
+      #ifdef USE_INSTANCING
+        vFadeW = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xz;
+      #else
+        vFadeW = (modelMatrix * vec4(transformed, 1.0)).xz;
+      #endif`);
+    const k = mode === "in" ? "clamp((uFR + uFB - d) / (2.0 * uFB), 0.0, 1.0)" : mode === "out" ? "clamp((d - (uFR - uFB)) / (2.0 * uFB), 0.0, 1.0)"
+      : mode === "band" ? "clamp((d - (uFR - uFB)) / (2.0 * uFB), 0.0, 1.0) * clamp((uFO - d) / uFB, 0.0, 1.0)" : "clamp((uFO - d) / uFB, 0.0, 1.0)";
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec2 vFadeW; uniform vec2 uFC; uniform float uFR, uFB, uFO;")
+      .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>
+      { float d = distance(vFadeW, uFC); diffuseColor.a *= ${k}; }`);
+  };
+  m.customProgramCacheKey = () => key() + "|fade-" + mode;
+  m.needsUpdate = true; return m;
+}
+function forestFades() {
+  const on = (list, U, mode) => { for (const t of list || []) { if (!t) continue; for (const im of (t.parts || (t.im ? [t.im] : []))) im.material = Array.isArray(im.material) ? im.material.map(mt => fadeMat(mt, U, mode)) : fadeMat(im.material, U, mode); } };
+  on(FOREST.near, FADE.T, "in"); on(FOREST.far, FADE.T, "out"); on(FOREST.grass, FADE.G, "in"); on(FOREST.grassFar, FADE.GF, "band"); on(FOREST.rocks, FADE.K, "edge");
+}
 const FOREST_NEAR = phone ? 70 : 110, FOREST_FAR = phone ? 330 : 760, FOREST_CELL = 16;
 const forestHash = (i, j, s) => { let h = (i * 73856093) ^ (j * 19349663) ^ (s * 83492791); h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 // how many trees a 16 m patch holds, by the ground under it
@@ -14805,6 +14837,7 @@ async function forestInit() {
   FOREST.far = FOREST.near.map(t => forestImpostor(t, phone ? 1400 : 4600));
   // the grass and bushes too, as pictures of themselves out past where the real ones stop, so the ground reads full
   FOREST.grassFar = FOREST.grass.map(t => forestImpostor(t, phone ? 1500 : 6000));
+  try { forestFades(); } catch (e) { console.warn("fades", e); }
   FOREST.ready = true; FOREST.busy = false; FOREST.at = null;
 }
 function forestImpostor(t, cap) {
@@ -14847,13 +14880,15 @@ function forestFill(cx, cz) {
   forestEach(cx, cz, FOREST_FAR, (x, z, y, r, d, town) => {
     if (FOREST.gone.size && FOREST.gone.has(Math.round(x) + "," + Math.round(z))) return;
     const h = town ? 5 + r * 3.5 : 7 + r * 7, yaw = r * 40, wide = town ? 0.8 + r * 0.3 : 1.05 + r * 0.55;   // full, spreading canopies in the forest; yard trees sized to a house and to Koda
-    if (d < FOREST_NEAR) {
+    const B = FADE.B;
+    if (d < FOREST_NEAR + B) {
       const t = FOREST.near[Math.floor(r * 997) % FOREST.near.length]; if (!t || t.n >= t.parts[0].instanceMatrix.count) return;
       _fQ.setFromAxisAngle(_fUp, yaw); _fS.set(h * wide, h, h * wide); _fP.set(x, y - 0.15, z); _fM.compose(_fP, _fQ, _fS);
       for (const im of t.parts) im.setMatrixAt(t.n, _fM2.multiplyMatrices(_fM, im.userData.base));
       t.n++;
       const key = Math.floor(x / 8) + "," + Math.floor(z / 8); let l = FOREST.trunks.get(key); if (!l) FOREST.trunks.set(key, l = []); l.push(x, z, Math.max(0.3, h * t.trunk));
-    } else {
+    }
+    if (d >= FOREST_NEAR - B) {
       const gi = Math.floor(r * 997) % FOREST.near.length, f = FOREST.far[gi]; if (!f || f.n >= f.im.instanceMatrix.count) return;
       // the same tree, the same size and turn as it will have up close (the cards face every way, so its turn barely shows)
       _fQ.setFromAxisAngle(_fUp, yaw); _fS.set(h * wide, h, h * wide); _fP.set(x, y - 0.15, z); _fM.compose(_fP, _fQ, _fS);
@@ -14862,26 +14897,27 @@ function forestFill(cx, cz) {
   });
   for (const t of FOREST.near) for (const im of t.parts) { im.count = t.n; im.instanceMatrix.needsUpdate = true; }
   for (const f of FOREST.far) if (f) { f.im.count = f.n; f.im.instanceMatrix.needsUpdate = true; }
-  FOREST.at = { x: cx, z: cz }; FOREST.ground = { x: cx, z: cz };   // the ground cover follows on the next frame, so one frame never does both
+  FOREST.at = { x: cx, z: cz }; FOREST.ground = { x: cx, z: cz }; FADE.T.uC.value.set(cx, cz);   // the ground cover follows on the next frame, so one frame never does both
 }
 function forestGround(cx, cz) {
   // grass, ferns and bushes underfoot close by; rocks and boulders on the mountains
   for (const t of FOREST.grass.concat(FOREST.rocks)) t.n = 0;
   const put = (t, x, y, z, w, h, yaw) => { if (!t || !t.parts.length || t.n >= t.parts[0].instanceMatrix.count) return; _fQ.setFromAxisAngle(_fUp, yaw); _fS.set(w, h, w); _fP.set(x, y, z); _fM.compose(_fP, _fQ, _fS); for (const im of t.parts) im.setMatrixAt(t.n, _fM2.multiplyMatrices(_fM, im.userData.base)); t.n++; };
   const GR = phone ? 50 : 80, RR = phone ? 120 : 260, GRF = phone ? 130 : 280;
+  FADE.G.uC.value.set(cx, cz); FADE.G.uR.value = GR; FADE.GF.uC.value.set(cx, cz); FADE.GF.uR.value = GR; FADE.GF.uO.value = GRF; FADE.K.uC.value.set(cx, cz); FADE.K.uO.value = RR;
   for (const f of FOREST.grassFar || []) if (f) f.n = 0;
   for (let j = Math.floor((cz - RR) / 8); j <= Math.floor((cz + RR) / 8); j++) for (let i = Math.floor((cx - RR) / 8); i <= Math.floor((cx + RR) / 8); i++) {
     const x = (i + forestHash(i, j, 11)) * 8, z = (j + forestHash(i, j, 12)) * 8; if (x < 0 || z < 0 || x >= WORLD_W || z >= WORLD_H) continue;
     const k = Math.floor(z / GGH.C) * GGH.w + Math.floor(x / GGH.C), g = GGH.kind[k]; if (!g || GGH.flat[k]) continue;
     const d = Math.hypot(x - cx, z - cz), r = forestHash(i, j, 13), y = terrainAt(x, z);
-    if (d >= GR && d < GRF && (g === "f" || g === "h" || g === "v")) {
+    if (d >= GR - FADE.B && d < GRF && (g === "f" || g === "h" || g === "v")) {
       // out past the real grass: fewer, a little bigger, pictures of the same kinds
       const n = g === "f" ? 5 : 1;   // a thick forest floor
       for (let q = 0; q < n; q++) { const rq = forestHash(i, j, 20 + q), gx = x + (rq - 0.5) * 7, gz = z + (forestHash(i, j, 30 + q) - 0.5) * 7, pick = rq < 0.55 ? 0 : rq < 0.75 ? 1 : rq < 0.85 ? 2 : rq < 0.93 ? 3 : rq < 0.97 ? 4 : 5, f = FOREST.grassFar[pick];
         if (!f || f.n >= f.im.instanceMatrix.count) continue; const h = (pick < 3 ? 0.35 + forestHash(i, j, 40 + q) * 1.1 : 0.6 + forestHash(i, j, 40 + q) * 0.8) * 1.3;
         _fQ.setFromAxisAngle(_fUp, rq * 40); _fS.set(h * 1.3, h, h * 1.3); _fP.set(gx, terrainAt(gx, gz) - 0.03, gz); f.im.setMatrixAt(f.n++, _fM.compose(_fP, _fQ, _fS)); }
     }
-    if (d < GR && (g === "f" || g === "h" || g === "v")) {
+    if (d < GR + FADE.B && (g === "f" || g === "h" || g === "v")) {
       const n = g === "f" ? 6 : 2;
       for (let q = 0; q < n; q++) { const rq = forestHash(i, j, 20 + q), gx = x + (rq - 0.5) * 7, gz = z + (forestHash(i, j, 30 + q) - 0.5) * 7, pick = rq < 0.55 ? 0 : rq < 0.75 ? 1 : rq < 0.85 ? 2 : rq < 0.93 ? 3 : rq < 0.97 ? 4 : 5;
         const h = pick < 3 ? 0.35 + forestHash(i, j, 40 + q) * 1.1 : 0.6 + forestHash(i, j, 40 + q) * 0.8; put(FOREST.grass[pick], gx, terrainAt(gx, gz) - 0.03, gz, h * 1.2, h, rq * 40); }
@@ -15480,6 +15516,18 @@ const INT_KIND = {
   home: { w: 11, d: 9, wall: 0xd9cfc2, floor: 0x8a6a4a, light: 0xffe2b8,
     items: [["couchset", -2.5, 2.2, Math.PI, 0.9], ["tvunit", -2.5, 3.9, Math.PI, 0.9], ["int-rug", -2.5, 2.8, 0, 0.05], ["doublebed", 3.2, 2.4, Math.PI, 1.0], ["wardrobe", 5.0, -0.5, -Math.PI / 2, 2.0],
       ["int-kitchen", -3.8, -3.5, 0, 1.0], ["fridge", -1.6, -3.7, 0, 1.8], ["kitchentable", -2.0, -1.2, 0, 0.8], ["int-bathroom", 3.6, -3.2, 0, 1.6], ["int-lamp", -4.8, 3.6, 0, 1.6], ["int-plant", 0.6, 3.8, 0, 1.2]] },
+  // a big supermarket (the malls): wide aisles of shelves, a wall of coolers, vending by the door, and self checkouts
+  // instead of a till, so you shop and walk out
+  supermarket: { w: 22, d: 18, wall: 0xf1efe8, floor: 0xb8b6b0, light: 0xffffff,
+    items: [...[-6.5, -2.2, 2.2, 6.5].flatMap(x => [-4.8, -3.1, -1.4, 0.3, 2.0].map(z => ["int-grocershelf", x, z, Math.PI / 2, 1.9])),   // full aisles, shelf after shelf
+      ...[-8, -5.6, -3.2, -0.8, 1.6, 4, 6.4].map(x => ["int-cooler", x, -8.3, 0, 2.0]),
+      ["int-vending-drinks", 9.8, -5, -Math.PI / 2, 1.9], ["int-vending-sports", 9.8, -3.8, -Math.PI / 2, 1.9], ["int-vending-snacks", 9.8, -2.6, -Math.PI / 2, 1.9],
+      ["int-selfcheck", -3.5, 6.2, Math.PI, 1.3], ["int-selfcheck", -1.5, 6.2, Math.PI, 1.3], ["int-selfcheck", 2.5, 6.2, Math.PI, 1.3], ["int-plant", -9.8, 7.8, 0, 1.4], ["int-plant", 9.8, 7.8, 0, 1.4]] },
+  // a smart grocer (the shop strips): fewer, tidier shelves, coolers along one wall, a fruit-and-veg table, self checkout
+  grocer: { w: 15, d: 12, wall: 0xf4f0e6, floor: 0x8a6a4a, light: 0xfff4e0,
+    items: [["int-grocershelf", -3.6, -1.0, Math.PI / 2, 1.7], ["int-grocershelf", 0, -1.0, Math.PI / 2, 1.7], ["int-produce", 3.8, 0.4, 0, 1.0],
+      ...[-5.6, -3.4, -1.2, 1.0].map(x => ["int-cooler", x, -5.3, 0, 2.0]), ["int-vending-drinks", 6.8, -4.2, -Math.PI / 2, 1.9],
+      ["int-selfcheck", -2.5, 4.2, Math.PI, 1.3], ["int-selfcheck", -0.5, 4.2, Math.PI, 1.3], ["int-plant", 6.6, 4.6, 0, 1.4]] },
   shop: { w: 12, d: 9, wall: 0xe8e4da, floor: 0x9c9a94, light: 0xffffff,
     items: [["int-shopcounter", 0, -2.6, Math.PI, 1.1], ["int-grocershelf", -4, 1.5, Math.PI / 2, 1.9], ["int-grocershelf", -1.2, 2.5, Math.PI, 1.9], ["int-grocershelf", 1.8, 2.5, Math.PI, 1.9], ["int-cooler", 5.35, 1.6, -Math.PI / 2, 2.0], ["int-cooler", 5.35, 0.1, -Math.PI / 2, 2.0], ["int-vending-drinks", -5.3, -3.0, Math.PI / 2, 1.9], ["int-vending-sports", -5.3, -1.8, Math.PI / 2, 1.9], ["int-vending-snacks", -5.3, -0.6, Math.PI / 2, 1.9], ["int-plant", 5, -3.6, 0, 1.2]] },
   tavern: { w: 13, d: 10, wall: 0x6e4a3a, floor: 0x4a3426, light: 0xffb36b,
@@ -15495,7 +15543,7 @@ const INT_KIND = {
       ...[-4.2, -2.4, -0.6, 1.2, 3.0, 4.8].flatMap(z => [["int-pew", -3.4, z, 0, 1.0], ["int-pew", 3.4, z, 0, 1.0]])] },
 };
 const INT_OF = { rdp: "home", rdp2: "home", matchbox: "home", wendy: "home", townhouse: "home", tuscan: "home", apartments: "home", flats: "home", hostelblock: "home",
-  spaza: "shop", tuckshop: "shop", shopstrip: "shop", mall: "shop", filling: "shop", shebeen: "tavern", studio: "studio", gym: "office", office: "office", warehouse: "office",
+  spaza: "shop", tuckshop: "shop", shopstrip: "grocer", mall: "supermarket", filling: "shop", shebeen: "tavern", studio: "studio", gym: "office", office: "office", warehouse: "office",
   church: "church", clinic: "office", school: "office", library: "office", hospital: "office", firestation: "office", taxirank: "office", trainstation: "office", ghosthouse: "studio" };
 const HOME_TYPES = new Set(["rdp", "rdp2", "matchbox", "wendy", "townhouse", "tuscan", "apartments", "flats", "hostelblock"]);
 const ownsHouse = id => { try { return typeof GILL_OWNS === "function" ? GILL_OWNS(id) : (typeof life !== "undefined" && (life.home === id || (life.props || []).includes(id))); } catch (e) { return false; } };
@@ -15574,7 +15622,7 @@ const ENTER_EVERY = { home: 3, shop: 2, tavern: 2, other: 4 };
 function enterable(h) {
   if (HOME_TYPES.has(h.type) && (ownsHouse(h.id) || mayEnter(h))) return true;
   if (typeof GILL_HOME_SALE === "function" && GILL_HOME_SALE(h).forSale) return true;
-  const kind = HOME_TYPES.has(h.type) ? "home" : INT_OF[h.type] === "shop" ? "shop" : INT_OF[h.type] === "tavern" ? "tavern" : "other";
+  const kind = HOME_TYPES.has(h.type) ? "home" : /shop|grocer|supermarket/.test(INT_OF[h.type]) ? "shop" : INT_OF[h.type] === "tavern" ? "tavern" : "other";
   let n = 0; for (const c of String(h.id)) n = (n * 31 + c.charCodeAt(0)) >>> 0;
   return n % ENTER_EVERY[kind] === 0;
 }
@@ -15617,7 +15665,7 @@ function buildRoom(h) {
   // posters on the walls
   intPosters(room, H);
   // the furniture, as it was left (an old shop layout with a kitchen fridge gets the shop's own coolers)
-  let lay = intLayout(h); if (INT_OF[h.type] === "shop" && lay.some(it => it[0] === "fridge")) lay = K.items.map(it => it.slice());
+  let lay = intLayout(h); if (/shop|grocer|supermarket/.test(INT_OF[h.type]) && lay.some(it => it[0] === "fridge")) lay = K.items.map(it => it.slice());
   for (const it of lay) placeItem(room, it);
   return room;
 }
@@ -15636,6 +15684,26 @@ function intPosters(room, H) {
 }
 intPosters.cache = {};
 /* ---------- shop fittings drawn in code: the drinks cooler and the vending machine ---------- */
+// the shop's own fittings, made here: a self checkout (scan, pay on the screen, go) and a fruit and veg table
+const SHOP_FIT = {
+  "int-selfcheck": () => { const g = new THREE.Group(), body = new THREE.MeshStandardMaterial({ color: 0x2c3a4a, roughness: 0.5, metalness: 0.4 });
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.95, 0.6), body); base.position.y = 0.475; g.add(base);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.05, 0.65), new THREE.MeshStandardMaterial({ color: 0xd9dde3, roughness: 0.3 })); top.position.y = 0.97; g.add(top);
+    const cv = document.createElement("canvas"); cv.width = 128; cv.height = 96; const c = cv.getContext("2d"); c.fillStyle = "#14733a"; c.fillRect(0, 0, 128, 96); c.fillStyle = "#ffd23f"; c.font = "900 20px Inter, Arial"; c.textAlign = "center"; c.fillText("SCAN & GO", 64, 40); c.fillStyle = "#fff"; c.font = "700 13px Inter, Arial"; c.fillText("Tap to pay", 64, 66);
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+    const pole = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.4, 0.06), body); pole.position.set(0, 1.18, -0.2); g.add(pole);
+    const scr = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.36, 0.04), body); scr.position.set(0, 1.42, -0.18); scr.rotation.x = -0.25; g.add(scr);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.32), new THREE.MeshBasicMaterial({ map: t, toneMapped: false })); face.position.set(0, 1.42, -0.155); face.rotation.x = -0.25; g.add(face);
+    return g; },
+  "int-produce": () => { const g = new THREE.Group(), wood = new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.8 });
+    const tbl = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.8, 1.4), wood); tbl.position.y = 0.4; g.add(tbl);
+    const cols = [0xd62a2a, 0xff9a1a, 0xffd84d, 0x7cb342, 0x9b59b6, 0xe0302b];
+    cols.forEach((col, i) => { const crate = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.2, 0.6), wood); crate.position.set(-1 + (i % 3) * 1.0, 0.9, i < 3 ? -0.32 : 0.32); g.add(crate);
+      const fruit = new THREE.InstancedMesh(new THREE.SphereGeometry(0.07, 8, 6), new THREE.MeshStandardMaterial({ color: col, roughness: 0.5 }), 24);
+      for (let k = 0; k < 24; k++) fruit.setMatrixAt(k, new THREE.Matrix4().makeTranslation(crate.position.x - 0.36 + (k % 6) * 0.145, 1.05 + Math.floor(k / 12) * 0.06, crate.position.z - 0.2 + (Math.floor(k / 6) % 2) * 0.2 + (Math.floor(k / 12) * 0.1)));
+      g.add(fruit); });
+    return g; }
+};
 // the church's fittings, made here: wooden pews, the altar under its cloth, the pulpit and the cross
 const _wood = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 });
 const CHURCH_FIT = {
@@ -15709,6 +15777,7 @@ function fittingTemplate(kind) {
 }
 { const _sm = staticModel; staticModel = function (name) {
     if (name === "int-cooler" || /^int-vending/.test(name)) return staticCache[name] || (staticCache[name] = Promise.resolve(fittingTemplate(name === "int-cooler" ? "cooler" : name.replace("int-", ""))));
+    if (SHOP_FIT[name]) return staticCache[name] || (staticCache[name] = Promise.resolve(SHOP_FIT[name]()));
     if (CHURCH_FIT[name]) return staticCache[name] || (staticCache[name] = Promise.resolve(CHURCH_FIT[name]()));
     return _sm.apply(this, arguments); }; }
 async function placeItem(room, it) {
@@ -20330,10 +20399,10 @@ const shelfNear = () => { if (typeof INSIDE === "undefined" || !INSIDE.in || !IN
   if (INSIDE.carry) return null;
   // the nearest one you're at (a shelf and a vending machine side by side: the one you're facing up to)
   const dist = e => Math.hypot(Math.max(0, e.blk.minX - koda.pos.x, koda.pos.x - e.blk.maxX), Math.max(0, e.blk.minZ - koda.pos.z, koda.pos.z - e.blk.maxZ));
-  return INSIDE.in.room.items.filter(e => e.blk && /grocershelf|fridge|shopcounter|cooler|vending/.test(e.it[0]) && dist(e) < 1.4).sort((a, b) => dist(a) - dist(b))[0] || null; };
+  return INSIDE.in.room.items.filter(e => e.blk && /grocershelf|fridge|shopcounter|cooler|vending|selfcheck|produce/.test(e.it[0]) && dist(e) < 1.4).sort((a, b) => dist(a) - dist(b))[0] || null; };
 { const _act = action; action = function () { if (koda && state === "play" && shelfNear()) { const it = shelfNear().it[0]; WEB.shopTab = "buy";
-      WEB.shopCat = /vending-/.test(it) ? (VEND_LOOK[it.replace("int-", "")] || {}).cat : /cooler|fridge/.test(it) ? "drinks" : /grocershelf/.test(it) ? "groceries" : null; webShow(true, "shop"); storeLoad().then(() => WEB.open && webDraw()); return true; } return _act.apply(this, arguments); };
-  const _al = actionLabel; actionLabel = function () { if (koda && state === "play" && shelfNear()) return /shopcounter/.test(shelfNear().it[0]) ? "PAY" : "SHOP"; return _al.apply(this, arguments); }; }
+      WEB.shopCat = /vending-/.test(it) ? (VEND_LOOK[it.replace("int-", "")] || {}).cat : /cooler|fridge/.test(it) ? "drinks" : /grocershelf/.test(it) ? "groceries" : /produce/.test(it) ? "fresh" : null; webShow(true, "shop"); storeLoad().then(() => WEB.open && webDraw()); return true; } return _act.apply(this, arguments); };
+  const _al = actionLabel; actionLabel = function () { if (koda && state === "play" && shelfNear()) return /shopcounter|selfcheck/.test(shelfNear().it[0]) ? "PAY" : "SHOP"; return _al.apply(this, arguments); }; }
 
 /* ---------- round corners, and a car that swings round them ----------
    Where two roads meet, the corner between them is rounded off: the tar and its kerb sweep round in a curve
@@ -21413,9 +21482,19 @@ function gauntMake(kind, S) {
     gauntWall(c, S.x, S.z, across, w, 1.1, mat); const top = gauntWall(c, S.x, S.z, across, w, 0.25, stripe); top.position.y += 0.6; c.blocks.pop();
     for (const k of [-1, 1]) { const x = S.x + sx * side * k, z = S.z + sz * side * k; gauntFoe(c, x, z, [[x, z], [x + Math.sin(S.yaw) * 8, z + Math.cos(S.yaw) * 8], [x, z], [x - Math.sin(S.yaw) * 8, z - Math.cos(S.yaw) * 8]], false); }
     gauntFoe(c, S.x - Math.sin(S.yaw) * 6, S.z - Math.cos(S.yaw) * 6, [[S.x - Math.sin(S.yaw) * 6 + sx * 4, S.z - Math.cos(S.yaw) * 6 + sz * 4], [S.x - Math.sin(S.yaw) * 6 - sx * 4, S.z - Math.cos(S.yaw) * 6 - sz * 4]], false);
+    { const cv = document.createElement("canvas"); cv.width = 512; cv.height = 128; const g2 = cv.getContext("2d"); g2.fillStyle = "#1b0f2b"; g2.fillRect(0, 0, 512, 128); g2.fillStyle = "#7c2bd0"; g2.fillRect(0, 108, 512, 20);
+      g2.fillStyle = "#f3ecff"; g2.font = "900 52px Inter, Arial, sans-serif"; g2.textAlign = "center"; g2.textBaseline = "middle"; g2.fillText("CIRCLE CHECKPOINT", 256, 56);
+      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; const sign = new THREE.Mesh(new THREE.PlaneGeometry(5, 1.25), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, toneMapped: false }));
+      sign.position.set(S.x, groundAt(S.x, S.z) + 2.6, S.z); sign.rotation.y = across + Math.PI / 2; scene.add(sign); c.meshes.push(sign);
+      for (const k of [-1, 1]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 3.2, 8), new THREE.MeshStandardMaterial({ color: 0x2a2530 })); p.position.set(S.x + sx * 2.4 * k, groundAt(S.x, S.z) + 1.6, S.z + sz * 2.4 * k); scene.add(p); c.meshes.push(p); } }
     pushMsg("note", "A Circle checkpoint up ahead. Sneak round it, or take them on.", 5);
   } else if (kind === "gate") {
-    if (!GAUNT.gateMat) GAUNT.gateMat = new THREE.MeshBasicMaterial({ color: 0xb46cff, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
+    // the Veil gate: a shimmering curtain, bright at the foot and thinning upward, with ripples running through it
+    if (!GAUNT.gateMat) { const cv = document.createElement("canvas"); cv.width = 64; cv.height = 256; const g2 = cv.getContext("2d");
+      const gr = g2.createLinearGradient(0, 256, 0, 0); gr.addColorStop(0, "rgba(200,140,255,.9)"); gr.addColorStop(0.5, "rgba(150,80,240,.45)"); gr.addColorStop(1, "rgba(120,60,220,0)"); g2.fillStyle = gr; g2.fillRect(0, 0, 64, 256);
+      for (let y = 0; y < 256; y += 16) { g2.fillStyle = "rgba(255,255,255,.18)"; g2.fillRect(0, y, 64, 3); }
+      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(6, 1);
+      GAUNT.gateMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }); }
     gauntWall(c, S.x, S.z, across, w + 4, 4.5, GAUNT.gateMat);
     // three pylons on the pavement before the gate, numbered, in a jumbled order along the street
     const order = [1, 2, 3].sort(() => Math.random() - 0.5);
@@ -21439,6 +21518,7 @@ function gauntTick(dt) {
   const moved = Math.hypot(koda.pos.x - GAUNT.lx, koda.pos.z - GAUNT.lz); GAUNT.lx = koda.pos.x; GAUNT.lz = koda.pos.z; if (moved < 30) GAUNT.run += moved;
   const inPlace = currentQuad && mission.quads.some(q => q.q === currentQuad && !q.done);
   const c = GAUNT.cur;
+  if (GAUNT.gateMat && GAUNT.gateMat.map) GAUNT.gateMat.map.offset.y = (performance.now() / 4000) % 1;   // the ripples rise up the curtain
   if (c) {
     const d = Math.hypot(c.x - koda.pos.x, c.z - koda.pos.z);
     // the ambush springs when you come close
