@@ -77,3 +77,46 @@ Build features we've agreed to do later. Tick each one off as it ships.
 
 - [ ] The builder inside your own home (today: ACTION picks a piece up and puts it down, LB / RB turn it)
 - [ ] Meshy models for the shop fittings: a glass-door drinks cooler and a vending machine (today they're drawn in code)
+
+## The code-built world (the big one)
+
+- [ ] Every building, interior fitting, prop, animal, crop, NPC body and road drawn in code, copied from the Meshy models so each one keeps its look. Cars, Koda and the other players stay as real 3D models (Meshy is better at those)
+- [ ] Goal: the whole city loads fast and runs on a Raspberry Pi. Build one building type first, measure the load time and frame rate against the model, then roll out
+- [ ] Our own rigging system for people and animals, built in code, so the pipeline needs no Meshy or Mixamo for characters
+- [ ] Vehicle stickers and liveries painted onto the car body itself (a marked area of the body takes the decal, the way a chroma key does), never floating beside it. Pass over every car in the catalogue
+- [ ] Every car broken into parts (doors, lights, interior, seats). Each seat tagged with a sitting pose, and the driver's hands placed on the wheel, checked car by car
+
+## Buildings you walk into
+
+- [ ] No more circles on the ground or beaming into buildings (cars keep how they work today)
+- [ ] Real shop interiors behind real open doorways: walk in, walk the aisles, ACTION at a shelf opens that aisle on the shop's site, walk out. No till needed
+- [ ] Shops modelled after real kinds of store: a corner store (like a 7-Eleven), a big supermarket (like a ShopRite), a smart grocer (like a Woolworths), restaurants
+- [ ] Physical doors on every building, open or closed. People not allowed in a private place are kept out at the door
+- [ ] A church interior with pews in rows, an aisle, an altar and coloured windows (a first one is now drawn in code); later a Meshy set with a proper budget (3,000 to 5,000 credits)
+- [ ] Bank interior, and every other kind of building looking like what it is inside
+
+## Streaming and speed
+
+- [ ] A full 360 degree ring round you is always built: wherever you turn or jump, it's already standing. Only the far distance is pictures
+- [ ] Final speed pass: measure when you'll reach each spot and how long it takes to build, and slow you down only when needed (a first version now eases the car off)
+- [ ] Mountain boulders and the maze that disappear depending on where you look: find the cause with a test drive
+- [ ] Roads: old road edges showing through new ones (double kerbs), and the minimap showing joins instead of one continuous street grid
+
+## Co-op and racing
+
+- [ ] Co-op cars: everyone drives their own car (no passenger seats), so there's no shimmer between two copies of one car
+- [ ] Racing: start a race on the spot with friends, and race spots on the map to drive to for different kinds of race
+
+## Farming and food (a full session)
+
+- [ ] Lots of our own crops and foods, each drawn in code: enough variety that nobody needs to go elsewhere
+- [ ] Every crop growable from seed and pickable in the fields
+
+## The game on its own
+
+- [ ] Position G.I.L.L. as the safe GTA alternative for kids: no swearing, no violence, a safe Roblox alternative too. Landing page and search pages written for parents
+- [ ] The game as its own install, split out the way Retail was, then wrapped for Android first (Play Store), Apple after
+
+## Lumu and the gang (its own game, later)
+
+- [ ] Not part of G.I.L.L.: its own game in the same universe. Plot to decide (maybe Dr. Nyoga takes the kids, with a twist). The family solves it together, switching between characters and using each one's powers

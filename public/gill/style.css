@@ -657,3 +657,7 @@ body.no-build #buildBtn, body.no-build #worldsBtn, body.no-build #btnBuildHud { 
 #pause .pause-bar.closed { width: auto !important; bottom: auto !important; overflow: visible !important; }
 #pause .pause-bar.closed ~ #mapLegend { left: calc(10px + env(safe-area-inset-left)) !important; top: 58px !important; }
 @media (max-height: 600px) { #pause .pause-bar.closed ~ #mapLegend { max-height: calc(100% - 100px); } }
+
+/* messages: on the page itself, above the dashboard and touch controls (under a panel they move to the top) */
+.msgs.msgs-float { position: fixed; z-index: 40; }
+.msgs.msgs-float.msgs-top { z-index: 95; }
