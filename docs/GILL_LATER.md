@@ -100,6 +100,9 @@ Build features we've agreed to do later. Tick each one off as it ships.
 - [ ] A full 360 degree ring round you is always built: wherever you turn or jump, it's already standing. Only the far distance is pictures
 - [ ] Final speed pass: measure when you'll reach each spot and how long it takes to build, and slow you down only when needed (a first version now eases the car off)
 - [ ] Mountain boulders and the maze that disappear depending on where you look: find the cause with a test drive
+- [ ] Everything fades in instead of popping: trees, grass, mountains, rocks and buildings grow or fade in over a second, and the far pictures cross-fade into the real models (cars too)
+- [ ] Traffic that drives whole routes: cars leave by driving off somewhere out of sight and new ones come in from far away, never turning round in view
+- [ ] Keep: plants growing through the off-road trails (a nice quirk)
 - [ ] Roads: old road edges showing through new ones (double kerbs), and the minimap showing joins instead of one continuous street grid
 
 ## Co-op and racing

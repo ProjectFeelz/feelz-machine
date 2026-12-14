@@ -661,3 +661,18 @@ body.no-build #buildBtn, body.no-build #worldsBtn, body.no-build #btnBuildHud { 
 /* messages: on the page itself, above the dashboard and touch controls (under a panel they move to the top) */
 .msgs.msgs-float { position: fixed; z-index: 40; }
 .msgs.msgs-float.msgs-top { z-index: 95; }
+
+/* the map's legend: down the right-hand side, small icons, every kind on screen at once (names beside them) */
+#pause #mapLegend, #pause .pause-bar:not(.closed) ~ #mapLegend, #pause .pause-bar.closed ~ #mapLegend {
+  left: auto !important; right: calc(14px + env(safe-area-inset-right)) !important; top: calc(12px + env(safe-area-inset-top)) !important;
+  display: flex !important; flex-direction: column; flex-wrap: wrap-reverse; align-content: flex-start; gap: 5px 8px !important;
+  max-height: calc(100% - 200px) !important; }
+#pause #mapLegend .lg { flex-direction: row-reverse; justify-content: flex-start; }
+#pause #mapLegend .ic { width: 30px !important; height: 30px !important; font-size: 14px !important; border-width: 1.5px; }
+#pause #mapLegend .nm { display: block !important; position: static !important; font-size: 11px !important; padding: 3px 7px !important; }
+#pause #mapLegend .tip { display: none !important; }
+@media (max-height: 600px) {
+  #pause #mapLegend .ic { width: 26px !important; height: 26px !important; font-size: 12px !important; }
+  #pause #mapLegend .nm { display: none !important; }
+  #pause #mapLegend .lg:hover .nm, #pause #mapLegend .lg:focus-within .nm { display: block !important; position: absolute !important; right: 34px; white-space: nowrap; }
+}

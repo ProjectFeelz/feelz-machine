@@ -7,10 +7,13 @@
 //   ShowControls     the host's buttons: run the order from 20 down to 1, spotlight an act, fire the cues,
 //                    open and close voting, move to the final 10, crown the winner.
 //   JudgePad         a judge's phone: their votes, tap to vote, tap again to take it back.
-// Database side: supabase/sessions_voting_v2.sql and supabase/sessions_live_show.sql.
+//   CrowdPad         everyone watching: 3 votes a round, the same as a judge, without leaving the stream.
+// Scoring on the night: half the judges, half the audience (see score() below and supabase/sessions_live_crowd.sql).
+// Every act can be played right here: the play buttons on the host's controls and the pads play the entry's song.
+// Database side: supabase/sessions_voting_v2.sql, supabase/sessions_live_show.sql and supabase/sessions_live_crowd.sql.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Radio, Check, Lock, Trophy, Crown, Mic2, Sparkles, Zap, Eye, SkipForward, RotateCcw, Loader, Volume2, VolumeX } from 'lucide-react';
+import { Radio, Check, Lock, Trophy, Crown, Mic2, Sparkles, Zap, Eye, SkipForward, RotateCcw, Loader, Volume2, VolumeX, Play, Pause, Users } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import useSchoolSessions from '../hooks/useSchoolSessions';
 
@@ -43,6 +46,38 @@ export const SOUND = {
   winner() { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, i * 0.16, i === 5 ? 1.6 : 0.4, 'sawtooth', 0.08)); [262, 330, 392].forEach(f => tone(f, 0.8, 1.8, 'triangle', 0.1)); },
 };
 
+/* ---------- hearing an act: one player for the whole page ---------- */
+const PREVIEW = { el: null, id: null, subs: new Set() };
+function previewTell() { PREVIEW.subs.forEach(f => f(PREVIEW.id && PREVIEW.el && !PREVIEW.el.paused ? PREVIEW.id : null)); }
+export function previewPlay(entry) {
+  const url = entry?.track?.file_url; if (!url) return;
+  if (!PREVIEW.el) { PREVIEW.el = new Audio(); PREVIEW.el.addEventListener('ended', () => { PREVIEW.id = null; previewTell(); }); PREVIEW.el.addEventListener('pause', previewTell); PREVIEW.el.addEventListener('play', previewTell); }
+  if (PREVIEW.id === entry.id && !PREVIEW.el.paused) { PREVIEW.el.pause(); return; }
+  if (PREVIEW.id !== entry.id) { PREVIEW.el.src = url; PREVIEW.id = entry.id; }
+  PREVIEW.el.play().catch(() => {});
+}
+export function previewStop() { if (PREVIEW.el) PREVIEW.el.pause(); }
+export function usePlaying() {
+  const [id, setId] = useState(null);
+  useEffect(() => { PREVIEW.subs.add(setId); return () => { PREVIEW.subs.delete(setId); }; }, []);
+  return id;
+}
+function PlayBtn({ e, big = false }) {
+  const playing = usePlaying() === e.id;
+  if (!e?.track?.file_url) return null;
+  return (
+    <button onClick={ev => { ev.stopPropagation(); previewPlay(e); }} aria-label={playing ? 'Pause' : 'Play the song'}
+      className={`${big ? 'w-11 h-11' : 'w-9 h-9'} rounded-full flex items-center justify-center flex-shrink-0 ${playing ? 'bg-lime-400 text-black' : 'bg-white/10 text-white'}`}>
+      {playing ? <Pause className={big ? 'w-5 h-5' : 'w-4 h-4'} /> : <Play className={`${big ? 'w-5 h-5' : 'w-4 h-4'} ml-0.5`} />}
+    </button>
+  );
+}
+
+// The night's score: half the judges, half the audience. 100 points shared between the acts.
+export function score(id, tally, crowd, tj, ta) {
+  return (tj ? 50 * (tally[id] || 0) / tj : 0) + (ta ? 50 * (crowd[id] || 0) / ta : 0);
+}
+
 /* ---------- the live state ---------- */
 export function useSessionsLive(compId, { onVote, onCue } = {}) {
   const [state, setState] = useState(null);
@@ -55,9 +90,10 @@ export function useSessionsLive(compId, { onVote, onCue } = {}) {
     if (!compId) return;
     const { data } = await supabase
       .from('school_sessions_entries')
-      .select('id, entrant_full_name, is_finalist, is_winner, is_group, song:school_sessions_shortlist_songs(title), track:tracks(title, cover_artwork_url), members:school_sessions_entry_members(member_name)')
+      .select('id, entrant_full_name, is_finalist, is_winner, is_group, is_rejected, song:school_sessions_shortlist_songs(title), track:tracks(title, cover_artwork_url, file_url), members:school_sessions_entry_members(member_name)')
       .eq('competition_id', compId);
-    setEntries(data || []);
+    // a rejected entry is out of the running, so it never takes a place in the top 20
+    setEntries((data || []).filter(e => !e.is_rejected));
     const { data: counts } = await supabase.rpc('get_school_sessions_vote_counts', { p_competition_id: compId });
     const m = {}; (counts || []).forEach(c => { m[c.entry_id] = Number(c.votes); }); setPublicVotes(m);
   }, [compId]);
@@ -98,9 +134,13 @@ export function useSessionsLive(compId, { onVote, onCue } = {}) {
     return [...list].sort((a, b) => pcRank[a.id] - pcRank[b.id]);
   }, [entries, pcRank]);
   const tally = useMemo(() => { const m = {}; (state?.tally || []).forEach(t => { m[t.entry_id] = Number(t.votes); }); return m; }, [state]);
+  const crowd = useMemo(() => { const m = {}; (state?.crowd || []).forEach(t => { m[t.entry_id] = Number(t.votes); }); return m; }, [state]);
+  const tj = useMemo(() => Object.values(tally).reduce((a, b) => a + b, 0), [tally]);
+  const ta = useMemo(() => Object.values(crowd).reduce((a, b) => a + b, 0), [crowd]);
+  const pts = useCallback(id => score(id, tally, crowd, tj, ta), [tally, crowd, tj, ta]);
   const byId = useMemo(() => Object.fromEntries(entries.map(e => [e.id, e])), [entries]);
 
-  return { state, setState: take, entries, ballot, tally, publicVotes, pcRank, byId, reload: loadEntries, poll };
+  return { state, setState: take, entries, ballot, tally, crowd, tj, ta, pts, publicVotes, pcRank, byId, reload: loadEntries, poll };
 }
 
 /* ---------- confetti and pops ---------- */
@@ -154,7 +194,7 @@ const song = e => e?.song?.title || e?.track?.title || '';
 
 /* ---------- the picture ---------- */
 export function ShowScreen({ live, big = false, sound = false }) {
-  const { state, ballot, tally, pcRank, byId } = live;
+  const { state, ballot, tally, crowd, pts, pcRank, byId } = live;
   const [pops, setPops] = useState([]);      // { key, entryId, judge }
   const [bumps, setBumps] = useState({});    // entryId -> key, to replay the bump animation
   const [moment, setMoment] = useState(null); // 'drumroll' | 'winner' | 'reveal' | 'spotlight'
@@ -180,8 +220,9 @@ export function ShowScreen({ live, big = false, sound = false }) {
 
   if (!state) return null;
   const stage = state.stage ? byId[state.stage] : null;
-  const ranked = [...ballot].sort((a, b) => (tally[b.id] || 0) - (tally[a.id] || 0) || pcRank[a.id] - pcRank[b.id]);
-  const top = ranked.length ? (tally[ranked[0].id] || 0) : 0;
+  const ranked = [...ballot].sort((a, b) => pts(b.id) - pts(a.id) || pcRank[a.id] - pcRank[b.id]);
+  const top = ranked.length ? pts(ranked[0].id) : 0;
+  const P = id => Math.round(pts(id));
   const showList = ranked.slice(0, big ? 10 : 6);
   const crowned = state.cue === 'winner' && stage;
   const T = big ? { h1: 'text-5xl', name: 'text-3xl', sub: 'text-lg', num: 'text-5xl', card: 'p-4', cover: 64 } : { h1: 'text-xl', name: 'text-sm', sub: 'text-xs', num: 'text-2xl', card: 'p-2.5', cover: 40 };
@@ -198,7 +239,7 @@ export function ShowScreen({ live, big = false, sound = false }) {
           <h2 className={`${T.h1} font-extrabold leading-tight`}>{crowned ? 'Your winner' : state.round > 1 ? 'The final 10' : 'The top 20'}</h2>
         </div>
         {state.open
-          ? <span className={`flex items-center gap-1.5 font-bold text-red-300 bg-red-500/15 rounded-full ${big ? 'text-base px-4 py-2' : 'text-[10px] px-2.5 py-1'}`}><Radio className={`${big ? 'w-5 h-5' : 'w-3 h-3'} animate-pulse`} />JUDGES VOTING</span>
+          ? <span className={`flex items-center gap-1.5 font-bold text-red-300 bg-red-500/15 rounded-full ${big ? 'text-base px-4 py-2' : 'text-[10px] px-2.5 py-1'}`}><Radio className={`${big ? 'w-5 h-5' : 'w-3 h-3'} animate-pulse`} />VOTING OPEN</span>
           : <span className={`flex items-center gap-1.5 font-bold text-white/50 bg-white/5 rounded-full ${big ? 'text-base px-4 py-2' : 'text-[10px] px-2.5 py-1'}`}><Lock className={big ? 'w-5 h-5' : 'w-3 h-3'} />{state.judges_voted ? 'VOTES IN' : 'STARTING SOON'}</span>}
       </div>
 
@@ -212,8 +253,8 @@ export function ShowScreen({ live, big = false, sound = false }) {
             <p className={`${big ? 'text-2xl' : 'text-xs'} text-white/55 truncate`}>{song(stage)}</p>
           </div>
           <div className="text-right">
-            <p className={`${big ? 'text-8xl' : 'text-3xl'} font-black tabular-nums leading-none ${bumps[stage.id] ? 'ss-bump' : ''}`} key={bumps[stage.id]}>{tally[stage.id] || 0}</p>
-            <p className={`${big ? 'text-lg' : 'text-[10px]'} text-white/50`}>judges' votes</p>
+            <p className={`${big ? 'text-8xl' : 'text-3xl'} font-black tabular-nums leading-none ${bumps[stage.id] ? 'ss-bump' : ''}`} key={bumps[stage.id]}>{P(stage.id)}</p>
+            <p className={`${big ? 'text-lg' : 'text-[10px]'} text-white/50`}>points · {tally[stage.id] || 0} judges · {crowd[stage.id] || 0} audience</p>
           </div>
           {pops.filter(p => p.entryId === stage.id).map(p => (
             <span key={p.key} className={`absolute top-2 ${big ? 'right-48' : 'right-20'}`}>
@@ -227,7 +268,7 @@ export function ShowScreen({ live, big = false, sound = false }) {
       {/* the leaderboard */}
       <div className={big ? 'grid grid-cols-2 gap-3' : 'space-y-2'}>
         {showList.map((e, i) => {
-          const v = tally[e.id] || 0, pct = top ? (v / top) * 100 : 0, lead = v > 0 && v === top, popHere = pops.filter(p => p.entryId === e.id && e.id !== state.stage);
+          const v = P(e.id), pct = top ? (pts(e.id) / top) * 100 : 0, lead = v > 0 && pts(e.id) === top, popHere = pops.filter(p => p.entryId === e.id && e.id !== state.stage);
           return (
             <div key={e.id + (moment === 'reveal' ? state.cue_at : '')} className={`relative overflow-visible rounded-2xl border ${lead ? 'border-lime-400/60' : 'border-white/[0.08]'} bg-white/[0.03] ${moment === 'reveal' ? 'ss-in' : ''}`}
               style={moment === 'reveal' ? { animationDelay: `${i * 0.18}s` } : undefined}>
@@ -237,7 +278,7 @@ export function ShowScreen({ live, big = false, sound = false }) {
                 <Cover e={e} size={T.cover} />
                 <div className="flex-1 min-w-0">
                   <p className={`${T.name} font-bold truncate`}>{lead && <Trophy className={`inline mr-1 text-lime-400 ${big ? 'w-6 h-6' : 'w-3.5 h-3.5'}`} />}{who(e)}</p>
-                  <p className={`${T.sub} text-white/45 truncate`}>{song(e)}</p>
+                  <p className={`${T.sub} text-white/45 truncate`}>{song(e)} · {tally[e.id] || 0} judges · {crowd[e.id] || 0} audience</p>
                 </div>
                 <span className={`${T.num} font-black tabular-nums`}>{v}</span>
               </div>
@@ -252,6 +293,7 @@ export function ShowScreen({ live, big = false, sound = false }) {
         })}
       </div>
       {!showList.length && <p className="text-white/40 text-sm">The acts appear here when the show starts.</p>}
+      <p className={`${big ? 'text-base mt-5' : 'text-[10px] mt-3'} text-white/40`}>Points: half from the judges, half from everyone watching. Every act starts on 0 and the board moves as the votes come in.</p>
 
       {/* the moments */}
       {moment === 'drumroll' && (
@@ -284,8 +326,9 @@ export function useShowLive(compId) {
 
 /* ---------- the host's buttons ---------- */
 export function ShowControls({ live, compId }) {
-  const { state, ballot, tally, pcRank } = live;
+  const { state, ballot, tally, crowd, pts, pcRank, byId } = live;
   const [busy, setBusy] = useState(null), [err, setErr] = useState('');
+  const [autoPlay, setAutoPlay] = useState(true);
   if (!state?.admin) return null;
   const order = [...ballot].sort((a, b) => pcRank[b.id] - pcRank[a.id]);   // from 20 down to 1
   const at = order.findIndex(e => e.id === state.stage);
@@ -296,8 +339,9 @@ export function ShowControls({ live, compId }) {
     if (name === 'admin_sessions_next_round' || name === 'admin_sessions_crown') live.reload();
     setBusy(null);
   };
-  const cue = (c, entry) => call('admin_sessions_cue', { p_competition_id: compId, p_cue: c, p_entry_id: entry || null }, c + (entry || ''));
-  const leader = [...ballot].sort((a, b) => (tally[b.id] || 0) - (tally[a.id] || 0))[0];
+  const cue = (c, entry) => { if (c === 'spotlight' && entry && autoPlay && byId[entry]) { previewStop(); previewPlay(byId[entry]); } return call('admin_sessions_cue', { p_competition_id: compId, p_cue: c, p_entry_id: entry || null }, c + (entry || '')); };
+  const leader = [...ballot].sort((a, b) => pts(b.id) - pts(a.id))[0];
+  const onStage = state.stage ? byId[state.stage] : null;
   const Btn = ({ onClick, label, icon: I, tone = 'plain', k }) => (
     <button onClick={onClick} disabled={!!busy} className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-3 text-xs font-bold disabled:opacity-50 ${tone === 'lime' ? 'bg-lime-400 text-black' : tone === 'red' ? 'bg-red-500 text-white' : tone === 'gold' ? 'bg-yellow-300 text-black' : 'border border-white/15 text-white/80'}`}>
       {busy === k ? <Loader className="w-4 h-4 animate-spin" /> : I && <I className="w-4 h-4" />}{label}
@@ -310,6 +354,15 @@ export function ShowControls({ live, compId }) {
         <p className="text-sm font-bold">Host controls · round {state.round}</p>
         <a href="/sessions/live/screen" target="_blank" rel="noreferrer" className="text-xs text-lime-400 font-semibold">Open the OBS screen</a>
       </div>
+      {/* the act on stage, and its song: plays here, so the stream hears it (OBS takes the desktop sound) */}
+      <div className="flex items-center gap-3 rounded-xl bg-black/40 border border-white/[0.08] p-2.5">
+        {onStage ? <PlayBtn e={onStage} big /> : <span className="w-11 h-11 rounded-full bg-white/5 flex-shrink-0" />}
+        <div className="flex-1 min-w-0">
+          <p className="text-[10px] font-bold tracking-widest text-white/40">ON STAGE</p>
+          <p className="text-sm font-bold truncate">{onStage ? `${who(onStage)} · ${song(onStage)}` : 'Nobody yet. Press Start.'}</p>
+        </div>
+        <label className="flex items-center gap-1.5 text-[11px] text-white/60 flex-shrink-0"><input type="checkbox" checked={autoPlay} onChange={e => setAutoPlay(e.target.checked)} />Play each act's song when it goes on stage</label>
+      </div>
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {state.open ? <Btn k="close" label="Close voting" icon={Lock} onClick={() => call('admin_sessions_live', { p_competition_id: compId, p_open: false, p_reset: false }, 'close')} />
           : <Btn k="open" tone="red" label="Open voting" icon={Radio} onClick={() => call('admin_sessions_live', { p_competition_id: compId, p_open: true, p_reset: false }, 'open')} />}
@@ -320,19 +373,21 @@ export function ShowControls({ live, compId }) {
         <Btn k="reveal" label="Reveal the board" icon={Eye} onClick={() => cue('reveal')} />
         <Btn k="clear" label="Clear the stage" icon={RotateCcw} onClick={() => cue('clear')} />
         {state.round === 1
-          ? <Btn k="next" label="Final 10 from these votes" icon={Mic2} onClick={() => { if (window.confirm('Make the 10 acts with the most judges’ votes the finalists, clear the votes and start the final round?')) call('admin_sessions_next_round', { p_competition_id: compId, p_keep: 10 }, 'next'); }} />
+          ? <Btn k="next" label="Final 10 from these votes" icon={Mic2} onClick={() => { if (window.confirm('Make the 10 acts with the most points (half judges, half audience) the finalists, clear the votes and start the final round?')) call('admin_sessions_next_round', { p_competition_id: compId, p_keep: 10 }, 'next'); }} />
           : <Btn k="crown" tone="gold" label={leader ? `Crown ${who(leader).split(' ')[0]}` : 'Crown'} icon={Crown} onClick={() => { if (leader && window.confirm(`Crown ${who(leader)} the winner? This marks them as the winner on the entry.`)) call('admin_sessions_crown', { p_competition_id: compId, p_entry_id: leader.id }, 'crown'); }} />}
         <Btn k="reset" label="Clear votes" icon={RotateCcw} onClick={() => { if (window.confirm('Clear every judges’ vote in this round?')) call('admin_sessions_live', { p_competition_id: compId, p_open: state.open, p_reset: true }, 'reset'); }} />
       </div>
       {err && <p className="text-xs text-red-400">{err}</p>}
       <div>
-        <p className="text-[11px] text-white/40 mb-2">Running order, People's Choice {order.length ? `#${pcRank[order[0].id]} down to #${pcRank[order[order.length - 1].id]}` : ''}. Tap an act to put it on stage.</p>
-        <div className="flex flex-wrap gap-1.5">
+        <p className="text-[11px] text-white/40 mb-2">Running order, People's Choice {order.length ? `#${pcRank[order[0].id]} down to #${pcRank[order[order.length - 1].id]}` : ''}. Play to hear an act here; Stage puts it on stage.</p>
+        <div className="grid sm:grid-cols-2 gap-1.5">
           {order.map(e => (
-            <button key={e.id} onClick={() => cue('spotlight', e.id)} disabled={!!busy}
-              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold ${state.stage === e.id ? 'bg-lime-400 text-black' : 'bg-white/[0.06] text-white/70'}`}>
-              #{pcRank[e.id]} {who(e).split(' ')[0]}{tally[e.id] ? ` · ${tally[e.id]}` : ''}
-            </button>
+            <div key={e.id} className={`flex items-center gap-2 rounded-lg p-1.5 ${state.stage === e.id ? 'bg-lime-400/15 border border-lime-400/50' : 'bg-white/[0.04]'}`}>
+              <PlayBtn e={e} />
+              <span className="flex-1 min-w-0 text-[12px] font-semibold truncate">#{pcRank[e.id]} {who(e)}<span className="text-white/40"> · {Math.round(pts(e.id))} pts</span></span>
+              <button onClick={() => cue('spotlight', e.id)} disabled={!!busy}
+                className={`px-2.5 py-1.5 rounded-md text-[11px] font-bold flex-shrink-0 ${state.stage === e.id ? 'bg-lime-400 text-black' : 'border border-white/15 text-white/80'}`}>{state.stage === e.id ? 'On stage' : 'Stage'}</button>
+            </div>
           ))}
         </div>
       </div>
@@ -367,18 +422,67 @@ export function JudgePad({ live }) {
         {list.map(e => {
           const on = mine.has(e.id), here = state.stage === e.id;
           return (
-            <button key={e.id} onClick={() => toggle(e)} disabled={!state.open || busy === e.id || (!on && left <= 0)}
-              className={`w-full flex items-center gap-3 rounded-xl p-2.5 text-left border ${on ? 'border-lime-400 bg-lime-400/10' : here ? 'border-white/30 bg-white/[0.05]' : 'border-white/[0.06]'} disabled:opacity-60`}>
+            <div key={e.id} className={`w-full flex items-center gap-3 rounded-xl p-2.5 text-left border ${on ? 'border-lime-400 bg-lime-400/10' : here ? 'border-white/30 bg-white/[0.05]' : 'border-white/[0.06]'}`}>
+              <PlayBtn e={e} />
               <span className="w-8 text-xs font-bold text-white/40">#{pcRank[e.id]}</span>
               <span className="flex-1 min-w-0">
                 <span className="block text-sm font-bold truncate">{who(e)}{here && <span className="ml-2 text-[10px] text-lime-300">ON STAGE</span>}</span>
                 <span className="block text-[11px] text-white/40 truncate">{song(e)}</span>
               </span>
               <span className="text-sm font-black tabular-nums text-white/60 mr-1">{tally[e.id] || 0}</span>
-              <span className={`w-10 h-10 rounded-lg flex items-center justify-center ${on ? 'bg-lime-400 text-black' : 'border border-white/20 text-white/70'}`}>
+              <button onClick={() => toggle(e)} disabled={!state.open || busy === e.id || (!on && left <= 0)}
+                className={`w-12 h-10 rounded-lg flex items-center justify-center disabled:opacity-50 ${on ? 'bg-lime-400 text-black' : 'border border-white/20 text-white/70'}`}>
                 {busy === e.id ? <Loader className="w-4 h-4 animate-spin" /> : on ? <Check className="w-5 h-5" /> : <span className="text-[11px] font-bold">Vote</span>}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- everyone watching: vote without leaving the stream ---------- */
+export function CrowdPad({ live }) {
+  const { state, ballot, crowd, pts, pcRank } = live;
+  const [busy, setBusy] = useState(null), [err, setErr] = useState('');
+  if (!state || state.judge) return null;
+  const mine = new Set(state.crowd_mine || []), per = state.per_judge || 3, left = per - mine.size;
+  const toggle = async (e) => {
+    if (!state.signed_in) { window.location.href = `/login?redirect=${encodeURIComponent(window.location.pathname)}`; return; }
+    setErr(''); setBusy(e.id);
+    const { data, error } = await supabase.rpc('sessions_live_crowd_vote', { p_entry_id: e.id, p_on: !mine.has(e.id) });
+    if (error) setErr(error.message); else live.setState(data);
+    setBusy(null);
+  };
+  const list = [...ballot].sort((a, b) => (state.stage === b.id) - (state.stage === a.id) || pcRank[b.id] - pcRank[a.id]);
+  return (
+    <div className="rounded-2xl border border-lime-400/25 bg-lime-400/[0.04] p-4 space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="text-sm font-bold flex items-center gap-2"><Users className="w-4 h-4 text-lime-400" />Your votes tonight</p>
+        <span className="flex gap-1.5">{Array.from({ length: per }).map((_, i) => <span key={i} className={`w-3.5 h-3.5 rounded-full ${i < mine.size ? 'bg-lime-400' : 'border border-white/30'}`} />)}</span>
+      </div>
+      <p className={`text-xs ${state.open ? 'text-lime-300' : 'text-white/45'}`}>
+        {!state.signed_in ? 'Sign in to vote. Everyone watching gets ' + per + ' votes a round, and the audience counts for half the score.'
+          : state.open ? (left > 0 ? `${left} of ${per} left. Tap Vote, tap again to take it back. The audience counts for half the score.` : 'All your votes are in. Tap one to take it back.')
+            : 'Voting opens when the host opens it. Play any act to hear it now.'}
+      </p>
+      {err && <p className="text-xs text-red-400">{err}</p>}
+      <div className="space-y-1.5">
+        {list.map(e => {
+          const on = mine.has(e.id), here = state.stage === e.id;
+          return (
+            <div key={e.id} className={`flex items-center gap-3 rounded-xl p-2.5 border ${on ? 'border-lime-400 bg-lime-400/10' : here ? 'border-white/30 bg-white/[0.05]' : 'border-white/[0.06]'}`}>
+              <PlayBtn e={e} />
+              <span className="flex-1 min-w-0">
+                <span className="block text-sm font-bold truncate">{who(e)}{here && <span className="ml-2 text-[10px] text-lime-300">ON STAGE</span>}</span>
+                <span className="block text-[11px] text-white/40 truncate">#{pcRank[e.id]} People's Choice · {Math.round(pts(e.id))} pts · {crowd[e.id] || 0} audience votes</span>
               </span>
-            </button>
+              <button onClick={() => toggle(e)} disabled={(state.signed_in && !state.open) || busy === e.id || (!on && left <= 0 && state.signed_in)}
+                className={`w-14 h-10 rounded-lg flex items-center justify-center disabled:opacity-50 ${on ? 'bg-lime-400 text-black' : 'border border-white/20 text-white/80'}`}>
+                {busy === e.id ? <Loader className="w-4 h-4 animate-spin" /> : on ? <Check className="w-5 h-5" /> : <span className="text-[11px] font-bold">Vote</span>}
+              </button>
+            </div>
           );
         })}
       </div>
@@ -411,6 +515,7 @@ export function SessionsStreamPanel() {
       </div>
       <ShowControls live={live} compId={comp.id} />
       <JudgePad live={live} />
+      <CrowdPad live={live} />
       <ShowScreen live={live} sound={sound} />
     </div>
   );

@@ -8627,7 +8627,9 @@ function gatherable() {
   if (nearBlocks(x, z, 2.5).some(b => b.prop === "debris")) return "metal";
   if (ridgeAt(x, z) > 0.2 || nearBlocks(x, z, 2).some(b => b.prop === "rocks") || placed.some(m => (m.rec.kind === "rock" || m.rec.kind === "boulder") && Math.hypot(m.rec.x - x, m.rec.z - z) < 3.5)) return "stone";
   // sand only with the shovel in your hands, so picking a crop or a stone never fills your pockets with sand
-  if (onSand(x, z) && typeof holding === "function" && holding() === "shovel" && !(typeof cropNear === "function" && cropNear())) return "sand";
+  // only on real sand (the desert), only with the shovel in hand, and never when a crop is right there
+  const sandy = GG ? GGR.at(x, z) === "d" : onSand(x, z);
+  if (sandy && life.sel != null && HOTBAR[life.sel] === "shovel" && !(typeof cropNear === "function" && cropNear())) return "sand";
   return null;
 }
 function updateGather(dt, holding) {
@@ -10324,7 +10326,7 @@ const HOVER = 0.42;   // how high a car floats: low enough that its underglow li
 // Every car its own paint: light bodies take a colour, coloured ones turn round the wheel.
 // Taxis are mostly the white you know.
 // No plain greys: a grey car reads as an unfinished model, so silver is the palest it gets.
-const CAR_PAINTS = ["#efe7d6", "#e8dcc2", "#b9c4d0", "#2a2f3a", "#141518", "#b3121c", "#e0452b", "#1e3a8a", "#2f6fd6",
+const CAR_PAINTS = ["#e8d6a8", "#d9c08a", "#b9c4d0", "#2a2f3a", "#141518", "#b3121c", "#e0452b", "#1e3a8a", "#2f6fd6",
   "#0f5132", "#2e7d32", "#f2b544", "#ffd84d", "#6b2b7a", "#d1c3a1", "#7d1d2c", "#38bdf8", "#ff7a1a", "#5c3d2e", "#ff5d8f", "#14b8a6"];
 const WARM_WHITES = ["#f3ead6", "#efe2c6", "#f6efe0", "#e9dcc0", "#f1e6cf"];
 function paintCar(m, kind, paint) {
@@ -10638,9 +10640,13 @@ function cabinDriver() {
 // Meshy made these left-hand drive; they are mirrored to right-hand drive
 const LHD_MODELS = new Set(["v-jetta", "v-citi", "v-corolla", "v-bus", "v-ambulance", "v-truck", "v-fire"]);
 // Cars on the street come in every colour, not only the one they were made in. Service cars keep their livery.
-const FIXED_LIVERY = new Set(["v-police", "v-ambulance", "v-fire", "v-bus", "v-heli", "v-plane"]);
+const FIXED_LIVERY = new Set(["v-fire", "v-bus", "v-heli", "v-plane"]);
+// the cars that come in white from the model get a warm colour instead: white reads badly in the game
+const NOT_WHITE = { "v-police": "#e8d6a8", "v-ambulance": "#f2c230" };
 async function makeCar(kind, paint) {
-  if (!paint && !FIXED_LIVERY.has(kind.m)) paint = kind.m === "v-quantum" && Math.random() < 0.6 ? "#efe7d6" : CAR_PAINTS[Math.floor(Math.random() * CAR_PAINTS.length)];
+  if (paint && /^#(f[0-9a-f]){3}$|^#(e[89a-f]){3}$/i.test(paint)) paint = "#e8d6a8";   // an old white paint job comes out beige
+  if (!paint && NOT_WHITE[kind.m]) paint = NOT_WHITE[kind.m];
+  if (!paint && !FIXED_LIVERY.has(kind.m)) paint = kind.m === "v-quantum" && Math.random() < 0.6 ? "#f2c230" : CAR_PAINTS[Math.floor(Math.random() * CAR_PAINTS.length)];
   const src = await staticModel(kind.m); if (!src) return null;
   const m = src.clone(true), box = new THREE.Box3().setFromObject(m), size = box.getSize(new THREE.Vector3());
   // Meshy made them nose towards -x; turned so the nose points along +z, the way Koda faces.
@@ -10954,6 +10960,7 @@ function spotOnNet(x, z, rMin, rMax) {
     { camera.getWorldDirection(_spV); const vx = p.x - camera.position.x, vz = p.z - camera.position.z, L = Math.hypot(vx, vz) || 1; if ((vx * _spV.x + vz * _spV.z) / L / (Math.hypot(_spV.x, _spV.z) || 1) > 0.05) continue; }   // behind you or square off to the side, never anywhere you could be looking
     // never on top of another car: at least 30 m from any on the same stretch, 12 m from any at all
     if (TRAFFIC.some(c => c.e && Math.hypot(c.g.position.x - p.x, c.g.position.z - p.z) < (c.e === e ? 30 : 12))) continue;
+    if (PARKED_CARS.some(o => Math.hypot((o.g ? o.g.position.x : o.x) - p.x, (o.g ? o.g.position.z : o.z) - p.z) < 9)) continue;   // never on top of a parked car
     return { e, s, dir: Math.random() < 0.5 ? 1 : -1 };
   }
   return null;
@@ -10977,7 +10984,9 @@ function nextEdge(c) { c.stopDone = null; c.stopT = 0;
     // straight on is likeliest; turning off a big road into a smaller one is rare
     return { en, dir, w: (turn < 0.5 ? 3 : turn < 2.2 ? 1.2 : 0.2) * flow * (flow < here ? 0.35 : 1) };
   });
-  if (!opts.length) { c.dir = -c.dir; return; }   // a dead end: turn round
+  if (!opts.length) {   // a dead end: out of sight it goes off somewhere else; in plain view it turns round
+    if (koda && !onScreen(c.g.position.x, c.g.position.y + 1, c.g.position.z, 4)) { const sp = spotOnNet(koda.pos.x, koda.pos.z, 130, 200); if (sp) { placeOnNet(c, sp); c.v = c.speed * 0.8; return; } }
+    c.dir = -c.dir; return; }
   let r = Math.random() * opts.reduce((n, o) => n + o.w, 0), pick = opts[0];
   for (const o of opts) { r -= o.w; if (r <= 0) { pick = o; break; } }
   c.e = pick.en.e; c.dir = pick.dir; c.s = pick.dir > 0 ? 0 : c.e.len;
@@ -11049,7 +11058,7 @@ async function updateTraffic(dt) {
       else if (near < 12) want = Math.min(want, 3); }
     // you, in your car or on foot: in front of it, or right beside it on a turn, it stops and waits (never drives through you)
     if (koda) { const ox = koda.pos.x - cx, oz = koda.pos.z - cz, a = ox * fx + oz * fz, sd = Math.abs(ox * fz - oz * fx), d = Math.hypot(ox, oz);
-      if ((a > -0.5 && a < 7.5 && sd < (driving ? 3.4 : 2.4)) || d < (driving ? 4.2 : 2.6)) want = 0; else if (a > 0 && a < 14 && sd < 3.4) want = Math.min(want, 2.5); }
+      if ((a > -0.5 && a < 7.5 && sd < (driving ? 3.4 : 2.4)) || (!driving && d < 2.6) || (driving && a > -1 && d < 3.2)) want = 0; else if (a > 0 && a < 14 && sd < 3.4) want = Math.min(want, 2.5); }
     // stuck behind you in your car: a couple of seconds, then the driver hoots (and again if you still don't move)
     if (driving && koda) { const ox = koda.pos.x - cx, oz = koda.pos.z - cz, a = ox * fx + oz * fz, sd = Math.abs(ox * fz - oz * fx);
       const stuck = a > 0 && a < 16 && sd < 2.8 && Math.abs(driving.v || 0) < 1 && (c.v || 0) < 0.6;
@@ -11315,7 +11324,7 @@ window.GILL_CARS = { TRAFFIC, PARKED_CARS, NET, carAction, lightFor, get driving
    (your Feelz Machine account when signed in, this device otherwise): call one to wherever you
    stand from the BAG. The prices are the server's; these only show them. */
 const CAR_PRICE = { "v-scooter": 1500, "v-bakkie": 4500, "v-citi": 2500, "v-jetta": 3000, "v-polo": 3500, "v-corolla": 3500, "v-golf": 4000, "v-kombi": 5000, "v-quantum": 6000 };
-const STORE_PAINTS = ["#f4f4f2", "#c0c3c8", "#141518", "#b3121c", "#e0452b", "#ff7a1a", "#ffd84d", "#2e7d32", "#14b8a6", "#38bdf8", "#1e3a8a", "#6b2b7a", "#ff5d8f", "#d1c3a1"];
+const STORE_PAINTS = ["#e8d6a8", "#c0c3c8", "#141518", "#b3121c", "#e0452b", "#ff7a1a", "#ffd84d", "#2e7d32", "#14b8a6", "#38bdf8", "#1e3a8a", "#6b2b7a", "#ff5d8f", "#d1c3a1"];
 let storeOpen = false;
 function garage() { return life.garage || (life.garage = []); }
 function carStoreHTML() {
@@ -12716,7 +12725,7 @@ async function placeDealer() {
   // bunting across the forecourt
   const flags = ["#e0452b", "#f2b544", "#2fb7a8", "#3a86ff", "#e94f8b"];
   for (let i = 0; i < 18; i++) { const f = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.45, 3), new THREE.MeshBasicMaterial({ color: flags[i % flags.length] })); f.rotation.x = Math.PI; f.position.set(spot.x - 8.5 + i, y + 4.3 - Math.sin(i / 17 * Math.PI) * 0.8, spot.z); scene.add(f); }
-  const show = ["v-citi", "v-golf", "v-polo", "v-quantum"], paints = ["#e0452b", "#ffd84d", "#38bdf8", "#f4f4f2"];
+  const show = ["v-citi", "v-golf", "v-polo", "v-quantum"], paints = ["#e0452b", "#ffd84d", "#38bdf8", "#e8d6a8"];
   for (let i = 0; i < show.length; i++) {
     const kind = CAR_KINDS.find(k => k.m === show[i]); if (!kind) continue;
     const car = await makeCar(kind, paints[i]); if (!car) continue;
@@ -17043,6 +17052,7 @@ const streetOf = h => h.town + "|" + String(h.address || "").replace(/^\d+[a-z]?
   ggMake = async function (h) {
     const batch = h.batch;
     try { await _mk(h); } finally {
+      h.tried = true;
       if (batch) { if (h.made) { h.made.mesh.visible = false; batch.ready.push(h); } if (--batch.left <= 0) cityReveal(batch); }
       else if (h.made && h.shown === false) h.shown = true;
     }
@@ -17073,7 +17083,7 @@ ggStreamTick = function (dt) {
     if (sp > 0.8) { CITY2.fx = CITY2.vx / sp; CITY2.fz = CITY2.vz / sp; }
     else if (typeof camera !== "undefined") { const f = new THREE.Vector3(); camera.getWorldDirection(f); const l = Math.hypot(f.x, f.z) || 1; CITY2.fx = f.x / l; CITY2.fz = f.z / l; }
   }
-  if ((ggT -= dt) > 0) return; ggT = 0.3;
+  if ((ggT -= dt) > 0) return; ggT = PRELOAD.on ? 0.02 : 0.3;
   const sp = Math.min(40, Math.hypot(CITY2.vx, CITY2.vz)), p = { x: koda.pos.x + CITY2.vx * Math.min(1, sp / 40) * CITY2.AHEAD, z: koda.pos.z + CITY2.vz * Math.min(1, sp / 40) * CITY2.AHEAD };
   p.x = koda.pos.x + CITY2.vx * CITY2.AHEAD; p.z = koda.pos.z + CITY2.vz * CITY2.AHEAD;   // where you'll be in a few seconds
   for (const h of GG_HOUSES) if (h.made && !h.batch && cityReach(h, p) > GG_R + 60 && Math.hypot(h.x - koda.pos.x, h.z - koda.pos.z) > GG_R * 0.8) ggUnmake(h);
@@ -17090,8 +17100,9 @@ ggStreamTick = function (dt) {
   for (const h of take) { h.batch = batch; h.shown = false; }
   ggQueue = take.length;
   // built a few a frame, so the frame rate holds while a street goes up
-  const q = take.slice(), worker = async () => { while (q.length) { const h = q.shift(); try { await ggMake(h); } finally { ggQueue--; } await new Promise(r => requestAnimationFrame(r)); } };
-  for (let i = 0; i < (phone ? 2 : 4); i++) worker();
+  // while the loading screen is up nobody's playing yet, so it builds flat out: twice the builders, no waiting a frame
+  const rush = PRELOAD.on, q = take.slice(), worker = async () => { while (q.length) { const h = q.shift(); try { await ggMake(h); } finally { ggQueue--; } if (!rush) await new Promise(r => requestAnimationFrame(r)); } };
+  for (let i = 0; i < (phone ? 2 : 4) * (rush ? 2 : 1); i++) worker();
 };
 // pictures you can reach are solid: a box the size of the building, until the real one stands there
 function citySolidTick() {
@@ -17137,7 +17148,7 @@ function fwyMake() {
   const cab = new THREE.BoxGeometry(1.7, 0.7, 2.2); cab.translate(0, 1.55, -0.2);
   FWY.body = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({ color: 0xffffff }), FWY.N);
   FWY.cab = new THREE.InstancedMesh(cab, new THREE.MeshLambertMaterial({ color: 0x1c2430 }), FWY.N);
-  const paints = [0xe8e8e8, 0x1d1d22, 0xb9bec7, 0x8c1b1b, 0x1f3a6b, 0xf2f2f0, 0x3c4a3e, 0xc9a227];
+  const paints = [0xe0452b, 0x1d1d22, 0xb9bec7, 0x8c1b1b, 0x1f3a6b, 0xe8d6a8, 0x3c4a3e, 0xc9a227, 0x2f6fd6, 0x2e7d32, 0xffd84d];   // no white: white reads badly in the game
   const col = new THREE.Color();
   for (let i = 0; i < FWY.N; i++) { FWY.cars[i].col = new THREE.Color(paints[Math.floor(rnd() * paints.length)]); FWY.body.setColorAt(i, FWY.cars[i].col); }   // each car keeps its own paint
   for (const m of [FWY.body, FWY.cab]) { m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); }
@@ -17146,7 +17157,7 @@ function fwyMake() {
 // of road under the copy, at the same spot, going the same way. No spare car, no hand-off (the copy just goes).
 // The paint a real car takes when it takes over from a far copy, so the car you saw coming is the same colour up close
 function carRecolour(car, col) {
-  if (!car || !car.body || FIXED_LIVERY.has(car.kind.m)) return;
+  if (!car || !car.body || FIXED_LIVERY.has(car.kind.m) || NOT_WHITE[car.kind.m]) return;
   car.body.traverse(o => { const U = o.userData && o.userData.lampU; if (U && U.uPaint) { U.uPaint.value.copy(col); U.uPaintOn.value = 1; } });
   car.paint = "#" + col.getHexString();
 }
@@ -17159,6 +17170,7 @@ function fwyHandOff(x, z, hx, hz) {
     for (let i = 1; i < e.pts.length; i++) { const [ax, az] = e.pts[i - 1], [bx, bz] = e.pts[i], vx = bx - ax, vz = bz - az, L2 = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L2)), dd = Math.hypot(ax + vx * t - x, az + vz * t - z);
       if (dd < e.width / 2 + 3 && (!best || dd < best.d)) { const L = Math.sqrt(L2); best = { d: dd, e, s: e.cum[i - 1] + t * L, dir: (vx * hx + vz * hz) >= 0 ? 1 : -1 }; } } }
   if (!best) return false;
+  { const p0 = edgeAt(best.e, best.s); if (TRAFFIC.concat(PARKED_CARS).some(o => o !== spare && Math.hypot((o.g ? o.g.position.x : o.x) - p0.x, (o.g ? o.g.position.z : o.z) - p0.z) < 10)) return false; }   // something's already there
   fwyHandOff.car = spare; spare.e = best.e; spare.s = best.s; spare.dir = best.dir; spare.v = spare.speed = (FWY.SPEED[(best.e.road && best.e.road.cls)] || 15) * 0.9; spare.wait = 0;
   const p = edgeAt(best.e, best.s); spare.g.position.set(p.x, terrainAt(p.x, p.z), p.z);
   return true;
@@ -17180,7 +17192,7 @@ function fwyTick(dt) {
     while (c.seg > 0 && q.cum[c.seg] > c.s) c.seg--;
     const a = P[c.seg], b = P[c.seg + 1], segL = (q.cum[c.seg + 1] - q.cum[c.seg]) || 1, t = (c.s - q.cum[c.seg]) / segL;
     const ux = (b[0] - a[0]) / segL, uz = (b[1] - a[1]) / segL;
-    const x = a[0] + (b[0] - a[0]) * t - uz * c.lane * c.dir, z = a[1] + (b[1] - a[1]) * t + ux * c.lane * c.dir;   // keep left
+    const x = a[0] + (b[0] - a[0]) * t + uz * c.lane * c.dir, z = a[1] + (b[1] - a[1]) * t - ux * c.lane * c.dir;   // keep left, the same side the real cars drive on
     const d = Math.hypot(x - px, z - pz);
     // coming into the real traffic's range: a real car takes its place, right there, going the same way, so a car
     // you saw on the horizon is still there when you reach it (and you can stop it or take it)
@@ -17189,8 +17201,7 @@ function fwyTick(dt) {
     // inside the real traffic's range a copy that found no real car to take its place still drives on (it's far
     // enough off to pass for one) and only thins out right up close
     if ((c.real && d < FWY.NEAR) || d > FWY.FAR) continue;
-    if (d < 70) { if (!c.near) c.near = !onScreen(x, terrainAt(x, z) + 1, z, 3) ? 2 : 1; if (c.near === 2) continue; if (!onScreen(x, terrainAt(x, z) + 1, z, 3)) { c.near = 2; continue; } }   // a copy you can see drives on past you; one you can't is let go
-    else c.near = 0;
+    if (d < FWY.NEAR - 15) continue;   // up close only the real cars are drawn: a copy never shows as a block
     if (d < 600 || (i + FWY.k) % 12 === 0 || !c.yt) { const ty = terrainAt(x, z); c.y = c.yt ? c.y + (ty - c.y) * Math.min(1, dt * 8) : ty; c.yt = 1; }   // follows the land smoothly
     _fq.setFromAxisAngle(_fy, Math.atan2(ux * c.dir, uz * c.dir)); _fp.set(x, c.y, z);
     _fm.compose(_fp, _fq, _fs); FWY.body.setMatrixAt(n, _fm); FWY.cab.setMatrixAt(n, _fm); if (c.col) FWY.body.setColorAt(n, c.col); n++;   // its colour goes with it to whichever slot it's drawn in this frame
@@ -20326,7 +20337,7 @@ function cornerLegs(n) {
 // the rounded corner between two neighbouring ways out: the sharp corner P where their edges meet, and the arc
 function cornerFillet(A, B, n, R, out) {
   let gap = B.a - A.a; if (gap <= 0) gap += Math.PI * 2;
-  if (gap < 0.6 || gap > 2.8) return null;   // every corner from a sharp V (35 degrees) to a gentle bend (160): only a near-straight run keeps its plain edge
+  if (gap < 1.05 || gap > 2.1) return null;   // every corner from a sharp V (35 degrees) to a gentle bend (160): only a near-straight run keeps its plain edge
   const side = (d, toward) => { const nx = -d.dz, nz = d.dx; return nx * toward.dx + nz * toward.dz > 0 ? [nx, nz] : [-nx, -nz]; };
   const nA = side(A, B), nB = side(B, A);
   const meet = (oa, ob) => {   // where line A (pushed out oa) crosses line B (pushed out ob)
@@ -20351,14 +20362,14 @@ function cornersBuild() {
   const parts = { kerb: { pos: [], idx: [], uv: [] }, road: { pos: [], idx: [], uv: [] } };
   for (const n of NETo.nodes) {
     const legs = cornerLegs(n); if (legs.length < 2) continue;
-    const turns = legs.length >= 3 || Math.abs(Math.cos(legs[0].a - legs[1].a)) < 0.96;   // a junction, or any bend you'd see
+    const turns = legs.length >= 3 || Math.abs(Math.cos(legs[0].a - legs[1].a)) < 0.85;   // a junction, or any bend you'd see
     if (!turns) continue;
     CORNER.nodes.push({ x: n.x, z: n.z, legs, r: Math.max(...legs.map(l => l.w)) / 2 + CORNER.R + 2 });
     for (let i = 0; i < legs.length; i++) {
       const A = legs[i], B = legs[(i + 1) % legs.length];
       // the biggest curve that fits: wide for a gentle bend, tighter where the roads meet at a sharp angle or are short
       let gp = B.a - A.a; if (gp <= 0) gp += Math.PI * 2;
-      const Rs = (gp > 2.1 ? [CORNER.R * 2.2, CORNER.R * 1.5] : []).concat([CORNER.R, CORNER.R * 0.6, CORNER.R * 0.35]);
+      const Rs = [CORNER.R, CORNER.R * 0.6, CORNER.R * 0.35];
       const Rk = Rs.find(R => cornerFillet(A, B, n, R, 0) && cornerFillet(A, B, n, R, 0.6)); if (!Rk) continue;
       for (const [key, out, y] of [["kerb", 0.6, 0.03], ["road", 0, 0.05]]) {
         const f = cornerFillet(A, B, n, Rk, out); if (!f) continue;
@@ -20496,6 +20507,8 @@ async function stationBuild(k) {
   const MOUTH = STATION.LEN / 2 + 8, grassM = new THREE.MeshStandardMaterial({ color: 0x9cb85a, roughness: 1 }), arch = new THREE.MeshBasicMaterial({ color: 0x030304 });
   S.mouth = MOUTH;
   for (const end of [-1, 1]) {
+    // never on a road: where a street runs past this end, there's no portal or rise (the line just runs on down)
+    { let onR = false; for (let u = MOUTH - 6; u <= MOUTH + 42 && !onR; u += 3) for (const v of [-14, -7, 0, 7, 14]) { const [x, z] = S.P(end * u, S.tv + v); if (onRoad(x, z, 1.5)) { onR = true; break; } } if (onR) continue; }
     // the rise over the tunnel, its face flush with the portal
     const hill = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2), grassM); hill.scale.set(22, 7.5, 15);
     { const [x, z] = S.P(end * (MOUTH + 20), S.tv); hill.position.set(x, ty - 0.4, z); hill.rotation.y = S.yaw; hill.receiveShadow = true; g.add(hill); }
@@ -21613,7 +21626,7 @@ addEventListener("visibilitychange", () => { if (document.hidden) cloudPush(true
    Starting free roam, the screen waits, with a bar filling up, until the buildings round where you start are all
    standing, the forest and the traffic are in. Then you're let in. And driving faster than the city can come up
    ahead of you, the car eases off a little until it has caught up, so you never arrive somewhere half built. */
-const PRELOAD = { el: null, on: false, t0: 0, MAX: 60 };
+const PRELOAD = { el: null, on: false, t0: 0, MAX: 150 };
 function preloadShow() {
   if (!GG) return;
   if (!PRELOAD.el) { const el = document.createElement("div"); el.id = "preload";
@@ -21625,11 +21638,12 @@ function preloadShow() {
 function preloadTick() {
   if (!PRELOAD.on || !koda) return;
   const R = GG_R * 0.9, near = GG_HOUSES.filter(h => !h.gone && h.type !== "trafficlight" && Math.hypot(h.x - koda.pos.x, h.z - koda.pos.z) < R);
-  const done = near.filter(h => h.made && !h.busy && !h.batch).length, n = near.length || 1;
+  const done = near.filter(h => !h.busy && !h.batch && (h.made || h.tried)).length, n = near.length || 1;
   const forest = typeof FOREST === "undefined" || FOREST.ready, cars = typeof TRAFFIC === "undefined" || TRAFFIC.length >= Math.min(4, typeof ggCars === "function" ? ggCars() : 4);
   const f = Math.min(1, done / n) * 0.8 + (forest ? 0.1 : 0) + (cars ? 0.1 : 0), secs = (performance.now() - PRELOAD.t0) / 1000;
   PRELOAD.el.querySelector("i").style.width = Math.round(f * 100) + "%"; PRELOAD.el.querySelector(".pl-t").textContent = Math.round(f * 100) + "%";
-  if (f >= 0.97 || secs > PRELOAD.MAX) { PRELOAD.on = false; PRELOAD.el.style.display = "none"; lastT = performance.now(); }
+  // the buildings are what matter; the trees and traffic follow within seconds
+  if (f >= 0.97 || (done / n >= 0.97 && secs > 15) || secs > PRELOAD.MAX) { PRELOAD.on = false; PRELOAD.el.style.display = "none"; lastT = performance.now(); }
 }
 { const _sf = startFreeRoam; startFreeRoam = function () { const r = _sf.apply(this, arguments); preloadShow(); return r; }; }
 setInterval(() => { try { preloadTick(); } catch (e) { } }, 250);

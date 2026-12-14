@@ -1,7 +1,8 @@
 // src/pages/SessionsLivePage.js
 // /sessions/live: the Sessions final.
 //   Everyone sees the show: the act on stage, the judges' leaderboard, a pop for every vote, and the moments.
-//   A judge also gets their voting pad (3 votes by default), the host also gets the show controls.
+//   Everyone watching gets 3 votes a round (the audience is half the score), a judge also gets their voting pad,
+//   the host also gets the show controls.
 // /sessions/live/screen: the same show full size with sound and nothing else around it, for OBS.
 // The pieces live in src/components/SessionsShow.js.
 
@@ -11,7 +12,7 @@ import { Loader } from 'lucide-react';
 import { screen as track } from '../utils/track';
 import { useAuth } from '../contexts/AuthContext';
 import useSchoolSessions from '../hooks/useSchoolSessions';
-import { ShowScreen, ShowControls, JudgePad, SoundToggle, useShowLive } from '../components/SessionsShow';
+import { ShowScreen, ShowControls, JudgePad, CrowdPad, SoundToggle, useShowLive } from '../components/SessionsShow';
 
 export default function SessionsLivePage() {
   React.useEffect(() => track('sessions_live'), []);
@@ -44,8 +45,9 @@ export default function SessionsLivePage() {
         </div>
         <ShowControls live={live} compId={comp.id} />
         <JudgePad live={live} />
+        <CrowdPad live={live} />
         <ShowScreen live={live} sound={sound} />
-        {!user && <p className="text-xs text-white/35">Judges: <Link to={`/login?redirect=${encodeURIComponent('/sessions/live')}`} className="text-lime-400">sign in</Link> to vote.</p>}
+        {!user && <p className="text-xs text-white/35"><Link to={`/login?redirect=${encodeURIComponent('/sessions/live')}`} className="text-lime-400">Sign in</Link> to vote.</p>}
       </div>
     </div>
   );

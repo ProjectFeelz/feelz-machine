@@ -7,7 +7,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
-import { GraduationCap, Loader, Play, Check, ThumbsUp, Trophy, Search, Share2, Radio, Undo2, Clock } from 'lucide-react';
+import { GraduationCap, Loader, Play, Check, ThumbsUp, Trophy, Search, Share2, Radio, Undo2, Clock, Flame } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { screen } from '../utils/track';
 import TikTokEmbed from '../components/TikTokEmbed';
@@ -15,6 +15,36 @@ import { useAuth } from '../contexts/AuthContext';
 import useSchoolSessions from '../hooks/useSchoolSessions';
 
 const SHORTLIST_SIZE = 20;   // mirrors school_sessions_config.shortlist_size; this only draws the line
+
+// How hot an entry is right now: how close it is to the leader, lifted by the votes it picked up while this page
+// has been open. Drawn as a thermometer beside each entry.
+function heatOf(votes, top, gained) {
+  const share = top > 0 ? votes / top : 0;
+  return Math.max(0.04, Math.min(1, share * 0.8 + Math.min(1, gained / 5) * 0.35));
+}
+const HEAT_WORD = h => h > 0.85 ? 'ON FIRE' : h > 0.6 ? 'HOT' : h > 0.35 ? 'WARM' : h > 0.15 ? 'RISING' : 'COLD';
+function HeatMeter({ heat, gained, vertical = true }) {
+  const pct = Math.round(heat * 100);
+  const grad = 'linear-gradient(0deg, #38bdf8 0%, #a3e635 35%, #facc15 60%, #fb923c 78%, #ef4444 100%)';
+  if (!vertical) return (
+    <div className="flex items-center gap-2">
+      <Flame className={`w-4 h-4 flex-shrink-0 ${heat > 0.6 ? 'text-orange-400' : 'text-white/30'}`} />
+      <div className="flex-1 h-2.5 rounded-full bg-white/[0.06] overflow-hidden"><div className="h-full rounded-full transition-all duration-1000" style={{ width: `${pct}%`, background: grad.replace('0deg', '90deg') }} /></div>
+      <span className="text-[10px] font-black tracking-wider text-white/60 w-14 text-right">{HEAT_WORD(heat)}</span>
+    </div>
+  );
+  return (
+    <div className="h-full flex flex-col items-center gap-2 rounded-2xl border border-white/[0.08] bg-white/[0.03] py-4">
+      <Flame className={`w-6 h-6 ${heat > 0.6 ? 'text-orange-400 animate-pulse' : 'text-white/30'}`} />
+      <div className="relative flex-1 w-5 min-h-[160px] rounded-full bg-white/[0.06] overflow-hidden">
+        <div className="absolute inset-x-0 bottom-0 rounded-full transition-all duration-1000 ease-out" style={{ height: `${pct}%`, background: grad, backgroundSize: '100% 260px', backgroundPosition: 'bottom' }} />
+        {[25, 50, 75].map(t => <span key={t} className="absolute inset-x-0 h-px bg-black/40" style={{ bottom: `${t}%` }} />)}
+      </div>
+      <span className="text-[11px] font-black tracking-wider">{HEAT_WORD(heat)}</span>
+      {gained > 0 && <span className="text-[10px] font-bold text-lime-400">+{gained} just now</span>}
+    </div>
+  );
+}
 
 function phaseFromDates(comp) {
   if (!comp) return 'unknown';
@@ -45,6 +75,7 @@ export default function SchoolSessionsVotePage() {
   const gate = useSchoolSessions();
   const [entries, setEntries] = useState([]);
   const [voteCounts, setVoteCounts] = useState({});
+  const firstCounts = React.useRef(null);   // the counts when this page opened: what came in since is the heat
   const [mine, setMine] = useState({ allowance: 1, judge: false, entries: [] });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(null);
@@ -62,6 +93,7 @@ export default function SchoolSessionsVotePage() {
     const { data: counts } = await supabase.rpc('get_school_sessions_vote_counts', { p_competition_id: comp.id });
     const map = {};
     (counts || []).forEach(c => { map[c.entry_id] = Number(c.votes); });
+    if (!firstCounts.current) firstCounts.current = map;
     setVoteCounts(map);
   }, [comp?.id]);
 
@@ -160,7 +192,7 @@ export default function SchoolSessionsVotePage() {
 
   return (
     <div className="min-h-screen bg-black text-white">
-      <div className="px-4 md:px-0 pt-6 pb-36 max-w-2xl mx-auto space-y-5">
+      <div className="px-4 md:px-6 pt-6 pb-36 max-w-5xl mx-auto space-y-5">
 
         {/* header: on a phone the voting badge sits under the name, clear of the app's floating buttons (live, bell, profile) */}
         <div className="flex flex-col items-start gap-2 md:flex-row md:items-center md:justify-between">
@@ -189,19 +221,20 @@ export default function SchoolSessionsVotePage() {
         )}
 
         {/* title and how it works */}
-        <div className="rounded-3xl border border-white/[0.08] bg-gradient-to-br from-lime-400/[0.12] to-transparent p-5 space-y-4">
+        <div className="rounded-3xl border border-white/[0.08] bg-gradient-to-br from-lime-400/[0.14] via-lime-400/[0.04] to-transparent p-5 md:p-8 space-y-5">
           <div>
-            <h1 className="text-2xl md:text-3xl font-extrabold leading-tight">People's Choice</h1>
-            <p className="text-sm text-white/60 mt-1">
+            <p className="text-[11px] font-bold tracking-[0.25em] text-lime-400">COVER COMPETITION · SEASON 1</p>
+            <h1 className="text-3xl md:text-5xl font-extrabold leading-tight mt-1">People's Choice</h1>
+            <p className="text-sm md:text-base text-white/60 mt-2 max-w-2xl">
               Your vote decides who goes through. The top {SHORTLIST_SIZE} go to the judges, who cut them to 10 live on the stream and pick the winner on the day.
             </p>
           </div>
-          <ol className="grid grid-cols-3 gap-2 text-center">
+          <ol className="grid grid-cols-3 gap-2 md:gap-4 text-center">
             {[['1', 'Watch', 'Tap play on a cover'], ['2', 'Vote', 'Tap the green Vote button'], ['3', 'Share', 'Send it to your people']].map(([n, t, s]) => (
-              <li key={n} className="rounded-xl bg-black/40 border border-white/[0.06] px-2 py-3">
-                <span className="mx-auto w-7 h-7 rounded-full bg-lime-400 text-black text-sm font-extrabold flex items-center justify-center">{n}</span>
-                <p className="text-xs font-bold mt-2">{t}</p>
-                <p className="text-[10px] text-white/45 leading-snug mt-0.5">{s}</p>
+              <li key={n} className="rounded-2xl bg-black/40 border border-white/[0.06] px-2 py-3 md:py-5">
+                <span className="mx-auto w-7 h-7 md:w-9 md:h-9 rounded-full bg-lime-400 text-black text-sm md:text-base font-extrabold flex items-center justify-center">{n}</span>
+                <p className="text-xs md:text-base font-bold mt-2">{t}</p>
+                <p className="text-[10px] md:text-xs text-white/45 leading-snug mt-0.5">{s}</p>
               </li>
             ))}
           </ol>
@@ -249,6 +282,9 @@ export default function SchoolSessionsVotePage() {
             const inShortlist = rank < SHORTLIST_SIZE;
             const cutHere = order === 'top' && !searching && idx === SHORTLIST_SIZE && shown.length > SHORTLIST_SIZE;
             const cover = f.track?.cover_artwork_url;
+            const topVotes = ranked.length ? (voteCounts[ranked[0].id] || 0) : 0;
+            const gained = Math.max(0, votes - ((firstCounts.current || {})[f.id] || 0));
+            const heat = heatOf(votes, topVotes, gained);
             return (
               <React.Fragment key={f.id}>
                 {cutHere && (
@@ -258,10 +294,11 @@ export default function SchoolSessionsVotePage() {
                     <span className="h-px flex-1 bg-white/[0.15]" />
                   </div>
                 )}
-                <article className={`rounded-2xl border overflow-hidden ${mineHere ? 'border-lime-400 bg-lime-400/[0.06]' : f.is_winner ? 'border-lime-400/60 bg-white/[0.03]' : 'border-white/[0.08] bg-white/[0.03]'}`}>
+                <div className="md:grid md:grid-cols-[minmax(0,1fr)_120px] md:gap-4">
+                <article className={`md:max-w-[640px] rounded-2xl border overflow-hidden ${mineHere ? 'border-lime-400 bg-lime-400/[0.06]' : f.is_winner ? 'border-lime-400/60 bg-white/[0.03]' : 'border-white/[0.08] bg-white/[0.03]'}`}>
                   <div className="flex items-center gap-3 p-4">
                     <span className={`w-8 text-center text-lg font-extrabold tabular-nums ${inShortlist ? 'text-lime-400' : 'text-white/25'}`}>{rank + 1}</span>
-                    <div className="w-12 h-12 rounded-lg bg-white/[0.06] overflow-hidden flex-shrink-0">
+                    <div className="w-14 h-14 md:w-20 md:h-20 rounded-xl bg-white/[0.06] overflow-hidden flex-shrink-0">
                       {cover ? <img src={cover} alt="" className="w-full h-full object-cover" loading="lazy" /> : <div className="w-full h-full flex items-center justify-center text-white/20 text-xs font-bold">FM</div>}
                     </div>
                     <div className="flex-1 min-w-0">
@@ -316,7 +353,10 @@ export default function SchoolSessionsVotePage() {
                       <Share2 className="w-4 h-4" />
                     </button>
                   </div>
+                  <div className="px-4 pb-4 md:hidden"><HeatMeter heat={heat} gained={gained} vertical={false} /></div>
                 </article>
+                <div className="hidden md:block"><HeatMeter heat={heat} gained={gained} /></div>
+                </div>
               </React.Fragment>
             );
           })}
@@ -326,7 +366,7 @@ export default function SchoolSessionsVotePage() {
       {/* what you have left, always in view */}
       {phase === 'open' && entries.length > 0 && (
         <div className="fixed inset-x-0 z-40 px-4 md:pl-72 pointer-events-none" style={{ bottom: 'calc(80px + var(--safe-area-bottom, 0px))' }}>
-          <div className="max-w-2xl mx-auto pointer-events-auto">
+          <div className="max-w-5xl mx-auto pointer-events-auto md:pr-[136px]">
             {message && (
               <div className={`mb-2 rounded-xl px-4 py-2.5 text-sm font-semibold ${message.kind === 'err' ? 'bg-red-500 text-white' : 'bg-white text-black'}`}>{message.text}</div>
             )}
