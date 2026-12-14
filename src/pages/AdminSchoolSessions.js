@@ -1502,36 +1502,39 @@ export default function AdminSchoolSessions({ embedded = false }) {
   );
 }
 
-// Runner-up prizes: Feelz Machine Premium, 6 months for the runner-up and 3 for the second runner-up.
+// Premium prizes: 6 months each for the winner and the runner-up, 3 for the second runner-up.
 // Pick each from the entries and press Give. It goes on the entrant's own account and runs out by itself,
 // and a line is written in the prize log below. Goes through admin_sessions_grant_premium (admins only).
 function RunnerUpPremium({ entries, showToast, onGiven }) {
-  const pool = (entries || []).filter(e => !e.is_rejected && !e.is_winner)
-    .sort((a, b) => (b.is_finalist ? 1 : 0) - (a.is_finalist ? 1 : 0) || String(a.entrant_full_name).localeCompare(String(b.entrant_full_name)));
-  const [pick, setPick] = useState({ 6: '', 3: '' });
+  const pool = (entries || []).filter(e => !e.is_rejected)
+    .sort((a, b) => (b.is_winner ? 1 : 0) - (a.is_winner ? 1 : 0) || (b.is_finalist ? 1 : 0) - (a.is_finalist ? 1 : 0) || String(a.entrant_full_name).localeCompare(String(b.entrant_full_name)));
+  const winnerId = (entries || []).find(e => e.is_winner && !e.is_rejected)?.id || '';
+  const [pick, setPick] = useState({ w: '', 6: '', 3: '' });
+  useEffect(() => { if (winnerId) setPick(p => (p.w ? p : { ...p, w: winnerId })); }, [winnerId]);
   const [busy, setBusy] = useState(0);
-  const give = async (months) => {
-    const id = pick[months]; if (!id) { showToast('Choose who gets it first'); return; }
-    setBusy(months);
+  const give = async (slot) => {
+    const id = pick[slot]; if (!id) { showToast('Choose who gets it first'); return; }
+    const months = slot === 'w' ? 6 : slot;
+    setBusy(slot);
     const { data, error } = await supabase.rpc('admin_sessions_grant_premium', { p_entry_id: id, p_months: months });
     setBusy(0);
     if (error) { showToast('Error: ' + error.message); return; }
     if (data && data.ok === false) { showToast('That entrant has no Feelz Machine account to give Premium to'); return; }
     showToast(`${months} months of Premium given`);
-    setPick(p => ({ ...p, [months]: '' }));
+    setPick(p => ({ ...p, [slot]: '' }));
     onGiven && onGiven();
   };
   return (
     <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4 space-y-3">
-      <p className="text-xs font-bold text-white/50 uppercase tracking-wide">Runner-up prizes: Premium</p>
-      <p className="text-[11px] text-white/30">The runner-up gets 6 months of Feelz Machine Premium and the second runner-up gets 3. It goes on their own account, ends by itself, and is written in the prize log.</p>
-      {[[6, 'Runner-up · 6 months'], [3, 'Second runner-up · 3 months']].map(([m, label]) => (
+      <p className="text-xs font-bold text-white/50 uppercase tracking-wide">Premium prizes</p>
+      <p className="text-[11px] text-white/30">The winner and the runner-up each get 6 months of Feelz Machine Premium and the second runner-up gets 3. It goes on their own account, ends by itself, and is written in the prize log.</p>
+      {[['w', 'Winner · 6 months'], [6, 'Runner-up · 6 months'], [3, 'Second runner-up · 3 months']].map(([m, label]) => (
         <div key={m} className="flex items-center gap-2">
           <span className="text-xs text-white/60 w-48 flex-shrink-0">{label}</span>
           <select value={pick[m]} onChange={e => setPick(p => ({ ...p, [m]: e.target.value }))}
             className="flex-1 min-w-0 bg-black border border-white/10 rounded-lg px-2 py-2 text-xs text-white">
             <option value="">Choose the entrant</option>
-            {pool.map(e => <option key={e.id} value={e.id}>{e.entrant_full_name}{e.is_finalist ? ' · finalist' : ''}</option>)}
+            {pool.map(e => <option key={e.id} value={e.id}>{e.entrant_full_name}{e.is_winner ? ' · winner' : e.is_finalist ? ' · finalist' : ''}</option>)}
           </select>
           <button onClick={() => give(m)} disabled={!!busy}
             className="px-3 py-2 rounded-lg bg-lime-400 text-black text-xs font-bold disabled:opacity-50">{busy === m ? 'Giving…' : 'Give'}</button>

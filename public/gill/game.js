@@ -15519,13 +15519,13 @@ const INT_KIND = {
   // a big supermarket (the malls): wide aisles of shelves, a wall of coolers, vending by the door, and self checkouts
   // instead of a till, so you shop and walk out
   supermarket: { w: 22, d: 18, wall: 0xf1efe8, floor: 0xb8b6b0, light: 0xffffff,
-    items: [...[-6.5, -2.2, 2.2, 6.5].flatMap(x => [-4.8, -3.1, -1.4, 0.3, 2.0].map(z => ["int-grocershelf", x, z, Math.PI / 2, 1.9])),   // full aisles, shelf after shelf
+    items: [...[["snacks", -8], ["groceries", -5], ["bakery", -2], ["household", 1], ["sports", 4], ["sweets", 7]].map(([k, x], i) => ["int-gondola-" + k + "-" + (i + 1) + "-8", x, -1.6, 0, 3.3]),   // six aisles running from the door to the back
       ...[-8, -5.6, -3.2, -0.8, 1.6, 4, 6.4].map(x => ["int-cooler", x, -8.3, 0, 2.0]),
       ["int-vending-drinks", 9.8, -5, -Math.PI / 2, 1.9], ["int-vending-sports", 9.8, -3.8, -Math.PI / 2, 1.9], ["int-vending-snacks", 9.8, -2.6, -Math.PI / 2, 1.9],
       ["int-selfcheck", -3.5, 6.2, Math.PI, 1.3], ["int-selfcheck", -1.5, 6.2, Math.PI, 1.3], ["int-selfcheck", 2.5, 6.2, Math.PI, 1.3], ["int-plant", -9.8, 7.8, 0, 1.4], ["int-plant", 9.8, 7.8, 0, 1.4]] },
   // a smart grocer (the shop strips): fewer, tidier shelves, coolers along one wall, a fruit-and-veg table, self checkout
   grocer: { w: 15, d: 12, wall: 0xf4f0e6, floor: 0x8a6a4a, light: 0xfff4e0,
-    items: [["int-grocershelf", -3.6, -1.0, Math.PI / 2, 1.7], ["int-grocershelf", 0, -1.0, Math.PI / 2, 1.7], ["int-produce", 3.8, 0.4, 0, 1.0],
+    items: [["int-gondola-groceries-1-5", -4.2, -0.6, 0, 3.3], ["int-gondola-snacks-2-5", -1.0, -0.6, 0, 3.3], ["int-produce", 3.8, 0.4, 0, 1.0],
       ...[-5.6, -3.4, -1.2, 1.0].map(x => ["int-cooler", x, -5.3, 0, 2.0]), ["int-vending-drinks", 6.8, -4.2, -Math.PI / 2, 1.9],
       ["int-selfcheck", -2.5, 4.2, Math.PI, 1.3], ["int-selfcheck", -0.5, 4.2, Math.PI, 1.3], ["int-plant", 6.6, 4.6, 0, 1.4]] },
   shop: { w: 12, d: 9, wall: 0xe8e4da, floor: 0x9c9a94, light: 0xffffff,
@@ -15569,30 +15569,173 @@ function intPads(h) {
     }
     return { x: cx + fx * dir * (half + 0.7), z: cz + fz * dir * (half + 0.7) };   // tight against the wall
   };
-  return { front: spot(1), back: spot(-1), yaw };
+  // a house in its own yard (a fence or wall round it): the spot found above is out on the pavement, at the fence.
+  // Walk in from there, through the gate and across the yard, to the house's own front wall, and put the way in
+  // just in front of that wall, inside the yard, where you'd actually knock.
+  const inYard = (p, dir) => {
+    if (!b.cells || !b.cells.length || !p) return p;
+    const ix = -fx * dir, iz = -fz * dir, st = 0.2; let lastOpen = null, solid = 0, wallAt = null;
+    // the first solid stretch thicker than a fence or a gate post is the house: stand just in front of it
+    for (let t = 0; t < 34; t += st) { const x = p.x + ix * t, z = p.z + iz * t;
+      if (inCells(b.cells, x, z, 0.25)) { if (!solid) wallAt = lastOpen; solid += st; if (solid >= 1.8 && wallAt) return wallAt; }
+      else { solid = 0; lastOpen = { x: x - ix * 0.55, z: z - iz * 0.55 }; } }
+    return p;
+  };
+  return { front: inYard(spot(1), 1), back: inYard(spot(-1), -1), yaw };
 }
+/* ---------- the door kit ----------
+   Doors made in code, to be the doorway every code-built building is built around. Each one stands with its sill at
+   the origin, the wall face at z = 0 and the street side toward +z. Styles:
+     panel   a six-panel timber door with raised, rounded panels, a moulded architrave, a fanlight and a lever handle
+     trellis the same door behind a black steel trellis security gate, the way most Joburg homes have it
+     glass   a shopfront: a pair of framed glass sliders with push bars, a sensor and a welcome strip
+     arch    a church's arched double doors: planked, with iron strap hinges and studs, in a rounded stone surround
+   open: the leaf (or leaves) stand open, so the doorway shows through. */
+const DK = { mats: new Map() };
+function dkMat(key, make) { let m = DK.mats.get(key); if (!m) { m = make(); DK.mats.set(key, m); } return m; }
+const dkStd = (col, rough = 0.6, metal = 0) => dkMat("s" + col + "|" + rough + "|" + metal, () => new THREE.MeshStandardMaterial({ color: col, roughness: rough, metalness: metal }));
+function dkRound(w, h, r) {
+  const s = new THREE.Shape(), x = -w / 2, y = -h / 2;
+  s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r); s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y); return s;
+}
+// a slab with softly rounded edges (an extruded rounded rectangle with a bevel), centred, its depth along z
+function dkSlab(w, h, d, r, bevel, mat) {
+  const b = Math.min(bevel, d / 2 - 0.001, w / 4, h / 4);
+  const geo = new THREE.ExtrudeGeometry(dkRound(w - b * 2, h - b * 2, Math.max(0.001, Math.min(r, (w - b * 2) / 2, (h - b * 2) / 2))), { depth: Math.max(0.001, d - b * 2), bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelSegments: 3, curveSegments: 6 });
+  geo.translate(0, 0, -(d - b * 2) / 2); return new THREE.Mesh(geo, mat);
+}
+// the arched outline: straight sides up to the spring line, then a half circle
+function dkArchShape(w, h) { const s = new THREE.Shape(), r = w / 2; s.moveTo(-r, 0); s.lineTo(-r, h - r); s.absarc(0, h - r, r, Math.PI, 0, true); s.lineTo(r, 0); s.lineTo(-r, 0); return s; }
+// a timber door leaf, hinged at its left edge (x = 0), w wide, h tall; six raised panels on both faces
+function dkPanelLeaf(w, h, col) {
+  const g = new THREE.Group(), T = 0.045, wood = dkStd(col, 0.55), raised = dkStd(new THREE.Color(col).multiplyScalar(1.08).getHex(), 0.5);
+  const slab = dkSlab(w, h, T, 0.01, 0.008, wood); slab.position.set(w / 2, h / 2, 0); g.add(slab);
+  const cols = 2, rows = 3, mx = 0.11, my = 0.12, gap = 0.1, pw = (w - mx * 2 - gap) / cols, rowsH = [0.34, 0.26, 0.4], tot = h - my * 2 - gap * 2;
+  let y = my; for (let r = 0; r < rows; r++) { const ph = tot * rowsH[r];
+    for (let c = 0; c < cols; c++) for (const sd of [-1, 1]) {
+      const p = dkSlab(pw, ph, 0.03, 0.03, 0.012, raised); p.position.set(mx + pw / 2 + c * (pw + gap), y + ph / 2, sd * (T / 2 + 0.002)); g.add(p);
+      const field = dkSlab(pw * 0.7, ph * 0.78, 0.02, 0.02, 0.006, wood); field.position.set(p.position.x, p.position.y, sd * (T / 2 + 0.014)); g.add(field); }
+    y += ph + gap; }
+  // a lever handle on a round rose, both faces, and a keyhole escutcheon below it
+  const brass = dkStd(0xc9a24a, 0.28, 0.85);
+  for (const sd of [-1, 1]) {
+    const rose = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.012, 20), brass); rose.rotation.x = Math.PI / 2; rose.position.set(w - 0.08, 1.0, sd * (T / 2 + 0.006)); g.add(rose);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.05, 10), brass); neck.rotation.x = Math.PI / 2; neck.position.set(w - 0.08, 1.0, sd * (T / 2 + 0.035)); g.add(neck);
+    const lever = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.11, 4, 8), brass); lever.rotation.z = Math.PI / 2; lever.position.set(w - 0.13, 1.0, sd * (T / 2 + 0.06)); g.add(lever);
+    const esc = dkSlab(0.026, 0.07, 0.008, 0.012, 0.003, brass); esc.position.set(w - 0.08, 0.88, sd * (T / 2 + 0.004)); g.add(esc);
+  }
+  return g;
+}
+// a moulded architrave round an opening (W x H), on the wall face: a broad flat, a rounded bead, and a head with a cap
+function dkArchitrave(W, H, col) {
+  const g = new THREE.Group(), m = dkStd(col, 0.5), bead = dkStd(new THREE.Color(col).multiplyScalar(0.92).getHex(), 0.45);
+  for (const k of [-1, 1]) {
+    const flat = dkSlab(0.12, H + 0.06, 0.035, 0.006, 0.006, m); flat.position.set(k * (W / 2 + 0.06), (H + 0.06) / 2, 0.018); g.add(flat);
+    const rnd = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, H + 0.06, 10), bead); rnd.position.set(k * (W / 2 + 0.015), (H + 0.06) / 2, 0.035); g.add(rnd);
+    const plinth = dkSlab(0.14, 0.2, 0.05, 0.006, 0.006, m); plinth.position.set(k * (W / 2 + 0.06), 0.1, 0.025); g.add(plinth);
+  }
+  const head = dkSlab(W + 0.3, 0.13, 0.04, 0.006, 0.006, m); head.position.set(0, H + 0.12, 0.02); g.add(head);
+  const cap = dkSlab(W + 0.38, 0.045, 0.075, 0.01, 0.01, m); cap.position.set(0, H + 0.2, 0.038); g.add(cap);
+  const brow = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, W + 0.3, 10), bead); brow.rotation.z = Math.PI / 2; brow.position.set(0, H + 0.06, 0.04); g.add(brow);
+  return g;
+}
+function dkGlassMat() { return dkMat("glass", () => new THREE.MeshStandardMaterial({ color: 0xbfe3f2, roughness: 0.05, metalness: 0.15, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide })); }
+function dkStrip(text, bg, ink) {
+  return dkMat("strip" + text + bg, () => { const cv = document.createElement("canvas"); cv.width = 512; cv.height = 64; const c = cv.getContext("2d");
+    c.fillStyle = bg; c.fillRect(0, 0, 512, 64); c.fillStyle = ink; c.font = "800 34px Inter, Arial, sans-serif"; c.textAlign = "center"; c.fillText(text, 256, 45);
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return new THREE.MeshBasicMaterial({ map: t, transparent: true, toneMapped: false, side: THREE.DoubleSide }); });
+}
+function doorKit(style = "panel", o = {}) {
+  const g = new THREE.Group(), open = o.open !== false, seed = o.seed || 1, sw = o.swing || 1, holeCol = o.hole ?? 0x15110e, hz = o.holeZ;
+  const holeMat = () => dkMat("hole" + holeCol, () => new THREE.MeshBasicMaterial({ color: holeCol, toneMapped: false }));
+  const woods = [0x6b4428, 0x8a5a32, 0x4a2f1c, 0x2f4a3a, 0x7a1f2b, 0x1f3a5a, 0xe8e2d4];
+  if (style === "panel" || style === "trellis") {
+    const W = o.w || 0.9, H = o.h || 2.1, col = o.color ?? woods[seed % woods.length];
+    g.add(dkArchitrave(W, H + 0.42, o.trim ?? 0xf3efe6));
+    // a fanlight over the door: glass in a slim frame, with two glazing bars
+    const fan = new THREE.Mesh(new THREE.PlaneGeometry(W, 0.36), dkGlassMat()); fan.position.set(0, H + 0.23, -0.02); g.add(fan);
+    const fr = dkStd(o.trim ?? 0xf3efe6, 0.5);
+    const tr = dkSlab(W, 0.06, 0.06, 0.004, 0.004, fr); tr.position.set(0, H + 0.03, -0.01); g.add(tr);
+    for (const k of [-1 / 6, 1 / 6]) { const bar = dkSlab(0.025, 0.36, 0.03, 0.004, 0.004, fr); bar.position.set(k * W * 2, H + 0.23, -0.015); g.add(bar); }
+    const dark = new THREE.Mesh(new THREE.PlaneGeometry(W, H), holeMat()); dark.position.set(0, H / 2, hz ?? -0.12); g.add(dark);
+    const leaf = dkPanelLeaf(W - 0.01, H - 0.01, col); const hinge = new THREE.Group(); hinge.position.set(-W / 2, 0.005, -0.06); hinge.add(leaf); hinge.rotation.y = open ? 1.25 * sw : 0; g.add(hinge);
+    const step = dkSlab(W + 0.5, 0.12, 0.45, 0.02, 0.015, dkStd(0x9a948a, 0.85)); step.position.set(0, 0.06, 0.22); g.add(step);
+    if (style === "trellis") {   // the steel gate in front: a frame, diagonal bars both ways, a lock box; swung open with the door
+      const steel = dkStd(0x1d1d20, 0.45, 0.6), gate = new THREE.Group(), GW = W + 0.06, GH = H + 0.02;
+      for (const [x, y, w, h] of [[0, 0.02, GW, 0.04], [0, GH, GW, 0.04], [-GW / 2, GH / 2, 0.04, GH], [GW / 2, GH / 2, 0.04, GH], [0, GH * 0.5, GW, 0.03]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.03), steel); b.position.set(x + GW / 2, y, 0); gate.add(b); }
+      const n = 7, L = Math.hypot(GW / n, GH / 4);
+      const bars = new THREE.InstancedMesh(new THREE.BoxGeometry(0.018, 1, 0.012), steel, n * 8); let k = 0; const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler();
+      for (let r = 0; r < 4; r++) for (let i = 0; i < n; i++) for (const sd of [-1, 1]) { const cx = (i + 0.5) * GW / n, cy = (r + 0.5) * GH / 4; Q.setFromEuler(E.set(0, 0, sd * Math.atan2(GW / n, GH / 4)));
+        M.compose(new THREE.Vector3(cx, cy, 0), Q, new THREE.Vector3(1, L, 1)); bars.setMatrixAt(k++, M); }
+      gate.add(bars);
+      const lock = dkSlab(0.09, 0.16, 0.05, 0.01, 0.008, steel); lock.position.set(GW - 0.1, 1.0, 0.03); gate.add(lock);
+      gate.position.set(-W / 2 - 0.03, 0.01, 0.07); gate.rotation.y = open ? -1.6 * sw : 0; g.add(gate);
+    }
+    g.userData.size = { w: W + 0.3, h: H + 0.62 };
+  } else if (style === "glass") {
+    const W = o.w || 2.0, H = o.h || 2.4, alu = dkStd(o.trim ?? 0x3a3e45, 0.35, 0.7), glass = dkGlassMat();
+    for (const k of [-1, 1]) { const post = dkSlab(0.1, H + 0.35, 0.14, 0.01, 0.01, alu); post.position.set(k * (W / 2 + 0.05), (H + 0.35) / 2, 0); g.add(post); }
+    const head = dkSlab(W + 0.2, 0.35, 0.22, 0.02, 0.015, alu); head.position.set(0, H + 0.175, 0.03); g.add(head);
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(W, H), holeMat()); back.position.set(0, H / 2, hz ?? -0.16); g.add(back);
+    const sensor = dkSlab(0.24, 0.07, 0.08, 0.02, 0.01, dkStd(0x14161a, 0.3)); sensor.position.set(0, H + 0.08, 0.16); g.add(sensor);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 8), dkMat("led", () => new THREE.MeshBasicMaterial({ color: 0x59f07a }))); eye.position.set(0.08, H + 0.08, 0.205); g.add(eye);
+    const wel = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.9, 0.11), dkStrip(o.label || "WELCOME  ·  OPEN", "#c8102e", "#ffffff")); wel.position.set(0, H + 0.22, 0.145); g.add(wel);
+    // two sliding leaves: framed glass with a push bar, slid aside (open) or meeting in the middle
+    for (const k of [-1, 1]) { const lw = W / 2, leaf = new THREE.Group();
+      for (const [x, y, w, h] of [[0, 0.06, lw, 0.12], [0, H - 0.03, lw, 0.06], [-lw / 2 + 0.03, H / 2, 0.06, H], [lw / 2 - 0.03, H / 2, 0.06, H]]) { const f = dkSlab(w, h, 0.05, 0.005, 0.005, alu); f.position.set(x, y, 0); leaf.add(f); }
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(lw - 0.12, H - 0.18), glass); p.position.set(0, H / 2 + 0.03, 0); leaf.add(p);
+      const bar = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, lw * 0.5, 4, 8), dkStd(0xd9dde3, 0.25, 0.9)); bar.rotation.z = Math.PI / 2; bar.position.set(0, 1.05, 0.06); leaf.add(bar);
+      const dot = new THREE.Mesh(new THREE.PlaneGeometry(lw * 0.6, 0.05), dkStrip("", "#ffd23f", "#000")); dot.position.set(0, 1.45, 0.03); leaf.add(dot);
+      leaf.position.set(k * (open ? W * 0.74 : W / 4), 0, k > 0 ? -0.03 : -0.045); g.add(leaf); }
+    const mat = dkSlab(W * 0.9, 0.02, 1.0, 0.04, 0.008, dkStd(0x2a2d33, 0.95)); mat.position.set(0, 0.01, 0.55); g.add(mat);
+    g.userData.size = { w: W + 0.2, h: H + 0.35 };
+  } else if (style === "arch") {
+    const W = o.w || 1.8, H = o.h || 3.0, stone = dkStd(o.trim ?? 0xd8cfbf, 0.85), wood = dkStd(0x5a3820, 0.65), iron = dkStd(0x1c1b1d, 0.5, 0.6);
+    // the surround: the arch outline with the opening cut out, extruded and bevelled so its edges are round
+    const outer = dkArchShape(W + 0.5, H + 0.25), hole = dkArchShape(W, H); outer.holes.push(new THREE.Path(hole.getPoints(24)));
+    const sur = new THREE.Mesh(new THREE.ExtrudeGeometry(outer, { depth: 0.08, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 3, curveSegments: 24 }), stone); sur.position.z = -0.02; g.add(sur);
+    const key = dkSlab(0.22, 0.3, 0.16, 0.02, 0.02, stone); key.position.set(0, H + 0.08, 0.06); g.add(key);
+    const dark = new THREE.Mesh(new THREE.ShapeGeometry(dkArchShape(W, H), 24), holeMat()); dark.position.z = hz ?? -0.14; g.add(dark);
+    for (const k of [-1, 1]) {   // each leaf: planks inside the arch half, strap hinges, a ring pull, studs
+      const half = new THREE.Shape(), r = W / 2; half.moveTo(0, 0); half.lineTo(0, H - r + r); half.absarc(0, H - r, r, Math.PI / 2, k > 0 ? 0 : Math.PI, k > 0); half.lineTo(k * r, 0); half.lineTo(0, 0);
+      const leafGeo = new THREE.ExtrudeGeometry(half, { depth: 0.05, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 2, curveSegments: 16 });
+      const leaf = new THREE.Group(), body = new THREE.Mesh(leafGeo, wood); body.position.x = -k * r; leaf.add(body);
+      for (let i = 1; i < 4; i++) { const seam = new THREE.Mesh(new THREE.BoxGeometry(0.008, H - r * 0.6, 0.004), dkStd(0x3a2412, 0.8)); seam.position.set(-k * r + k * i * r / 4, (H - r * 0.6) / 2, 0.062); leaf.add(seam); }
+      for (const y of [0.45, H - r - 0.1]) { const st = new THREE.Mesh(new THREE.BoxGeometry(r * 0.8, 0.06, 0.012), iron); st.position.set(-k * r * 0.58, y, 0.066); leaf.add(st);
+        for (let i = 0; i < 4; i++) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.013, 8, 6), iron); s.position.set(-k * r * (0.25 + i * 0.2), y, 0.075); leaf.add(s); } }
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.009, 8, 20), iron); ring.position.set(-k * (r - 0.14), 1.05, 0.08); leaf.add(ring);
+      const pivot = new THREE.Group(); pivot.position.set(k * r, 0, -0.08); pivot.add(leaf); pivot.rotation.y = open ? k * 1.2 * sw : 0; g.add(pivot); }
+    for (let i = 0; i < 3; i++) { const st = dkSlab(W + 0.9 - i * 0.2, 0.15, 0.4, 0.02, 0.015, stone); st.position.set(0, 0.075 + i * 0.15 - 0.3, 0.3 + (2 - i) * 0.3 - 0.3); if (i === 2) g.add(st); }
+    g.userData.size = { w: W + 0.5, h: H + 0.25 };
+  }
+  g.userData.door = style; return g;
+}
+
 const padMat = new THREE.MeshBasicMaterial({ color: 0x8fe8ff, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -6 });
 const padGeo = new THREE.RingGeometry(0.75, 0.95, 40);
 // a real doorway at each way in, instead of a glowing circle: a frame, the dark doorway, and the door itself, standing
 // open where you may go in and shut where you may not
 const DOOR_MAT = { frame: new THREE.MeshStandardMaterial({ color: 0x2c2a33, roughness: 0.6, metalness: 0.3 }), hole: new THREE.MeshBasicMaterial({ color: 0x0d0b12 }),
   door: new THREE.MeshStandardMaterial({ color: 0x6b4428, roughness: 0.7 }), knob: new THREE.MeshStandardMaterial({ color: 0xd9b25a, metalness: 0.8, roughness: 0.3 }) };
+// Outside, the way in is marked by a doormat on the ground in front of the entrance: the buildings' own models
+// have their own doors drawn on, and a made door stuck on them never matched. The made doors (the door kit) go on
+// the code-built buildings, which are built around them.
+const MAT_TEX = {};
+function matTex(seed) {
+  const k = seed % 4; if (MAT_TEX[k]) return MAT_TEX[k];
+  const cv = document.createElement("canvas"); cv.width = 128; cv.height = 80; const c = cv.getContext("2d");
+  const L = [["#6b4a2b", "#8a6a3f"], ["#2f3a2c", "#4f6a3a"], ["#7a1f2b", "#b5873a"], ["#22262c", "#9aa3ad"]][k];
+  c.fillStyle = L[0]; c.fillRect(0, 0, 128, 80); c.strokeStyle = L[1]; c.lineWidth = 4; c.strokeRect(6, 6, 116, 68);
+  c.globalAlpha = 0.35; for (let y = 10; y < 72; y += 4) { c.fillStyle = y % 8 ? L[1] : L[0]; c.fillRect(10, y, 108, 2); } c.globalAlpha = 1;
+  if (k === 2) { c.fillStyle = L[1]; c.font = "800 18px Inter, Arial"; c.textAlign = "center"; c.fillText("WELCOME", 64, 47); }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return (MAT_TEX[k] = t);
+}
 function doorMesh(x, y, z, yaw, open, blk) {
   if (yaw == null) return padMesh(x, y, z);
-  const g = new THREE.Group(), W = 1.5, H = 2.35, T = 0.12;
-  for (const k of [-1, 1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(T, H, T * 1.6), DOOR_MAT.frame); post.position.set(k * (W / 2 + T / 2), H / 2, 0); g.add(post); }
-  const top = new THREE.Mesh(new THREE.BoxGeometry(W + T * 2, T * 1.4, T * 1.6), DOOR_MAT.frame); top.position.y = H + T * 0.7; g.add(top);
-  const hole = new THREE.Mesh(new THREE.PlaneGeometry(W, H), DOOR_MAT.hole); hole.position.set(0, H / 2, -0.06); g.add(hole);
-  const leaf = new THREE.Group(), panel = new THREE.Mesh(new THREE.BoxGeometry(W, H - 0.04, 0.06), DOOR_MAT.door); panel.position.set(W / 2, H / 2, 0); leaf.add(panel);
-  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), DOOR_MAT.knob); knob.position.set(W - 0.15, 1.0, 0.06); leaf.add(knob);
-  leaf.position.set(-W / 2, 0, -0.02); leaf.rotation.y = open ? -1.75 : 0; g.add(leaf);   // hinged on the left, swung back against the wall
-  // in the wall itself: felt for from the spot you stand on, straight in toward the building (shop fronts set back
-  // under a canopy too); with nothing found, a step in front of the spot
-  let px = x - Math.sin(yaw) * 0.85, pz = z - Math.cos(yaw) * 0.85;
-  try { const meshes = []; if (blk && blk.mesh) { blk.mesh.updateMatrixWorld(true); blk.mesh.traverse(o => { if (o.isMesh) meshes.push(o); }); }
-    if (meshes.length) { const rc = new THREE.Raycaster(new THREE.Vector3(x, y + 1.1, z), new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), 0, 8); const hit = rc.intersectObjects(meshes, false)[0];
-      if (hit) { px = hit.point.x + Math.sin(yaw) * 0.16; pz = hit.point.z + Math.cos(yaw) * 0.16; } } } catch (e) { }
-  g.position.set(px, y, pz); g.rotation.y = yaw; g.userData.door = true; scene.add(g); return g;
+  let n = 0; for (const ch of String(Math.round(x) * 7 + Math.round(z))) n = n * 31 + ch.charCodeAt(0);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.68), new THREE.MeshStandardMaterial({ map: matTex(Math.abs(n)), roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -4 }));
+  m.rotation.x = -Math.PI / 2; m.rotation.z = yaw; m.position.set(x - Math.sin(yaw) * 0.3, y + 0.03, z - Math.cos(yaw) * 0.3); m.userData.door = true; scene.add(m); return m;
 }
 function padMesh(x, y, z) { const m = new THREE.Mesh(padGeo, padMat); m.rotation.x = -Math.PI / 2; m.position.set(x, y + 0.06, z); scene.add(m); return m; }
 // pads at the buildings close by, put up and taken down as you walk
@@ -15685,6 +15828,65 @@ function intPosters(room, H) {
 intPosters.cache = {};
 /* ---------- shop fittings drawn in code: the drinks cooler and the vending machine ---------- */
 // the shop's own fittings, made here: a self checkout (scan, pay on the screen, go) and a fruit and veg table
+// A supermarket aisle unit, made here: a long double-sided gondola with five shelves a side, packed edge to edge
+// with goods (boxes, tins and bottles in the colours of what the aisle sells), price strips on every shelf lip, an
+// end cap at each end, and the aisle sign hanging above. Its long side runs from the door to the back, so you walk
+// straight down the aisle from the entrance.
+const GONDOLA = { snacks: { n: "Snacks", pal: [0xe2231a, 0xf6b400, 0xff7a00, 0x8a2be2, 0x1e6fd9, 0x2a9d3a], tins: 0.15, bottles: 0.05, tall: 0.6 },
+  groceries: { n: "Groceries", pal: [0xc8102e, 0xf2c230, 0x2a7d3a, 0xe8e0c8, 0x1e4fa0, 0xd97a1a], tins: 0.45, bottles: 0.1, tall: 0.8 },
+  bakery: { n: "Bakery & cereal", pal: [0xd9a35a, 0xb5651d, 0xf3e3c3, 0xe2231a, 0x1e6fd9, 0xf6b400], tins: 0, bottles: 0, tall: 1.1 },
+  household: { n: "Household", pal: [0xffffff, 0x2e86de, 0x16a085, 0xf1c40f, 0xe84393, 0x74b9ff], tins: 0.05, bottles: 0.6, tall: 0.9 },
+  sports: { n: "Sports & energy", pal: [0x1f5fbf, 0x7ff0ff, 0xe2231a, 0x111111, 0x59f07a, 0xff7a00], tins: 0.4, bottles: 0.45, tall: 0.7 },
+  sweets: { n: "Sweets", pal: [0xff4fa3, 0xffd23f, 0x8a2be2, 0x00b3a4, 0xe2231a, 0x7cb342], tins: 0.05, bottles: 0.05, tall: 0.4 } };
+const GONDOLA_CAT = { snacks: "snacks", groceries: "groceries", bakery: "bakery", household: "groceries", sports: "sports", sweets: "snacks" };
+function gondolaSign(text, num) {
+  const cv = document.createElement("canvas"); cv.width = 512; cv.height = 128; const c = cv.getContext("2d");
+  c.fillStyle = "#c8102e"; c.fillRect(0, 0, 512, 128); c.fillStyle = "#fff"; c.fillRect(0, 0, 128, 128);
+  c.fillStyle = "#c8102e"; c.font = "900 78px Inter, Arial, sans-serif"; c.textAlign = "center"; c.fillText(String(num), 64, 92);
+  c.fillStyle = "#fff"; c.font = "800 46px Inter, Arial, sans-serif"; c.textAlign = "left"; c.fillText(text.toUpperCase(), 150, 82, 350);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+// the face of a packet: a pale band with a brand block and lines of small print, tinted by each packet's colour
+let _pack = null;
+function packTex() {
+  if (_pack) return _pack; const cv = document.createElement("canvas"); cv.width = 64; cv.height = 64; const c = cv.getContext("2d");
+  c.fillStyle = "#ffffff"; c.fillRect(0, 0, 64, 64); c.fillStyle = "#d9d9d9"; c.fillRect(0, 0, 64, 10); c.fillRect(0, 54, 64, 10);
+  c.fillStyle = "#fbfbfb"; c.fillRect(6, 18, 52, 22); c.fillStyle = "#8c8c8c"; c.fillRect(12, 22, 40, 8); c.fillStyle = "#b0b0b0"; for (let y = 33; y < 40; y += 3) c.fillRect(14, y, 36, 1);
+  c.fillStyle = "#e0e0e0"; c.beginPath(); c.arc(50, 47, 5, 0, 7); c.fill();
+  _pack = new THREE.CanvasTexture(cv); _pack.colorSpace = THREE.SRGBColorSpace; return _pack;
+}
+function gondola(kind, num, L) {
+  const K = GONDOLA[kind] || GONDOLA.groceries, g = new THREE.Group(), H = 1.9, D = 1.1, metal = new THREE.MeshStandardMaterial({ color: 0xe9ebee, roughness: 0.45, metalness: 0.35 });
+  const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); g.add(m); return m; };
+  add(new THREE.BoxGeometry(D, 0.12, L), new THREE.MeshStandardMaterial({ color: 0x3a3d44, roughness: 0.6 }), 0, 0.06, 0);   // kick plate
+  add(new THREE.BoxGeometry(0.06, H, L), metal, 0, H / 2, 0);   // the spine
+  for (const z of [-L / 2, L / 2]) add(new THREE.BoxGeometry(D, H, 0.05), metal, 0, H / 2, z);   // the uprights at the ends
+  const LV = [0.14, 0.5, 0.86, 1.22, 1.58], lip = new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.6 });
+  for (const sd of [-1, 1]) for (const y of LV) { add(new THREE.BoxGeometry(D / 2 - 0.04, 0.025, L - 0.06), metal, sd * D / 4, y, 0); add(new THREE.BoxGeometry(0.015, 0.045, L - 0.06), lip, sd * (D / 2 - 0.02), y + 0.01, 0); }
+  // the goods: rows of boxes, tins and bottles, each shelf a mix, faces out to the aisle
+  let seed = num * 7919 + kind.length * 131; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const boxes = [], tins = [], bottles = [];
+  for (const sd of [-1, 1]) for (let li = 0; li < LV.length; li++) { const y0 = LV[li] + 0.0125, room = li === LV.length - 1 ? 0.3 : 0.33;
+    let z = -L / 2 + 0.08; let run = 0, type = 0, col = 0, w = 0.12, h = 0.22;
+    while (z < L / 2 - 0.08) {
+      if (run <= 0) { run = 3 + Math.floor(rnd() * 7); const r = rnd(); type = r < K.tins ? 1 : r < K.tins + K.bottles ? 2 : 0; col = K.pal[Math.floor(rnd() * K.pal.length)];
+        w = type === 0 ? 0.1 + rnd() * 0.12 : type === 1 ? 0.085 : 0.075; h = Math.min(room, type === 0 ? (0.12 + rnd() * 0.18) * K.tall + 0.06 : type === 1 ? 0.12 : 0.24 + rnd() * 0.06); }
+      for (const dep of [0.12, 0.3]) (type === 0 ? boxes : type === 1 ? tins : bottles).push({ x: sd * (D / 2 - dep), y: y0 + h / 2, z: z + w / 2, w, h, col, sd });
+      z += w + 0.012; run--; } }
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), Sc = new THREE.Vector3(), C = new THREE.Color();
+  const inst = (geo, list, sx, map) => { if (!list.length) return; const im = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ map: map || null, roughness: 0.55, metalness: sx ? 0.5 : 0.05 }), list.length);
+    list.forEach((b, i) => { M.compose(V.set(b.x, b.y, b.z), Q, Sc.set(sx ? b.w : 0.22, b.h, b.w)); im.setMatrixAt(i, M); im.setColorAt(i, C.setHex(b.col)); }); im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; g.add(im); };
+  inst(new THREE.BoxGeometry(1, 1, 1), boxes, false, packTex());
+  inst(new THREE.CylinderGeometry(0.5, 0.5, 1, 10), tins, true);
+  inst(new THREE.CylinderGeometry(0.42, 0.5, 1, 8), bottles, true);
+  // end caps: a stacked special at each end, and the aisle sign over the middle on a pair of hangers
+  for (const ez of [-1, 1]) { const cap = add(new THREE.BoxGeometry(D, 0.9, 0.5), new THREE.MeshStandardMaterial({ color: 0xc8102e, roughness: 0.6 }), 0, 0.45, ez * (L / 2 + 0.25));
+    for (let k = 0; k < 9; k++) add(new THREE.BoxGeometry(0.28, 0.22, 0.28), new THREE.MeshStandardMaterial({ color: K.pal[k % K.pal.length], roughness: 0.5 }), -0.33 + (k % 3) * 0.33, 1.01 + Math.floor(k / 3) * 0.23, ez * (L / 2 + 0.25)); }
+  const sign = new THREE.MeshBasicMaterial({ map: gondolaSign(K.n, num), toneMapped: false });
+  for (const rz of [0, Math.PI]) { const s = add(new THREE.PlaneGeometry(1.8, 0.45), sign, 0, 2.75, rz ? -0.012 : 0.012); s.rotation.y = rz; }   // facing the door, and the back wall
+  for (const x of [-0.6, 0.6]) add(new THREE.BoxGeometry(0.02, 0.4, 0.02), metal, x, 3.08, 0);
+  return g;
+}
 const SHOP_FIT = {
   "int-selfcheck": () => { const g = new THREE.Group(), body = new THREE.MeshStandardMaterial({ color: 0x2c3a4a, roughness: 0.5, metalness: 0.4 });
     const base = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.95, 0.6), body); base.position.y = 0.475; g.add(base);
@@ -15777,6 +15979,7 @@ function fittingTemplate(kind) {
 }
 { const _sm = staticModel; staticModel = function (name) {
     if (name === "int-cooler" || /^int-vending/.test(name)) return staticCache[name] || (staticCache[name] = Promise.resolve(fittingTemplate(name === "int-cooler" ? "cooler" : name.replace("int-", ""))));
+    if (/^int-gondola-/.test(name)) { const [, kind, num, len] = name.split(/-/).slice(1); return staticCache[name] || (staticCache[name] = Promise.resolve(gondola(kind, +num || 1, +len || 8))); }
     if (SHOP_FIT[name]) return staticCache[name] || (staticCache[name] = Promise.resolve(SHOP_FIT[name]()));
     if (CHURCH_FIT[name]) return staticCache[name] || (staticCache[name] = Promise.resolve(CHURCH_FIT[name]()));
     return _sm.apply(this, arguments); }; }
@@ -15786,7 +15989,7 @@ async function placeItem(room, it) {
   room.items.push(entry);
   const src = await staticModel(model); if (!src || !INSIDE.in || INSIDE.in.room !== room) return;
   const m = src.clone(true), box = new THREE.Box3().setFromObject(m), sz = box.getSize(new THREE.Vector3());
-  m.scale.setScalar(Math.min(ht / Math.max(0.01, sz.y), 3.2 / Math.max(0.01, sz.x, sz.z))); m.rotation.y = rot;
+  m.scale.setScalar(/^int-gondola-/.test(model) ? 1 : Math.min(ht / Math.max(0.01, sz.y), 3.2 / Math.max(0.01, sz.x, sz.z))); m.rotation.y = rot;
   const b2 = new THREE.Box3().setFromObject(m), c = b2.getCenter(new THREE.Vector3());
   m.position.set(room.cx + lx - c.x, room.y0 - b2.min.y + 0.01, room.cz + lz - c.z);
   m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
@@ -20399,9 +20602,9 @@ const shelfNear = () => { if (typeof INSIDE === "undefined" || !INSIDE.in || !IN
   if (INSIDE.carry) return null;
   // the nearest one you're at (a shelf and a vending machine side by side: the one you're facing up to)
   const dist = e => Math.hypot(Math.max(0, e.blk.minX - koda.pos.x, koda.pos.x - e.blk.maxX), Math.max(0, e.blk.minZ - koda.pos.z, koda.pos.z - e.blk.maxZ));
-  return INSIDE.in.room.items.filter(e => e.blk && /grocershelf|fridge|shopcounter|cooler|vending|selfcheck|produce/.test(e.it[0]) && dist(e) < 1.4).sort((a, b) => dist(a) - dist(b))[0] || null; };
+  return INSIDE.in.room.items.filter(e => e.blk && /grocershelf|gondola|fridge|shopcounter|cooler|vending|selfcheck|produce/.test(e.it[0]) && dist(e) < 1.4).sort((a, b) => dist(a) - dist(b))[0] || null; };
 { const _act = action; action = function () { if (koda && state === "play" && shelfNear()) { const it = shelfNear().it[0]; WEB.shopTab = "buy";
-      WEB.shopCat = /vending-/.test(it) ? (VEND_LOOK[it.replace("int-", "")] || {}).cat : /cooler|fridge/.test(it) ? "drinks" : /grocershelf/.test(it) ? "groceries" : /produce/.test(it) ? "fresh" : null; webShow(true, "shop"); storeLoad().then(() => WEB.open && webDraw()); return true; } return _act.apply(this, arguments); };
+      WEB.shopCat = /vending-/.test(it) ? (VEND_LOOK[it.replace("int-", "")] || {}).cat : /cooler|fridge/.test(it) ? "drinks" : /^int-gondola-/.test(it) ? (GONDOLA_CAT[it.split("-")[2]] || "groceries") : /grocershelf/.test(it) ? "groceries" : /produce/.test(it) ? "fresh" : null; webShow(true, "shop"); storeLoad().then(() => WEB.open && webDraw()); return true; } return _act.apply(this, arguments); };
   const _al = actionLabel; actionLabel = function () { if (koda && state === "play" && shelfNear()) return /shopcounter|selfcheck/.test(shelfNear().it[0]) ? "PAY" : "SHOP"; return _al.apply(this, arguments); }; }
 
 /* ---------- round corners, and a car that swings round them ----------
@@ -21940,9 +22143,12 @@ function walkInTick(dt) {
 { const _tt = townTick; townTick = function (dt) { _tt(dt); try { walkInTick(dt); } catch (e) { } }; }
 // inside, the front wall has an open doorway with the light of the street in it
 { const _br = buildRoom; buildRoom = function (h) { const room = _br.apply(this, arguments);
-    try { const W = 1.6, H = 2.4, f = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ color: 0xdfeeff, toneMapped: false }));
-      f.position.set(room.front.x, room.y0 + H / 2, room.cz + room.D / 2 - 0.03); f.rotation.y = Math.PI; room.g.add(f);
-      for (const k of [-1, 1]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.12, H, 0.2), DOOR_MAT.frame); p.position.set(room.front.x + k * (W / 2 + 0.06), room.y0 + H / 2, room.cz + room.D / 2 - 0.1); room.g.add(p); }
-      const t = new THREE.Mesh(new THREE.BoxGeometry(W + 0.24, 0.14, 0.2), DOOR_MAT.frame); t.position.set(room.front.x, room.y0 + H + 0.07, room.cz + room.D / 2 - 0.1); room.g.add(t);
+    try { const kind = INT_OF[h.type] || "office", style = kind === "church" ? "arch" : /shop|grocer|supermarket|office/.test(kind) ? "glass" : "panel";
+      let n = 0; for (const c of String(h.id)) n = (n * 31 + c.charCodeAt(0)) >>> 0;
+      const kit = doorKit(style, { open: true, swing: -1, seed: n, hole: 0xdfeeff, holeZ: -0.008, color: kind === "tavern" ? 0x3a2416 : kind === "studio" ? 0x1f1d2a : undefined, trim: kind === "studio" ? 0x2b2838 : undefined });
+      kit.rotation.y = Math.PI; kit.position.set(room.front.x, room.y0, room.cz + room.D / 2 - 0.02); room.g.add(kit);
       if (room.frontPad) room.frontPad.visible = false; if (room.backPad) room.backPad.visible = false; } catch (e) { }
     return room; }; }
+// Testing on the live game: with ?dev=1 in the address, the console gets GILL_DEV.run("code") to look inside the
+// running game (where Koda is, which roads are near, jump somewhere). Off for everyone else.
+try { if (new URLSearchParams(location.search).get("dev") === "1") window.GILL_DEV = { run: s => eval(s) }; } catch (e) { }

@@ -672,7 +672,8 @@ export default function SchoolSessionsPage() {
             {comp?.prize_breakdown_text || 'R5,000 in cash and R5,000 in studio equipment. Split evenly if you enter as a group.'} Delivered 3 to 5 days after the final.
           </p>
           <p className="text-xs lg:text-sm text-white/70 mt-3 leading-relaxed">
-            <span className="text-lime-300 font-semibold">Runner-up:</span> 6 months of Feelz Machine Premium.{' '}
+            <span className="text-lime-300 font-semibold">Winner:</span> also 6 months of Feelz Machine Premium, a studio recording with Steve C-SA released on Feelz Machine, and a home for their own songs on feelzmachine.com.{' '}
+            <span className="text-lime-300 font-semibold">Runner-up:</span> 6 months of Premium.{' '}
             <span className="text-lime-300 font-semibold">Second runner-up:</span> 3 months of Premium.
           </p>
         </div>
