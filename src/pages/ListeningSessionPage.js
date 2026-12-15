@@ -1434,6 +1434,24 @@ export default function ListeningSessionPage() {
     setMsgReactions(mr || []);
   };
 
+  // While a stream is live, the chat also checks for new messages every few seconds. The live feed brings them
+  // instantly; this catches any it missed (a phone that dropped its connection for a moment, a tab put away).
+  useEffect(() => {
+    if (!session || session.status !== 'live') return undefined;
+    const t = setInterval(async () => {
+      if (document.visibilityState === 'hidden') return;
+      const { data } = await supabase.from('session_messages').select('*')
+        .eq('session_id', session.id).order('created_at', { ascending: false }).limit(40);
+      if (!data || !data.length) return;
+      setMessages(prev => {
+        const have = new Set(prev.map(m => m.id)), fresh = data.filter(m => !have.has(m.id));
+        if (!fresh.length) return prev;
+        return [...prev, ...fresh].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+      });
+    }, 5000);
+    return () => clearInterval(t);
+  }, [session?.id, session?.status]);   // eslint-disable-line react-hooks/exhaustive-deps
+
   // ── Audio sync for listeners ────────────────────────────────────────────────
   // acceptss an optional `queueOverride` for the initial load call where
   // React state hasn't updated yet but we have the data in hand.
@@ -1920,7 +1938,9 @@ export default function ListeningSessionPage() {
       <div className="relative z-10 flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-5 lg:p-5 lg:max-w-[1500px] lg:mx-auto lg:w-full">
 
         {/* ── Left: the stage and the host's tools ───────────────────────── */}
-        <div className="flex-shrink-0 lg:min-h-0 lg:overflow-y-auto no-scrollbar">
+        {/* On a phone the stage side is capped at about two thirds of the screen and scrolls on its own, so the chat
+            under it always keeps its room (a Sessions final adds the whole show under the video) */}
+        <div className="flex-shrink-0 max-h-[62dvh] overflow-y-auto lg:max-h-none lg:min-h-0 no-scrollbar">
           <div className="relative pt-safe lg:pt-0">
             <div className="fm-stage-glow lg:rounded-3xl overflow-hidden">
               {isReplay ? (

@@ -16,11 +16,12 @@ import {
   Radio, Bell, BellRing, Play, CalendarClock, Loader, Music, ChevronLeft, ChevronRight,
   Sparkles, Mic2, Tv, Users, Clapperboard,
 } from 'lucide-react';
-// how many people have watched: 1, 999, 1.2K, 15K
-const viewsText = n => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, '')}K` : String(n)) + (n === 1 ? ' view' : ' views');
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../contexts/AuthContext';
 import useDirectLive, { cfThumb } from '../hooks/useDirectLive';
+
+// how many people have watched: 1, 999, 1.2K, 15K
+const viewsText = n => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, '')}K` : String(n)) + (n === 1 ? ' view' : ' views');
 
 const YT = /(?:youtube\.com\/(?:watch\?v=|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/;
 const ytId = (url) => { const m = (url || '').match(YT); return m ? m[1] : null; };

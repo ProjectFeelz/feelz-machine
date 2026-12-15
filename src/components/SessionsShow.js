@@ -469,6 +469,16 @@ export function ShowControls({ live, compId }) {
         {state.round > 1 && <Btn k="back" label="Back to round 1" icon={RotateCcw} onClick={() => sure('back', () => call('admin_sessions_reset_show', { p_competition_id: compId }, 'back'))} />}
         <Btn k="reset" label="Clear votes" icon={RotateCcw} onClick={() => sure('reset', () => call('admin_sessions_live', { p_competition_id: compId, p_open: state.open, p_reset: true }, 'reset'))} />
       </div>
+      {/* what to do next, so the show runs in its order on the night */}
+      {(() => { const r1 = state.round === 1, placed = (state.places || []).length > 0;
+        const list = r1 ? ['Open voting', 'Bring each act on stage (Start, then Next act)', 'Judges and the audience vote', 'Close voting, then press Final 10 from these votes']
+          : ['The top 10 reveal plays on every screen', 'Open voting for the final: the judges vote again on the 10 (3 votes each)', 'Close voting', 'Check the three places below (they follow the judges\u2019 votes), then Announce the results'];
+        const at = r1 ? (!state.open && !(state.judges_voted || state.crowd_voters) ? 0 : state.open ? 2 : 3) : placed ? 4 : state.open ? 1 : (state.judges_voted ? 3 : 1);
+        return (
+          <ol className="rounded-xl bg-black/40 border border-white/[0.08] p-3 space-y-1.5">
+            <p className="text-[10px] font-black tracking-widest text-white/40">{r1 ? 'ROUND 1: THE TOP 20 TO THE TOP 10' : 'THE FINAL: THE TOP 10 TO THE WINNERS'}</p>
+            {list.map((t, i) => <li key={t} className={`flex gap-2 text-xs ${i === at ? 'text-lime-300 font-bold' : i < at ? 'text-white/35 line-through' : 'text-white/60'}`}><span className="w-4 text-right">{i + 1}.</span>{t}</li>)}
+          </ol>); })()}
       {err && <p className="text-xs text-red-400">{err}</p>}
       {state.round > 1 && (() => {
         // the judges' order as the starting picks; the host can change any of them before announcing
