@@ -1422,6 +1422,8 @@ export default function NotificationsPage() {
       return;
     }
     if (type === 'competition_winner' || type === 'competition_result') {
+      // A Sessions prize letter carries its own page (the season's winners).
+      if (meta.url) { navigate(meta.url); return; }
       if (meta.competition_id) { navigate(`/competition/${meta.competition_id}`); return; }
       navigate('/competitions');
       return;
@@ -1776,7 +1778,7 @@ export default function NotificationsPage() {
                         {/* Message */}
                         {notif.message && (
                           <div className="mt-0.5">
-                            <p className={`text-sm text-white/45 leading-relaxed ${isExpanded ? '' : 'line-clamp-2'}`}>
+                            <p className={`text-sm text-white/45 leading-relaxed ${isExpanded ? 'whitespace-pre-line' : 'line-clamp-2'}`}>
                               {notif.message}
                             </p>
                             {isExpandable && (
