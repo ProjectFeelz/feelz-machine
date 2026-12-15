@@ -43,6 +43,8 @@ export const SOUND = {
   spotlight() { tone(196, 0, 0.6, 'triangle', 0.14); tone(294, 0.05, 0.6, 'triangle', 0.1); },
   drumroll() { for (let i = 0; i < 34; i++) hit(i * 0.085, 0.12 + i * 0.008); hit(34 * 0.085 + 0.12, 0.6); },
   reveal() { [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.12, 0.5, 'triangle', 0.14)); },
+  // the top 10 reveal: a hit and a rising chord for each name, a bigger one for number 1
+  name(top) { hit(0, 0.45); if (top) { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.05 + i * 0.1, 0.9, 'triangle', 0.13)); tone(262, 0.05, 1.4, 'sawtooth', 0.06); } else { tone(392, 0.03, 0.4, 'triangle', 0.13); tone(587, 0.1, 0.5, 'triangle', 0.1); } },
   winner() { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, i * 0.16, i === 5 ? 1.6 : 0.4, 'sawtooth', 0.08)); [262, 330, 392].forEach(f => tone(f, 0.8, 1.8, 'triangle', 0.1)); },
 };
 
@@ -125,6 +127,13 @@ export function useSessionsLive(compId, { onVote, onCue } = {}) {
   }, [poll]);
   // finalists and the winner change during the show
   useEffect(() => { const t = setInterval(loadEntries, 15000); return () => clearInterval(t); }, [loadEntries]);
+  // a new round means new finalists: every screen fetches them straight away, so the top 10 reveal has them
+  const roundSeen = useRef(undefined);
+  useEffect(() => {
+    if (state?.round == null) return;
+    if (roundSeen.current !== undefined && roundSeen.current !== state.round) loadEntries();
+    roundSeen.current = state.round;
+  }, [state?.round, loadEntries]);
 
   // round one: the People's Choice top 20; once finalists are marked, the finalists
   const pcRank = useMemo(() => { const m = {}; [...entries].sort((a, b) => (publicVotes[b.id] || 0) - (publicVotes[a.id] || 0)).forEach((e, i) => { m[e.id] = i + 1; }); return m; }, [entries, publicVotes]);
@@ -200,8 +209,24 @@ export function ShowScreen({ live, big = false, sound = false }) {
   const { state, ballot, tally, crowd, pts, pcRank, byId } = live;
   const [pops, setPops] = useState([]);      // { key, entryId, judge }
   const [bumps, setBumps] = useState({});    // entryId -> key, to replay the bump animation
-  const [moment, setMoment] = useState(null); // 'drumroll' | 'winner' | 'reveal' | 'spotlight'
+  const [moment, setMoment] = useState(null); // 'drumroll' | 'winner' | 'reveal' | 'spotlight' | 'top10'
   const momentT = useRef(null);
+  // the top 10 reveal: the order the acts finished round 1 in (kept while round 1 runs), and how many names are out
+  const lastR1 = useRef(null);
+  const [step, setStep] = useState(-1);
+  const finalists = live.entries.filter(e => e.is_finalist);
+  const r1 = lastR1.current;
+  const topTen = [...finalists].sort((a, b) => r1 ? (r1.indexOf(a.id) + 1 || 99) - (r1.indexOf(b.id) + 1 || 99) : (pcRank[a.id] || 99) - (pcRank[b.id] || 99));
+  const ready = moment === 'top10' && topTen.length > 0;
+  useEffect(() => {
+    if (!ready) return;
+    const n = topTen.length, ts = [];
+    setStep(-1);
+    for (let i = 0; i < n; i++) ts.push(setTimeout(() => { setStep(i); if (sound) SOUND.name(i === n - 1); }, 2400 + i * 1900));
+    ts.push(setTimeout(() => { setMoment(null); setStep(-1); }, 2400 + n * 1900 + 4500));
+    return () => ts.forEach(clearTimeout);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, state?.cue_at]);
 
   // the moments come in through the hook's callbacks, wired by the page (see useShowMoments)
   useEffect(() => {
@@ -212,9 +237,12 @@ export function ShowScreen({ live, big = false, sound = false }) {
       setTimeout(() => setPops(p => p.filter(x => x.key !== key)), 2600);
       if (sound) SOUND.vote();
     };
-    live.onCueRef.current = (cue) => {
+    live.onCueRef.current = (cue, data) => {
       if (cue === 'clear') { setMoment(null); return; }
-      setMoment(cue); clearTimeout(momentT.current);
+      clearTimeout(momentT.current);
+      // the reveal after round 1 is the top 10, named one at a time from number 10 up to number 1
+      if (cue === 'reveal' && (data?.round || 1) > 1) { setMoment('top10'); if (sound) SOUND.reveal(); return; }
+      setMoment(cue);
       if (sound && SOUND[cue]) SOUND[cue]();
       if (cue === 'drumroll') momentT.current = setTimeout(() => setMoment(null), 3600);
       if (cue === 'spotlight' || cue === 'reveal' || cue === 'confetti') momentT.current = setTimeout(() => setMoment(null), 4500);
@@ -226,7 +254,11 @@ export function ShowScreen({ live, big = false, sound = false }) {
   const ranked = [...ballot].sort((a, b) => pts(b.id) - pts(a.id) || pcRank[a.id] - pcRank[b.id]);
   const top = ranked.length ? pts(ranked[0].id) : 0;
   const P = id => Math.round(pts(id));
-  const showList = ranked.slice(0, big ? 10 : 6);
+  // round 1 shows the cut: the top 10 go through, so the board shows a line under number 10 and who is just below it
+  const round1 = (state.round || 1) === 1;
+  if (round1 && (live.tj || live.ta)) lastR1.current = ranked.map(e => e.id);
+  const CUT = 10;
+  const showList = ranked.slice(0, round1 ? CUT + 2 : big ? 10 : 6);
   const crowned = state.cue === 'winner' && stage;
   const T = big ? { h1: 'text-5xl', name: 'text-3xl', sub: 'text-lg', num: 'text-5xl', card: 'p-4', cover: 64 } : { h1: 'text-xl', name: 'text-sm', sub: 'text-xs', num: 'text-2xl', card: 'p-2.5', cover: 40 };
 
@@ -273,6 +305,14 @@ export function ShowScreen({ live, big = false, sound = false }) {
         {showList.map((e, i) => {
           const v = P(e.id), pct = top ? (pts(e.id) / top) * 100 : 0, lead = v > 0 && pts(e.id) === top, popHere = pops.filter(p => p.entryId === e.id && e.id !== state.stage);
           return (
+            <React.Fragment key={e.id}>
+            {round1 && i === CUT && (
+              <div className={`${big ? 'col-span-2 py-2' : 'py-1'} flex items-center gap-3`}>
+                <span className="flex-1 border-t-2 border-dashed border-lime-400/60" />
+                <span className={`${big ? 'text-base' : 'text-[10px]'} font-black tracking-[0.25em] text-lime-300 whitespace-nowrap`}>THE TOP 10 GO THROUGH</span>
+                <span className="flex-1 border-t-2 border-dashed border-lime-400/60" />
+              </div>
+            )}
             <div key={e.id + (moment === 'reveal' ? state.cue_at : '')} className={`relative overflow-visible rounded-2xl border ${lead ? 'border-lime-400/60' : 'border-white/[0.08]'} bg-white/[0.03] ${moment === 'reveal' ? 'ss-in' : ''}`}
               style={moment === 'reveal' ? { animationDelay: `${i * 0.18}s` } : undefined}>
               <div className="absolute inset-y-0 left-0 rounded-2xl bg-lime-400/[0.15] transition-all duration-700 ease-out" style={{ width: `${pct}%` }} />
@@ -292,6 +332,7 @@ export function ShowScreen({ live, big = false, sound = false }) {
                 </span>
               ))}
             </div>
+            </React.Fragment>
           );
         })}
       </div>
@@ -307,6 +348,34 @@ export function ShowScreen({ live, big = false, sound = false }) {
           </p>
         </div>
       )}
+      {moment === 'top10' && (
+        <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-black/95 text-center px-6">
+          <p className={`${big ? 'text-2xl' : 'text-xs'} tracking-[0.4em] text-lime-400 font-bold`}>FEELZ MACHINE SESSIONS</p>
+          <p className={`${big ? 'text-8xl' : 'text-3xl'} font-black ss-in`}>THE TOP 10</p>
+          {!ready && <p className={`${big ? 'text-xl mt-6' : 'text-xs mt-3'} text-white/50`}>Counting the votes</p>}
+          {ready && step < 0 && <p className={`${big ? 'text-2xl mt-6' : 'text-sm mt-3'} text-white/60 ss-in`}>Through to the final, from number 10 up to number 1</p>}
+          {ready && step >= 0 && (() => {
+            const idx = topTen.length - 1 - step, e = topTen[idx], first = idx === 0;
+            return (
+              <div key={step} className={`relative ss-in ${big ? 'mt-8' : 'mt-4'} flex flex-col items-center`}>
+                <p className={`${big ? 'text-3xl' : 'text-sm'} font-black tracking-widest ${first ? 'text-yellow-300' : 'text-lime-300'}`}>{first && <Crown className={`inline mr-2 ${big ? 'w-9 h-9' : 'w-4 h-4'}`} />}NUMBER {idx + 1}</p>
+                <div className={`${big ? 'mt-4' : 'mt-2'} ${first ? 'ss-glow rounded-2xl' : ''}`}><Cover e={e} size={big ? 180 : 72} /></div>
+                <p className={`${big ? 'text-7xl mt-5' : 'text-2xl mt-2'} font-black leading-tight`}>{who(e)}</p>
+                <p className={`${big ? 'text-3xl' : 'text-sm'} text-white/60 mt-1`}>{song(e)}</p>
+                <span className="absolute left-1/2 top-1/3"><Burst n={big ? (first ? 60 : 30) : 16} /></span>
+              </div>
+            );
+          })()}
+          {ready && step > 0 && (
+            <div className={`${big ? 'mt-10 gap-3 max-w-6xl' : 'mt-5 gap-1.5'} flex flex-wrap justify-center`}>
+              {topTen.slice(topTen.length - step).reverse().map((e, k) => (
+                <span key={e.id} className={`${big ? 'text-lg px-4 py-2' : 'text-[10px] px-2 py-1'} rounded-full bg-white/[0.07] border border-white/10 font-bold`}>{topTen.length - k}. {who(e)}</span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {moment === 'top10' && ready && step === topTen.length - 1 && <ConfettiRain n={big ? 120 : 40} />}
       {(moment === 'winner' || moment === 'confetti') && <ConfettiRain n={big ? 160 : 60} />}
       {moment === 'winner' && stage && (
         <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-black/70 text-center px-6 ss-in">
@@ -373,7 +442,7 @@ export function ShowControls({ live, compId }) {
           onClick={() => { const n = order[at + 1]; if (n) cue('spotlight', n.id); }} />
         <Btn k="drumroll" label="Drumroll" icon={Zap} onClick={() => cue('drumroll')} />
         <Btn k="confetti" label="Confetti" icon={Sparkles} onClick={() => cue('confetti')} />
-        <Btn k="reveal" label="Reveal the board" icon={Eye} onClick={() => cue('reveal')} />
+        <Btn k="reveal" label={state.round > 1 ? 'Replay the top 10' : 'Reveal the board'} icon={Eye} onClick={() => cue('reveal')} />
         <Btn k="clear" label="Clear the stage" icon={RotateCcw} onClick={() => cue('clear')} />
         {state.round === 1
           ? <Btn k="next" label="Final 10 from these votes" icon={Mic2} onClick={() => { if (window.confirm('Make the 10 acts with the most points (half judges, half audience) the finalists, clear the votes and start the final round?')) call('admin_sessions_next_round', { p_competition_id: compId, p_keep: 10 }, 'next'); }} />

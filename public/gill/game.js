@@ -20213,7 +20213,7 @@ const FZ_KINDS = {
     head: [{ g: fzS(0.11), s: [1, 1, 1.05], p: [0, 0.04, 0.02], c: WHITE }, { g: fzB(0.08, 0.09, 0.12), p: [0, -0.0, 0.13], c: WHITE }, { g: fzS(0.05), s: [0.5, 1.1, 0.5], p: [0.09, 0.02, -0.01], r: [0, 0, 0.25], c: 0x3a2a20 }, { g: fzS(0.05), s: [0.5, 1.1, 0.5], p: [-0.09, 0.02, -0.01], r: [0, 0, -0.25], c: 0x3a2a20 }],
     face: [{ g: fzS(0.022, 6, 4), p: [0, 0.03, 0.2], c: 0x111111 }, { g: fzS(0.016, 6, 4), p: [0.045, 0.07, 0.11], c: 0x111111 }, { g: fzS(0.016, 6, 4), p: [-0.045, 0.07, 0.11], c: 0x111111 }, { g: fzB(0.03, 0.005, 0.05), p: [0, -0.045, 0.15], c: 0xd9625a }],
     tail: [{ g: fzC(0.02, 0.03, 0.26, 6), p: [0, 0.12, 0], r: [-0.4, 0, 0], c: WHITE }],
-    legFL: fzLeg(0.36, 0.034, WHITE), legFR: fzLeg(0.36, 0.034, WHITE), legBL: fzLeg(0.36, 0.036, WHITE), legBR: fzLeg(0.36, 0.036, WHITE) }),
+    legFL: fzLeg(0.36, 0.026, WHITE), legFR: fzLeg(0.36, 0.026, WHITE), legBL: fzLeg(0.36, 0.029, WHITE), legBR: fzLeg(0.36, 0.029, WHITE) }),
     pivots: { head: [0, 0.58, 0.36], tail: [0, 0.5, -0.3], legFL: [0.08, 0.37, 0.22], legFR: [-0.08, 0.37, 0.22], legBL: [0.08, 0.37, -0.22], legBR: [-0.08, 0.37, -0.22] }, tint: ["body", "head", "tail", "legFL", "legFR", "legBL", "legBR"] },
   pig: { h: 0.7, walk: 0.7, run: 3, flee: 2.5, coats: [0xf2b6b0, 0xe9a39b, 0x3a2f2c, 0xd9a07a], quad: true, parts: () => ({
     body: [{ g: fzS(0.3), s: [1, 0.95, 1.6], p: [0, 0.42, 0], c: WHITE }],
