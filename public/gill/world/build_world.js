@@ -387,6 +387,23 @@ undouble();
   }
   G.roads.push(...links); G.lastEnds = fixed;
 }
+// NO STUBS. A short leftover of a road (what's left after its doubled stretch was taken out, and joined up again)
+// that lies mostly on top of another, wider road's tar is taken away: it only ever showed as a notch in the kerb.
+{
+  const gw = r => (r.width || 8) * (r.town ? 1.5 : 2);
+  const ground = G.roads.filter(r => (r.level || "ground") === "ground" && r.points.length >= 2 && r.cls !== "driveway");
+  const lenOf = r => { let L = 0; for (let i = 1; i < r.points.length; i++) L += Math.hypot(r.points[i][0] - r.points[i - 1][0], r.points[i][1] - r.points[i - 1][1]); return L; };
+  // how far a point is from a road, and whether the road there runs the way given (ux, uz)
+  const along = (o, x, z, ux, uz) => { let b = 1e9, par = false; const P = o.points; for (let k = 0; k + 1 < P.length; k++) { const [ax, az] = P[k], [bx, bz] = P[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)), d = Math.hypot(ax + vx * t - x, az + vz * t - z); if (d < b) { b = d; par = Math.abs((vx * ux + vz * uz) / Math.sqrt(L)) > 0.85; } } return { d: b, par }; };
+  const gone = new Set();
+  for (const A of ground) { const L = lenOf(A); if (L >= 45 || isLoop(A)) continue;
+    const others = ground.filter(B => B !== A && !gone.has(B) && gw(B) >= gw(A)); let n = 0, inside = 0;
+    // only a stretch running along the other road counts (a short link across from one road to the next stays)
+    for (let k = 0; k + 1 < A.points.length; k++) { const [ax, az] = A.points[k], [bx, bz] = A.points[k + 1], l = Math.hypot(bx - ax, bz - az); if (l < 0.01) continue; const ux = (bx - ax) / l, uz = (bz - az) / l; for (let s2 = 0; s2 < l; s2 += 1.5) { const x = ax + ux * s2, z = az + uz * s2; n++;
+      if (others.some(B => { const q = along(B, x, z, ux, uz); return q.par && q.d < gw(B) / 2 - 0.5; })) inside++; } }
+    if (n && inside / n > 0.5) gone.add(A); }
+  if (gone.size) { for (let i = G.roads.length - 1; i >= 0; i--) if (gone.has(G.roads[i])) G.roads.splice(i, 1); G.stubs = gone.size; }
+}
 // NOTHING ON THE ROAD. With every road in its final place, a home whose plot still reaches onto one (a road that
 // was carried on or joined up after the homes were laid out, or one drawn hard against a house) steps back off it
 // a few metres, or, where there's no room to, is fitted to the room it has (h.plot, which the game keeps to).

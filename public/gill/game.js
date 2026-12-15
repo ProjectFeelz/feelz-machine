@@ -20168,8 +20168,8 @@ const fzLeg = (len, r, c, foot) => {
   if (r < 0.02) return [{ g: fzC(r * 1.35, r * 0.8, len * 1.45, 6), p: [0, -len / 2 + len * 0.225, 0], c }].concat(foot ? [{ g: fzB(r * 2.6, r * 0.8, r * 3.4), p: [0, -len, r * 0.9], c: foot }] : []);   // a bird's thin leg
   // a four-legged animal's leg, shaped like one: a thick thigh that starts inside the body and tapers into a slim
   // shin, and a rounded foot or hoof. It turns at the top of the thigh, so the body always covers the joint.
-  const tr = Math.min(r * 2.1, len * 0.42), ty = Math.min(2.2, len * 0.5 / tr);   // short, stout legs (a pig) get a smaller thigh
-  return [{ g: fzS(tr, 8, 7), s: [0.85, ty, 1.05], p: [0, -len * 0.18, 0], c },
+  const tr = Math.min(r * 1.7, len * 0.36), ty = Math.min(2.4, len * 0.5 / tr);   // short, stout legs (a pig) get a smaller thigh
+  return [{ g: fzS(tr, 8, 7), s: [0.75, ty, 1.0], p: [0, -len * 0.18, 0], c },
     { g: fzC(r * 1.15, r * 0.8, len * 0.62, 7), p: [0, -len * 0.62, 0], c },
     { g: fzS(r * 1.05, 7, 5), s: [1, 0.7, 1.3], p: [0, -len + r * 0.6, r * 0.3], c: foot || c }];
 };
