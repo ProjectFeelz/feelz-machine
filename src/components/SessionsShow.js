@@ -92,7 +92,7 @@ export function useSessionsLive(compId, { onVote, onCue } = {}) {
     if (!compId) return;
     const { data } = await supabase
       .from('school_sessions_entries')
-      .select('id, entrant_full_name, is_finalist, is_winner, is_group, is_rejected, song:school_sessions_shortlist_songs(title), track:tracks(title, cover_artwork_url, file_url), members:school_sessions_entry_members(member_name)')
+      .select('id, created_at, entrant_full_name, is_finalist, is_winner, is_group, is_rejected, song:school_sessions_shortlist_songs(title), track:tracks(title, cover_artwork_url, file_url), members:school_sessions_entry_members(member_name)')
       .eq('competition_id', compId);
     // a rejected entry is out of the running, so it never takes a place in the top 20
     setEntries((data || []).filter(e => !e.is_rejected));
@@ -136,7 +136,7 @@ export function useSessionsLive(compId, { onVote, onCue } = {}) {
   }, [state?.round, loadEntries]);
 
   // round one: the People's Choice top 20; once finalists are marked, the finalists
-  const pcRank = useMemo(() => { const m = {}; [...entries].sort((a, b) => (publicVotes[b.id] || 0) - (publicVotes[a.id] || 0)).forEach((e, i) => { m[e.id] = i + 1; }); return m; }, [entries, publicVotes]);
+  const pcRank = useMemo(() => { const m = {}; [...entries].sort((a, b) => (publicVotes[b.id] || 0) - (publicVotes[a.id] || 0) || String(a.created_at || '').localeCompare(String(b.created_at || '')) || String(a.id).localeCompare(String(b.id))).forEach((e, i) => { m[e.id] = i + 1; }); return m; }, [entries, publicVotes]);
   const ballot = useMemo(() => {
     const finalists = entries.filter(e => e.is_finalist);
     const list = finalists.length ? finalists : entries.filter(e => pcRank[e.id] <= SHORTLIST_SIZE);
@@ -201,6 +201,7 @@ function Cover({ e, size }) {
     ? <img src={url} alt="" className="rounded-xl object-cover flex-shrink-0" style={{ width: size, height: size }} />
     : <div className="rounded-xl bg-white/[0.07] flex items-center justify-center text-white/30 font-bold flex-shrink-0" style={{ width: size, height: size, fontSize: size / 4 }}>FM</div>;
 }
+const judges = n => `${n || 0} ${(n || 0) === 1 ? 'judge' : 'judges'}`;
 const who = e => e ? (e.entrant_full_name || '') + (e.is_group && e.members?.length ? ` + ${e.members.length}` : '') : '';
 const song = e => e?.song?.title || e?.track?.title || '';
 
@@ -215,7 +216,8 @@ export function ShowScreen({ live, big = false, sound = false }) {
   const lastR1 = useRef(null);
   const [step, setStep] = useState(-1);
   const finalists = live.entries.filter(e => e.is_finalist);
-  const r1 = lastR1.current;
+  // the order they finished round 1 in: kept by the database (top10), else remembered by this screen, else People's Choice
+  const r1 = state?.top10?.length ? state.top10 : lastR1.current;
   const topTen = [...finalists].sort((a, b) => r1 ? (r1.indexOf(a.id) + 1 || 99) - (r1.indexOf(b.id) + 1 || 99) : (pcRank[a.id] || 99) - (pcRank[b.id] || 99));
   const ready = moment === 'top10' && topTen.length > 0;
   useEffect(() => {
@@ -260,7 +262,7 @@ export function ShowScreen({ live, big = false, sound = false }) {
   const CUT = 10;
   const showList = ranked.slice(0, round1 ? CUT + 2 : big ? 10 : 6);
   const crowned = state.cue === 'winner' && stage;
-  const T = big ? { h1: 'text-5xl', name: 'text-3xl', sub: 'text-lg', num: 'text-5xl', card: 'p-4', cover: 64 } : { h1: 'text-xl', name: 'text-sm', sub: 'text-xs', num: 'text-2xl', card: 'p-2.5', cover: 40 };
+  const T = big ? { h1: 'text-5xl', name: 'text-3xl', sub: 'text-lg', num: 'text-5xl', card: 'p-3', cover: 60 } : { h1: 'text-xl', name: 'text-sm', sub: 'text-xs', num: 'text-2xl', card: 'p-2.5', cover: 40 };
 
   return (
     <div className={`relative ${big ? 'min-h-screen p-10' : 'rounded-2xl p-4 border border-white/10'} bg-black text-white overflow-hidden`}
@@ -289,7 +291,7 @@ export function ShowScreen({ live, big = false, sound = false }) {
           </div>
           <div className="text-right">
             <p className={`${big ? 'text-8xl' : 'text-3xl'} font-black tabular-nums leading-none ${bumps[stage.id] ? 'ss-bump' : ''}`} key={bumps[stage.id]}>{P(stage.id)}</p>
-            <p className={`${big ? 'text-lg' : 'text-[10px]'} text-white/50`}>points · {tally[stage.id] || 0} judges · {crowd[stage.id] || 0} audience</p>
+            <p className={`${big ? 'text-lg' : 'text-[10px]'} text-white/50`}>points · {judges(tally[stage.id])} · {crowd[stage.id] || 0} audience</p>
           </div>
           {pops.filter(p => p.entryId === stage.id).map(p => (
             <span key={p.key} className={`absolute top-2 ${big ? 'right-48' : 'right-20'}`}>
@@ -321,7 +323,7 @@ export function ShowScreen({ live, big = false, sound = false }) {
                 <Cover e={e} size={T.cover} />
                 <div className="flex-1 min-w-0">
                   <p className={`${T.name} font-bold truncate`}>{lead && <Trophy className={`inline mr-1 text-lime-400 ${big ? 'w-6 h-6' : 'w-3.5 h-3.5'}`} />}{who(e)}</p>
-                  <p className={`${T.sub} text-white/45 truncate`}>{song(e)} · {tally[e.id] || 0} judges · {crowd[e.id] || 0} audience</p>
+                  <p className={`${T.sub} text-white/45 truncate`}>{song(e)} · {judges(tally[e.id])} · {crowd[e.id] || 0} audience</p>
                 </div>
                 <span className={`${T.num} font-black tabular-nums`}>{v}</span>
               </div>
@@ -408,7 +410,7 @@ export function ShowControls({ live, compId }) {
     setErr(''); setBusy(label);
     const { data, error } = await supabase.rpc(name, args);
     if (error) setErr(error.message); else live.setState(data);
-    if (name === 'admin_sessions_next_round' || name === 'admin_sessions_crown') live.reload();
+    if (name === 'admin_sessions_next_round' || name === 'admin_sessions_crown' || name === 'admin_sessions_reset_show') live.reload();
     setBusy(null);
   };
   const cue = (c, entry) => { if (c === 'spotlight' && entry && autoPlay && byId[entry]) { previewStop(); previewPlay(byId[entry]); } return call('admin_sessions_cue', { p_competition_id: compId, p_cue: c, p_entry_id: entry || null }, c + (entry || '')); };
@@ -447,7 +449,8 @@ export function ShowControls({ live, compId }) {
         {state.round === 1
           ? <Btn k="next" label="Final 10 from these votes" icon={Mic2} onClick={() => { if (window.confirm('Make the 10 acts with the most points (half judges, half audience) the finalists, clear the votes and start the final round?')) call('admin_sessions_next_round', { p_competition_id: compId, p_keep: 10 }, 'next'); }} />
           : <Btn k="crown" tone="gold" label={leader ? `Crown ${who(leader).split(' ')[0]}` : 'Crown'} icon={Crown} onClick={() => { if (leader && window.confirm(`Crown ${who(leader)} the winner? This marks them as the winner on the entry.`)) call('admin_sessions_crown', { p_competition_id: compId, p_entry_id: leader.id }, 'crown'); }} />}
-        <Btn k="reset" label="Clear votes" icon={RotateCcw} onClick={() => { if (window.confirm('Clear every judges’ vote in this round?')) call('admin_sessions_live', { p_competition_id: compId, p_open: state.open, p_reset: true }, 'reset'); }} />
+        {state.round > 1 && <Btn k="back" label="Back to round 1" icon={RotateCcw} onClick={() => { if (window.confirm('Go back to round 1? This clears the finalists, the winner and every vote, so round 1 starts again from 0.')) call('admin_sessions_reset_show', { p_competition_id: compId }, 'back'); }} />}
+        <Btn k="reset" label="Clear votes" icon={RotateCcw} onClick={() => { if (window.confirm('Clear every vote in this round, the judges’ and the audience’s?')) call('admin_sessions_live', { p_competition_id: compId, p_open: state.open, p_reset: true }, 'reset'); }} />
       </div>
       {err && <p className="text-xs text-red-400">{err}</p>}
       <div>

@@ -10760,13 +10760,17 @@ function buildTrafficNet() {
   roads.forEach((r, ri) => [0, r.points.length - 1].forEach(k => {
     const [px, pz] = r.points[k], near = new Set();
     for (let j = Math.floor((pz - 30) / SC); j <= Math.floor((pz + 30) / SC); j++) for (let ii = Math.floor((px - 30) / SC); ii <= Math.floor((px + 30) / SC); ii++) for (const sg of SG.get(ii * 100003 + j) || []) near.add(sg);
+    // only at the nearest point of each road it ends on: cutting every stretch within reach chopped a finely drawn
+    // road into 2 m pieces around the junction, too short for its corners to be rounded
+    const best = new Map();
     for (const B of near) {
       if (B.ri === ri) continue;
       if (roads[B.ri].tunnel && !r.tunnel) continue;   // a road ending over a tunnel doesn't join it
       const [ax, az] = B.a, [bx, bz] = B.b, vx = bx - ax, vz = bz - az, L2 = vx * vx + vz * vz || 1;
-      const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / L2));
-      if (Math.hypot(ax + vx * t - px, az + vz * t - pz) < Math.max(4, roads[B.ri].width / 2 + 2)) addCut(B, t);
+      const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / L2)), d = Math.hypot(ax + vx * t - px, az + vz * t - pz);
+      if (d < Math.max(4, roads[B.ri].width / 2 + 2)) { const o = best.get(B.ri); if (!o || d < o.d) best.set(B.ri, { B, t, d }); }
     }
+    for (const { B, t } of best.values()) addCut(B, t);
   }));
   const nodes = [], edges = [];
   const NG = new Map(), nk = (i, j) => i * 100003 + j;
@@ -20168,6 +20172,9 @@ const fzLeg = (len, r, c, foot) => {
   if (r < 0.02) return [{ g: fzC(r * 1.35, r * 0.8, len * 1.45, 6), p: [0, -len / 2 + len * 0.225, 0], c }].concat(foot ? [{ g: fzB(r * 2.6, r * 0.8, r * 3.4), p: [0, -len, r * 0.9], c: foot }] : []);   // a bird's thin leg
   // a four-legged animal's leg: an upper leg that starts inside the body and tapers down to a slim knee, a lower
   // leg, and a rounded foot or hoof. It turns at the top, inside the body, so no joint ever shows.
+  // short, stout legs (a pig's): one smooth taper from the hip to the trotter, no knee to bulge
+  if (len / r < 5) return [{ g: fzS(r * 1.3, 10, 7), p: [0, 0, 0], c }, { g: fzC(r * 1.3, r * 0.95, len - r * 0.5, 10), p: [0, -(len - r * 0.5) / 2, 0], c },
+    { g: fzC(r * 0.98, r * 1.05, r * 0.6, 10), p: [0, -len + r * 0.3, r * 0.1], c: foot || c }];
   const up = len * 0.58, lo = len - up;
   return [{ g: fzS(r * 1.7, 10, 7), p: [0, 0, 0], c }, { g: fzC(r * 1.7, r * 1.1, up, 10), p: [0, -up / 2, 0], c },
     { g: fzS(r * 1.1, 10, 7), p: [0, -up, 0], c },

@@ -404,6 +404,40 @@ undouble();
     if (n && inside / n > 0.5) gone.add(A); }
   if (gone.size) { for (let i = G.roads.length - 1; i >= 0; i--) if (gone.has(G.roads[i])) G.roads.splice(i, 1); G.stubs = gone.size; }
 }
+// NO JUNCTIONS ON A BEND. A short link street whose end sits right on a wider road's sharp bend (the corner and
+// the street's mouth overlap, which leaves a step in the kerb) is taken away, as long as the streets it joins can
+// still reach that road another way. Its traffic light or stop signs at the bend go with it.
+{
+  const gw = r => (r.width || 8) * (r.town ? 1.5 : 2);
+  const ground = G.roads.filter(r => (r.level || "ground") === "ground" && r.points.length >= 2 && r.cls !== "driveway");
+  const lenOf = r => { let L = 0; for (let i = 1; i < r.points.length; i++) L += Math.hypot(r.points[i][0] - r.points[i - 1][0], r.points[i][1] - r.points[i - 1][1]); return L; };
+  const dist = (r, x, z) => { let b = 1e9; const P = r.points; for (let k = 0; k + 1 < P.length; k++) { const [ax, az] = P[k], [bx, bz] = P[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)); b = Math.min(b, Math.hypot(ax + vx * t - x, az + vz * t - z)); } return b; };
+  // a road's sharp bends: where its heading, measured 6 m either side, turns by more than 35 degrees
+  const bends = r => { const P = r.points, out = []; const cum = [0]; for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+    const at = s => { let i = 1; while (i < P.length - 1 && cum[i] < s) i++; const f = (s - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1); return [P[i - 1][0] + (P[i][0] - P[i - 1][0]) * f, P[i - 1][1] + (P[i][1] - P[i - 1][1]) * f]; };
+    let last = -1e9; for (let i = 1; i < P.length - 1; i++) { const s = cum[i]; if (s < 6 || s > cum[cum.length - 1] - 6) continue; const a = at(s - 6), b = P[i], c = at(s + 6);
+      const h1 = Math.atan2(b[1] - a[1], b[0] - a[0]), h2 = Math.atan2(c[1] - b[1], c[0] - b[0]); let d = Math.abs(h2 - h1); if (d > Math.PI) d = 2 * Math.PI - d;
+      if (d > 0.61 && s - last > 8) { out.push(b); last = s; } } return out; };
+  const touches = (r, x, z) => ground.filter(o => o !== r && dist(o, x, z) < 1.5);
+  // can the street at the other end still get to the wide road without this link? (looked for within 400 m)
+  const reach = (from, to, without, cx, cz) => { const pool = ground.filter(o => o.points.some(p => Math.abs(p[0] - cx) < 400 && Math.abs(p[1] - cz) < 400));
+    const seen = new Set([from, without]), q = [from]; while (q.length) { const r = q.pop(); if (r === to) return true;
+      for (const p of [r.points[0], r.points[r.points.length - 1]]) for (const o of pool) if (!seen.has(o) && dist(o, p[0], p[1]) < 1.5) { seen.add(o); q.push(o); }
+      for (const o of pool) if (!seen.has(o) && (dist(r, o.points[0][0], o.points[0][1]) < 1.5 || dist(r, o.points[o.points.length - 1][0], o.points[o.points.length - 1][1]) < 1.5)) { seen.add(o); q.push(o); } }
+    return false; };
+  const wide = ground.filter(r => !r.town).map(r => ({ r, b: bends(r) })).filter(o => o.b.length);
+  const gone = new Set(), spots = [];
+  for (const A of ground) { if (!A.town || isLoop(A) || lenOf(A) >= 35) continue;
+    for (const end of [0, 1]) { const E = end ? A.points[A.points.length - 1] : A.points[0], O = end ? A.points[0] : A.points[A.points.length - 1];
+      const hit = wide.find(({ r, b }) => gw(r) > gw(A) && dist(r, E[0], E[1]) < gw(r) / 2 && b.some(v => Math.hypot(v[0] - E[0], v[1] - E[1]) < gw(r)));
+      if (!hit) continue; const others = touches(A, O[0], O[1]).filter(o => o !== hit.r); if (!others.length) continue;
+      if (!reach(others[0], hit.r, A, E[0], E[1])) continue;
+      gone.add(A); spots.push(E); break; } }
+  if (gone.size) {
+    for (let i = G.roads.length - 1; i >= 0; i--) if (gone.has(G.roads[i])) G.roads.splice(i, 1);
+    if (G.junctions) G.junctions = G.junctions.filter(j => !spots.some(([x, z]) => Math.hypot(j.x - x, j.z - z) < 8));
+    G.bendLinks = [...gone].map(r => r.id); }
+}
 // NOTHING ON THE ROAD. With every road in its final place, a home whose plot still reaches onto one (a road that
 // was carried on or joined up after the homes were laid out, or one drawn hard against a house) steps back off it
 // a few metres, or, where there's no room to, is fitted to the room it has (h.plot, which the game keeps to).
