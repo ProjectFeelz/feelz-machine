@@ -240,11 +240,24 @@ exports.handler = async (event) => {
   }
   const byUser = Object.fromEntries((profiles || []).map(p => [p.user_id, p]));
 
+  // Most accounts carry their address only on the login, not on user_profiles. For anyone the profile
+  // has no address for, read it from the login itself, one call per person in this page.
+  for (const id of userIds) {
+    if (byUser[id] && byUser[id].email) continue;
+    try {
+      const { data: au } = await supabase.auth.admin.getUserById(id);
+      const email = au && au.user && au.user.email;
+      if (email) byUser[id] = { ...(byUser[id] || { user_id: id }), email };
+    } catch (e) {
+      console.warn('[billing-emails] login address lookup failed for one user:', e.message);
+    }
+  }
+
   // ── Suppressions ────────────────────────────────────────────────────────
   // Read once for the whole page rather than per message.
   // A Sessions entrant may have entered with an address their profile doesn't carry; that one
   // rides on their own notification as metadata.to, and is checked against suppressions too.
-  const addresses = [...new Set((profiles || []).map(p => p.email)
+  const addresses = [...new Set(Object.values(byUser).map(p => p.email)
     .concat(pending.map(n => n.metadata && n.metadata.kind === 'sessions_share' ? n.metadata.to : null))
     .filter(Boolean))];
   let suppressed = new Set();
