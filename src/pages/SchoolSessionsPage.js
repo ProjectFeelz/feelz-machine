@@ -22,6 +22,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import SchoolVipPrize from '../components/SchoolVipPrize';
 import useSchoolSessions from '../hooks/useSchoolSessions';
+import SessionsWinnersBanner from '../components/SessionsWinnersBanner';
 import DistrictNomination from '../components/DistrictNomination';
 import ShortlistSongs from '../components/ShortlistSongs';
 import SchoolCourseCard from '../components/SchoolCourseCard';
@@ -595,6 +596,8 @@ export default function SchoolSessionsPage() {
             <p className="text-[10px] text-white/30 tracking-wider mt-0.5">MUSIC PLATFORM</p>
           </div>
         </div>
+
+        <SessionsWinnersBanner compId={comp?.id} />
 
         {gate.adminPreview && (
           <div className="mb-4 lg:mb-6 rounded-xl border border-yellow-500/20 bg-yellow-500/10 px-4 py-2.5">

@@ -13,6 +13,7 @@ import { screen } from '../utils/track';
 import TikTokEmbed from '../components/TikTokEmbed';
 import { useAuth } from '../contexts/AuthContext';
 import useSchoolSessions from '../hooks/useSchoolSessions';
+import SessionsWinnersBanner from '../components/SessionsWinnersBanner';
 
 const SHORTLIST_SIZE = 20;   // mirrors school_sessions_config.shortlist_size; this only draws the line
 
@@ -215,6 +216,8 @@ export default function SchoolSessionsVotePage() {
           {phase === 'closed' && <span className="text-[11px] font-bold text-white/40 bg-white/5 px-2.5 py-1 rounded-full">VOTING CLOSED</span>}
           <Link to="/sessions/about" className="text-[11px] font-semibold text-white/70 border border-white/15 px-2.5 py-1 rounded-full hover:text-white">Prizes, rules and how to enter</Link>
         </div>
+
+        <SessionsWinnersBanner compId={comp?.id} />
 
         {live && (
           <Link to="/sessions/live" className="flex items-center gap-3 rounded-2xl bg-red-500/15 border border-red-500/40 p-3">

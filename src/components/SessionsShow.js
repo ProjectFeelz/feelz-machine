@@ -387,6 +387,16 @@ export function ShowScreen({ live, big = false, sound = false }) {
           <p className={`${big ? 'text-2xl' : 'text-xs'} tracking-[0.4em] text-yellow-200 font-bold`}>THE WINNER OF SESSIONS</p>
           <p className={`${big ? 'text-8xl' : 'text-3xl'} font-black mt-2`}>{who(stage)}</p>
           <p className={`${big ? 'text-3xl' : 'text-sm'} text-white/60 mt-2`}>{song(stage)}</p>
+          {(state.places || []).filter(p => p.place > 1 && byId[p.entry_id]).length > 0 && (
+            <div className={`${big ? 'mt-10 gap-6' : 'mt-4 gap-2'} flex flex-wrap justify-center`}>
+              {(state.places || []).filter(p => p.place > 1 && byId[p.entry_id]).map(p => (
+                <div key={p.entry_id} className={`rounded-2xl border ${p.place === 2 ? 'border-white/40 bg-white/10' : 'border-orange-300/40 bg-orange-400/10'} ${big ? 'px-8 py-4' : 'px-3 py-2'}`}>
+                  <p className={`${big ? 'text-lg' : 'text-[10px]'} tracking-[0.3em] font-bold ${p.place === 2 ? 'text-white/70' : 'text-orange-200'}`}>{p.place === 2 ? 'RUNNER-UP' : 'SECOND RUNNER-UP'}</p>
+                  <p className={`${big ? 'text-4xl' : 'text-base'} font-black`}>{who(byId[p.entry_id])}</p>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -405,6 +415,12 @@ export function ShowControls({ live, compId }) {
   const { state, ballot, tally, crowd, pts, pcRank, byId } = live;
   const [busy, setBusy] = useState(null), [err, setErr] = useState('');
   const [autoPlay, setAutoPlay] = useState(true);
+  // a button that changes something big asks to be tapped twice, on the button itself (a browser can quietly
+  // block pop-up confirm boxes after a few, and then the button would do nothing)
+  const [arm, setArm] = useState(null);
+  const sure = (k, fn) => { if (arm === k) { setArm(null); fn(); } else { setArm(k); setTimeout(() => setArm(a => (a === k ? null : a)), 5000); } };
+  // the results: winner, runner-up, second runner-up, picked by the host (filled in from the judges' votes)
+  const [picks, setPicks] = useState([null, null, null]);
   if (!state?.admin) return null;
   const order = [...ballot].sort((a, b) => pcRank[b.id] - pcRank[a.id]);   // from 20 down to 1
   const at = order.findIndex(e => e.id === state.stage);
@@ -412,15 +428,14 @@ export function ShowControls({ live, compId }) {
     setErr(''); setBusy(label);
     const { data, error } = await supabase.rpc(name, args);
     if (error) setErr(error.message); else live.setState(data);
-    if (name === 'admin_sessions_next_round' || name === 'admin_sessions_crown' || name === 'admin_sessions_reset_show') live.reload();
+    if (name === 'admin_sessions_next_round' || name === 'admin_sessions_crown' || name === 'admin_sessions_reset_show' || name === 'admin_sessions_results') live.reload();
     setBusy(null);
   };
   const cue = (c, entry) => { if (c === 'clear') previewStop(); if (c === 'spotlight' && entry && autoPlay && byId[entry]) { previewStop(); previewPlay(byId[entry]); } return call('admin_sessions_cue', { p_competition_id: compId, p_cue: c, p_entry_id: entry || null }, c + (entry || '')); };
-  const leader = [...ballot].sort((a, b) => pts(b.id) - pts(a.id))[0];
   const onStage = state.stage ? byId[state.stage] : null;
   const Btn = ({ onClick, label, icon: I, tone = 'plain', k }) => (
-    <button onClick={onClick} disabled={!!busy} className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-3 text-xs font-bold disabled:opacity-50 ${tone === 'lime' ? 'bg-lime-400 text-black' : tone === 'red' ? 'bg-red-500 text-white' : tone === 'gold' ? 'bg-yellow-300 text-black' : 'border border-white/15 text-white/80'}`}>
-      {busy === k ? <Loader className="w-4 h-4 animate-spin" /> : I && <I className="w-4 h-4" />}{label}
+    <button onClick={onClick} disabled={!!busy} className={`${arm === k ? 'ring-2 ring-white animate-pulse ' : ''}flex items-center justify-center gap-1.5 rounded-xl px-3 py-3 text-xs font-bold disabled:opacity-50 ${tone === 'lime' ? 'bg-lime-400 text-black' : tone === 'red' ? 'bg-red-500 text-white' : tone === 'gold' ? 'bg-yellow-300 text-black' : 'border border-white/15 text-white/80'}`}>
+      {busy === k ? <Loader className="w-4 h-4 animate-spin" /> : I && <I className="w-4 h-4" />}{arm === k ? 'Tap again to confirm' : label}
     </button>
   );
 
@@ -449,12 +464,36 @@ export function ShowControls({ live, compId }) {
         <Btn k="reveal" label={state.round > 1 ? 'Replay the top 10' : 'Reveal the board'} icon={Eye} onClick={() => cue('reveal')} />
         <Btn k="clear" label="Clear the stage" icon={RotateCcw} onClick={() => cue('clear')} />
         {state.round === 1
-          ? <Btn k="next" label="Final 10 from these votes" icon={Mic2} onClick={() => { if (window.confirm('Make the 10 acts with the most points (half judges, half audience) the finalists, clear the votes and start the final round?')) call('admin_sessions_next_round', { p_competition_id: compId, p_keep: 10 }, 'next'); }} />
-          : <Btn k="crown" tone="gold" label={leader ? `Crown ${who(leader).split(' ')[0]}` : 'Crown'} icon={Crown} onClick={() => { if (leader && window.confirm(`Crown ${who(leader)} the winner? This marks them as the winner on the entry.`)) call('admin_sessions_crown', { p_competition_id: compId, p_entry_id: leader.id }, 'crown'); }} />}
-        {state.round > 1 && <Btn k="back" label="Back to round 1" icon={RotateCcw} onClick={() => { if (window.confirm('Go back to round 1? This clears the finalists, the winner and every vote, so round 1 starts again from 0.')) call('admin_sessions_reset_show', { p_competition_id: compId }, 'back'); }} />}
-        <Btn k="reset" label="Clear votes" icon={RotateCcw} onClick={() => { if (window.confirm('Clear every vote in this round, the judges’ and the audience’s?')) call('admin_sessions_live', { p_competition_id: compId, p_open: state.open, p_reset: true }, 'reset'); }} />
+          ? <Btn k="next" label="Final 10 from these votes" icon={Mic2} onClick={() => sure('next', () => call('admin_sessions_next_round', { p_competition_id: compId, p_keep: 10 }, 'next'))} />
+          : null}
+        {state.round > 1 && <Btn k="back" label="Back to round 1" icon={RotateCcw} onClick={() => sure('back', () => call('admin_sessions_reset_show', { p_competition_id: compId }, 'back'))} />}
+        <Btn k="reset" label="Clear votes" icon={RotateCcw} onClick={() => sure('reset', () => call('admin_sessions_live', { p_competition_id: compId, p_open: state.open, p_reset: true }, 'reset'))} />
       </div>
       {err && <p className="text-xs text-red-400">{err}</p>}
+      {state.round > 1 && (() => {
+        // the judges' order as the starting picks; the host can change any of them before announcing
+        const byPts = [...ballot].sort((a, b) => pts(b.id) - pts(a.id)), placed = Object.fromEntries((state.places || []).map(p => [p.place, p.entry_id]));
+        const pick = i => picks[i] || placed[i + 1] || (byPts[i] && byPts[i].id) || '';
+        const chosen = [0, 1, 2].map(pick), clash = chosen[0] && (chosen[0] === chosen[1] || chosen[0] === chosen[2] || (chosen[1] && chosen[1] === chosen[2]));
+        return (
+          <div className="rounded-xl border border-yellow-300/40 bg-yellow-300/[0.06] p-3 space-y-2.5">
+            <p className="text-xs font-bold text-yellow-200 flex items-center gap-1.5"><Crown className="w-4 h-4" />The results {(state.places || []).length ? '· announced' : ''}</p>
+            {['Winner', 'Runner-up', 'Second runner-up'].map((label, i) => (
+              <label key={label} className="flex items-center gap-2 text-xs">
+                <span className="w-32 flex-shrink-0 font-semibold text-white/70">{label}</span>
+                <select value={chosen[i]} onChange={e => setPicks(p => { const n = p.slice(); n[i] = e.target.value; return n; })}
+                  className="flex-1 min-w-0 rounded-lg bg-black border border-white/15 px-2 py-2 text-sm text-white">
+                  {i > 0 && <option value="">Nobody</option>}
+                  {byPts.map(e => <option key={e.id} value={e.id}>{who(e)} · {Math.round(pts(e.id))} pts · {judges(tally[e.id])}</option>)}
+                </select>
+              </label>
+            ))}
+            {clash && <p className="text-xs text-red-400">Each place needs a different act.</p>}
+            <Btn k="results" tone="gold" label="Announce the results" icon={Crown} onClick={() => { if (!chosen[0] || clash) return; sure('results', () => call('admin_sessions_results', { p_competition_id: compId, p_first: chosen[0], p_second: chosen[1] || null, p_third: chosen[2] || null }, 'results')); }} />
+            <p className="text-[11px] text-white/40">Shows the winner with the crown and confetti on every screen, and lists the runner-up and second runner-up. Marks all three on their entries.</p>
+          </div>
+        );
+      })()}
       <div>
         <p className="text-[11px] text-white/40 mb-2">Running order, People's Choice {order.length ? `#${pcRank[order[0].id]} down to #${pcRank[order[order.length - 1].id]}` : ''}. Play to hear an act here; Stage puts it on stage.</p>
         <div className="grid sm:grid-cols-2 gap-1.5">

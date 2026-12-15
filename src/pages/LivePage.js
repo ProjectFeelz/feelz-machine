@@ -16,6 +16,8 @@ import {
   Radio, Bell, BellRing, Play, CalendarClock, Loader, Music, ChevronLeft, ChevronRight,
   Sparkles, Mic2, Tv, Users, Clapperboard,
 } from 'lucide-react';
+// how many people have watched: 1, 999, 1.2K, 15K
+const viewsText = n => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, '')}K` : String(n)) + (n === 1 ? ' view' : ' views');
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../contexts/AuthContext';
 import useDirectLive, { cfThumb } from '../hooks/useDirectLive';
@@ -111,6 +113,7 @@ function ShowCard({ s, kind, onOpen, reminded, onRemind }) {
           <button onClick={onOpen} className="w-full text-left text-[13px] sm:text-sm font-bold text-white leading-snug line-clamp-1 sm:line-clamp-2 hover:text-pink-200 transition">{s.title || 'Live stream'}</button>
           <p className="text-[11px] sm:text-xs text-white/50 truncate mt-0.5">
             {s.artist?.artist_name}
+            {kind !== 'soon' && s.views > 0 ? ` · ${viewsText(s.views)}` : ''}
             {kind === 'replay' ? ` · ${ago(s.started_at || s.ended_at)}` : kind === 'soon' ? ` · ${when(s.scheduled_at)}` : ''}
           </p>
         </div>
@@ -182,6 +185,7 @@ function Hero({ s, kind, onOpen, reminded, onRemind }) {
             {s.artist?.profile_image_url && <img src={s.artist.profile_image_url} alt="" className="w-full h-full object-cover" />}
           </div>
           <p className="text-[13px] md:text-sm font-bold text-white/80 truncate">{s.artist?.artist_name}</p>
+          {s.views > 0 && <p className="text-[13px] md:text-sm text-white/50 flex-shrink-0">· {viewsText(s.views)}</p>}
           {s.reviews > 0 && <p className="hidden md:block text-sm text-white/50 flex-shrink-0">· {s.reviews} reviewed</p>}
         </div>
         <div className="mt-3 md:mt-5 flex flex-wrap gap-2">
@@ -262,6 +266,8 @@ export default function LivePage() {
         s.reminders = typeof data === 'number' ? data : 0;
       }
     }));
+    // how many people have watched each one (signed in or not, once each)
+    try { const { data: vc } = await supabase.rpc('stream_view_counts', { p_ids: dressed.map(s => s.id) }); const m = Object.fromEntries((vc || []).map(r => [r.session_id, r.views])); dressed.forEach(s => { s.views = m[s.id] || 0; }); } catch { /* the counts are extra */ }
     setAll(dressed);
 
     if (user?.id) {

@@ -82,6 +82,7 @@ function SessionsHome() {
     : <PageTitle title="Sessions"><SchoolSessionsPage /></PageTitle>;
 }
 const SessionsLivePage = React.lazy(() => import('./pages/SessionsLivePage'));
+const SessionsWinnersPage = React.lazy(() => import('./pages/SessionsWinnersPage'));
 const SessionsEntryConsentPage = React.lazy(() => import('./pages/SessionsEntryConsentPage'));
 
 const ProfileSetup = React.lazy(() => import('./pages/ProfileSetup'));
@@ -601,6 +602,10 @@ export default function AppRouter() {
                 {/* The live final on the night: the show, the judges' pad and the audience's votes. */}
                 <Route path="/sessions/live" element={
                   <PageTitle title="Live final: Sessions"><SessionsLivePage /></PageTitle>
+                } />
+                {/* The season's results: the winner, the runner-up and the second runner-up. */}
+                <Route path="/sessions/winners" element={
+                  <PageTitle title="Winners: Sessions"><SessionsWinnersPage /></PageTitle>
                 } />
                 <Route path="/sessions/vote" element={
                   <PageTitle title="Vote: Sessions"><SchoolSessionsVotePage /></PageTitle>

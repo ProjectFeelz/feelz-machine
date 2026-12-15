@@ -1339,7 +1339,10 @@ function roadJoins(r) {
         if (!keep) continue;
         pts = e ? keep.reverse() : keep;
         tapers.push({ x: E[0], z: E[1], dx, dz, w0: w, w1: r.width, len: Math.hypot(E[0] - cut[0], E[1] - cut[1]) });
-      } else if (w > r.width + 0.4) tapers.push({ x: E[0], z: E[1], dx, dz, w0: w, w1: r.width, len: Math.min(18, L + 12) });   // into a wider road: widens to meet it
+      } else if (w > r.width + 0.4) {   // into a wider road: widens to meet it, holding the wider road's full width for its half width
+        // first (where the wider road turns a corner right there, its square corner reaches that far and a step showed)
+        const hold = w / 2; tapers.push({ x: E[0], z: E[1], dx, dz, w0: w, w1: w, len: hold });
+        tapers.push({ x: E[0] - dx * hold, z: E[1] - dz * hold, dx, dz, w0: w, w1: r.width, len: Math.min(18, L + 12) }); }
       continue;
     }
     // ending on a road that crosses its way: runs on under it, so no wedge of verge shows at the corner
@@ -21824,7 +21827,7 @@ function dashesBuild(NETo, G) {
       for (let i = k ? 1 : 0; i <= n; i++) { const x = ax + (bx - ax) * i / n, z = az + (bz - az) * i / n; if (out(x, z)) cur.push([x, z]); else { if (cur.length > 1) runs.push(cur); cur = []; } } }
     if (cur.length > 1) runs.push(cur);
     for (const run of runs) {
-      let len = 0; for (let i = 1; i < run.length; i++) len += Math.hypot(run[i][0] - run[i - 1][0], run[i][1] - run[i - 1][1]); if (len < 2) continue;
+      let len = 0; for (let i = 1; i < run.length; i++) len += Math.hypot(run[i][0] - run[i - 1][0], run[i][1] - run[i - 1][1]); if (len < 5) continue;   // no stray stub of line left between two junctions
       const g = ribbon(run, 0.25, 0.07, null, 3, 0, true), P = g.attributes.position.array, U = g.attributes.uv.array, I = g.index.array, base = pos.length / 3;
       for (let i = 0; i < P.length; i++) pos.push(P[i]);
       for (let i = 0; i < U.length; i++) uv.push(i % 2 ? U[i] * 0.25 / 6 : U[i]);

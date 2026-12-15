@@ -1377,6 +1377,9 @@ export default function ListeningSessionPage() {
     loadMods(s.artist_id);
     // Your watch history (Library, Streams).
     if (user?.id) supabase.rpc('mark_stream_watched', { p_session: s.id }).then(() => {}, () => {});
+    // someone watching without an account counts as a view too: once per browser
+    else { let dev = null; try { dev = localStorage.getItem('fm.device'); if (!dev) { dev = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36)); localStorage.setItem('fm.device', dev); } } catch { dev = null; }
+      if (dev) supabase.rpc('count_stream_view', { p_session: s.id, p_device: dev }).then(() => {}, () => {}); }
     const amHost = !!artist && s.artist_id === artist.id;
 
     const { data: q } = await supabase
