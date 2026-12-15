@@ -71,19 +71,149 @@ const GAMES = [
   },
 ];
 
-// G.I.L.L.'s own scenes, shot in the game: they take turns behind its banner with a slow zoom.
-const GILL_SCENES = ['p1', 'p2'].map(n => `${GILL}posters/${n}.webp`);
+// G.I.L.L.'s own scenes, shot in the game: Koda at it, each with its word, taking turns behind the banner.
+const GILL_SCENES = [
+  { src: `${GILL}posters/a-drive.webp`, word: 'Drive', line: 'Take any car on the street' },
+  { src: `${GILL}posters/a-ride.webp`, word: 'Ride & farm', line: 'Horses, fields, your own farm' },
+  { src: `${GILL}posters/a-fight.webp`, word: 'Fight', line: 'Take the city back' },
+];
 
-function GillScenes({ className = '' }) {
+function useScene(n, ms = 4500) {
   const [shown, setShown] = useState(0);
   useEffect(() => {
-    const t = setInterval(() => setShown(s => (s + 1) % GILL_SCENES.length), 5000);
+    const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (still) return undefined;
+    const t = setInterval(() => setShown(s => (s + 1) % n), ms);
     return () => clearInterval(t);
-  }, []);
-  return GILL_SCENES.map((src, i) => (
-    <img key={src} src={src} alt="" loading={i < 2 ? 'eager' : 'lazy'}
-      className={`${className} object-cover transition-opacity duration-[1500ms] ${i === shown ? 'opacity-100 fg-kenburns' : 'opacity-0'}`} />
+  }, [n, ms]);
+  return [shown, setShown];
+}
+
+function GillScenes({ className = '', shown }) {
+  return GILL_SCENES.map((s, i) => (
+    <img key={s.src} src={s.src} alt="" loading={i < 2 ? 'eager' : 'lazy'}
+      className={`${className} object-cover transition-opacity duration-[1200ms] ${i === shown ? 'opacity-100 fg-kenburns' : 'opacity-0'}`} />
   ));
+}
+
+// The word for what Koda is doing in the scene behind it: big, slanted, in G.I.L.L.'s own violet
+function SceneWord({ shown, className = '' }) {
+  const s = GILL_SCENES[shown];
+  return (
+    <div key={s.word} className={`gl-word ${className}`}>
+      <p className="gl-big">{s.word}</p>
+      <p className="mt-1 text-[11px] md:text-xs font-bold tracking-[0.25em] uppercase text-[#c9b2ff]">{s.line}</p>
+    </div>
+  );
+}
+
+// Every game page item a controller can reach carries data-pad. The d-pad or left stick moves between them by
+// where they sit on screen, A (or Cross) opens the one that's lit, B goes back. Only on this page.
+function usePadNav() {
+  useEffect(() => {
+    let raf = 0, last = 0, focus = null, prev = {};
+    const items = () => [...document.querySelectorAll('[data-pad]')].filter(el => el.offsetParent !== null);
+    const light = el => { if (focus) focus.classList.remove('pad-on'); focus = el; if (el) { el.classList.add('pad-on'); el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } };
+    const move = (dx, dy) => {
+      const list = items(); if (!list.length) return;
+      if (!focus || !list.includes(focus)) { light(list[0]); return; }
+      const a = focus.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+      let best = null, bd = Infinity;
+      for (const el of list) { if (el === focus) continue; const r = el.getBoundingClientRect(), x = r.left + r.width / 2 - ax, y = r.top + r.height / 2 - ay;
+        const along = x * dx + y * dy; if (along <= 4) continue; const side = Math.abs(x * dy - y * dx), d = along + side * 2.5; if (d < bd) { bd = d; best = el; } }
+      if (best) light(best);
+    };
+    const tick = (t) => {
+      raf = requestAnimationFrame(tick);
+      const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : []; if (!pads.length) return;
+      const g = pads[0], b = i => !!(g.buttons[i] && g.buttons[i].pressed), ax = g.axes[0] || 0, ay = g.axes[1] || 0;
+      const now = { up: b(12) || ay < -0.6, down: b(13) || ay > 0.6, left: b(14) || ax < -0.6, right: b(15) || ax > 0.6, a: b(0), back: b(1) };
+      const fresh = k => now[k] && !prev[k], held = k => now[k] && t - last > 260;
+      if (fresh('up') || held('up')) { move(0, -1); last = t; } else if (fresh('down') || held('down')) { move(0, 1); last = t; }
+      else if (fresh('left') || held('left')) { move(-1, 0); last = t; } else if (fresh('right') || held('right')) { move(1, 0); last = t; }
+      if (fresh('a')) { if (focus) focus.click(); else move(0, 1); }
+      if (fresh('back')) window.history.back();
+      prev = now;
+    };
+    const connect = () => { if (!focus) move(0, 1); };
+    window.addEventListener('gamepadconnected', connect);
+    raf = requestAnimationFrame(tick);
+    return () => { cancelAnimationFrame(raf); window.removeEventListener('gamepadconnected', connect); if (focus) focus.classList.remove('pad-on'); };
+  }, []);
+}
+
+// Choose your game: the two side by side (stacked on a phone), each in its own colours, so they read as two
+// different games at a glance.
+function GamePicker({ open }) {
+  const [shown] = useScene(GILL_SCENES.length);
+  const gill = GAMES.find(g => g.id === 'gill'), run = GAMES.find(g => g.id === 'feelz-run');
+  return (
+    <section className="px-5 md:px-8 pt-5 md:pt-8 max-w-6xl mx-auto">
+      <div className="flex items-center justify-between">
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-white/15 bg-white/[0.04] text-[10px] font-bold tracking-[0.25em] text-white/70 uppercase">
+          <Gamepad2 className="w-3.5 h-3.5" /> Feelz Games
+        </span>
+        <span className="hidden md:inline text-[11px] text-white/40">Got a controller? Use the d-pad and A.</span>
+      </div>
+      <div className="mt-4 grid md:grid-cols-[1.35fr_1fr] gap-4 md:gap-5">
+        {/* G.I.L.L.: violet and teal, the open city */}
+        <button type="button" data-pad onClick={() => open(gill)}
+          className="gl-card relative block text-left rounded-3xl overflow-hidden aspect-[4/5] md:aspect-auto md:h-[520px] focus:outline-none">
+          <GillScenes className="absolute inset-0 w-full h-full" shown={shown} />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0b0614] via-[#0b0614]/40 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#0b0614]/70 via-transparent to-transparent" />
+          <div className="absolute top-4 left-4 right-4 flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#59f0d0] text-[#0b0614] text-[10px] font-black tracking-[0.2em] uppercase">
+              <Radio className="w-3 h-3" /> {gill.status}
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-black/50 backdrop-blur text-[10px] font-black tracking-[0.2em] text-[#c9b2ff] uppercase">Open city</span>
+          </div>
+          <div className="absolute left-5 right-5 md:left-8 bottom-5 md:bottom-8">
+            <SceneWord shown={shown} />
+            <p className="mt-4 text-[52px] md:text-[76px] leading-[0.85] font-black uppercase gl-title">{gill.title}</p>
+            <p className="mt-2 text-[10px] md:text-[11px] uppercase tracking-[0.3em] text-white/70 font-bold">{gill.tagline}</p>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {gill.tags.map(({ icon: Icon, text }) => (
+                <span key={text} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur border border-[#b48cff]/30 text-[10px] text-white/90">
+                  <Icon className="w-3 h-3 text-[#59f0d0]" /> {text}
+                </span>
+              ))}
+            </div>
+            <span className="gl-play mt-4 w-full md:w-auto inline-flex items-center justify-center gap-2 px-8 py-3.5 rounded-full text-[#0b0614] text-sm md:text-base font-black tracking-wide">
+              <Play className="w-4 h-4 fill-[#0b0614]" /> PLAY G.I.L.L.
+            </span>
+            <p className="mt-2 text-[10px] text-white/55">{PLAY_NOTE} <PlayingNow className="ml-1" /></p>
+          </div>
+        </button>
+        {/* Feelz Run: amber, the platformer */}
+        <button type="button" data-pad onClick={() => open(run)}
+          className="fr-card relative block text-left rounded-3xl overflow-hidden aspect-[4/5] md:aspect-auto md:h-[520px] focus:outline-none">
+          <img src={run.image} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover fg-drift" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-black/10" />
+          <div className="absolute inset-0 fg-scan pointer-events-none opacity-30" />
+          <div className="absolute right-0 bottom-28 md:bottom-32 pointer-events-none"><DancingKoda height={230} /></div>
+          <div className="absolute top-4 left-4 right-4 flex items-center justify-end">
+            <span className="px-2.5 py-1 rounded-full bg-black/50 backdrop-blur text-[10px] font-black tracking-[0.2em] text-amber-200 uppercase">Platformer</span>
+          </div>
+          <div className="absolute left-5 right-5 bottom-5 md:bottom-8">
+            <p className="text-[48px] md:text-[60px] leading-[0.85] font-black italic uppercase"><span className="fg-title">Feelz</span> <span className="text-white">Run.</span></p>
+            <p className="mt-2 text-[10px] md:text-[11px] uppercase tracking-[0.3em] text-amber-200/90 font-bold">Run the album. Beat the song.</p>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {run.tags.map(({ icon: Icon, text }) => (
+                <span key={text} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur border border-white/[0.1] text-[10px] text-white/85">
+                  <Icon className="w-3 h-3 text-amber-300" /> {text}
+                </span>
+              ))}
+            </div>
+            <span className="fg-play mt-4 w-full md:w-auto inline-flex items-center justify-center gap-2 px-8 py-3.5 rounded-full bg-gradient-to-b from-amber-300 to-amber-500 text-black text-sm md:text-base font-black tracking-wide">
+              <Play className="w-4 h-4 fill-black" /> PLAY FEELZ RUN
+            </span>
+          </div>
+        </button>
+      </div>
+      <div className="mt-3"><MapBuilderButton className="w-full md:w-auto" /></div>
+    </section>
+  );
 }
 
 // The map builder for G.I.L.L.: only platform admins see the way in. The page itself also checks before saving.
@@ -105,7 +235,7 @@ function MapBuilderButton({ className = '' }) {
   const admin = useIsAdmin();
   if (!admin) return null;
   return (
-    <a href={`${GILL}mapmaker.html`} onClick={(e) => e.stopPropagation()}
+    <a href={`${GILL}mapmaker.html`} data-pad onClick={(e) => e.stopPropagation()}
       className={`inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-black/60 backdrop-blur border border-amber-300/50 text-amber-200 text-sm font-black tracking-wide hover:bg-black/80 ${className}`}>
       <MapIcon className="w-4 h-4" /> MAP BUILDER
     </a>
@@ -203,41 +333,7 @@ function DesktopGames() {
 
   return (
     <div className="hidden md:block">
-      <div className="max-w-6xl mx-auto px-8 pt-8 pb-10">
-        {/* ── G.I.L.L. ───────────────────────────────────────────────────── */}
-        {GAMES.filter(g => g.status).map(g => (
-          <section key={g.id} className="relative h-[460px] rounded-3xl overflow-hidden border border-amber-300/25 group cursor-pointer" onClick={() => go(g.href)}>
-            {g.id === 'gill'
-              ? <GillScenes className="absolute inset-y-0 right-0 w-[78%] h-full" />
-              : <img src={g.image} alt="" loading="lazy" className="absolute inset-y-0 right-0 w-[78%] h-full object-cover fg-drift" />}
-            <div className="absolute inset-0 bg-gradient-to-r from-black via-black/60 to-transparent" />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-            <div className="relative h-full p-10 flex flex-col justify-center max-w-lg">
-              <span className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-400 text-black text-[10px] font-black tracking-[0.25em] uppercase">
-                <Radio className="w-3.5 h-3.5" /> {g.status}
-              </span>
-              <h2 className="mt-4 text-[72px] leading-[0.85] font-black italic tracking-tight uppercase fg-title">{g.title}</h2>
-              <p className="mt-3 text-[12px] font-bold tracking-[0.3em] text-amber-200/90 uppercase">{g.tagline}</p>
-              <p className="mt-3 text-sm text-white/75 leading-relaxed">{g.description}</p>
-              <div className="mt-4 flex flex-wrap gap-2">
-                {g.tags.map(({ icon: Icon, text }) => (
-                  <span key={text} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 backdrop-blur border border-white/[0.12] text-[11px] text-white/85">
-                    <Icon className="w-3.5 h-3.5 text-amber-300" /> {text}
-                  </span>
-                ))}
-              </div>
-              <button type="button" onClick={(e) => { e.stopPropagation(); go(g.href); }}
-                className="fg-play mt-6 self-start inline-flex items-center gap-2 px-8 py-4 rounded-full bg-gradient-to-b from-amber-300 to-amber-500 text-black text-base font-black tracking-wide">
-                <Play className="w-5 h-5 fill-black" /> PLAY {g.title}
-              </button>
-              {g.id === 'gill' && <MapBuilderButton className="mt-3 self-start" />}
-              {g.id === 'gill' && <PlayingNow className="mt-3" />}
-              <p className="mt-3 text-[11px] text-white/45">Free for everyone. New things land every week.{g.id === 'gill' && ` ${PLAY_NOTE}`}</p>
-            </div>
-          </section>
-        ))}
-
-      </div>
+      <div className="pt-8" />
       {/* ── Hero ─────────────────────────────────────────────────────────── */}
       <section className="relative h-[560px] overflow-hidden">
         {MISSIONS.map((m, i) => (
@@ -262,11 +358,11 @@ function DesktopGames() {
               Get there before the music does, with up to five friends.
             </p>
             <div className="mt-7 flex items-center gap-3">
-              <button type="button" onClick={() => go(RUN)}
+              <button type="button" data-pad onClick={() => go(RUN)}
                 className="fg-play inline-flex items-center gap-2 px-8 py-4 rounded-full bg-gradient-to-b from-amber-300 to-amber-500 text-black text-base font-black tracking-wide">
                 <Play className="w-5 h-5 fill-black" /> PLAY NOW
               </button>
-              <button type="button" onClick={() => go(`${RUN}?mission=${current.id}`)}
+              <button type="button" data-pad onClick={() => go(`${RUN}?mission=${current.id}`)}
                 className="inline-flex items-center gap-2 px-5 py-3.5 rounded-full border border-white/20 bg-black/40 backdrop-blur text-sm font-bold hover:border-amber-300/50 transition">
                 Mission {current.n} · {current.title} <ChevronRight className="w-4 h-4" />
               </button>
@@ -341,85 +437,11 @@ function DesktopGames() {
   );
 }
 
-/* Phones: a moving poster for Feelz Run with its Play button up top, then each game as a big
-   poster card you tap to play, then what's coming. */
-function PhoneGames({ open }) {
-  const [shown, setShown] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => setShown(s => (s + 1) % MISSIONS.length), 4500);
-    return () => clearInterval(t);
-  }, []);
-  const run = GAMES[0];
+/* Phones: under the two games, what's coming. */
+function PhoneGames() {
   return (
     <div className="md:hidden">
-      <div className="px-5 pt-5 pb-6">
-        {/* The other games, as posters */}
-        {GAMES.slice(1).map(g => (
-          <button key={g.id} type="button" onClick={() => open(g)}
-            className="block w-full text-left relative aspect-[4/5] rounded-3xl overflow-hidden border border-amber-300/25">
-            {g.id === 'gill'
-              ? <GillScenes className="absolute inset-0 w-full h-full" />
-              : <img src={g.image} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover fg-drift" />}
-            <div className="absolute inset-0 bg-gradient-to-t from-black via-black/35 to-transparent" />
-            {g.status && (
-              <span className="absolute top-4 left-4 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400 text-black text-[10px] font-black tracking-[0.2em] uppercase">
-                <Radio className="w-3 h-3" /> {g.status}
-              </span>
-            )}
-            <div className="absolute left-5 right-5 bottom-5">
-              <p className="text-[10px] uppercase tracking-[0.25em] text-amber-200/90 font-bold">{g.tagline}</p>
-              <p className="mt-1 text-[44px] leading-[0.9] font-black italic uppercase fg-title">{g.title}</p>
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {g.tags.map(({ icon: Icon, text }) => (
-                  <span key={text} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur border border-white/[0.1] text-[10px] text-white/85">
-                    <Icon className="w-3 h-3 text-amber-300" /> {text}
-                  </span>
-                ))}
-              </div>
-              <span className="mt-4 w-full inline-flex items-center justify-center gap-2 py-3.5 rounded-full bg-white text-black text-sm font-black tracking-wide">
-                <Play className="w-4 h-4 fill-black" /> PLAY {g.title}
-              </span>
-              {g.id === 'gill' && <p className="mt-2 text-center text-[10px] text-white/55">{PLAY_NOTE} <PlayingNow className="ml-1" /></p>}
-            </div>
-          </button>
-        ))}
-        {GAMES.slice(1).some(g => g.id === 'gill') && <MapBuilderButton className="mt-3 w-full" />}
-
-      </div>
-      {/* Feelz Run */}
-      <section className="relative h-[78svh] min-h-[520px] overflow-hidden" onClick={() => open(run)}>
-        {MISSIONS.map((m, i) => (
-          <img key={m.id} src={m.painting} alt="" loading={i < 2 ? 'eager' : 'lazy'}
-            className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-[1500ms] ${i === shown ? 'opacity-100 fg-kenburns' : 'opacity-0'}`} />
-        ))}
-        <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-black/30" />
-        <div className="absolute inset-0 fg-scan pointer-events-none opacity-30" />
-        <div className="absolute right-0 bottom-28 opacity-95 pointer-events-none"><DancingKoda height={250} /></div>
-        <div className="absolute left-5 right-5 top-6 flex items-center justify-between">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-amber-300/30 bg-black/50 backdrop-blur text-[10px] font-bold tracking-[0.25em] text-amber-200 uppercase">
-            <Gamepad2 className="w-3.5 h-3.5" /> Feelz Games
-          </span>
-          <span className="px-2.5 py-1 rounded-full bg-black/50 backdrop-blur text-[10px] font-bold text-white/80">Mission {MISSIONS[shown].n}</span>
-        </div>
-        <div className="absolute left-5 right-5 bottom-8">
-          <h1 className="text-[64px] leading-[0.85] font-black italic tracking-tight uppercase">
-            <span className="fg-title">Feelz</span><br /><span className="text-white">Run.</span>
-          </h1>
-          <p className="mt-3 text-[11px] font-bold tracking-[0.3em] text-amber-200/90 uppercase">Run the album. Beat the song.</p>
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            {run.tags.map(({ icon: Icon, text }) => (
-              <span key={text} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur border border-white/[0.1] text-[10px] text-white/85">
-                <Icon className="w-3 h-3 text-amber-300" /> {text}
-              </span>
-            ))}
-          </div>
-          <button type="button" onClick={(e) => { e.stopPropagation(); open(run); }}
-            className="fg-play mt-5 w-full inline-flex items-center justify-center gap-2 py-4 rounded-full bg-gradient-to-b from-amber-300 to-amber-500 text-black text-base font-black tracking-wide">
-            <Play className="w-5 h-5 fill-black" /> PLAY NOW
-          </button>
-        </div>
-      </section>
-
+      <div className="pt-6" />
       <div className="px-5">
         {/* What's coming */}
         <p className="mt-8 text-[10px] font-bold tracking-[0.3em] text-white/45 uppercase">Next on Feelz Games</p>
@@ -447,6 +469,7 @@ function PhoneGames({ open }) {
 
 export default function GamesPage() {
   const navigate = useNavigate();
+  usePadNav();
   const open = (g) => {
     if (g.external) window.location.href = g.href;
     else navigate(g.href);
@@ -458,7 +481,8 @@ export default function GamesPage() {
         <title>Feelz Games · Feelz Machine</title>
         <meta name="description" content="Games on Feelz Machine, played to the music." />
       </Helmet>
-      <PhoneGames open={open} />
+      <GamePicker open={open} />
+      <PhoneGames />
       <DesktopGames />
       <style>{`
         @keyframes fgDance { to { background-position: var(--fg-dance-end) 0; } }
@@ -477,7 +501,18 @@ export default function GamesPage() {
         @keyframes fgPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(251,191,36,0.55), 0 10px 30px -8px rgba(251,191,36,0.6); } 50% { box-shadow: 0 0 0 10px rgba(251,191,36,0), 0 10px 30px -8px rgba(251,191,36,0.6); } }
         .fg-play { animation: fgPulse 2.2s ease-in-out infinite; transition: transform .15s; }
         .fg-play:hover { transform: translateY(-1px) scale(1.02); }
-        @media (prefers-reduced-motion: reduce) { .fg-dance, .fg-kenburns, .fg-play, .fg-drift { animation: none; } }
+        .gl-card { box-shadow: 0 0 0 1px rgba(180,140,255,.35), 0 20px 60px -20px rgba(124,43,208,.6); background: #0b0614; }
+        .fr-card { box-shadow: 0 0 0 1px rgba(252,211,77,.3), 0 20px 60px -24px rgba(245,158,11,.45); background: #000; }
+        .gl-title { color: #fff; letter-spacing: -0.01em; text-shadow: 0 0 24px rgba(180,140,255,.65), 0 4px 0 #3b1a6e; }
+        .gl-big { font-weight: 900; font-style: italic; text-transform: uppercase; line-height: .85; font-size: clamp(40px, 8vw, 84px);
+          background: linear-gradient(180deg, #e9dcff 0%, #b48cff 55%, #59f0d0 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+          filter: drop-shadow(0 4px 0 #2a0f55); transform: skewX(-6deg); padding-right: .1em; }
+        @keyframes glIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+        .gl-word { animation: glIn .6s cubic-bezier(.2,.8,.2,1) both; }
+        .gl-play { background: linear-gradient(180deg, #8ff7e0, #59f0d0); box-shadow: 0 10px 30px -8px rgba(89,240,208,.6); transition: transform .15s; }
+        .gl-card:hover .gl-play, .gl-card.pad-on .gl-play { transform: translateY(-1px) scale(1.03); }
+        .pad-on { outline: 3px solid #59f0d0 !important; outline-offset: 3px; transform: scale(1.015); transition: transform .15s; }
+        @media (prefers-reduced-motion: reduce) { .fg-dance, .fg-kenburns, .fg-play, .fg-drift, .gl-word { animation: none; } }
       `}</style>
     </div>
   );

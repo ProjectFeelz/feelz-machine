@@ -6886,8 +6886,12 @@ async function makePiece(rec) {
     if (rec.kind === "tile") m.castShadow = false;
     block({ walk: true, low: rec.kind === "tile" || h <= 1 });
   } else if (def.prop) {
-    const P = PROP(def.prop);
-    box(P.mat, w, h, d);
+    const P = PROP(def.prop), cm = (() => { try { return CODE_PROP[def.prop] && CODE_FIT[CODE_PROP[def.prop]]; } catch (e) { return null; } })();
+    if (cm) {   // the made model, sized to the piece (a stack is two crates, one on the other)
+      for (let k = 0; k < (def.prop === "stack" ? 2 : 1); k++) { const o = cm(), b0 = new THREE.Box3().setFromObject(o), sz = b0.getSize(new THREE.Vector3()), hh = def.prop === "stack" ? h / 2 : h;
+        o.scale.set(rec.w / Math.max(0.01, sz.x), hh / Math.max(0.01, sz.y), rec.d / Math.max(0.01, sz.z));
+        o.rotation.y = (rec.rot || 0) + (def.prop === "stack" && k ? 0.3 : 0); o.position.set(x, base + k * hh, z); o.traverse(m => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } }); scene.add(o); made.meshes.push(o); }
+    } else box(P.mat, w, h, d);
     block({ walk: true, low: P.low, prop: def.prop });
   } else if (rec.kind === "wall") { box(wallMat, w, h, d); block({ walk: true }); }
   else if (rec.kind === "fence") { box(fenceMat, w, h, d); block({ walk: false }); }
@@ -15787,6 +15791,138 @@ function doorKit(style = "panel", o = {}) {
   g.userData.door = style; return g;
 }
 
+/* ---------- furniture, food and street things, made in code ----------
+   Each one is a small group of soft-edged shapes (the door kit's rounded slabs), with fabric, wood grain and paint
+   drawn on canvases here. They stand on the floor at the origin, face +z, and are sized in real metres, so the
+   builder, the rooms and the shops can all use them as they are. */
+const CF = { tex: new Map() };
+function cfTex(key, w, h, draw, rep) {
+  let t = CF.tex.get(key); if (t) return t;
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h; draw(cv.getContext("2d"), w, h);
+  t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; if (rep) t.repeat.set(rep[0], rep[1]); CF.tex.set(key, t); return t;
+}
+// wood with its grain, a woven fabric, brushed steel
+const cfWood = (col, key = "w" + col) => cfTex(key, 128, 128, (g, w, h) => { const c = new THREE.Color(col); g.fillStyle = "#" + c.getHexString(); g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 46; i++) { const y = Math.random() * h, d = (Math.random() - 0.5) * 0.25; g.strokeStyle = `rgba(${d > 0 ? "255,240,220" : "40,20,10"},${Math.abs(d) * 0.6})`; g.lineWidth = 1 + Math.random() * 2; g.beginPath(); g.moveTo(0, y); for (let x = 0; x <= w; x += 16) g.lineTo(x, y + Math.sin(x / 20 + i) * 3); g.stroke(); } });
+const cfFabric = (col) => cfTex("f" + col, 64, 64, (g, w, h) => { const c = new THREE.Color(col); g.fillStyle = "#" + c.getHexString(); g.fillRect(0, 0, w, h);
+  for (let y = 0; y < h; y += 2) { g.fillStyle = `rgba(0,0,0,${y % 4 ? 0.05 : 0.1})`; g.fillRect(0, y, w, 1); } for (let x = 0; x < w; x += 2) { g.fillStyle = "rgba(255,255,255,.04)"; g.fillRect(x, 0, 1, h); } }, [3, 3]);
+const cfM = (col, o = {}) => new THREE.MeshStandardMaterial(Object.assign({ color: col, roughness: 0.6 }, o));
+const cfWoodM = col => new THREE.MeshStandardMaterial({ map: cfWood(col), roughness: 0.55 });
+const cfFabM = col => new THREE.MeshStandardMaterial({ map: cfFabric(col), roughness: 0.95 });
+function cfPart(g, mesh, x, y, z, rx = 0, ry = 0, rz = 0) { mesh.position.set(x, y, z); mesh.rotation.set(rx, ry, rz); mesh.castShadow = true; mesh.receiveShadow = true; g.add(mesh); return mesh; }
+const cfBox = (g, mat, w, h, d, x, y, z, r = 0.02) => cfPart(g, dkSlab(w, h, d, r, Math.min(r, 0.02), mat), x, y, z);
+const cfCyl = (g, mat, r0, r1, h, x, y, z, seg = 16) => cfPart(g, new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, h, seg), mat), x, y, z);
+const cfLegs = (g, mat, w, d, h, r = 0.025, inset = 0.06) => { for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) cfCyl(g, mat, r, r * 0.8, h, x * (w / 2 - inset), h / 2, z * (d / 2 - inset), 8); };
+
+const CODE_FIT = {
+  // a three-seater sofa: deep cushions, rounded arms, scatter cushions
+  "c-sofa": () => { const g = new THREE.Group(), f = cfFabM(0x5a6e8a), dark = cfFabM(0x3f4f66), leg = cfM(0x2a1d14);
+    cfBox(g, dark, 2.1, 0.38, 0.9, 0, 0.3, 0, 0.06); for (const x of [-0.65, 0, 0.65]) cfBox(g, f, 0.64, 0.16, 0.72, x, 0.56, 0.06, 0.07);
+    cfBox(g, dark, 2.1, 0.5, 0.22, 0, 0.72, -0.36, 0.08); for (const x of [-0.65, 0, 0.65]) cfBox(g, f, 0.62, 0.42, 0.14, x, 0.8, -0.22, 0.08);
+    for (const x of [-1, 1]) cfBox(g, dark, 0.2, 0.62, 0.9, x * 1.0, 0.42, 0, 0.09);
+    cfBox(g, cfFabM(0xe0a83a), 0.4, 0.36, 0.12, -0.8, 0.82, -0.12, 0.1).rotation.z = 0.2; cfBox(g, cfFabM(0xc8102e), 0.4, 0.36, 0.12, 0.8, 0.82, -0.12, 0.1).rotation.z = -0.2;
+    cfLegs(g, leg, 2.0, 0.8, 0.11, 0.03); return g; },
+  "c-armchair": () => { const g = new THREE.Group(), f = cfFabM(0x7a4a6e), leg = cfM(0x2a1d14);
+    cfBox(g, f, 0.86, 0.36, 0.84, 0, 0.3, 0, 0.06); cfBox(g, cfFabM(0x8e5a82), 0.6, 0.15, 0.66, 0, 0.54, 0.06, 0.07); cfBox(g, f, 0.86, 0.5, 0.2, 0, 0.72, -0.33, 0.08);
+    for (const x of [-1, 1]) cfBox(g, f, 0.16, 0.55, 0.84, x * 0.36, 0.42, 0, 0.08); cfLegs(g, leg, 0.8, 0.76, 0.11, 0.025); return g; },
+  "c-coffeetable": () => { const g = new THREE.Group(), w = cfWoodM(0x8a5a32);
+    cfBox(g, w, 1.1, 0.05, 0.6, 0, 0.42, 0, 0.02); cfBox(g, w, 1.0, 0.03, 0.5, 0, 0.14, 0, 0.01); cfLegs(g, cfM(0x2b2b2e, { metalness: 0.5 }), 1.06, 0.56, 0.42, 0.02, 0.04);
+    cfCyl(g, cfM(0xf3efe6), 0.05, 0.04, 0.1, 0.25, 0.5, 0.05); cfBox(g, cfM(0xc8102e), 0.24, 0.03, 0.18, -0.25, 0.46, 0, 0.005); return g; },
+  "c-diningset": () => { const g = new THREE.Group(), w = cfWoodM(0x6b4428);
+    cfBox(g, w, 1.6, 0.05, 0.9, 0, 0.75, 0, 0.02); cfLegs(g, w, 1.5, 0.8, 0.73, 0.035);
+    for (const [x, z, r] of [[-0.45, -0.7, 0], [0.45, -0.7, 0], [-0.45, 0.7, Math.PI], [0.45, 0.7, Math.PI]]) { const c = new THREE.Group(); cfBox(c, w, 0.44, 0.04, 0.42, 0, 0.46, 0, 0.01); cfLegs(c, w, 0.42, 0.4, 0.44, 0.02, 0.03);
+      cfBox(c, w, 0.44, 0.42, 0.04, 0, 0.7, -0.2, 0.01); cfBox(c, cfFabM(0xb5651d), 0.38, 0.03, 0.36, 0, 0.495, 0, 0.01); c.position.set(x, 0, z); c.rotation.y = r; g.add(c); }
+    cfCyl(g, cfM(0xf6f1e6), 0.14, 0.1, 0.03, 0, 0.79, 0); for (let k = 0; k < 4; k++) cfPart(g, new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), cfM([0xff9a1a, 0xd62a2a, 0xffd84d, 0x7cb342][k])), -0.05 + (k % 2) * 0.09, 0.83, -0.04 + (k >> 1) * 0.08);
+    return g; },
+  "c-bed": () => { const g = new THREE.Group(), w = cfWoodM(0x5a3820);
+    cfBox(g, w, 1.6, 0.3, 2.05, 0, 0.2, 0, 0.03); cfBox(g, cfM(0xf6f3ec, { roughness: 0.95 }), 1.5, 0.22, 1.95, 0, 0.45, 0, 0.08);
+    cfBox(g, cfFabM(0x2e86de), 1.56, 0.08, 1.25, 0, 0.58, 0.36, 0.05); cfBox(g, cfFabM(0x246bb2), 1.58, 0.1, 0.25, 0, 0.6, -0.17, 0.05);
+    for (const x of [-0.38, 0.38]) cfBox(g, cfM(0xffffff, { roughness: 0.95 }), 0.62, 0.14, 0.36, x, 0.63, -0.72, 0.07);
+    cfBox(g, w, 1.7, 0.95, 0.08, 0, 0.6, -1.02, 0.03); return g; },
+  "c-wardrobe": () => { const g = new THREE.Group(), w = cfWoodM(0xb98a52), brass = cfM(0xc9a24a, { metalness: 0.8, roughness: 0.3 });
+    cfBox(g, w, 1.2, 2.0, 0.58, 0, 1.02, 0, 0.02); cfBox(g, w, 1.26, 0.06, 0.62, 0, 2.05, 0, 0.02); for (const x of [-0.3, 0.3]) { cfBox(g, cfWoodM(0xa97a44), 0.56, 1.7, 0.03, x, 1.1, 0.3, 0.02); cfCyl(g, brass, 0.012, 0.012, 0.16, x < 0 ? -0.05 : 0.05, 1.1, 0.33, 8); }
+    cfBox(g, cfWoodM(0xa97a44), 1.14, 0.2, 0.03, 0, 0.16, 0.3, 0.01); return g; },
+  "c-tvunit": () => { const g = new THREE.Group(), w = cfWoodM(0x3a2a20);
+    cfBox(g, w, 1.8, 0.5, 0.45, 0, 0.27, 0, 0.02); cfBox(g, cfM(0x111214, { roughness: 0.3 }), 1.4, 0.8, 0.05, 0, 0.98, 0, 0.02);
+    const scr = cfPart(g, new THREE.Mesh(new THREE.PlaneGeometry(1.32, 0.72), new THREE.MeshBasicMaterial({ map: cfTex("tvscr", 128, 72, (c, W, H) => { const gr = c.createLinearGradient(0, 0, W, H); gr.addColorStop(0, "#3b2477"); gr.addColorStop(1, "#e2231a"); c.fillStyle = gr; c.fillRect(0, 0, W, H); c.fillStyle = "#fff"; c.font = "900 16px Inter, Arial"; c.fillText("FEELZ TV", 10, 40); }), toneMapped: false })), 0, 0.98, 0.03);
+    cfBox(g, cfM(0x202024), 0.3, 0.04, 0.2, 0, 0.53, 0, 0.01); return g; },
+  "c-kitchen": () => { const g = new THREE.Group(), cab = cfM(0xf1ede4), top = cfM(0x2a2a2e, { roughness: 0.3 }), steel = cfM(0xc8ccd2, { metalness: 0.8, roughness: 0.3 });
+    cfBox(g, cab, 2.6, 0.86, 0.6, 0, 0.45, 0, 0.01); cfBox(g, top, 2.64, 0.04, 0.64, 0, 0.9, 0.01, 0.01);
+    for (let i = 0; i < 4; i++) { cfBox(g, cfM(0xe7e1d4), 0.6, 0.76, 0.02, -0.97 + i * 0.65, 0.46, 0.31, 0.01); cfBox(g, steel, 0.2, 0.02, 0.02, -0.97 + i * 0.65, 0.78, 0.33, 0.005); }
+    cfBox(g, steel, 0.5, 0.02, 0.4, 0.55, 0.92, 0, 0.01); cfCyl(g, steel, 0.015, 0.015, 0.3, 0.55, 1.06, -0.22, 8);
+    cfBox(g, cfM(0x1a1a1c), 0.6, 0.02, 0.5, -0.75, 0.925, 0, 0.01); for (const [x, z] of [[-0.9, -0.1], [-0.6, -0.1], [-0.9, 0.12], [-0.6, 0.12]]) cfCyl(g, cfM(0x3a3a3e), 0.07, 0.07, 0.01, x, 0.94, z, 16);
+    cfBox(g, cab, 2.6, 0.7, 0.35, 0, 1.85, -0.12, 0.01); return g; },
+  "c-fridge": () => { const g = new THREE.Group(), body = cfM(0xe9ecef, { metalness: 0.3, roughness: 0.35 }), steel = cfM(0xb0b6bd, { metalness: 0.8, roughness: 0.3 });
+    cfBox(g, body, 0.7, 1.8, 0.68, 0, 0.9, 0, 0.04); cfBox(g, body, 0.68, 0.02, 0.02, 0, 1.25, 0.34, 0.005); for (const y of [1.55, 0.75]) cfBox(g, steel, 0.03, 0.3, 0.04, 0.28, y, 0.36, 0.01);
+    cfBox(g, cfM(0xffd23f), 0.1, 0.12, 0.005, -0.15, 1.45, 0.345, 0.002); cfBox(g, cfM(0x2e86de), 0.12, 0.08, 0.005, 0.0, 1.5, 0.345, 0.002); return g; },
+  "c-floorlamp": () => { const g = new THREE.Group(), b = cfM(0x202024, { metalness: 0.6, roughness: 0.4 });
+    cfCyl(g, b, 0.16, 0.18, 0.03, 0, 0.015, 0); cfCyl(g, b, 0.012, 0.012, 1.55, 0, 0.8, 0, 8);
+    cfCyl(g, new THREE.MeshStandardMaterial({ color: 0xf6e7c8, emissive: 0xffd28a, emissiveIntensity: 0.4, side: THREE.DoubleSide }), 0.16, 0.24, 0.3, 0, 1.62, 0, 20); return g; },
+  "c-plant": () => { const g = new THREE.Group(); cfCyl(g, cfM(0xc8693a, { roughness: 0.9 }), 0.2, 0.15, 0.36, 0, 0.18, 0, 16); cfCyl(g, cfM(0x3a2a1a), 0.19, 0.19, 0.02, 0, 0.35, 0, 16);
+    const leaf = cfM(0x3f8a3a, { side: THREE.DoubleSide });
+    for (let k = 0; k < 9; k++) { const a = k * 0.7, l = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2), leaf); l.scale.set(0.35, 1.6, 0.14); cfPart(g, l, Math.cos(a) * 0.08, 0.36, Math.sin(a) * 0.08, Math.cos(a) * 0.5, -a, Math.sin(a) * 0.5); }
+    return g; },
+  "c-rug": () => { const g = new THREE.Group(), t = cfTex("rug", 256, 160, (c, w, h) => { c.fillStyle = "#7a1f2b"; c.fillRect(0, 0, w, h); c.strokeStyle = "#e0a83a"; c.lineWidth = 8; c.strokeRect(12, 12, w - 24, h - 24);
+      for (let i = 0; i < 6; i++) { c.fillStyle = ["#e0a83a", "#1f3a5a", "#f3efe6"][i % 3]; c.beginPath(); const x = 40 + i * 35; c.moveTo(x, h / 2); c.lineTo(x + 16, h / 2 - 26); c.lineTo(x + 32, h / 2); c.lineTo(x + 16, h / 2 + 26); c.fill(); } });
+    cfPart(g, new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.015, 1.6), new THREE.MeshStandardMaterial({ map: t, roughness: 1 })), 0, 0.008, 0); return g; },
+  "c-desk": () => { const g = new THREE.Group(), w = cfWoodM(0xb98a52); cfBox(g, w, 1.4, 0.04, 0.7, 0, 0.75, 0, 0.01); cfBox(g, w, 0.45, 0.72, 0.66, 0.45, 0.37, 0, 0.01); cfLegs(g, cfM(0x2b2b2e), 1.36, 0.66, 0.73, 0.02, 0.03);
+    cfBox(g, cfM(0x111214, { roughness: 0.3 }), 0.55, 0.34, 0.03, -0.2, 1.0, -0.2, 0.01); cfCyl(g, cfM(0x111214), 0.015, 0.015, 0.16, -0.2, 0.84, -0.22, 6); cfBox(g, cfM(0x2a2a2e), 0.45, 0.02, 0.15, -0.2, 0.78, 0.08, 0.005); return g; },
+  // food on a plate, to put out on a table or a counter
+  "c-papwors": () => { const g = new THREE.Group(); cfCyl(g, cfM(0xf6f3ec, { roughness: 0.3 }), 0.14, 0.11, 0.02, 0, 0.01, 0, 24);
+    cfPart(g, new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), cfM(0xf3eedc, { roughness: 0.9 })), -0.04, 0.035, 0).scale.set(1.1, 0.6, 1.1);
+    const wors = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.012, 8, 20, Math.PI * 1.6), cfM(0x6b2f1c, { roughness: 0.5 })); cfPart(g, wors, 0.05, 0.03, 0.02, Math.PI / 2, 0, 0);
+    for (let k = 0; k < 6; k++) cfPart(g, new THREE.Mesh(new THREE.SphereGeometry(0.012, 6, 5), cfM(k % 2 ? 0xd62a2a : 0xe8761a)), 0.02 + (k % 3) * 0.02, 0.03, -0.06 + (k >> 1) * 0.01); return g; },
+  "c-kota": () => { const g = new THREE.Group(); cfBox(g, cfM(0xd9a35a, { roughness: 0.9 }), 0.16, 0.12, 0.1, 0, 0.06, 0, 0.03); cfBox(g, cfM(0xf0c27a), 0.14, 0.03, 0.08, 0, 0.13, 0, 0.01);
+    for (const [c, y] of [[0xf2c230, 0.15], [0x6b2f1c, 0.165], [0x7cb342, 0.18]]) cfBox(g, cfM(c), 0.12, 0.012, 0.075, 0, y, 0, 0.005); cfBox(g, cfM(0xd9a35a), 0.15, 0.03, 0.09, 0, 0.2, 0, 0.02);
+    for (let k = 0; k < 6; k++) cfBox(g, cfM(0xf2c230), 0.012, 0.012, 0.07, -0.05 + k * 0.02, 0.17, 0.06, 0.003); return g; },
+  "c-fruitbowl": () => { const g = new THREE.Group(); cfPart(g, new THREE.Mesh(new THREE.SphereGeometry(0.16, 20, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), cfWoodM(0x8a5a32)), 0, 0.15, 0).material.side = THREE.DoubleSide;
+    const cols = [0xff9a1a, 0xd62a2a, 0xffd84d, 0x7cb342, 0xff9a1a, 0xd62a2a]; for (let k = 0; k < 6; k++) cfPart(g, new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 10), cfM(cols[k], { roughness: 0.45 })), Math.cos(k) * 0.07, 0.12 + (k % 2) * 0.03, Math.sin(k) * 0.07);
+    const ban = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.018, 8, 16, 2.2), cfM(0xf2d23a)); cfPart(g, ban, 0, 0.17, 0, -0.4, 0, 0); return g; },
+  "c-cake": () => { const g = new THREE.Group(); cfCyl(g, cfM(0xf6f3ec), 0.17, 0.17, 0.015, 0, 0.008, 0, 24); cfCyl(g, cfM(0x5a3216), 0.13, 0.13, 0.08, 0, 0.055, 0, 24); cfCyl(g, cfM(0xff9ad0), 0.135, 0.13, 0.035, 0, 0.11, 0, 24);
+    for (let k = 0; k < 8; k++) cfPart(g, new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), cfM(0xc8102e)), Math.cos(k * 0.785) * 0.1, 0.13, Math.sin(k * 0.785) * 0.1);
+    cfCyl(g, cfM(0x7ff0ff), 0.006, 0.006, 0.06, 0, 0.16, 0, 6); cfPart(g, new THREE.Mesh(new THREE.SphereGeometry(0.008, 6, 5), new THREE.MeshBasicMaterial({ color: 0xffc04a })), 0, 0.195, 0); return g; },
+  // a crate of cold drinks: bottles in a plastic crate
+  "c-drinkcrate": () => { const g = new THREE.Group(), red = cfM(0xc8102e, { roughness: 0.6 }); cfBox(g, red, 0.45, 0.28, 0.32, 0, 0.14, 0, 0.02);
+    for (let i = 0; i < 12; i++) { const x = -0.17 + (i % 4) * 0.113, z = -0.1 + Math.floor(i / 4) * 0.1, col = [0x2a1006, 0xff8a1a, 0x3fbf5a][i % 3];
+      cfCyl(g, cfM(col, { roughness: 0.2, transparent: true, opacity: 0.9 }), 0.03, 0.032, 0.2, x, 0.32, z, 10); cfCyl(g, cfM(0xd9dde3, { metalness: 0.7 }), 0.014, 0.014, 0.03, x, 0.44, z, 8); }
+    return g; },
+  // a braai with its fire and meat on the grid
+  "c-braai": () => { const g = new THREE.Group(), steel = cfM(0x2b2b2e, { metalness: 0.5, roughness: 0.5 }); cfPart(g, new THREE.Mesh(new THREE.SphereGeometry(0.32, 20, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), steel), 0, 0.72, 0).material.side = THREE.DoubleSide;
+    for (let k = 0; k < 3; k++) { const a = k * 2.09; cfCyl(g, steel, 0.015, 0.015, 0.8, Math.cos(a) * 0.2, 0.36, Math.sin(a) * 0.2, 6).rotation.set(Math.sin(a) * 0.25, 0, -Math.cos(a) * 0.25); }
+    cfCyl(g, new THREE.MeshBasicMaterial({ color: 0xff6a1a }), 0.26, 0.26, 0.02, 0, 0.66, 0, 20); for (let k = 0; k < 7; k++) cfBox(g, cfM(0x9aa0a6, { metalness: 0.7 }), 0.6, 0.008, 0.008, 0, 0.72, -0.24 + k * 0.08, 0.002);
+    for (let k = 0; k < 3; k++) cfBox(g, cfM(0x7a2a16, { roughness: 0.5 }), 0.16, 0.025, 0.09, -0.12 + k * 0.12, 0.74, 0.02 * k, 0.012);
+    const wors = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.014, 8, 24, Math.PI * 1.8), cfM(0x6b2f1c)); cfPart(g, wors, 0, 0.74, -0.12, Math.PI / 2, 0, 0); return g; },
+  // street things, in place of plain boxes
+  "c-crate": () => { const g = new THREE.Group(), w = cfWoodM(0x9a6a3a, "crate"); cfBox(g, w, 1.0, 0.9, 1.0, 0, 0.45, 0, 0.01);
+    for (const s of [-1, 1]) for (const ax of ["x", "z"]) { const b = cfBox(g, cfWoodM(0x7a4e28, "crate2"), ax === "x" ? 1.04 : 0.08, 0.08, ax === "x" ? 0.08 : 1.04, 0, 0.45 + s * 0.4, 0, 0.005); b.position[ax === "x" ? "z" : "x"] = s * 0.51; }
+    for (const s of [-1, 1]) { const d = cfBox(g, cfWoodM(0x7a4e28, "crate2"), 1.2, 0.08, 0.04, 0, 0.45, s * 0.52, 0.005); d.rotation.z = s * 0.73; } return g; },
+  "c-bin": () => { const g = new THREE.Group(), m = cfM(0x2a6a3a, { roughness: 0.5 }); cfBox(g, m, 0.6, 0.92, 0.7, 0, 0.46, 0, 0.04); cfBox(g, cfM(0x235a31), 0.64, 0.06, 0.74, 0, 0.95, 0, 0.03);
+    for (const x of [-0.22, 0.22]) cfCyl(g, cfM(0x111111), 0.09, 0.09, 0.05, x, 0.09, -0.37, 14).rotation.x = Math.PI / 2; return g; },
+  "c-dumpster": () => { const g = new THREE.Group(), m = cfM(0x1f5fbf, { roughness: 0.55, metalness: 0.2 }); cfBox(g, m, 2.0, 1.2, 1.2, 0, 0.7, 0, 0.03);
+    for (const s of [-1, 1]) cfBox(g, cfM(0x163f7a), 1.0, 0.05, 1.25, s * 0.5, 1.33, -0.05, 0.02).rotation.x = -0.06; for (const x of [-0.8, 0.8]) for (const z of [-0.45, 0.45]) cfCyl(g, cfM(0x111111), 0.06, 0.06, 0.08, x, 0.06, z, 12).rotation.z = Math.PI / 2;
+    const st = cfTex("dump", 128, 32, (c, w, h) => { c.fillStyle = "#ffd23f"; c.fillRect(0, 0, w, h); c.fillStyle = "#111"; c.font = "900 20px Inter, Arial"; c.fillText("RECYCLE", 14, 24); }); cfPart(g, new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.2), new THREE.MeshBasicMaterial({ map: st })), 0, 0.8, 0.605); return g; },
+  "c-bench": () => { const g = new THREE.Group(), w = cfWoodM(0xa8743e, "bench"), iron = cfM(0x1d1d20, { metalness: 0.6, roughness: 0.4 });
+    for (let i = 0; i < 4; i++) cfBox(g, w, 1.9, 0.04, 0.09, 0, 0.45, -0.15 + i * 0.1, 0.01); for (let i = 0; i < 3; i++) cfBox(g, w, 1.9, 0.09, 0.035, 0, 0.62 + i * 0.12, -0.24 - i * 0.02, 0.01).rotation.x = -0.15;
+    for (const x of [-0.85, 0.85]) { cfBox(g, iron, 0.05, 0.45, 0.06, x, 0.22, 0.15, 0.01); cfBox(g, iron, 0.05, 0.85, 0.06, x, 0.42, -0.2, 0.01).rotation.x = -0.12; cfBox(g, iron, 0.05, 0.04, 0.4, x, 0.66, 0, 0.01); } return g; },
+  "c-barrier": () => { const g = new THREE.Group(), t = cfTex("barr", 128, 32, (c, w, h) => { c.fillStyle = "#f3efe6"; c.fillRect(0, 0, w, h); c.fillStyle = "#c8102e"; for (let x = -32; x < w; x += 32) { c.beginPath(); c.moveTo(x, h); c.lineTo(x + 16, 0); c.lineTo(x + 32, 0); c.lineTo(x + 16, h); c.fill(); } });
+    const m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 }); cfPart(g, new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.3, 0.12), m), 0, 0.72, 0);
+    for (const x of [-1.05, 1.05]) { cfBox(g, cfM(0x2b2b2e), 0.08, 0.7, 0.08, x, 0.35, 0, 0.01); cfBox(g, cfM(0x2b2b2e), 0.1, 0.06, 0.6, x, 0.03, 0, 0.01); }
+    for (const x of [-1.05, 1.05]) cfPart(g, new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff9a1a })), x, 0.92, 0); return g; },
+};
+// the builder's names for them, and how big each is (metres): sofa, chairs, tables, beds and the food
+const CODE_PIECES = [
+  ["c-sofa", "Sofa", "Home", 2.1, 0.9, 0.9], ["c-armchair", "Armchair", "Home", 0.9, 0.85, 0.95], ["c-coffeetable", "Coffee table", "Home", 1.1, 0.6, 0.5], ["c-diningset", "Dining set", "Home", 1.6, 2.0, 0.95],
+  ["c-bed", "Double bed", "Home", 1.7, 2.1, 1.1], ["c-wardrobe", "Wardrobe", "Home", 1.26, 0.62, 2.1], ["c-tvunit", "TV and stand", "Home", 1.8, 0.45, 1.4], ["c-kitchen", "Kitchen counter", "Home", 2.64, 0.64, 2.2],
+  ["c-fridge", "Fridge", "Home", 0.7, 0.68, 1.8], ["c-floorlamp", "Lamp", "Home", 0.48, 0.48, 1.77], ["c-plant", "Pot plant", "Home", 0.6, 0.6, 1.0], ["c-rug", "Rug", "Home", 2.4, 1.6, 0.02], ["c-desk", "Desk", "Home", 1.4, 0.7, 1.2],
+  ["c-papwors", "Pap and wors", "Food", 0.3, 0.3, 0.1], ["c-kota", "Kota", "Food", 0.2, 0.15, 0.22], ["c-fruitbowl", "Fruit bowl", "Food", 0.35, 0.35, 0.25], ["c-cake", "Birthday cake", "Food", 0.35, 0.35, 0.2],
+  ["c-drinkcrate", "Crate of cold drinks", "Food", 0.45, 0.32, 0.46], ["c-braai", "Braai", "Food", 0.7, 0.7, 0.95],
+];
+
+{ const _sm2 = staticModel; staticModel = function (name) { if (CODE_FIT[name]) return staticCache[name] || (staticCache[name] = Promise.resolve(CODE_FIT[name]())); return _sm2.apply(this, arguments); }; }
+PIECES.push(...CODE_PIECES.map(([model, name, cat, w, d, h]) => ({ kind: "kit", model, name, cat, w, d, h, grid: 0.25, uniform: true, walk: h < 0.1, cost: { wood: 1 } })));
+// the builder's street props drawn as the made models above, not plain boxes
+const CODE_PROP = { crate: "c-crate", stack: "c-crate", bin: "c-bin", dumpster: "c-dumpster", barrier: "c-barrier", bench: "c-bench" };
+
 const padMat = new THREE.MeshBasicMaterial({ color: 0x8fe8ff, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -6 });
 const padGeo = new THREE.RingGeometry(0.75, 0.95, 40);
 // a real doorway at each way in, instead of a glowing circle: a frame, the dark doorway, and the door itself, standing
@@ -16740,9 +16876,13 @@ function cropsFill(cx, cz) {
   fields.sort((a, b) => fd(a) - fd(b));
   for (const b of fields) {
     const kind = CROPS.ims[Math.floor(Math.abs(Math.sin(b.x * 3.7 + b.z * 1.3)) * 97) % CROPS.ims.length], step = kind.k.geo && kind.k.h < 1.5 ? 0.6 : kind.k.h > 1 ? 1.1 : 0.9;
-    for (let z = b.z + 4; z < b.z + b.d - 4; z += 2.2) for (let x = b.x + 4; x < b.x + b.w - 4; x += step) {   // rows across the field
+    // every spot in the field's rows, nearest you first: when a big farm runs past what can be drawn, it's the far
+    // corner that waits, never the rows right in front of you
+    const spots = []; for (let z = b.z + 4; z < b.z + b.d - 4; z += 2.2) for (let x = b.x + 4; x < b.x + b.w - 4; x += step) { const d = Math.hypot(x - cx, z - cz); if (d <= R) spots.push([x, z, d]); }
+    spots.sort((p, q) => p[2] - q[2]);
+    for (const [x, z] of spots) {
       if (kind.n >= kind.im.instanceMatrix.count) break;
-      if (Math.hypot(x - cx, z - cz) > R || onRoad(x, z, 0.5) || blocked(x, z, 0.3)) continue;
+      if (onRoad(x, z, 0.5) || blocked(x, z, 0.3)) continue;
       const key = Math.round(x * 10) + "," + Math.round(z * 10), back = CROPS.cut.get(key); if (back && back > now) continue;   // picked: grows back in a while
       const r = Math.abs(Math.sin(x * 12.9898 + z * 78.233)) % 1, s = 0.8 + r * 0.4;
       Q.setFromAxisAngle(up, r * 6.28); S.set(s, s, s); P.set(x + (r - 0.5) * 0.3, terrainAt(x, z), z); kind.at[kind.n] = { x: P.x, z: P.z, key }; kind.im.setMatrixAt(kind.n++, M.compose(P, Q, S));
@@ -17286,7 +17426,7 @@ function drawerPictures() {
     if (!needs) return;
     // a picture made ahead of time first (so phones never have to photograph it); photographed only if that's missing
     const im = img || document.createElement("img"); im.alt = ""; delete im.dataset.done; im.dataset.thumb = "p:" + B.cat + "|" + i;
-    im.src = "thumbs/p-" + (p.kind + "-" + (p.model || p.name)).toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".webp";
+    if (!(p.prop && CODE_PROP[p.prop])) im.src = "thumbs/p-" + (p.kind + "-" + (p.model || p.name)).toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".webp";
     if (!img) { im.style.display = "none"; b.insertBefore(im, b.firstChild); im.addEventListener("load", () => { im.style.display = ""; if (glyph) glyph.style.display = "none"; }, { once: true }); }
   });
   thumbFill(box);
@@ -17699,7 +17839,7 @@ function fwyMake() {
   const cab = new THREE.BoxGeometry(1.7, 0.7, 2.2); cab.translate(0, 1.55, -0.2);
   FWY.body = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({ color: 0xffffff }), FWY.N);
   FWY.cab = new THREE.InstancedMesh(cab, new THREE.MeshLambertMaterial({ color: 0x1c2430 }), FWY.N);
-  const paints = [0xe0452b, 0x1d1d22, 0xb9bec7, 0x8c1b1b, 0x1f3a6b, 0xe8d6a8, 0x3c4a3e, 0xc9a227, 0x2f6fd6, 0x2e7d32, 0xffd84d];   // no white: white reads badly in the game
+  const paints = [0xe0452b, 0xb9bec7, 0x8c1b1b, 0x1f3a6b, 0xe8d6a8, 0x5c7a4e, 0xc9a227, 0x2f6fd6, 0x2e7d32, 0xffd84d];   // no white: white reads badly in the game
   const col = new THREE.Color();
   for (let i = 0; i < FWY.N; i++) { FWY.cars[i].col = new THREE.Color(paints[Math.floor(rnd() * paints.length)]); FWY.body.setColorAt(i, FWY.cars[i].col); }   // each car keeps its own paint
   for (const m of [FWY.body, FWY.cab]) { m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); }
@@ -22039,6 +22179,8 @@ function floatTick(dt) {
     if (!FLOAT.pads.has(p)) { const sp = floatSign(FLOAT_NAMES[p.h.type] + (WINDOW_SHOPS.has(p.h.type) ? " · BUY AT WINDOW" : " · GO IN"), "#3b2477"); sp.position.set(p.P.front.x, groundAt(p.P.front.x, p.P.front.z) + 3, p.P.front.z); scene.add(sp); FLOAT.pads.set(p, sp); }
   }
   for (const [p, sp] of FLOAT.pads) if (!live.has(p)) { scene.remove(sp); FLOAT.pads.delete(p); }
+  // right up at the door the sign has done its job: it goes, so it never sits between you and the camera
+  for (const [p, sp] of FLOAT.pads) sp.visible = Math.hypot(p.P.front.x - koda.pos.x, p.P.front.z - koda.pos.z) > 6;
   // the clothing stores
   if (typeof WARD !== "undefined") for (const s of WARD.stores) {
     const d = Math.hypot(s.x - koda.pos.x, s.z - koda.pos.z);
