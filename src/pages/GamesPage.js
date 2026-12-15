@@ -2,10 +2,9 @@
 //
 // Feelz Games, at /games: every game on Feelz Machine in one place.
 //
-// Phones get a stack of big game cards, each one a poster with its own Play
-// button. G.I.L.L. comes first, then Feelz Run (a moving hero on bigger
-// screens), then the games still to come. Missions, leaderboards and artist
-// levels live inside each game.
+// At the top, the two games side by side (stacked on a phone), each in its own colours and its own Play
+// button. Under them, what Feelz Run gives you and the games still to come. A controller can move round the
+// page (d-pad or stick, A to open, B to go back).
 //
 // Each game is one entry in GAMES below. A game that lives outside the React
 // app (Feelz Run is a static game in public/run) opens with a full page load,
@@ -17,27 +16,11 @@ import { Helmet } from 'react-helmet-async';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 import {
-  Gamepad2, Play, Users, Music, Sparkles, Ticket, Radio, Lock, ChevronRight, Map as MapIcon, Swords,
+  Gamepad2, Play, Users, Music, Sparkles, Ticket, Radio, Lock, Map as MapIcon, Swords,
 } from 'lucide-react';
 
 const RUN = '/run/';
 const GILL = '/gill/';
-
-// The painting each mission opens on: the hero shows these on their own, with dancing Koda in front.
-const PAINTINGS = [
-  'm1-loc-01-thoroughfare', 'm2-loc-02-street-crossing', 'm3-loc-01-market-night', 'm4-loc-01-loading-docks', 'm5-loc-02-crowded-promenade',
-  'm6-loc-01-fountain-dusk', 'm7-loc-01-rain-alley', 'm8-loc-01-plaza-fountain-day', 'm9-loc-03-middle-city-rooftops', 'm10-loc-03-street-shrines',
-  'm2-loc-04-checkpoint-vent', 'm12-loc-01-outer-wall-tunnel', 'm13-loc-01-cracked-fountain', 'm14-loc-01-rose-terraces', 'm15-loc-03-mud-return',
-];
-
-const MISSIONS = [
-  'Against The Storm', 'Get Out The Way', 'Ghetto Gospel', 'Blessings', 'Chemistry',
-  'God Is My Woman', 'Close To My Heart', 'Patience', "Head's Up", 'I Pray',
-  'Letting Off Steam', 'My Brothers', 'Roses & Butterflies', 'Shine Olive Gem', 'Thugs In Love',
-].map((title, i) => {
-  const id = 'm' + String(i + 1).padStart(2, '0');
-  return { id, n: String(i + 1).padStart(2, '0'), title, image: `${RUN}assets/missions/${id}.webp`, painting: `${RUN}assets/worlds/loc/${PAINTINGS[i]}.webp` };
-});
 
 const GAMES = [
   {
@@ -289,7 +272,6 @@ const FEATURES = [
   { icon: Radio,  title: 'Every finish counts', text: 'Finish a mission signed in and it counts as a stream for the artist.' },
 ];
 
-function go(href) { window.location.href = href; }
 
 /* Koda dancing, straight from the game's own finish-screen sheets (16 frames of 295 x 520 each).
    He runs through every dance in the game: Two-Step, B-Boy, Swing and Robot, two loops each. */
@@ -322,76 +304,12 @@ function DancingKoda({ height = 340 }) {
 
 /* The full games page, for tablets and computers. */
 function DesktopGames() {
-  const [shown, setShown] = useState(0);            // which mission's painting is behind the hero
-
-  useEffect(() => {
-    const t = setInterval(() => setShown(s => (s + 1) % MISSIONS.length), 5000);
-    return () => clearInterval(t);
-  }, []);
-
-  const current = MISSIONS[shown];
-
   return (
     <div className="hidden md:block">
       <div className="pt-8" />
-      {/* ── Hero ─────────────────────────────────────────────────────────── */}
-      <section className="relative h-[560px] overflow-hidden">
-        {MISSIONS.map((m, i) => (
-          <img key={m.id} src={m.painting} alt="" loading={i < 2 ? 'eager' : 'lazy'}
-            className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-[1500ms] ${i === shown ? 'opacity-100 fg-kenburns' : 'opacity-0'}`} />
-        ))}
-        <div className="absolute inset-0 bg-gradient-to-r from-black via-black/75 to-black/10" />
-        <div className="absolute inset-0 bg-gradient-to-t from-black via-transparent to-black/40" />
-        <div className="absolute inset-0 fg-scan pointer-events-none opacity-40" />
-
-        <div className="relative h-full max-w-6xl mx-auto px-8 flex items-center">
-          <div className="max-w-xl">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-amber-300/30 bg-amber-400/10 text-[10px] font-bold tracking-[0.25em] text-amber-200 uppercase">
-              <Gamepad2 className="w-3.5 h-3.5" /> Feelz Games
-            </span>
-            <h1 className="mt-4 text-[88px] leading-[0.85] font-black italic tracking-tight uppercase">
-              <span className="fg-title">Feelz</span><br /><span className="text-white">Run.</span>
-            </h1>
-            <p className="mt-4 text-[13px] font-bold tracking-[0.3em] text-amber-200/90 uppercase">Run the album. Beat the song.</p>
-            <p className="mt-3 text-sm text-white/65 leading-relaxed max-w-md">
-              A platformer set to the songs of First Impressions Last Longest. Every part of the song is a checkpoint.
-              Get there before the music does, with up to five friends.
-            </p>
-            <div className="mt-7 flex items-center gap-3">
-              <button type="button" data-pad onClick={() => go(RUN)}
-                className="fg-play inline-flex items-center gap-2 px-8 py-4 rounded-full bg-gradient-to-b from-amber-300 to-amber-500 text-black text-base font-black tracking-wide">
-                <Play className="w-5 h-5 fill-black" /> PLAY NOW
-              </button>
-              <button type="button" data-pad onClick={() => go(`${RUN}?mission=${current.id}`)}
-                className="inline-flex items-center gap-2 px-5 py-3.5 rounded-full border border-white/20 bg-black/40 backdrop-blur text-sm font-bold hover:border-amber-300/50 transition">
-                Mission {current.n} · {current.title} <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="mt-6 flex flex-wrap gap-2">
-              {GAMES[0].tags.map(({ icon: Icon, text }) => (
-                <span key={text} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.07] border border-white/[0.08] text-[11px] text-white/75">
-                  <Icon className="w-3.5 h-3.5 text-amber-300" /> {text}
-                </span>
-              ))}
-            </div>
-          </div>
-          <div className="hidden lg:flex flex-1 justify-end items-end self-end pb-6 pr-6">
-            <DancingKoda height={380} />
-          </div>
-        </div>
-
-        {/* which painting is showing */}
-        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 flex gap-1.5">
-          {MISSIONS.map((m, i) => (
-            <button key={m.id} type="button" aria-label={`Show mission ${m.n}`} onClick={() => setShown(i)}
-              className={`h-1.5 rounded-full transition-all ${i === shown ? 'w-6 bg-amber-300' : 'w-1.5 bg-white/30 hover:bg-white/60'}`} />
-          ))}
-        </div>
-      </section>
-
       <div className="max-w-6xl mx-auto px-8">
         {/* ── What it is ─────────────────────────────────────────────────── */}
-        <section className="-mt-10 relative grid grid-cols-4 gap-4">
+        <section className="mt-6 relative grid grid-cols-4 gap-4">
           {FEATURES.map(({ icon: Icon, title, text }) => (
             <div key={title} className="rounded-2xl border border-white/[0.08] bg-[#0d0d10]/95 backdrop-blur p-5 hover:border-amber-300/30 transition">
               <div className="w-10 h-10 rounded-xl bg-amber-400/15 flex items-center justify-center">
