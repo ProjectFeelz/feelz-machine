@@ -7935,7 +7935,9 @@ function horseGeometry(coat, cloth) {
   put(new THREE.BoxGeometry(0.07, 0.2, 0.9), 2, dark, g => { g.rotateX(0.95 - Math.PI / 2); g.translate(0, 1.72, 0.95); });
   put(new THREE.CylinderGeometry(0.035, 0.1, 0.8, 7), 4, dark, g => { g.rotateX(-0.3); g.translate(0, 1.06, -1.04); });
   for (const [i, x, z] of [[5, 0.19, 0.6], [7, -0.19, 0.6], [9, 0.19, -0.62], [11, -0.19, -0.62]]) {
-    put(new THREE.CylinderGeometry(0.08, z > 0 ? 0.1 : 0.13, 0.5, 8), i, coat, g => g.translate(x, 0.8, z));
+    put(new THREE.CylinderGeometry(0.08, z > 0 ? 0.11 : 0.14, 0.72, 8), i, coat, g => g.translate(x, 0.9, z));   // up into the body
+    put(new THREE.SphereGeometry(z > 0 ? 0.15 : 0.18, 10, 8), 1, coat, g => { g.scale(0.9, 1.1, 1.2); g.translate(x * 0.9, 1.05, z); });   // shoulder or hip
+    put(new THREE.SphereGeometry(0.075, 8, 6), i + 1, coat, g => g.translate(x, 0.55, z));   // the knee: the joint stays covered as it bends
     put(new THREE.CylinderGeometry(0.045, 0.06, 0.48, 7), i + 1, coat, g => g.translate(x, 0.32, z));
     put(new THREE.CylinderGeometry(0.068, 0.075, 0.09, 8), i + 1, hoof, g => g.translate(x, 0.045, z));
   }
@@ -9254,6 +9256,31 @@ function usePiece(m) {
 /* ---------- animals that move, and pets ---------- */
 const LIFE = { animals: [], pet: null };
 const ANIMAL_H = { cow: 1.5, bull: 1.6, donkey: 1.4, alpaca: 1.7, deer: 1.6, stag: 1.9, fox: 0.55, wolf: 0.9, husky: 0.75, shibainu: 0.6, horse: 1.9, horse_white: 1.9 };
+// The animals' legs (and necks) were each fixed hard to one bone, so a stepping leg swung out of the body like a
+// separate piece. Near every joint the skin is shared between the two bones it joins, so the hip, shoulder and
+// knee bend as one piece of hide. Done once per model.
+function softJoints(mesh) {
+  const geo = mesh.geometry, sk = mesh.skeleton; if (!geo || !sk || geo.userData.soft) return; geo.userData.soft = true;
+  const P = geo.attributes.position, SI = geo.attributes.skinIndex, SW = geo.attributes.skinWeight; if (!P || !SI || !SW) return;
+  const bones = sk.bones, n = bones.length, M = new THREE.Matrix4(), V = new THREE.Vector3();
+  const at = bones.map((b, i) => { M.copy(sk.boneInverses[i]).invert(); V.setFromMatrixPosition(M); if (mesh.bindMatrixInverse) V.applyMatrix4(mesh.bindMatrixInverse); return V.clone(); });
+  const parent = bones.map(b => bones.indexOf(b.parent)), kids = bones.map((b, i) => bones.map((c, j) => parent[j] === i ? j : -1).filter(j => j >= 0));
+  geo.computeBoundingBox(); const s = geo.boundingBox.getSize(new THREE.Vector3()), R = Math.max(s.x, s.y, s.z) * 0.09;
+  const v = new THREE.Vector3();
+  for (let k = 0; k < P.count; k++) {
+    let main = 0, mw = -1; for (let c = 0; c < 4; c++) { const w = SW.getComponent(k, c); if (w > mw) { mw = w; main = SI.getComponent(k, c); } }
+    if (mw < 0.98 || main >= n) continue;   // already shared between bones
+    v.fromBufferAttribute(P, k);
+    // the nearest joint this vertex's bone makes: with its parent (at its own origin), or with one of its children
+    let other = -1, d = Infinity;
+    if (parent[main] >= 0) { const dd = v.distanceTo(at[main]); if (dd < d) { d = dd; other = parent[main]; } }
+    for (const c of kids[main]) { const dd = v.distanceTo(at[c]); if (dd < d) { d = dd; other = c; } }
+    if (other < 0 || d >= R) continue;
+    const share = 0.5 * (1 - d / R);
+    SI.setXYZW(k, main, other, 0, 0); SW.setXYZW(k, 1 - share, share, 0, 0);
+  }
+  SI.needsUpdate = true; SW.needsUpdate = true;
+}
 async function spawnAnimal(kind, x, z, opts = {}) {
   let g; try { g = await loadGLB("models/animals/" + kind + ".glb"); } catch (e) { return null; }
   const root = new THREE.Group(), m = g.scene;
@@ -9264,7 +9291,7 @@ async function spawnAnimal(kind, x, z, opts = {}) {
   if (!isFinite(lo)) { const box = new THREE.Box3().setFromObject(m); lo = box.min.y; hi = box.max.y; }
   const H = ANIMAL_H[kind] || 1, k = H * 0.9 / Math.max(0.01, hi - lo);
   m.scale.setScalar(k); m.position.y = -lo * k + H * 0.03;
-  m.traverse(o => { if (o.isMesh) { o.castShadow = !phone; o.frustumCulled = false; } });
+  m.traverse(o => { if (o.isMesh) { o.castShadow = !phone; o.frustumCulled = false; } if (o.isSkinnedMesh) softJoints(o); });
   root.add(m); root.position.set(x, terrainAt(x, z), z); root.rotation.y = Math.random() * 6.28; scene.add(root);
   const mixer = new THREE.AnimationMixer(m), clips = {};
   for (const c of g.animations) clips[c.name] = mixer.clipAction(c);
@@ -20136,7 +20163,8 @@ function fzGeo(parts) {
 }
 const fzS = (r, w = 10, h = 7) => new THREE.SphereGeometry(r, w, h), fzC = (r0, r1, h, n = 7) => new THREE.CylinderGeometry(r0, r1, h, n), fzK = (r, h, n = 6) => new THREE.ConeGeometry(r, h, n), fzB = (x, y, z) => new THREE.BoxGeometry(x, y, z);
 // a leg: thigh and shin in one, hanging down from its hip (y = 0 at the hip)
-const fzLeg = (len, r, c, foot) => [{ g: fzC(r * 1.35, r * 0.8, len * 1.45, 6), p: [0, -len / 2 + len * 0.225, 0], c }]   // reaching up into the body, so no gap shows at the hip.concat(foot ? [{ g: fzB(r * 2.6, r * 0.8, r * 3.4), p: [0, -len, r * 0.9], c: foot }] : []);
+// a leg reaching up into the body (so no gap shows at the hip), with its foot or hoof
+const fzLeg = (len, r, c, foot) => [{ g: fzC(r * 1.35, r * 0.8, len * 1.45, 6), p: [0, -len / 2 + len * 0.225, 0], c }].concat(foot ? [{ g: fzB(r * 2.6, r * 0.8, r * 3.4), p: [0, -len, r * 0.9], c: foot }] : []);
 
 /* ---------- the kinds: each a set of parts with a pivot, and how it moves ---------- */
 const WHITE = 0xffffff;
@@ -20206,6 +20234,11 @@ function fzMake() {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
   for (const [k, K] of Object.entries(FZ_KINDS)) {
     K.ims = {}; K.n = 0; const parts = K.parts();
+    // a rounded hip or shoulder on the body over the top of every leg: the leg swings inside it, so it reads as
+    // one animal, never a leg hanging off the side (birds keep their thin legs as they are)
+    if (!K.bird && parts.body) for (const [name, list] of Object.entries(parts)) { if (!/^leg/.test(name) || !K.pivots[name] || !list[0]) continue;
+      const top = list[0].g.parameters ? list[0].g.parameters.radiusTop : 0.05;
+      parts.body.push({ g: fzS(top * 1.7, 8, 6), s: [1, 1.15, 1.1], p: K.pivots[name].slice(), c: list[0].c }); }
     for (const [name, list] of Object.entries(parts)) {
       const im = new THREE.InstancedMesh(fzGeo(list), mat, FZ_MAX[k]); im.count = 0; im.frustumCulled = false; im.castShadow = !phone; im.visible = false;
       im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(FZ_MAX[k] * 3).fill(1), 3);
