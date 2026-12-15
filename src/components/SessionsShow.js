@@ -139,9 +139,11 @@ export function useSessionsLive(compId, { onVote, onCue } = {}) {
   const pcRank = useMemo(() => { const m = {}; [...entries].sort((a, b) => (publicVotes[b.id] || 0) - (publicVotes[a.id] || 0) || String(a.created_at || '').localeCompare(String(b.created_at || '')) || String(a.id).localeCompare(String(b.id))).forEach((e, i) => { m[e.id] = i + 1; }); return m; }, [entries, publicVotes]);
   const ballot = useMemo(() => {
     const finalists = entries.filter(e => e.is_finalist);
-    const list = finalists.length ? finalists : entries.filter(e => pcRank[e.id] <= SHORTLIST_SIZE);
+    // the People's Choice top 20, and anyone level on votes with number 20
+    const byRank = [...entries].sort((a, b) => pcRank[a.id] - pcRank[b.id]), last = byRank[SHORTLIST_SIZE - 1], cut = last ? (publicVotes[last.id] || 0) : 0;
+    const list = finalists.length ? finalists : entries.filter(e => pcRank[e.id] <= SHORTLIST_SIZE || (cut > 0 && (publicVotes[e.id] || 0) >= cut));
     return [...list].sort((a, b) => pcRank[a.id] - pcRank[b.id]);
-  }, [entries, pcRank]);
+  }, [entries, pcRank, publicVotes]);
   const tally = useMemo(() => { const m = {}; (state?.tally || []).forEach(t => { m[t.entry_id] = Number(t.votes); }); return m; }, [state]);
   const crowd = useMemo(() => { const m = {}; (state?.crowd || []).forEach(t => { m[t.entry_id] = Number(t.votes); }); return m; }, [state]);
   const tj = useMemo(() => Object.values(tally).reduce((a, b) => a + b, 0), [tally]);
@@ -273,7 +275,7 @@ export function ShowScreen({ live, big = false, sound = false }) {
       <div className="flex items-center justify-between mb-5">
         <div>
           <p className={`${big ? 'text-sm' : 'text-[10px]'} tracking-[0.3em] text-lime-400 font-bold`}>FEELZ MACHINE SESSIONS</p>
-          <h2 className={`${T.h1} font-extrabold leading-tight`}>{crowned ? 'Your winner' : state.round > 1 ? 'The final 10' : 'The top 20'}</h2>
+          <h2 className={`${T.h1} font-extrabold leading-tight`}>{crowned ? 'Your winner' : state.round > 1 ? 'The final 10' : `The top ${ballot.length || SHORTLIST_SIZE}`}</h2>
         </div>
         {state.open
           ? <span className={`flex items-center gap-1.5 font-bold text-red-300 bg-red-500/15 rounded-full ${big ? 'text-base px-4 py-2' : 'text-[10px] px-2.5 py-1'}`}><Radio className={`${big ? 'w-5 h-5' : 'w-3 h-3'} animate-pulse`} />VOTING OPEN</span>
@@ -413,7 +415,7 @@ export function ShowControls({ live, compId }) {
     if (name === 'admin_sessions_next_round' || name === 'admin_sessions_crown' || name === 'admin_sessions_reset_show') live.reload();
     setBusy(null);
   };
-  const cue = (c, entry) => { if (c === 'spotlight' && entry && autoPlay && byId[entry]) { previewStop(); previewPlay(byId[entry]); } return call('admin_sessions_cue', { p_competition_id: compId, p_cue: c, p_entry_id: entry || null }, c + (entry || '')); };
+  const cue = (c, entry) => { if (c === 'clear') previewStop(); if (c === 'spotlight' && entry && autoPlay && byId[entry]) { previewStop(); previewPlay(byId[entry]); } return call('admin_sessions_cue', { p_competition_id: compId, p_cue: c, p_entry_id: entry || null }, c + (entry || '')); };
   const leader = [...ballot].sort((a, b) => pts(b.id) - pts(a.id))[0];
   const onStage = state.stage ? byId[state.stage] : null;
   const Btn = ({ onClick, label, icon: I, tone = 'plain', k }) => (

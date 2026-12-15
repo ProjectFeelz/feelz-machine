@@ -161,6 +161,10 @@ export default function SchoolSessionsVotePage() {
 
   const ranked = useMemo(() => [...entries].sort((a, b) => (voteCounts[b.id] || 0) - (voteCounts[a.id] || 0)), [entries, voteCounts]);
   const rankOf = useMemo(() => { const m = {}; ranked.forEach((e, i) => { m[e.id] = i; }); return m; }, [ranked]);
+  // the votes it takes to be in: whatever number 20 has. Anyone level with number 20 goes through too
+  const cutVotes = ranked.length > SHORTLIST_SIZE ? (voteCounts[ranked[SHORTLIST_SIZE - 1].id] || 0) : 0;
+  const goesThrough = id => ranked.length <= SHORTLIST_SIZE || (cutVotes > 0 ? (voteCounts[id] || 0) >= cutVotes : rankOf[id] < SHORTLIST_SIZE);
+  const cutAt = ranked.findIndex(e => !goesThrough(e.id)), cutIdx = cutAt < 0 ? ranked.length : cutAt;
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = order === 'top' ? ranked : [...entries].sort((a, b) => (a.entrant_full_name || '').localeCompare(b.entrant_full_name || ''));
@@ -279,8 +283,8 @@ export default function SchoolSessionsVotePage() {
             const rank = rankOf[f.id];
             const votes = voteCounts[f.id] || 0;
             const mineHere = votedFor.has(f.id);
-            const inShortlist = rank < SHORTLIST_SIZE;
-            const cutHere = order === 'top' && !searching && idx === SHORTLIST_SIZE && shown.length > SHORTLIST_SIZE;
+            const inShortlist = goesThrough(f.id);
+            const cutHere = order === 'top' && !searching && idx === cutIdx && shown.length > cutIdx;
             const cover = f.track?.cover_artwork_url;
             const topVotes = ranked.length ? (voteCounts[ranked[0].id] || 0) : 0;
             const gained = Math.max(0, votes - ((firstCounts.current || {})[f.id] || 0));

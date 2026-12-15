@@ -745,8 +745,21 @@ function roadCap(x, z, R, y, mat) {
 }
 // A bend in a road, a rail or a river is drawn as a curve, never a point: each kink is cut round on a short arc
 // (up to R metres from the corner, never more than a little under half of either stretch).
+// A finely drawn line (a point every 2 m) is thinned to its real corners first (points within 0.25 m of a straight
+// line between their neighbours go), or each corner was a string of tiny turns too short to round.
+function thinLine(points, tol = 0.25) {
+  if (!points || points.length < 3) return points;
+  const keep = new Uint8Array(points.length); keep[0] = keep[points.length - 1] = 1;
+  const st = [[0, points.length - 1]];
+  while (st.length) { const [a, b] = st.pop(); if (b - a < 2) continue; const [ax, az] = points[a], [bx, bz] = points[b], vx = bx - ax, vz = bz - az, L = Math.hypot(vx, vz) || 1e-9;
+    let worst = -1, wd = tol; for (let i = a + 1; i < b; i++) { const d = Math.abs((points[i][0] - ax) * vz - (points[i][1] - az) * vx) / L; if (d > wd) { wd = d; worst = i; } }
+    if (worst > 0) { keep[worst] = 1; st.push([a, worst], [worst, b]); } }
+  return points.filter((_, i) => keep[i]);
+}
 function roundBends(points, R = 9) {
   if (!points || points.length < 3) return points;
+  points = thinLine(points);
+  if (points.length < 3) return points;
   const out = [points[0]];
   for (let i = 1; i + 1 < points.length; i++) {
     const [ax, az] = points[i - 1], [bx, bz] = points[i], [cx, cz] = points[i + 1];
@@ -763,9 +776,9 @@ function roundBends(points, R = 9) {
   out.push(points[points.length - 1]);
   return out;
 }
-function ribbon(points, width, y, mat, step = 3) {
+function ribbon(points, width, y, mat, step = 3, R = 9, geoOnly = false) {
   // A strip laid over the land along a path of points.
-  points = roundBends(points);
+  points = R > 0 ? roundBends(points, R) : points;
   const pos = [], uv = [], idx = [];
   let run = 0;
   for (let k = 0; k + 1 < points.length; k++) {
@@ -801,9 +814,12 @@ function ribbon(points, width, y, mat, step = 3) {
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(idx); g.computeVertexNormals(); upNormals(g); upNormals(g);
+  if (geoOnly) return g;
   const m = new THREE.Mesh(g, mat); m.receiveShadow = true; scene.add(m);
   return m;
 }
+// how round a road's bends are: wide roads turn on a wider curve, so the inside of the bend is rounded too
+const bendR = r => Math.max(9, (r.width || 8) / 2 + 5);
 // Photo textures (ambientCG, free to use): colour, bumps and shine for real sand and mud.
 const texLoader = new THREE.TextureLoader();
 function photoTex(name) {
@@ -924,14 +940,13 @@ function buildGround() {
     if (r.cls === "driveway" || r.cls === "gravel") { ribbon(r.points, r.width, 0.045, r.cls === "driveway" ? driveMat : gravelMat); continue; }   // no kerb, no centre line
     // Laid right on the land, so feet stand on the road, not in it.
     const J = roadJoins(r);
-    ribbon(J.pts, r.width + 1.2, 0.03, kerbMat);
-    ribbon(J.pts, r.width, 0.05, roadMat);
+    ribbon(J.pts, r.width + 1.2, 0.03, kerbMat, 3, bendR(r));
+    ribbon(J.pts, r.width, 0.05, roadMat, 3, bendR(r));
     // where it carries on into a wider road, it widens to meet it over a few metres instead of stepping out
     for (const t of J.tapers) { taperStrip(t, 1.2, 0.03, kerbMat); taperStrip(t, 0, 0.05, roadMat); }
     for (const d of J.ends) DEAD_ENDS.push(Object.assign({ w: r.width }, d));
-    const dm = ribbon(r.points, 0.25, 0.07, dashMat, 3); dm.receiveShadow = false;
-    dm.geometry.attributes.uv.array.forEach((v, i, a) => { if (i % 2) a[i] = v * 0.25 / 6; });
   }
+  window.GILL_GROUND.dashMat = dashMat;   // the centre lines are drawn with the corners (dashesBuild), once the junctions are known
   // every dead end's round end, all in one drawing for the kerb and one for the road
   if (DEAD_ENDS.length) for (const [extra, y, mat] of [[1.2, 0.03, kerbMat], [0, 0.05, roadMat]]) {
     const pos = [], idx = [], uv = [];
@@ -10809,6 +10824,8 @@ function buildTrafficNet() {
       for (let s2 = L * 0.1; s2 < L; s2 += Math.max(3, L / 6)) { tot++; if (insideOf(e, ax + ux * s2, az + uz * s2, ux, uz)) inn++; } }
     e.dup = tot > 0 && inn / tot > 0.7; }
   for (const e of edges) {
+    // cars keep to the road as it's drawn: round its bends the same way
+    if (e.road && !e.tunR && e.pts.length > 2) e.pts = roundBends(e.pts, bendR(e.road));
     e.cum = [0]; for (let i = 1; i < e.pts.length; i++) e.cum.push(e.cum[i - 1] + Math.hypot(e.pts[i][0] - e.pts[i - 1][0], e.pts[i][1] - e.pts[i - 1][1]));
     e.len = e.cum[e.cum.length - 1];
     if (e.len < 2 || e.dup) continue;
@@ -21115,6 +21132,7 @@ function cornersBuild() {
       }
     }
   }
+  try { dashesBuild(NETo, G); } catch (e) { console.warn("centre lines", e); }
   for (const [key, mat] of [["kerb", G.kerbMat], ["road", G.roadMat]]) {
     const Q = parts[key]; if (!Q.idx.length) continue;
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(Q.pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(Q.uv, 2));
@@ -21124,6 +21142,49 @@ function cornersBuild() {
     g.setIndex(idx); g.computeVertexNormals(); if (typeof upNormals === "function") upNormals(g);
     const m = new THREE.Mesh(g, mat); m.receiveShadow = true; scene.add(m); CORNER.meshes.push(m);
   }
+}
+// The centre lines: one unbroken line along each road, following its rounded bends, joined up where one road carries
+// on as another, carried straight through a T on the road that runs through it, and stopped short of a crossing
+// (and of the road a side street meets) so no lines cross inside a junction. All in one drawing.
+function dashesBuild(NETo, G) {
+  if (!G.dashMat) return;
+  const cuts = new Map();   // road -> [[x, z, radius]]
+  for (const n of NETo.nodes) {
+    const legs = n.ends.filter(o => o.e.road && (o.e.road.level || "ground") === "ground" && !o.e.tunR); if (legs.length < 2) continue;
+    const roads = [...new Set(legs.map(o => o.e.road))]; if (roads.length < 2) continue;
+    const dirOf = o => { const P = o.at === 0 ? o.e.pts : o.e.pts.slice().reverse(); let k = 1; while (k < P.length - 1 && Math.hypot(P[k][0] - P[0][0], P[k][1] - P[0][1]) < 6) k++; const dx = P[k][0] - P[0][0], dz = P[k][1] - P[0][1], L = Math.hypot(dx, dz) || 1; return [dx / L, dz / L]; };
+    // two roads simply carrying on one into the other, end to end, nearly straight: the line runs on unbroken
+    if (legs.length === 2) { const a = dirOf(legs[0]), b = dirOf(legs[1]); if (a[0] * b[0] + a[1] * b[1] < -0.85) continue; }
+    for (const X of roads) {
+      const mine = legs.filter(o => o.e.road === X), other = legs.filter(o => o.e.road !== X);
+      // the road that runs straight through a T keeps its line
+      if (mine.length === 2 && other.length === 1) { const a = dirOf(mine[0]), b = dirOf(mine[1]); if (a[0] * b[0] + a[1] * b[1] < -0.85) continue; }
+      const rad = Math.max(...other.map(o => o.e.width || 8)) / 2 + 1.2;
+      let l = cuts.get(X); if (!l) cuts.set(X, l = []); l.push([n.x, n.z, rad]);
+    }
+  }
+  const pos = [], uv = [], idx = [];
+  for (const r of WD.roads) {
+    if (r.cls === "driveway" || r.cls === "gravel" || (r.level || "ground") !== "ground" || r.points.length < 2) continue;
+    const line = roundBends(r.points, bendR(r)), C = cuts.get(r) || [];
+    // walk it in short steps, keeping the stretches outside every junction
+    const runs = []; let cur = [];
+    const out = (x, z) => !C.some(([cx, cz, rr]) => Math.abs(cx - x) < rr && Math.abs(cz - z) < rr && Math.hypot(cx - x, cz - z) < rr);
+    for (let k = 0; k + 1 < line.length; k++) { const [ax, az] = line[k], [bx, bz] = line[k + 1], L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / 1));
+      for (let i = k ? 1 : 0; i <= n; i++) { const x = ax + (bx - ax) * i / n, z = az + (bz - az) * i / n; if (out(x, z)) cur.push([x, z]); else { if (cur.length > 1) runs.push(cur); cur = []; } } }
+    if (cur.length > 1) runs.push(cur);
+    for (const run of runs) {
+      let len = 0; for (let i = 1; i < run.length; i++) len += Math.hypot(run[i][0] - run[i - 1][0], run[i][1] - run[i - 1][1]); if (len < 2) continue;
+      const g = ribbon(run, 0.25, 0.07, null, 3, 0, true), P = g.attributes.position.array, U = g.attributes.uv.array, I = g.index.array, base = pos.length / 3;
+      for (let i = 0; i < P.length; i++) pos.push(P[i]);
+      for (let i = 0; i < U.length; i++) uv.push(i % 2 ? U[i] * 0.25 / 6 : U[i]);
+      for (let i = 0; i < I.length; i++) idx.push(I[i] + base);
+      g.dispose();
+    }
+  }
+  if (!idx.length) return;
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); upNormals(g);
+  const m = new THREE.Mesh(g, G.dashMat); m.receiveShadow = false; m.renderOrder = 2; scene.add(m); CORNER.meshes.push(m);
 }
 // inside a junction (where the kerb lets the car swing round)
 function cornerAt(x, z) { for (const n of CORNER.nodes) if (Math.abs(n.x - x) < n.r && Math.abs(n.z - z) < n.r && Math.hypot(n.x - x, n.z - z) < n.r) return n; return null; }
