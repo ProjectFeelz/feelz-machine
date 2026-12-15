@@ -20164,7 +20164,15 @@ function fzGeo(parts) {
 const fzS = (r, w = 10, h = 7) => new THREE.SphereGeometry(r, w, h), fzC = (r0, r1, h, n = 7) => new THREE.CylinderGeometry(r0, r1, h, n), fzK = (r, h, n = 6) => new THREE.ConeGeometry(r, h, n), fzB = (x, y, z) => new THREE.BoxGeometry(x, y, z);
 // a leg: thigh and shin in one, hanging down from its hip (y = 0 at the hip)
 // a leg reaching up into the body (so no gap shows at the hip), with its foot or hoof
-const fzLeg = (len, r, c, foot) => [{ g: fzC(r * 1.35, r * 0.8, len * 1.45, 6), p: [0, -len / 2 + len * 0.225, 0], c }].concat(foot ? [{ g: fzB(r * 2.6, r * 0.8, r * 3.4), p: [0, -len, r * 0.9], c: foot }] : []);
+const fzLeg = (len, r, c, foot) => {
+  if (r < 0.02) return [{ g: fzC(r * 1.35, r * 0.8, len * 1.45, 6), p: [0, -len / 2 + len * 0.225, 0], c }].concat(foot ? [{ g: fzB(r * 2.6, r * 0.8, r * 3.4), p: [0, -len, r * 0.9], c: foot }] : []);   // a bird's thin leg
+  // a four-legged animal's leg, shaped like one: a thick thigh that starts inside the body and tapers into a slim
+  // shin, and a rounded foot or hoof. It turns at the top of the thigh, so the body always covers the joint.
+  const tr = Math.min(r * 2.1, len * 0.42), ty = Math.min(2.2, len * 0.5 / tr);   // short, stout legs (a pig) get a smaller thigh
+  return [{ g: fzS(tr, 8, 7), s: [0.85, ty, 1.05], p: [0, -len * 0.18, 0], c },
+    { g: fzC(r * 1.15, r * 0.8, len * 0.62, 7), p: [0, -len * 0.62, 0], c },
+    { g: fzS(r * 1.05, 7, 5), s: [1, 0.7, 1.3], p: [0, -len + r * 0.6, r * 0.3], c: foot || c }];
+};
 
 /* ---------- the kinds: each a set of parts with a pivot, and how it moves ---------- */
 const WHITE = 0xffffff;
@@ -20234,11 +20242,6 @@ function fzMake() {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
   for (const [k, K] of Object.entries(FZ_KINDS)) {
     K.ims = {}; K.n = 0; const parts = K.parts();
-    // a rounded hip or shoulder on the body over the top of every leg: the leg swings inside it, so it reads as
-    // one animal, never a leg hanging off the side (birds keep their thin legs as they are)
-    if (!K.bird && parts.body) for (const [name, list] of Object.entries(parts)) { if (!/^leg/.test(name) || !K.pivots[name] || !list[0]) continue;
-      const top = list[0].g.parameters ? list[0].g.parameters.radiusTop : 0.05;
-      parts.body.push({ g: fzS(top * 1.7, 8, 6), s: [1, 1.15, 1.1], p: K.pivots[name].slice(), c: list[0].c }); }
     for (const [name, list] of Object.entries(parts)) {
       const im = new THREE.InstancedMesh(fzGeo(list), mat, FZ_MAX[k]); im.count = 0; im.frustumCulled = false; im.castShadow = !phone; im.visible = false;
       im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(FZ_MAX[k] * 3).fill(1), 3);
