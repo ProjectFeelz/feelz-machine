@@ -691,6 +691,8 @@ function roadJoins(r) {
   let pts = r.points.map(p => p.slice()); const tapers = [], ends = [], others = WD.roads.filter(o => o !== r && o.cls !== "driveway" && o.cls !== "gravel" && (o.level || "ground") === "ground" && o.points.length >= 2);
   // the nearest point of a road, and the way it runs there
   const nearOn = (o, x, z) => { let b = { d: 1e9, ux: 0, uz: 0 }; const P = o.points; for (let k = 0; k + 1 < P.length; k++) { const [ax, az] = P[k], [bx, bz] = P[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = clamp(((x - ax) * vx + (z - az) * vz) / L, 0, 1), d = Math.hypot(ax + vx * t - x, az + vz * t - z); if (d < b.d) { const l = Math.sqrt(L); b = { d, ux: vx / l, uz: vz / l }; } } return b; };
+  // a ring of street round a block has no ends: its start and finish are the same corner
+  if (pts.length > 3 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1) return { pts, tapers, ends };
   for (const e of [0, 1]) {
     const n = pts.length, E = e ? pts[n - 1] : pts[0];
     let P = null; for (let k = 1; k < n; k++) { const q = e ? pts[n - 1 - k] : pts[k]; if (Math.hypot(q[0] - E[0], q[1] - E[1]) >= 3) { P = q; break; } }
@@ -969,13 +971,16 @@ function buildGround() {
   // Lamps along every road, lit at night.
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1f, metalness: 0.6, roughness: 0.4 });
   const poleGeo = new THREE.CylinderGeometry(0.08, 0.12, 4.2, 8), bulbGeo = new THREE.SphereGeometry(0.24, 10, 8);
+  // where roads meet (every road's end): the corners there are rounded off in tar, so no lamp stands near one
+  const JN = WD.roads.filter(r => r.points.length > 1 && r.cls !== "driveway").flatMap(r => [r.points[0], r.points[r.points.length - 1]].map(p => [p[0], p[1], (r.width || 8) / 2 + 12]));
+  const nearJunction = (x, z) => JN.some(([jx, jz, R]) => Math.abs(jx - x) < R && Math.abs(jz - z) < R && Math.hypot(jx - x, jz - z) < R);
   for (const r of WD.roads) for (let k = 0; k + 1 < r.points.length; k++) {
     const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az);
     const nx = -(bz - az) / L, nz = (bx - ax) / L;
     if (GG && !r.town || r.cls === "driveway" || r.cls === "gravel") break;   // no lamps along driveways and gravel roads
     for (let s = 14, side = 1; s < L - 4; s += GG ? 28 : 30, side = -side) {   // a lamp every 28 m, sides taking turns
       const px = ax + (bx - ax) * s / L + nx * (r.width / 2 + 1.2) * side, pz = az + (bz - az) * s / L + nz * (r.width / 2 + 1.2) * side;
-      if (onRiver(px, pz, 1) || ridgeAt(px, pz) > 0.3 || (GG && onRoad(px, pz, 0.4))) continue;   // never standing in another road (a side street joining here)
+      if (onRiver(px, pz, 1) || ridgeAt(px, pz) > 0.3 || (GG && (onRoad(px, pz, 0.4) || nearJunction(px, pz)))) continue;   // never standing in another road (a side street joining here)
       const y = terrainAt(px, pz);
       // each lamp stands on its own, so the builder can move or remove it
       const g = streetLampTemplate(poleGeo, poleMat, bulbGeo).clone(true); g.position.set(px, y, pz);
@@ -10327,7 +10332,7 @@ const HOVER = 0.42;   // how high a car floats: low enough that its underglow li
 // Every car its own paint: light bodies take a colour, coloured ones turn round the wheel.
 // Taxis are mostly the white you know.
 // No plain greys: a grey car reads as an unfinished model, so silver is the palest it gets.
-const CAR_PAINTS = ["#e8d6a8", "#d9c08a", "#b9c4d0", "#2a2f3a", "#141518", "#b3121c", "#e0452b", "#1e3a8a", "#2f6fd6",
+const CAR_PAINTS = ["#e8d6a8", "#d9c08a", "#b9c4d0", "#5a6270", "#b3121c", "#e0452b", "#1e3a8a", "#2f6fd6",
   "#0f5132", "#2e7d32", "#f2b544", "#ffd84d", "#6b2b7a", "#d1c3a1", "#7d1d2c", "#38bdf8", "#ff7a1a", "#5c3d2e", "#ff5d8f", "#14b8a6"];
 const WARM_WHITES = ["#f3ead6", "#efe2c6", "#f6efe0", "#e9dcc0", "#f1e6cf"];
 function paintCar(m, kind, paint) {
@@ -10974,9 +10979,25 @@ function carHorn(c) {
   const long = Math.random() < 0.4, n = long ? 1 : 2;
   for (let i = 0; i < n; i++) for (const f of [392, 494]) callVoice({ at: i * 0.22, dur: long ? 0.6 : 0.16, type: "square", pitch: [f, f], fq: 1600, q: 1.2, vol: 0.09, near, pan });
 }
-function placeOnNet(c, sp) { c.e = sp.e; c.s = sp.s; c.dir = sp.dir; c.speed = 8 + Math.random() * 5; c.v = 0; c.wait = 0; }
+function placeOnNet(c, sp) { c.turn = null; c.e = sp.e; c.s = sp.s; c.dir = sp.dir; c.speed = 8 + Math.random() * 5; c.v = 0; c.wait = 0; }
+// The stretch a car will take at the end of this one (chosen ahead of time, so it can steer round the corner smoothly).
+function pickNext(c) {
+  const node = c.dir > 0 ? c.e.n1 : c.e.n0, inA = Math.atan2(...(() => { const p = edgeAt(c.e, c.dir > 0 ? c.e.len : 0); return [p.ux * c.dir, p.uz * c.dir]; })());
+  const opts = node.ends.filter(en => en.e !== c.e).map(en => {
+    const dir = en.at === 0 ? 1 : -1, p = edgeAt(en.e, en.at === 0 ? 0.5 : en.e.len - 0.5), a = Math.atan2(p.ux * dir, p.uz * dir);
+    const turn = Math.abs(Math.atan2(Math.sin(a - inA), Math.cos(a - inA))), flow = roadFlow(en.e), here = roadFlow(c.e);
+    return { en, dir, w: (turn < 0.5 ? 3 : turn < 2.2 ? 1.2 : 0.2) * flow * (flow < here ? 0.35 : 1) };
+  });
+  if (!opts.length) return null;
+  let r = Math.random() * opts.reduce((n, o) => n + o.w, 0), pick = opts[0];
+  for (const o of opts) { r -= o.w; if (r <= 0) { pick = o; break; } }
+  return pick;
+}
+// a point in the middle of a car's lane on a stretch, and the way it runs there
+function laneAt(e, s, dir) { const p = edgeAt(e, Math.max(0, Math.min(e.len, s))), fx = p.ux * dir, fz = p.uz * dir, ln = e.width / 4; return { x: p.x + fz * ln, z: p.z - fx * ln, fx, fz }; }
 // At the end of a stretch: choose the next one, mostly straight on, sometimes a turn.
 function nextEdge(c) { c.stopDone = null; c.stopT = 0;
+  if (c.turn && c.turn.e0 === c.e && c.turn.pick) { const pk = c.turn.pick; c.e = pk.en.e; c.dir = pk.dir; c.s = pk.dir > 0 ? 0 : c.e.len; return; }
   const node = c.dir > 0 ? c.e.n1 : c.e.n0, inA = Math.atan2(...(() => { const p = edgeAt(c.e, c.dir > 0 ? c.e.len : 0); return [p.ux * c.dir, p.uz * c.dir]; })());
   const opts = node.ends.filter(en => en.e !== c.e).map(en => {
     const dir = en.at === 0 ? 1 : -1, p = edgeAt(en.e, en.at === 0 ? 0.5 : en.e.len - 0.5), a = Math.atan2(p.ux * dir, p.uz * dir);
@@ -11011,12 +11032,31 @@ async function updateTraffic(dt) {
     c.dtAcc = (c.dtAcc || 0) + dt; if (c.slot === undefined) c.slot = (Math.random() * 3) | 0;
     if (Math.abs(c.g.position.x - koda.pos.x) + Math.abs(c.g.position.z - koda.pos.z) > 230 && ((FAR_FRAME + c.slot) % 3)) continue;   // every frame while it's in plain view, so it drives smoothly
     const dtc = c.dtAcc; c.dtAcc = 0;
-    const p = edgeAt(c.e, c.s), fx = p.ux * c.dir, fz = p.uz * c.dir;
+    const p = edgeAt(c.e, c.s); let fx = p.ux * c.dir, fz = p.uz * c.dir;
     // keep left: the left of the way it's going; a taxi stopping for someone pulls right in to the kerb
     c.kerb = c.kerb || 0;
     const lane = c.e.width / 4 + c.kerb * Math.max(0, c.e.width / 4 - 1.2);
     const lx = fz * lane, lz = -fx * lane;
-    const cx = p.x + lx, cz = p.z + lz;
+    let cx = p.x + lx, cz = p.z + lz;
+    // Through a junction a car follows a curve from its lane into the lane of the road it's turning onto, so it
+    // swings round the corner instead of running into the kerb and snapping straight.
+    { const left0 = c.dir > 0 ? c.e.len - c.s : c.s;
+      if (!c.turn && c.e.len > 6 && left0 < Math.min(10, c.e.len * 0.4)) { const pk = pickNext(c);
+        if (pk && pk.en.e !== c.e && pk.en.e.len > 4) { const T = Math.min(10, c.e.len * 0.4), T2 = Math.min(10, pk.en.e.len * 0.4);
+          const a0 = laneAt(c.e, c.dir > 0 ? c.e.len - T : T, c.dir), b0 = laneAt(pk.en.e, pk.dir > 0 ? T2 : pk.en.e.len - T2, pk.dir);
+          const den = a0.fx * b0.fz - a0.fz * b0.fx; let P1 = null;
+          if (Math.abs(den) > 0.25) { const t = ((b0.x - a0.x) * b0.fz - (b0.z - a0.z) * b0.fx) / den; if (t > 0 && t < 3 * T) P1 = { x: a0.x + a0.fx * t, z: a0.z + a0.fz * t }; }
+          if (!P1) P1 = { x: (a0.x + b0.x) / 2, z: (a0.z + b0.z) / 2 };
+          c.turn = { e0: c.e, e1: pk.en.e, P0: a0, P1, P2: b0, T, T2, pick: pk }; } }
+      const tn = c.turn;
+      if (tn) { let u = -1;
+        if (c.e === tn.e0) u = (tn.T - left0) / (tn.T + tn.T2);
+        else if (c.e === tn.e1) { const d = c.dir > 0 ? c.s : c.e.len - c.s; u = (tn.T + d) / (tn.T + tn.T2); if (u >= 1) { c.turn = null; u = -1; } }
+        else c.turn = null;
+        if (u >= 0 && c.turn) { const w0 = (1 - u) * (1 - u), w1 = 2 * u * (1 - u), w2 = u * u;
+          cx = w0 * tn.P0.x + w1 * tn.P1.x + w2 * tn.P2.x; cz = w0 * tn.P0.z + w1 * tn.P1.z + w2 * tn.P2.z;
+          const dx = 2 * (1 - u) * (tn.P1.x - tn.P0.x) + 2 * u * (tn.P2.x - tn.P1.x), dz = 2 * (1 - u) * (tn.P1.z - tn.P0.z) + 2 * u * (tn.P2.z - tn.P1.z), dl = Math.hypot(dx, dz);
+          if (dl > 1e-3) { fx = dx / dl; fz = dz / dl; } } } }
     if (Math.hypot(cx - koda.pos.x, cz - koda.pos.z) > 200 && !onScreen(cx, terrainAt(cx, cz) + 1, cz, 4)) { if (typeof fwyTakeOver === "function") fwyTakeOver(c); const sp = spotOnNet(koda.pos.x, koda.pos.z, 120, 190); if (sp) placeOnNet(c, sp); continue; }   // it drives on as a far copy; the real car comes back in further out, where it doesn't pop in
     let want = GG ? c.speed * ggLimit(c.e, cx, cz) / 11 : c.speed;   // each road's own limit: fast on the N roads, slow in the townships and past schools
     // Stop for Koda, or anyone, standing or walking in front. Someone just standing in the road
@@ -11325,7 +11365,7 @@ window.GILL_CARS = { TRAFFIC, PARKED_CARS, NET, carAction, lightFor, get driving
    (your Feelz Machine account when signed in, this device otherwise): call one to wherever you
    stand from the BAG. The prices are the server's; these only show them. */
 const CAR_PRICE = { "v-scooter": 1500, "v-bakkie": 4500, "v-citi": 2500, "v-jetta": 3000, "v-polo": 3500, "v-corolla": 3500, "v-golf": 4000, "v-kombi": 5000, "v-quantum": 6000 };
-const STORE_PAINTS = ["#e8d6a8", "#c0c3c8", "#141518", "#b3121c", "#e0452b", "#ff7a1a", "#ffd84d", "#2e7d32", "#14b8a6", "#38bdf8", "#1e3a8a", "#6b2b7a", "#ff5d8f", "#d1c3a1"];
+const STORE_PAINTS = ["#e8d6a8", "#c0c3c8", "#5a6270", "#b3121c", "#e0452b", "#ff7a1a", "#ffd84d", "#2e7d32", "#14b8a6", "#38bdf8", "#1e3a8a", "#6b2b7a", "#ff5d8f", "#d1c3a1"];
 let storeOpen = false;
 function garage() { return life.garage || (life.garage = []); }
 function carStoreHTML() {
@@ -12690,7 +12730,7 @@ const STALL_GOODS = [
 function openStall(seller) {
   const pick = STALL_GOODS.slice(0, 2).concat(STALL_GOODS[2 + Math.floor(Math.random() * 3)]);
   const buy = g => async () => {
-    if (g.heal && health >= 5) { toast("You're full of beans already.", 2); return true; }
+    if (g.heal && health >= 5) { toast("Your hearts are already full. Keep it for later.", 2.5); return true; }
     if (!(await streetBuy(g.k, 1))) return true;
     if (g.heal) { health = Math.min(5, health + g.heal); drawHearts(); popText("+" + g.heal + " ♥"); } else { giveItem(g.item, 1); popText("+1 " + g.label.toUpperCase()); }
     sfxUnlock(); return true;
@@ -15096,12 +15136,31 @@ function mapPlaces() {
   return MAP_PLACES;
 }
 function nearestFuel() { let best = null, bd = Infinity; for (const o of mapPlaces()) if (o.kind === "fuel") { const d = Math.hypot(o.x - koda.pos.x, o.z - koda.pos.z); if (d < bd) { bd = d; best = o; } } return best; }
+// Low on fuel, the game never takes over your route: a card says so, loud and clear, and offers the way to the
+// nearest filling station. Take it or carry on to where you were going (until the tank runs dry); "Back to my
+// route" puts your own marker back once you've filled up.
+const FUELCARD = { el: null, prev: null, warned: 0 };
+function fuelCard(level, st) {
+  if (!FUELCARD.el) { const el = document.createElement("div"); el.id = "fuelCard";
+    el.style.cssText = "position:fixed;left:50%;top:84px;transform:translateX(-50%);z-index:60;min-width:min(420px,88vw);padding:14px 16px;border-radius:14px;background:rgba(20,12,4,.94);border:2px solid #f2b544;box-shadow:0 10px 30px rgba(0,0,0,.5);color:#fff3d6;font:700 14px Inter,Arial,sans-serif;display:none";
+    document.body.appendChild(el); FUELCARD.el = el; }
+  const d = Math.round(Math.hypot(st.x - koda.pos.x, st.z - koda.pos.z) / 10) * 10, out = level <= 0.02;
+  FUELCARD.el.innerHTML = `<div style="font:900 18px Inter,Arial,sans-serif;color:${out ? "#ff6b5b" : "#f2b544"};letter-spacing:.06em">\u26fd ${out ? "FUEL IS FINISHED" : "FUEL IS LOW"}</div>
+    <div style="margin:6px 0 12px;font-weight:600">${out ? "The tank is empty." : "Under a third of a tank left."} The nearest filling station is ${d} m away.</div>
+    <div style="display:flex;gap:8px"><button data-f="go" style="flex:1;padding:10px;border-radius:10px;border:0;background:#f2b544;color:#1a1204;font:900 14px Inter,Arial">Route me there</button>
+    <button data-f="no" style="flex:1;padding:10px;border-radius:10px;border:1px solid #f2b54488;background:transparent;color:#fff3d6;font:800 14px Inter,Arial">Keep my route</button></div>`;
+  FUELCARD.el.style.display = "block";
+  FUELCARD.el.onclick = e => { const b = e.target.closest("button"); if (!b) return; FUELCARD.el.style.display = "none";
+    if (b.dataset.f === "go") { if (!(WAYPOINT && WAYPOINT.label === "FUEL")) FUELCARD.prev = WAYPOINT; WAYPOINT = { x: st.x, z: st.z, label: "FUEL" }; } };
+  clearTimeout(FUELCARD.t); FUELCARD.t = setTimeout(() => { if (FUELCARD.el) FUELCARD.el.style.display = "none"; }, 14000);
+}
 function fuelGuide() {
-  const c = typeof carDriving === "function" && carDriving() && GILL_CARS.driving; if (!c || c.kind.ride) { fuelGuide.done = false; return; }
-  const f = c.fuel ?? 1; if (f > 0.3) { fuelGuide.done = false; return; }
-  if (fuelGuide.done || WAYPOINT) return; const st = nearestFuel(); if (!st) return; fuelGuide.done = true;
-  WAYPOINT = { x: st.x, z: st.z, label: "FUEL" };
-  pushMsg("note", `Fuel's getting low. The nearest filling station is ${Math.round(Math.hypot(st.x - koda.pos.x, st.z - koda.pos.z))} m away: it's marked on your map.`, 6);
+  const c = typeof carDriving === "function" && carDriving() && GILL_CARS.driving; if (!c || c.kind.ride) return;
+  const f = c.fuel ?? 1;
+  // filled up again: your own marker comes back
+  if (f > 0.6) { FUELCARD.warned = 0; if (WAYPOINT && WAYPOINT.label === "FUEL") { WAYPOINT = FUELCARD.prev || null; FUELCARD.prev = null; } return; }
+  const stage = f <= 0.02 ? 2 : f <= 0.3 ? 1 : 0; if (!stage || FUELCARD.warned >= stage) return;
+  const st = nearestFuel(); if (!st) return; FUELCARD.warned = stage; fuelCard(f, st);
 }
 if (GG) { const _tt4 = townTick; townTick = function (dt) { _tt4(dt); try { fuelGuide(); } catch (e) { } }; }
 
@@ -15528,14 +15587,40 @@ const INT_KIND = {
     items: [["int-gondola-groceries-1-5", -4.2, -0.6, 0, 3.3], ["int-gondola-snacks-2-5", -1.0, -0.6, 0, 3.3], ["int-produce", 3.8, 0.4, 0, 1.0],
       ...[-5.6, -3.4, -1.2, 1.0].map(x => ["int-cooler", x, -5.3, 0, 2.0]), ["int-vending-drinks", 6.8, -4.2, -Math.PI / 2, 1.9],
       ["int-selfcheck", -2.5, 4.2, Math.PI, 1.3], ["int-selfcheck", -0.5, 4.2, Math.PI, 1.3], ["int-plant", 6.6, 4.6, 0, 1.4]] },
-  shop: { w: 12, d: 9, wall: 0xe8e4da, floor: 0x9c9a94, light: 0xffffff,
-    items: [["int-shopcounter", 0, -2.6, Math.PI, 1.1], ["int-grocershelf", -4, 1.5, Math.PI / 2, 1.9], ["int-grocershelf", -1.2, 2.5, Math.PI, 1.9], ["int-grocershelf", 1.8, 2.5, Math.PI, 1.9], ["int-cooler", 5.35, 1.6, -Math.PI / 2, 2.0], ["int-cooler", 5.35, 0.1, -Math.PI / 2, 2.0], ["int-vending-drinks", -5.3, -3.0, Math.PI / 2, 1.9], ["int-vending-sports", -5.3, -1.8, Math.PI / 2, 1.9], ["int-vending-snacks", -5.3, -0.6, Math.PI / 2, 1.9], ["int-plant", 5, -3.6, 0, 1.2]] },
+  // a corner shop (the filling stations' shops, phone shops, cafes): two short aisles facing the door, the till by
+  // the entrance, a wall of coolers at the back and the vending machines
+  shop: { w: 12, d: 10, wall: 0xf0ede6, floor: 0xb8b6b0, light: 0xffffff,
+    items: [["int-gondola-snacks-1-4", -2.6, -0.4, 0, 3.3], ["int-gondola-groceries-2-4", 0.6, -0.4, 0, 3.3], ["int-shopcounter", 3.8, 3.0, Math.PI, 1.1],
+      ...[-4.4, -3.0, -1.6, -0.2, 1.2].map(x => ["int-cooler", x, -4.55, 0, 2.0]), ["int-vending-drinks", 5.35, -3.0, -Math.PI / 2, 1.9], ["int-vending-snacks", 5.35, -1.8, -Math.PI / 2, 1.9], ["int-plant", -5.3, 4.2, 0, 1.2]] },
   tavern: { w: 13, d: 10, wall: 0x6e4a3a, floor: 0x4a3426, light: 0xffb36b,
     items: [["int-barcounter", 0, -3.2, 0, 1.15], ["int-pooltable", -2.5, 1.5, 0, 0.9], ["int-djbooth", 4.2, 3.4, Math.PI, 1.2], ["couchset", 4.5, -0.5, -Math.PI / 2, 0.9], ["int-arcade", -5.4, 3.6, Math.PI, 1.8], ["int-lamp", 5.6, -4.2, 0, 1.6]] },
   studio: { w: 11, d: 9, wall: 0x2e2a3a, floor: 0x3a3440, light: 0xc9b6ff,
     items: [["int-studiodesk", 0, -2.8, 0, 1.2], ["int-djbooth", -3.5, 2.8, Math.PI, 1.2], ["couchset", 3.2, 2.6, Math.PI, 0.9], ["int-rug", 0, 0.8, 0, 0.05], ["int-lamp", 4.6, -3.6, 0, 1.6], ["int-plant", -4.6, -3.6, 0, 1.2]] },
   office: { w: 12, d: 10, wall: 0xe6e9ee, floor: 0x7d8590, light: 0xf4f8ff,
     items: [["desk", -2.5, -2.5, 0, 1.3], ["desk", 2.5, -2.5, 0, 1.3], ["int-bookshelf", -5.2, 1.5, Math.PI / 2, 2.0], ["int-bookshelf", 5.2, 1.5, -Math.PI / 2, 2.0], ["couchset", 0, 3.2, Math.PI, 0.9], ["int-plant", 5.2, -4.0, 0, 1.2], ["int-lamp", -5.2, -4.0, 0, 1.6]] },
+  // a library: shelves round the walls and two free-standing rows, reading tables in the middle, the issue desk by
+  // the door, quiet corners with plants
+  library: { w: 16, d: 13, wall: 0xefe6d6, floor: 0x7a5a3c, light: 0xfff0d8,
+    items: [...[-6, -3.6, -1.2, 1.2, 3.6, 6].map(x => ["int-bookshelf", x, -6.0, 0, 2.2]), ...[-4.5, -2, 0.5].map(z => ["int-bookshelf", -7.55, z, Math.PI / 2, 2.2]), ...[-4.5, -2, 0.5].map(z => ["int-bookshelf", 7.55, z, -Math.PI / 2, 2.2]),
+      ["int-bookshelf", -3.2, -2.6, 0, 1.8], ["int-bookshelf", -1.0, -2.6, 0, 1.8], ["int-bookshelf", 1.2, -2.6, 0, 1.8], ["int-bookshelf", 3.4, -2.6, 0, 1.8],
+      ["kitchentable", -3.0, 1.2, 0, 0.8], ["kitchentable", 1.0, 1.2, 0, 0.8], ["int-readlamp", -3.0, 1.2, 0, 1.25], ["int-readlamp", 1.0, 1.2, 0, 1.25],
+      ["int-shopcounter", 4.8, 4.0, Math.PI, 1.1], ["int-plant", -7.2, 5.6, 0, 1.4], ["int-plant", 7.2, 5.6, 0, 1.4], ["int-lamp", -7.2, 2.8, 0, 1.6]] },
+  // a classroom (the schools): rows of desks facing the board, the teacher's desk at the front
+  school: { w: 14, d: 12, wall: 0xf1ead6, floor: 0x9a7a54, light: 0xfff6e2,
+    items: [["int-board", 0, -5.8, 0, 2.6], ["desk", -3.5, -3.8, Math.PI, 1.3], ...[-1.6, 0.4, 2.4].flatMap(z => [-4.2, -1.4, 1.4, 4.2].map(x => ["int-schooldesk", x, z, 0, 1.1])),
+      ["int-bookshelf", 6.75, -2.0, -Math.PI / 2, 2.0], ["int-plant", -6.4, 5.2, 0, 1.2], ["int-lockers", 6.6, 3.4, -Math.PI / 2, 2.0]] },
+  // a clinic or hospital: reception by the door, a row of waiting seats, curtained beds down the far wall
+  clinic: { w: 16, d: 13, wall: 0xeef5f6, floor: 0xc9d3d6, light: 0xf2fbff,
+    items: [["int-shopcounter", 4.2, 3.6, Math.PI, 1.1], ["int-chairs", -4.0, 3.9, Math.PI, 1.0], ["int-chairs", -4.0, 1.9, Math.PI, 1.0],
+      ...[-6, -3, 0, 3, 6].map(x => ["int-hospbed", x, -4.6, 0, 1.0]), ["int-plant", 7.2, 5.6, 0, 1.4], ["int-lockers", -7.55, -1.0, Math.PI / 2, 2.0]] },
+  // a fire station: the engine in its bay, kit lockers along the wall, hose reels
+  firestation: { w: 20, d: 15, wall: 0xd7d2c8, floor: 0x8a8a86, light: 0xfff4e4,
+    items: [["v-fire", -3.0, -1.0, 0, 3.4], ["int-lockers", 9.55, -4.0, -Math.PI / 2, 2.0], ["int-lockers", 9.55, -1.6, -Math.PI / 2, 2.0], ["int-lockers", 9.55, 0.8, -Math.PI / 2, 2.0],
+      ["int-hosereel", 5.0, -6.9, 0, 1.6], ["int-hosereel", 7.0, -6.9, 0, 1.6], ["desk", 5.5, 4.5, Math.PI, 1.3], ["int-chairs", 5.5, 1.8, 0, 1.0]] },
+  // a station (taxi ranks, the train station): a waiting hall with benches, the ticket counter and the departures board
+  station: { w: 18, d: 13, wall: 0xe4ddd0, floor: 0x9b9890, light: 0xfff6e6,
+    items: [["int-board", 0, -6.3, 0, 2.6], ["int-shopcounter", 6.0, -4.2, 0, 1.1], ...[-4, -1, 2].flatMap(z => [["int-pew", -4.2, z, 0, 1.0], ["int-pew", 1.0, z, 0, 1.0]]),
+      ["int-vending-drinks", -8.55, -4.0, Math.PI / 2, 1.9], ["int-vending-snacks", -8.55, -2.8, Math.PI / 2, 1.9], ["int-plant", 8.2, 5.6, 0, 1.4]] },
   // a church: a long nave, rows of pews either side of the aisle facing the front, the altar and the cross at the
   // far end, the pulpit to one side, and coloured glass in the windows
   church: { w: 14, d: 20, wall: 0xf1ebe0, floor: 0x8a6a4a, light: 0xffe6c4, stained: true,
@@ -15544,7 +15629,8 @@ const INT_KIND = {
 };
 const INT_OF = { rdp: "home", rdp2: "home", matchbox: "home", wendy: "home", townhouse: "home", tuscan: "home", apartments: "home", flats: "home", hostelblock: "home",
   spaza: "shop", tuckshop: "shop", shopstrip: "grocer", mall: "supermarket", filling: "shop", shebeen: "tavern", studio: "studio", gym: "office", office: "office", warehouse: "office",
-  church: "church", clinic: "office", school: "office", library: "office", hospital: "office", firestation: "office", taxirank: "office", trainstation: "office", ghosthouse: "studio" };
+  church: "church", clinic: "clinic", school: "school", library: "library", hospital: "clinic", firestation: "firestation", taxirank: "station", trainstation: "station", ghosthouse: "studio",
+  safetystation: "office", radiostation: "studio", hall: "station", churchhall: "church", rankbig: "station", ranksmall: "station", phoneshop: "shop", barbershop: "shop", cafe: "shop" };
 const HOME_TYPES = new Set(["rdp", "rdp2", "matchbox", "wendy", "townhouse", "tuscan", "apartments", "flats", "hostelblock"]);
 const ownsHouse = id => { try { return typeof GILL_OWNS === "function" ? GILL_OWNS(id) : (typeof life !== "undefined" && (life.home === id || (life.props || []).includes(id))); } catch (e) { return false; } };
 const intSaveKey = id => "gill.interior." + id;
@@ -15569,19 +15655,8 @@ function intPads(h) {
     }
     return { x: cx + fx * dir * (half + 0.7), z: cz + fz * dir * (half + 0.7) };   // tight against the wall
   };
-  // a house in its own yard (a fence or wall round it): the spot found above is out on the pavement, at the fence.
-  // Walk in from there, through the gate and across the yard, to the house's own front wall, and put the way in
-  // just in front of that wall, inside the yard, where you'd actually knock.
-  const inYard = (p, dir) => {
-    if (!b.cells || !b.cells.length || !p) return p;
-    const ix = -fx * dir, iz = -fz * dir, st = 0.2; let lastOpen = null, solid = 0, wallAt = null;
-    // the first solid stretch thicker than a fence or a gate post is the house: stand just in front of it
-    for (let t = 0; t < 34; t += st) { const x = p.x + ix * t, z = p.z + iz * t;
-      if (inCells(b.cells, x, z, 0.25)) { if (!solid) wallAt = lastOpen; solid += st; if (solid >= 1.8 && wallAt) return wallAt; }
-      else { solid = 0; lastOpen = { x: x - ix * 0.55, z: z - iz * 0.55 }; } }
-    return p;
-  };
-  return { front: inYard(spot(1), 1), back: inYard(spot(-1), -1), yaw };
+  // one way in, at the front, out on the street side of any fence or wall round the yard: no back doors
+  return { front: spot(1), back: null, yaw };
 }
 /* ---------- the door kit ----------
    Doors made in code, to be the doorway every code-built building is built around. Each one stands with its sill at
@@ -15746,23 +15821,24 @@ function intPadsTick() {
     if (!h.made || h.type === "trafficlight" || !INT_OF[h.type] || Math.abs(h.x - koda.pos.x) > 16 || Math.abs(h.z - koda.pos.z) > 16) continue;   // only the doors next to you glow
     if (!enterable(h)) continue;
     let p = INSIDE.pads.find(q => q.h === h && q.blk === h.made);
-    if (!p) { const P = intPads(h); if (!P) continue; p = { h, blk: h.made, P, front: doorMesh(P.front.x, groundAt(P.front.x, P.front.z) + (h.padLift || 0), P.front.z, P.yaw, mayEnter(h) || (typeof GILL_HOME_SALE === "function" && GILL_HOME_SALE(h).forSale), h.made), back: doorMesh(P.back.x, groundAt(P.back.x, P.back.z) + (h.padLift || 0), P.back.z, (P.yaw || 0) + Math.PI, mayEnter(h), h.made) }; INSIDE.pads.push(p); }
+    if (!p) { const P = intPads(h); if (!P) continue; p = { h, blk: h.made, P, front: doorMesh(P.front.x, groundAt(P.front.x, P.front.z) + (h.padLift || 0), P.front.z, P.yaw, mayEnter(h) || (typeof GILL_HOME_SALE === "function" && GILL_HOME_SALE(h).forSale), h.made), back: null }; INSIDE.pads.push(p); }
     p.keep = true;
   }
-  for (let i = INSIDE.pads.length - 1; i >= 0; i--) { const p = INSIDE.pads[i]; if (p.keep) continue; scene.remove(p.front); scene.remove(p.back); INSIDE.pads.splice(i, 1); }
+  for (let i = INSIDE.pads.length - 1; i >= 0; i--) { const p = INSIDE.pads[i]; if (p.keep) continue; scene.remove(p.front); if (p.back) scene.remove(p.back); INSIDE.pads.splice(i, 1); }
   padMat.opacity = 0.45 + Math.sin(performance.now() / 280) * 0.2;
 }
 function padNear() {
   if (!koda) return null;
-  for (const p of INSIDE.pads) for (const side of ["front", "back"]) { const q = p.P[side]; if (Math.hypot(q.x - koda.pos.x, q.z - koda.pos.z) < 1.3) return { p, side }; }
+  for (const p of INSIDE.pads) for (const side of ["front"]) { const q = p.P[side]; if (!q) continue; if (Math.hypot(q.x - koda.pos.x, q.z - koda.pos.z) < 1.3) return { p, side }; }
   return null;
 }
 // who may go in: anyone into a shop or office; a home only its owner, or the owner's friends in the room when invited
 // Not every building has a way in, so a street of friends isn't spread across a dozen rooms: one home in three,
 // one shop or tavern in two, one in four of everything else (the same ones for everyone). Your own home, a friend's
 // home that lets you in, and every home for sale always have their pads.
-const ENTER_EVERY = { home: 3, shop: 2, tavern: 2, other: 4 };
+const ENTER_EVERY = { home: 3, shop: 1, tavern: 1, other: 1 };
 function enterable(h) {
+  if (WINDOW_SHOPS.has(h.type)) return true;
   if (HOME_TYPES.has(h.type) && (ownsHouse(h.id) || mayEnter(h))) return true;
   if (typeof GILL_HOME_SALE === "function" && GILL_HOME_SALE(h).forSale) return true;
   const kind = HOME_TYPES.has(h.type) ? "home" : /shop|grocer|supermarket/.test(INT_OF[h.type]) ? "shop" : INT_OF[h.type] === "tavern" ? "tavern" : "other";
@@ -15800,7 +15876,7 @@ function buildRoom(h) {
   wall(cx - W / 2 - 0.4, cz - D / 2 - 0.4, cx + W / 2 + 0.4, cz - D / 2); wall(cx - W / 2 - 0.4, cz + D / 2, cx + W / 2 + 0.4, cz + D / 2 + 0.4);
   wall(cx - W / 2 - 0.4, cz - D / 2, cx - W / 2, cz + D / 2); wall(cx + W / 2, cz - D / 2, cx + W / 2 + 0.4, cz + D / 2);
   // the way out: a pad by the front wall and one by the back (the delivery door)
-  room.front = { x: cx, z: cz + D / 2 - 1.2 }; room.back = { x: cx, z: cz - D / 2 + 1.2 };
+  room.front = { x: cx, z: cz + D / 2 - 1.2 }; room.back = { x: 1e9, z: 1e9 };   // one way in and out: the front
   room.frontPad = padMesh(room.front.x, y0, room.front.z); room.backPad = padMesh(room.back.x, y0, room.back.z); g.add(room.frontPad); g.add(room.backPad);
   // the dark all round: from inside you see the room and nothing of the city far below
   const dark = new THREE.Mesh(new THREE.BoxGeometry(W + 70, 70, D + 70), new THREE.MeshBasicMaterial({ color: 0x06050a, side: THREE.BackSide, fog: false }));
@@ -15828,6 +15904,123 @@ function intPosters(room, H) {
 intPosters.cache = {};
 /* ---------- shop fittings drawn in code: the drinks cooler and the vending machine ---------- */
 // the shop's own fittings, made here: a self checkout (scan, pay on the screen, go) and a fruit and veg table
+/* ---------- what's on the shelves: packaging, drawn here ----------
+   One sheet of 64 packet faces (8 x 8), each a made-up brand with its own artwork: chip packets, cereal boxes,
+   maize meal, tins, bread, washing powder, cans, sweets and so on, most in two colourways. Every packet on every
+   shelf shows one of them (picked by what the aisle sells), so a shelf reads as real stock, not coloured blocks. */
+const PACK = { tex: null, tiles: {} };
+function packAtlas() {
+  if (PACK.tex) return PACK.tex;
+  const S = 128, N = 8, cv = document.createElement("canvas"); cv.width = cv.height = S * N; const c = cv.getContext("2d");
+  let slot = 0;
+  const tile = (kind, draw) => { const i = slot++, x = (i % N) * S, y = Math.floor(i / N) * S; c.save(); c.beginPath(); c.rect(x, y, S, S); c.clip(); c.translate(x, y); draw(); c.restore(); (PACK.tiles[kind] = PACK.tiles[kind] || []).push(i); };
+  const font = (px, w = 900) => { c.font = `${w} ${px}px Inter, Arial, sans-serif`; c.textAlign = "center"; c.textBaseline = "middle"; };
+  const text = (t, x, y, px, col, w, stroke) => { font(px, w); if (stroke) { c.lineWidth = Math.max(2, px / 5); c.strokeStyle = stroke; c.strokeText(t, x, y, 118); } c.fillStyle = col; c.fillText(t, x, y, 118); };
+  const rr = (x, y, w, h, r, col) => { c.fillStyle = col; c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.fill(); };
+  const circ = (x, y, r, col) => { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); };
+  const bg = col => { c.fillStyle = col; c.fillRect(0, 0, S, S); };
+  const grad = (a, b) => { const g = c.createLinearGradient(0, 0, 0, S); g.addColorStop(0, a); g.addColorStop(1, b); c.fillStyle = g; c.fillRect(0, 0, S, S); };
+  const crimp = col => { c.fillStyle = col; for (const y of [0, S - 10]) { c.fillRect(0, y, S, 10); c.fillStyle = "rgba(0,0,0,.18)"; for (let x = 0; x < S; x += 6) c.fillRect(x, y, 3, 10); c.fillStyle = col; } };
+  const price = (p, x = 100, y = 108) => { circ(x, y, 15, "#ffd23f"); text("R" + p, x, y + 1, 11, "#c8102e", 900); };
+
+  // chip packets: crimped ends, a big brand, a pile of chips
+  for (const [a, b, fl, n] of [["#e2231a", "#ffd23f", "SALTED", "CRUNCHA"], ["#1e6fd9", "#7ff0ff", "SALT & VINEGAR", "CRUNCHA"], ["#2a9d3a", "#c8f59a", "SOUR CREAM", "CRUNCHA"], ["#6a2bb0", "#ffb3f0", "CHUTNEY", "KASI CRISPS"]]) tile("chips", () => {
+    grad(a, "#00000055"); grad(a, a); crimp("#c9c9c9");
+    c.save(); c.translate(64, 34); c.rotate(-0.12); rr(-54, -16, 108, 32, 10, b); text(n, 0, 1, 19, a, 900); c.restore();
+    for (let k = 0; k < 7; k++) { const x = 34 + (k % 4) * 20 + (k > 3 ? 10 : 0), y = 78 + (k > 3 ? 12 : 0); c.fillStyle = "#f2c14e"; c.beginPath(); c.ellipse(x, y, 13, 9, k * 0.7, 0, 7); c.fill(); c.fillStyle = "#d99a2b"; c.beginPath(); c.ellipse(x + 2, y + 2, 4, 2, 0, 0, 7); c.fill(); }
+    text(fl, 64, 108, 10, "#fff", 800); });
+  // cereal boxes: brand on top, a bowl of rings with a spoon
+  for (const [a, n, ring] of [["#f6b400", "SUNNY O'S", "#e8761a"], ["#c8102e", "CHOCO PUFS", "#5a3216"], ["#2e86de", "OAT CRUNCH", "#d9a35a"], ["#2a9d3a", "BRAN BITES", "#8a5a32"]]) tile("cereal", () => {
+    bg(a); rr(8, 8, 112, 30, 8, "#fff"); text(n, 64, 24, 17, a, 900);
+    c.fillStyle = "#fff"; c.beginPath(); c.ellipse(64, 84, 42, 14, 0, 0, Math.PI); c.fill(); c.beginPath(); c.moveTo(22, 84); c.quadraticCurveTo(64, 140, 106, 84); c.fill();
+    for (let k = 0; k < 11; k++) { const x = 30 + (k * 23) % 70, y = 74 + ((k * 7) % 12); c.strokeStyle = ring; c.lineWidth = 5; c.beginPath(); c.arc(x, y, 5, 0, 7); c.stroke(); }
+    c.fillStyle = "#cfd3d8"; c.fillRect(88, 50, 6, 34); circ(91, 50, 7, "#cfd3d8"); price(9 + n.length); });
+  // biscuits: a band, a row of round biscuits
+  for (const [a, n] of [["#7a1f2b", "MOMO TEA TIME"], ["#1f3a5a", "MOMO CREAMS"], ["#d97a1a", "GINGER NUTZ"]]) tile("biscuits", () => {
+    bg("#f3e3c3"); c.fillStyle = a; c.fillRect(0, 0, S, 44); text(n, 64, 22, 15, "#fff", 900);
+    for (let k = 0; k < 5; k++) { circ(18 + k * 23, 82, 12, "#c98a3e"); circ(18 + k * 23, 82, 8, "#e0a95a"); for (let d = 0; d < 4; d++) circ(14 + k * 23 + (d % 2) * 7, 78 + Math.floor(d / 2) * 7, 1.4, "#8a5a32"); }
+    text("Baked in Joburg", 64, 112, 10, a, 700); });
+  // maize meal and rice: tall paper bags with the grain drawn on
+  for (const [n, sub, col] of [["MIELIE GOLD", "SUPER MAIZE MEAL", "#2a7d3a"], ["MIELIE GOLD", "SPECIAL MAIZE MEAL", "#c8102e"], ["PAPA RICE", "LONG GRAIN", "#1e4fa0"], ["SWEET CANE", "WHITE SUGAR", "#e84393"]]) tile("staple", () => {
+    bg("#fbf8ef"); c.fillStyle = col; c.fillRect(0, 0, S, 14); c.fillRect(0, S - 14, S, 14);
+    text(n, 64, 32, 17, col, 900); text(sub, 64, 50, 10, "#333", 800);
+    if (n === "MIELIE GOLD") { c.fillStyle = "#f2c230"; c.beginPath(); c.ellipse(64, 86, 13, 24, 0.4, 0, 7); c.fill(); c.fillStyle = "#e0a320"; for (let k = 0; k < 18; k++) circ(56 + (k % 3) * 7 + Math.floor(k / 3) * 2, 70 + Math.floor(k / 3) * 6, 2.2, "#e0a320"); c.fillStyle = "#5c9e3a"; c.beginPath(); c.moveTo(46, 108); c.quadraticCurveTo(40, 80, 58, 66); c.lineTo(52, 100); c.fill(); }
+    else if (n === "PAPA RICE") { for (let k = 0; k < 40; k++) { c.fillStyle = "#e8e2d4"; c.beginPath(); c.ellipse(36 + (k * 37) % 56, 70 + (k * 13) % 34, 4, 1.6, k, 0, 7); c.fill(); } }
+    else { for (let k = 0; k < 3; k++) rr(34 + k * 22, 74 + (k % 2) * 6, 18, 18, 3, "#fff"); c.strokeStyle = "#ddd"; c.strokeRect(34, 74, 62, 24); }
+    text("2.5 kg", 100, 108, 10, col, 900); });
+  // tins: a wrap label with a picture of what's inside
+  for (const [n, col, draw] of [["RED RIPE", "#c8102e", () => { circ(64, 74, 22, "#e0302b"); c.fillStyle = "#2a7d3a"; c.beginPath(); c.moveTo(64, 50); c.lineTo(56, 44); c.lineTo(64, 47); c.lineTo(72, 44); c.fill(); circ(56, 68, 5, "rgba(255,255,255,.4)"); }],
+    ["BEANZ", "#1e4fa0", () => { c.fillStyle = "#fff"; c.beginPath(); c.ellipse(64, 80, 30, 14, 0, 0, 7); c.fill(); for (let k = 0; k < 14; k++) { c.fillStyle = "#d9672a"; c.beginPath(); c.ellipse(44 + (k * 17) % 40, 74 + (k * 5) % 12, 5, 3, k, 0, 7); c.fill(); } }],
+    ["OCEAN", "#00b3a4", () => { c.fillStyle = "#b9c6cf"; c.beginPath(); c.ellipse(60, 78, 28, 11, 0, 0, 7); c.fill(); c.beginPath(); c.moveTo(86, 78); c.lineTo(100, 68); c.lineTo(100, 88); c.fill(); circ(42, 75, 2.5, "#222"); }],
+    ["CURRY KING", "#d97a1a", () => { c.fillStyle = "#f2c230"; c.beginPath(); c.ellipse(64, 80, 32, 14, 0, 0, 7); c.fill(); for (let k = 0; k < 9; k++) circ(46 + (k * 11) % 36, 76 + (k * 5) % 10, 4, k % 2 ? "#c8102e" : "#2a7d3a"); }]]) tile("tin", () => {
+    bg("#f4f1ea"); c.fillStyle = col; c.fillRect(0, 0, S, 40); c.fillRect(0, S - 18, S, 18); text(n, 64, 22, 18, "#fff", 900); draw(); text("410 g", 64, S - 9, 10, "#fff", 800); });
+  // bread: the bag with a window showing the slices
+  for (const [n, col] of [["KASI LOAF", "#c8102e"], ["KASI BROWN", "#8a5a32"], ["SOFT WHITE", "#1e6fd9"]]) tile("bread", () => {
+    bg("#f7f2e4"); c.fillStyle = col; c.fillRect(0, 0, S, 32); text(n, 64, 17, 17, "#fff", 900);
+    rr(18, 42, 92, 58, 14, "#e9e4d8"); for (let k = 0; k < 5; k++) { rr(22 + k * 17, 48, 16, 48, 7, n.includes("BROWN") ? "#b07a42" : "#f1e2c0"); c.strokeStyle = "#c98a3e"; c.lineWidth = 2; c.strokeRect(22 + k * 17, 48, 16, 48); }
+    text("700 g · baked today", 64, 114, 10, col, 800); });
+  // washing powder and dish soap
+  for (const [n, a, b] of [["SPARKL", "#2e86de", "#74b9ff"], ["SPARKL", "#16a085", "#a8f0dc"], ["DISHY", "#f1c40f", "#fff4a8"], ["FRESHA", "#e84393", "#ffd0ea"]]) tile("clean", () => {
+    grad(a, a); c.fillStyle = "#fff"; c.beginPath(); c.moveTo(0, 70); c.quadraticCurveTo(64, 30, 128, 64); c.lineTo(128, 86); c.quadraticCurveTo(64, 54, 0, 92); c.fill();
+    text(n, 64, 28, 24, "#fff", 900, a); for (let k = 0; k < 7; k++) { c.strokeStyle = "#fff"; c.lineWidth = 2; c.beginPath(); c.arc(20 + k * 15, 104 - (k % 3) * 6, 4 + (k % 3) * 2, 0, 7); c.stroke(); }
+    circ(100, 104, 11, b); text("2X", 100, 105, 10, a, 900); });
+  // cans and sports bottles: lightning, waves
+  for (const [n, a, b] of [["VOLT", "#111111", "#59f07a"], ["VOLT", "#1f5fbf", "#ffd23f"], ["AQUA PUSH", "#7ff0ff", "#1f5fbf"], ["AQUA PUSH", "#ff7a00", "#fff"], ["FIZZ COLA", "#c8102e", "#fff"], ["FIZZ ORANGE", "#ff8a00", "#fff"]]) tile("can", () => {
+    bg(a); c.fillStyle = b; c.globalAlpha = 0.25; for (let y = 0; y < S; y += 14) c.fillRect(0, y, S, 5); c.globalAlpha = 1;
+    if (n === "VOLT") { c.fillStyle = b; c.beginPath(); c.moveTo(70, 34); c.lineTo(48, 72); c.lineTo(62, 72); c.lineTo(54, 100); c.lineTo(82, 58); c.lineTo(66, 58); c.lineTo(76, 34); c.fill(); }
+    else { c.strokeStyle = b; c.lineWidth = 6; c.beginPath(); for (let x = 0; x <= S; x += 4) c.lineTo(x, 76 + Math.sin(x / 10) * 8); c.stroke(); }
+    text(n, 64, 22, 19, b, 900); text("500 ml", 64, 112, 10, b, 800); });
+  // sweets and chocolate
+  for (const [n, a] of [["JELLY JAMZ", "#ff4fa3"], ["JELLY JAMZ", "#8a2be2"], ["COCO BAR", "#5a3216"], ["COCO MILK", "#1e4fa0"]]) tile("sweet", () => {
+    bg(a); crimp("#d9d9d9");
+    if (n.startsWith("JELLY")) { for (let k = 0; k < 6; k++) { const x = 26 + (k % 3) * 38, y = 72 + Math.floor(k / 3) * 26, col = ["#ff4d4d", "#ffd23f", "#59f07a", "#ff9a1a", "#7ff0ff", "#fff"][k]; circ(x, y, 9, col); circ(x - 6, y - 9, 4, col); circ(x + 6, y - 9, 4, col); circ(x - 3, y - 2, 1.5, "#000"); circ(x + 3, y - 2, 1.5, "#000"); } }
+    else { c.fillStyle = "#3a1e0c"; for (let k = 0; k < 6; k++) rr(20 + (k % 3) * 30, 62 + Math.floor(k / 3) * 22, 26, 18, 3, "#4a2612"); c.fillStyle = "#e9e2d4"; c.beginPath(); c.moveTo(0, 50); c.lineTo(128, 40); c.lineTo(128, 56); c.lineTo(0, 64); c.fill(); }
+    text(n, 64, 32, 19, "#fff", 900, "rgba(0,0,0,.35)"); });
+  // tea, coffee, spices, noodles, juice, toothpaste
+  tile("hot", () => { bg("#b5371f"); text("ROOIBOS", 64, 26, 21, "#ffe6b3", 900); c.fillStyle = "#5c9e3a"; c.beginPath(); c.ellipse(64, 74, 14, 30, 0.6, 0, 7); c.fill(); c.strokeStyle = "#3f7a28"; c.lineWidth = 2; c.beginPath(); c.moveTo(48, 98); c.lineTo(80, 50); c.stroke(); text("80 TEA BAGS", 64, 114, 10, "#ffe6b3", 800); });
+  tile("hot", () => { bg("#2a1a10"); text("BEAN MOUNTAIN", 64, 24, 14, "#f6d6a0", 900); for (let k = 0; k < 5; k++) { c.fillStyle = "#7a4a22"; c.beginPath(); c.ellipse(36 + k * 14, 74 + (k % 2) * 10, 9, 13, 0.5, 0, 7); c.fill(); c.strokeStyle = "#3a1e0c"; c.lineWidth = 2; c.beginPath(); c.moveTo(32 + k * 14, 64 + (k % 2) * 10); c.quadraticCurveTo(40 + k * 14, 74 + (k % 2) * 10, 32 + k * 14, 86 + (k % 2) * 10); c.stroke(); } text("INSTANT", 64, 112, 11, "#f6d6a0", 800); });
+  tile("hot", () => { bg("#f2c230"); text("SPICE ROAD", 64, 22, 16, "#7a1f2b", 900); for (let k = 0; k < 3; k++) { circ(36 + k * 28, 76, 14, ["#c8102e", "#e8761a", "#7a4a22"][k]); } text("MASALA", 64, 110, 12, "#7a1f2b", 900); });
+  tile("snackbox", () => { bg("#ff7a00"); text("2 MIN", 64, 24, 24, "#fff", 900, "#c8102e"); c.fillStyle = "#fff"; c.beginPath(); c.ellipse(64, 84, 36, 12, 0, 0, Math.PI); c.fill(); c.strokeStyle = "#f2d27a"; c.lineWidth = 3; for (let k = 0; k < 6; k++) { c.beginPath(); for (let x = 34; x < 94; x += 3) c.lineTo(x, 78 + Math.sin(x / 4 + k) * 3 + k * 2); c.stroke(); } text("CHICKEN", 64, 112, 11, "#fff", 900); });
+  tile("snackbox", () => { bg("#2a9d3a"); text("2 MIN", 64, 24, 24, "#fff", 900, "#14532d"); c.fillStyle = "#fff"; c.beginPath(); c.ellipse(64, 84, 36, 12, 0, 0, Math.PI); c.fill(); c.strokeStyle = "#f2d27a"; c.lineWidth = 3; for (let k = 0; k < 6; k++) { c.beginPath(); for (let x = 34; x < 94; x += 3) c.lineTo(x, 78 + Math.sin(x / 4 + k) * 3 + k * 2); c.stroke(); } text("BEEF", 64, 112, 11, "#fff", 900); });
+  for (const [n, a, f] of [["JUICY", "#ff8a00", "#ffb84d"], ["JUICY", "#c8102e", "#ff6b6b"], ["JUICY", "#7cb342", "#c8f59a"]]) tile("juice", () => { bg("#fff"); c.fillStyle = a; c.fillRect(0, 0, S, 36); text(n, 64, 19, 20, "#fff", 900); circ(64, 78, 26, f); circ(64, 78, 18, a); c.strokeStyle = "#fff"; c.lineWidth = 2; for (let k = 0; k < 8; k++) { c.beginPath(); c.moveTo(64, 78); c.lineTo(64 + Math.cos(k * 0.785) * 18, 78 + Math.sin(k * 0.785) * 18); c.stroke(); } c.fillStyle = "#2a7d3a"; c.beginPath(); c.ellipse(80, 50, 10, 5, -0.6, 0, 7); c.fill(); text("100% 1 L", 64, 116, 10, a, 900); });
+  for (const a of ["#1e6fd9", "#c8102e"]) tile("care", () => { bg("#fff"); c.fillStyle = a; c.beginPath(); c.moveTo(0, 0); c.lineTo(128, 0); c.lineTo(128, 40); c.lineTo(0, 64); c.fill(); text("BRITE SMILE", 64, 22, 16, "#fff", 900); c.fillStyle = "#e8f4ff"; c.beginPath(); c.moveTo(46, 68); c.quadraticCurveTo(64, 58, 82, 68); c.quadraticCurveTo(84, 96, 74, 108); c.lineTo(68, 92); c.lineTo(60, 92); c.lineTo(54, 108); c.quadraticCurveTo(44, 96, 46, 68); c.fill(); c.strokeStyle = a; c.lineWidth = 2; c.stroke(); circ(92, 70, 3, a); circ(98, 78, 2, a); });
+  for (const [n, a] of [["PROTEIN+", "#111111"], ["MUSCLE MILK", "#1f5fbf"]]) tile("sport", () => { bg(a); text(n, 64, 30, 18, "#59f07a", 900); c.strokeStyle = "#59f07a"; c.lineWidth = 6; c.beginPath(); c.moveTo(30, 70); c.lineTo(98, 70); c.stroke(); rr(22, 58, 12, 24, 3, "#59f07a"); rr(94, 58, 12, 24, 3, "#59f07a"); text("1 KG · VANILLA", 64, 104, 10, "#fff", 800); });
+  // more of the shop: a generic label with its own art, in the aisle's kind
+  const lab = (kind, n, sub, a, b, art) => tile(kind, () => { bg(b); c.fillStyle = a; c.fillRect(0, 0, S, 38); text(n, 64, 20, n.length > 9 ? 15 : 19, "#fff", 900); art(); text(sub, 64, 114, 10, a, 900); });
+  lab("hot", "NUTTA", "PEANUT BUTTER", "#8a5a32", "#f6e7c8", () => { circ(64, 76, 26, "#c98a3e"); circ(64, 76, 18, "#e0a95a"); for (let k = 0; k < 5; k++) circ(52 + k * 6, 72 + (k % 2) * 6, 3, "#8a5a32"); });
+  lab("hot", "BERRY BOS", "STRAWBERRY JAM", "#c8102e", "#ffe3e3", () => { for (let k = 0; k < 3; k++) { c.fillStyle = "#e0302b"; c.beginPath(); c.moveTo(40 + k * 24, 66); c.quadraticCurveTo(28 + k * 24, 86, 40 + k * 24, 100); c.quadraticCurveTo(52 + k * 24, 86, 40 + k * 24, 66); c.fill(); c.fillStyle = "#2a7d3a"; c.fillRect(36 + k * 24, 60, 8, 6); } });
+  lab("staple", "GOLDEN SUN", "SUNFLOWER OIL 2 L", "#f2a000", "#fff8d6", () => { circ(64, 78, 18, "#3a2a10"); for (let k = 0; k < 12; k++) { c.fillStyle = "#ffd23f"; c.beginPath(); c.ellipse(64 + Math.cos(k * 0.52) * 26, 78 + Math.sin(k * 0.52) * 26, 9, 4, k * 0.52, 0, 7); c.fill(); } });
+  lab("staple", "BAKERS PRIDE", "CAKE FLOUR 2.5 kg", "#1e4fa0", "#ffffff", () => { c.fillStyle = "#f3e3c3"; c.beginPath(); c.moveTo(34, 100); c.quadraticCurveTo(64, 50, 94, 100); c.fill(); circ(64, 66, 8, "#c8102e"); });
+  lab("staple", "PASTA MIA", "MACARONI 500 g", "#2a7d3a", "#fff7e0", () => { c.strokeStyle = "#f2c230"; c.lineWidth = 6; for (let k = 0; k < 6; k++) { c.beginPath(); c.arc(36 + (k % 3) * 28, 66 + Math.floor(k / 3) * 26, 9, 0.3, 3.4); c.stroke(); } });
+  lab("snackbox", "POP POP", "BUTTER POPCORN", "#c8102e", "#ffffff", () => { for (let k = 0; k < 14; k++) circ(36 + (k * 19) % 58, 60 + (k * 11) % 40, 7, k % 3 ? "#fff4c8" : "#ffe08a"); c.strokeStyle = "#c8102e"; c.lineWidth = 3; for (let x = 30; x < 100; x += 10) { c.beginPath(); c.moveTo(x, 104); c.lineTo(x + 4, 80); c.stroke(); } });
+  lab("biscuits", "OUMA'S", "BUTTERMILK RUSKS", "#7a1f2b", "#f3e3c3", () => { for (let k = 0; k < 4; k++) rr(26 + k * 20, 58, 16, 44, 3, "#c98a3e"); });
+  lab("biscuits", "CRAKKA", "SALT CRACKERS", "#1e6fd9", "#fff6dc", () => { for (let k = 0; k < 4; k++) { rr(28 + (k % 2) * 38, 54 + Math.floor(k / 2) * 26, 32, 22, 2, "#e8c27a"); for (let d = 0; d < 6; d++) circ(34 + (k % 2) * 38 + (d % 3) * 9, 60 + Math.floor(k / 2) * 26 + Math.floor(d / 3) * 9, 1.4, "#a0702a"); } });
+  lab("sweet", "LOLLI LAND", "FRUIT LOLLIES", "#8a2be2", "#ffe9fb", () => { for (let k = 0; k < 3; k++) { c.fillStyle = "#ccc"; c.fillRect(40 + k * 24, 80, 3, 26); circ(41 + k * 24, 72, 11, ["#ff4d4d", "#ffd23f", "#59f07a"][k]); c.strokeStyle = "#fff"; c.lineWidth = 2; c.beginPath(); c.arc(41 + k * 24, 72, 6, 0, 5); c.stroke(); } });
+  lab("sweet", "CHEW CHEW", "BUBBLE GUM", "#ff4fa3", "#ffffff", () => { circ(64, 76, 24, "#ffb3d9"); circ(56, 68, 6, "rgba(255,255,255,.7)"); });
+  lab("clean", "SOFTIE", "TOILET ROLL 9 PACK", "#2e86de", "#eaf4ff", () => { for (let k = 0; k < 6; k++) { circ(36 + (k % 3) * 28, 64 + Math.floor(k / 3) * 26, 12, "#fff"); circ(36 + (k % 3) * 28, 64 + Math.floor(k / 3) * 26, 4, "#cfd8e0"); } });
+  lab("clean", "SHINY", "THICK BLEACH 750 ml", "#16a085", "#e6fff8", () => { c.fillStyle = "#16a085"; c.beginPath(); c.moveTo(64, 50); c.lineTo(84, 96); c.lineTo(44, 96); c.fill(); c.fillStyle = "#fff"; text("!", 64, 80, 22, "#fff", 900); });
+  lab("care", "LITTLE ONES", "NAPPIES SIZE 3", "#74b9ff", "#ffffff", () => { circ(64, 72, 18, "#ffe0c2"); circ(58, 70, 2, "#333"); circ(70, 70, 2, "#333"); c.strokeStyle = "#333"; c.lineWidth = 2; c.beginPath(); c.arc(64, 76, 6, 0.3, 2.8); c.stroke(); });
+  lab("juice", "ICE T", "PEACH ICED TEA", "#e8761a", "#fff1e0", () => { circ(64, 76, 22, "#ffb36b"); c.fillStyle = "#2a7d3a"; c.beginPath(); c.ellipse(78, 56, 10, 4, -0.6, 0, 7); c.fill(); });
+  lab("juice", "AMASI GOLD", "MAAS 2 L", "#2a7d3a", "#ffffff", () => { c.fillStyle = "#f4f4f4"; rr(44, 50, 40, 54, 6, "#f4f4f4"); c.fillStyle = "#2a7d3a"; c.fillRect(44, 66, 40, 10); });
+  lab("sport", "FUEL BAR", "OAT + HONEY", "#ff7a00", "#1d1d1d", () => { rr(30, 64, 68, 22, 6, "#c98a3e"); for (let k = 0; k < 8; k++) circ(36 + k * 8, 72 + (k % 2) * 6, 2, "#8a5a32"); });
+  while (slot < N * N) tile("chips", () => { bg("#ffd23f"); crimp("#c9c9c9"); text("CHEESE", 64, 40, 18, "#c8102e", 900); text("PUFFS", 64, 62, 22, "#c8102e", 900); for (let k = 0; k < 6; k++) { c.fillStyle = "#ff9a1a"; c.beginPath(); c.ellipse(28 + k * 15, 92 + (k % 2) * 6, 9, 5, k, 0, 7); c.fill(); } });
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.generateMipmaps = true; return (PACK.tex = t);
+}
+// which faces each aisle stocks, for boxes, tins and bottles
+const PACK_FOR = { snacks: { box: ["chips", "snackbox", "biscuits"], tin: ["can"], bottle: ["can"] },
+  groceries: { box: ["staple", "hot", "cereal"], tin: ["tin"], bottle: ["juice"] },
+  bakery: { box: ["bread", "cereal", "biscuits"], tin: ["tin"], bottle: ["juice"] },
+  household: { box: ["clean", "care"], tin: ["clean"], bottle: ["clean"] },
+  sports: { box: ["sport", "snackbox"], tin: ["can"], bottle: ["can"] },
+  sweets: { box: ["sweet", "biscuits"], tin: ["can"], bottle: ["juice"] } };
+// a material that shows one face of the sheet per packet, chosen per instance (the aTile attribute)
+function packMaterial(metal) {
+  const m = new THREE.MeshStandardMaterial({ map: packAtlas(), roughness: 0.5, metalness: metal ? 0.35 : 0.02 });
+  m.onBeforeCompile = sh => { sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 aTile;")
+    .replace("#include <uv_vertex>", "#include <uv_vertex>\n#ifdef USE_MAP\n  vMapUv = vMapUv * 0.121 + aTile;\n#endif"); };
+  m.customProgramCacheKey = () => "pack" + (metal ? 1 : 0); return m;
+}
+function packTileUV(i) { const col = i % 8, row = Math.floor(i / 8); return [col / 8 + 0.002, 1 - (row + 1) / 8 + 0.002]; }
 // A supermarket aisle unit, made here: a long double-sided gondola with five shelves a side, packed edge to edge
 // with goods (boxes, tins and bottles in the colours of what the aisle sells), price strips on every shelf lip, an
 // end cap at each end, and the aisle sign hanging above. Its long side runs from the door to the back, so you walk
@@ -15865,29 +16058,85 @@ function gondola(kind, num, L) {
   for (const sd of [-1, 1]) for (const y of LV) { add(new THREE.BoxGeometry(D / 2 - 0.04, 0.025, L - 0.06), metal, sd * D / 4, y, 0); add(new THREE.BoxGeometry(0.015, 0.045, L - 0.06), lip, sd * (D / 2 - 0.02), y + 0.01, 0); }
   // the goods: rows of boxes, tins and bottles, each shelf a mix, faces out to the aisle
   let seed = num * 7919 + kind.length * 131; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  packAtlas(); const PF = PACK_FOR[kind] || PACK_FOR.groceries, pickT = list => { const k = list[Math.floor(rnd() * list.length)], ts = PACK.tiles[k] || PACK.tiles.chips; return ts[Math.floor(rnd() * ts.length)]; };
   const boxes = [], tins = [], bottles = [];
   for (const sd of [-1, 1]) for (let li = 0; li < LV.length; li++) { const y0 = LV[li] + 0.0125, room = li === LV.length - 1 ? 0.3 : 0.33;
-    let z = -L / 2 + 0.08; let run = 0, type = 0, col = 0, w = 0.12, h = 0.22;
+    let z = -L / 2 + 0.08; let run = 0, type = 0, col = 0, w = 0.12, h = 0.22, tl = 0;
     while (z < L / 2 - 0.08) {
-      if (run <= 0) { run = 3 + Math.floor(rnd() * 7); const r = rnd(); type = r < K.tins ? 1 : r < K.tins + K.bottles ? 2 : 0; col = K.pal[Math.floor(rnd() * K.pal.length)];
-        w = type === 0 ? 0.1 + rnd() * 0.12 : type === 1 ? 0.085 : 0.075; h = Math.min(room, type === 0 ? (0.12 + rnd() * 0.18) * K.tall + 0.06 : type === 1 ? 0.12 : 0.24 + rnd() * 0.06); }
-      for (const dep of [0.12, 0.3]) (type === 0 ? boxes : type === 1 ? tins : bottles).push({ x: sd * (D / 2 - dep), y: y0 + h / 2, z: z + w / 2, w, h, col, sd });
+      if (run <= 0) { run = 3 + Math.floor(rnd() * 7); const r = rnd(); type = r < K.tins ? 1 : r < K.tins + K.bottles ? 2 : 0; col = K.pal[Math.floor(rnd() * K.pal.length)]; tl = pickT(type === 0 ? PF.box : type === 1 ? PF.tin : PF.bottle);
+        w = type === 0 ? 0.13 + rnd() * 0.1 : type === 1 ? 0.085 : 0.075; h = Math.min(room, type === 0 ? (0.12 + rnd() * 0.18) * K.tall + 0.06 : type === 1 ? 0.12 : 0.24 + rnd() * 0.06); }
+      for (const dep of [0.12, 0.3]) (type === 0 ? boxes : type === 1 ? tins : bottles).push({ x: sd * (D / 2 - dep), y: y0 + h / 2, z: z + w / 2, w, h, col, sd, tl });
       z += w + 0.012; run--; } }
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), Sc = new THREE.Vector3(), C = new THREE.Color();
-  const inst = (geo, list, sx, map) => { if (!list.length) return; const im = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ map: map || null, roughness: 0.55, metalness: sx ? 0.5 : 0.05 }), list.length);
-    list.forEach((b, i) => { M.compose(V.set(b.x, b.y, b.z), Q, Sc.set(sx ? b.w : 0.22, b.h, b.w)); im.setMatrixAt(i, M); im.setColorAt(i, C.setHex(b.col)); }); im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; g.add(im); };
-  inst(new THREE.BoxGeometry(1, 1, 1), boxes, false, packTex());
+  // each packet shows its own face from the packaging sheet, turned to face the aisle
+  const inst = (geo, list, sx) => { if (!list.length) return; const uv = new Float32Array(list.length * 2);
+    list.forEach((b, i) => { const [u, v] = packTileUV(b.tl); uv[i * 2] = u; uv[i * 2 + 1] = v; });
+    geo.setAttribute("aTile", new THREE.InstancedBufferAttribute(uv, 2));
+    const im = new THREE.InstancedMesh(geo, packMaterial(sx), list.length);
+    list.forEach((b, i) => { Q.setFromAxisAngle(V.set(0, 1, 0), (b.sd > 0 ? Math.PI / 2 : -Math.PI / 2) + (sx ? Math.PI : 0)); M.compose(V.set(b.x, b.y, b.z), Q, Sc.set(b.w, b.h, sx ? b.w : 0.22)); im.setMatrixAt(i, M); }); im.instanceMatrix.needsUpdate = true; g.add(im); };
+  inst(new THREE.BoxGeometry(1, 1, 1), boxes, false);
   inst(new THREE.CylinderGeometry(0.5, 0.5, 1, 10), tins, true);
   inst(new THREE.CylinderGeometry(0.42, 0.5, 1, 8), bottles, true);
   // end caps: a stacked special at each end, and the aisle sign over the middle on a pair of hangers
   for (const ez of [-1, 1]) { const cap = add(new THREE.BoxGeometry(D, 0.9, 0.5), new THREE.MeshStandardMaterial({ color: 0xc8102e, roughness: 0.6 }), 0, 0.45, ez * (L / 2 + 0.25));
-    for (let k = 0; k < 9; k++) add(new THREE.BoxGeometry(0.28, 0.22, 0.28), new THREE.MeshStandardMaterial({ color: K.pal[k % K.pal.length], roughness: 0.5 }), -0.33 + (k % 3) * 0.33, 1.01 + Math.floor(k / 3) * 0.23, ez * (L / 2 + 0.25)); }
+    const geo = new THREE.BoxGeometry(1, 1, 1), uv = new Float32Array(18), t0 = pickT(PF.box); for (let k = 0; k < 9; k++) { const [u, v] = packTileUV(k < 6 ? t0 : pickT(PF.box)); uv[k * 2] = u; uv[k * 2 + 1] = v; }
+    geo.setAttribute("aTile", new THREE.InstancedBufferAttribute(uv, 2)); const stack = new THREE.InstancedMesh(geo, packMaterial(false), 9);
+    for (let k = 0; k < 9; k++) { Q.setFromAxisAngle(V.set(0, 1, 0), ez > 0 ? 0 : Math.PI); M.compose(V.set(-0.33 + (k % 3) * 0.33, 1.06 + Math.floor(k / 3) * 0.33, ez * (L / 2 + 0.25)), Q, Sc.set(0.3, 0.32, 0.3)); stack.setMatrixAt(k, M); }
+    g.add(stack); }
   const sign = new THREE.MeshBasicMaterial({ map: gondolaSign(K.n, num), toneMapped: false });
   for (const rz of [0, Math.PI]) { const s = add(new THREE.PlaneGeometry(1.8, 0.45), sign, 0, 2.75, rz ? -0.012 : 0.012); s.rotation.y = rz; }   // facing the door, and the back wall
   for (const x of [-0.6, 0.6]) add(new THREE.BoxGeometry(0.02, 0.4, 0.02), metal, x, 3.08, 0);
   return g;
 }
 const SHOP_FIT = {
+  // a classroom board (or a departures board): a framed green board with chalk writing
+  "int-board": () => { const g = new THREE.Group(), cv = document.createElement("canvas"); cv.width = 512; cv.height = 256; const c = cv.getContext("2d");
+    c.fillStyle = "#1f4a35"; c.fillRect(0, 0, 512, 256); c.strokeStyle = "rgba(255,255,255,.85)"; c.fillStyle = "rgba(255,255,255,.88)"; c.font = "700 34px 'Comic Sans MS', Inter, Arial"; c.fillText("Good Intentions", 30, 60); c.font = "28px 'Comic Sans MS', Inter, Arial"; c.fillText("Last Longest", 60, 104); c.fillText("12 x 7 = 84", 300, 170); c.fillText("Big Feelz : music", 30, 210);
+    c.lineWidth = 2; c.beginPath(); c.moveTo(280, 130); c.lineTo(480, 130); c.stroke();
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+    const fr = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.6, 0.08), new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.7 })); fr.position.y = 1.7; g.add(fr);
+    const b = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.4), new THREE.MeshStandardMaterial({ map: t, roughness: 0.9 })); b.position.set(0, 1.7, 0.045); g.add(b);
+    const ledge = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.05, 0.12), fr.material); ledge.position.set(0, 0.92, 0.08); g.add(ledge);
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.92, 0.02), new THREE.MeshBasicMaterial({ visible: false })); leg.position.y = 0.46; g.add(leg); return g; },
+  // a school desk with its chair
+  "int-schooldesk": () => { const g = new THREE.Group(), wood = _wood(0xb98a52), steel = new THREE.MeshStandardMaterial({ color: 0x2f5c8a, roughness: 0.5, metalness: 0.4 });
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.04, 0.55), wood); top.position.y = 0.74; g.add(top);
+    for (const [x, z] of [[-0.5, -0.23], [0.5, -0.23], [-0.5, 0.23], [0.5, 0.23]]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.74, 0.04), steel); l.position.set(x, 0.37, z); g.add(l); }
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 0.4), wood); seat.position.set(0, 0.45, 0.62); g.add(seat); const back = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.32, 0.03), wood); back.position.set(0, 0.68, 0.83); g.add(back);
+    for (const [x, z] of [[-0.18, 0.45], [0.18, 0.45], [-0.18, 0.8], [0.18, 0.8]]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.45, 0.03), steel); l.position.set(x, 0.225, z); g.add(l); }
+    const book = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.03, 0.2), new THREE.MeshStandardMaterial({ color: 0xc8102e })); book.position.set(-0.2, 0.775, 0); book.rotation.y = 0.2; g.add(book); return g; },
+  // a row of four waiting-room seats on a rail
+  "int-chairs": () => { const g = new THREE.Group(), seatM = new THREE.MeshStandardMaterial({ color: 0x2e86de, roughness: 0.5 }), steel = new THREE.MeshStandardMaterial({ color: 0xb0b6bd, metalness: 0.7, roughness: 0.3 });
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.06, 0.08), steel); rail.position.y = 0.38; g.add(rail);
+    for (const x of [-1.0, 1.0]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.38, 0.5), steel); l.position.set(x, 0.19, 0); g.add(l); }
+    for (let i = 0; i < 4; i++) { const x = -0.9 + i * 0.6, s = dkSlab(0.5, 0.06, 0.46, 0.03, 0.015, seatM); s.position.set(x, 0.45, 0); g.add(s); const b = dkSlab(0.5, 0.45, 0.06, 0.04, 0.015, seatM); b.position.set(x, 0.72, 0.22); b.rotation.x = -0.12; g.add(b); }
+    return g; },
+  // a hospital bed with its rails, pillow, blanket and a curtain rail round it
+  "int-hospbed": () => { const g = new THREE.Group(), steel = new THREE.MeshStandardMaterial({ color: 0xd9dde3, metalness: 0.6, roughness: 0.35 });
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.12, 2.0), steel); frame.position.y = 0.55; g.add(frame);
+    const mat = dkSlab(0.9, 0.14, 1.95, 0.05, 0.04, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 })); mat.position.y = 0.68; g.add(mat);
+    const blanket = dkSlab(0.94, 0.06, 1.2, 0.03, 0.02, new THREE.MeshStandardMaterial({ color: 0x7fb8d9, roughness: 0.9 })); blanket.position.set(0, 0.76, 0.35); g.add(blanket);
+    const pillow = dkSlab(0.6, 0.1, 0.35, 0.05, 0.04, new THREE.MeshStandardMaterial({ color: 0xffffff })); pillow.position.set(0, 0.8, -0.75); g.add(pillow);
+    for (const [x, z] of [[-0.42, -0.9], [0.42, -0.9], [-0.42, 0.9], [0.42, 0.9]]) { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.55, 8), steel); l.position.set(x, 0.27, z); g.add(l); }
+    const head = dkSlab(0.95, 0.5, 0.05, 0.05, 0.02, steel); head.position.set(0, 0.85, -1.0); g.add(head);
+    const cur = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.6, 0.02), new THREE.MeshStandardMaterial({ color: 0x9fd3c7, roughness: 0.9, side: THREE.DoubleSide })); cur.position.set(0, 1.25, -1.2); g.add(cur); return g; },
+  // a bank of steel lockers with vents and handles
+  "int-lockers": () => { const g = new THREE.Group(), m = new THREE.MeshStandardMaterial({ color: 0x8a96a3, metalness: 0.5, roughness: 0.45 }), dark = new THREE.MeshStandardMaterial({ color: 0x3a3f46 });
+    for (let i = 0; i < 4; i++) { const d = dkSlab(0.48, 1.9, 0.5, 0.01, 0.01, m); d.position.set(-0.75 + i * 0.5, 0.95, 0); g.add(d);
+      for (let v = 0; v < 4; v++) { const s = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.015, 0.01), dark); s.position.set(-0.75 + i * 0.5, 1.6 + v * 0.05, 0.255); g.add(s); }
+      const h = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.14, 0.03), dark); h.position.set(-0.6 + i * 0.5, 1.0, 0.27); g.add(h); }
+    return g; },
+  // a red hose reel on the wall
+  "int-hosereel": () => { const g = new THREE.Group(), red = new THREE.MeshStandardMaterial({ color: 0xc8102e, roughness: 0.5 });
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.28, 24), red); drum.rotation.x = Math.PI / 2; drum.position.y = 1.2; g.add(drum);
+    const hose = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.06, 10, 28), new THREE.MeshStandardMaterial({ color: 0xe8d6a8, roughness: 0.8 })); hose.position.set(0, 1.2, 0.02); g.add(hose);
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.2, 0.1), red); post.position.y = 0.6; g.add(post); return g; },
+  // a reading lamp for the library tables
+  "int-readlamp": () => { const g = new THREE.Group(), brass = new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 0.8, roughness: 0.3 });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.03, 16), brass); base.position.y = 0.8; g.add(base);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.35, 8), brass); stem.position.y = 0.98; g.add(stem);
+    const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.12, 0.12, 16, 1, true), new THREE.MeshStandardMaterial({ color: 0x1f6b3a, emissive: 0x1f6b3a, emissiveIntensity: 0.25, side: THREE.DoubleSide })); shade.position.y = 1.16; g.add(shade);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.8, 0.01), new THREE.MeshBasicMaterial({ visible: false })); foot.position.y = 0.4; g.add(foot); return g; },
   "int-selfcheck": () => { const g = new THREE.Group(), body = new THREE.MeshStandardMaterial({ color: 0x2c3a4a, roughness: 0.5, metalness: 0.4 });
     const base = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.95, 0.6), body); base.position.y = 0.475; g.add(base);
     const top = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.05, 0.65), new THREE.MeshStandardMaterial({ color: 0xd9dde3, roughness: 0.3 })); top.position.y = 0.97; g.add(top);
@@ -15989,7 +16238,7 @@ async function placeItem(room, it) {
   room.items.push(entry);
   const src = await staticModel(model); if (!src || !INSIDE.in || INSIDE.in.room !== room) return;
   const m = src.clone(true), box = new THREE.Box3().setFromObject(m), sz = box.getSize(new THREE.Vector3());
-  m.scale.setScalar(/^int-gondola-/.test(model) ? 1 : Math.min(ht / Math.max(0.01, sz.y), 3.2 / Math.max(0.01, sz.x, sz.z))); m.rotation.y = rot;
+  m.scale.setScalar(/^int-gondola-/.test(model) ? 1 : /^v-/.test(model) ? ht / Math.max(0.01, sz.y) : Math.min(ht / Math.max(0.01, sz.y), 3.2 / Math.max(0.01, sz.x, sz.z))); m.rotation.y = rot;
   const b2 = new THREE.Box3().setFromObject(m), c = b2.getCenter(new THREE.Vector3());
   m.position.set(room.cx + lx - c.x, room.y0 - b2.min.y + 0.01, room.cz + lz - c.z);
   m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
@@ -16062,6 +16311,9 @@ function carryTick() {
 function turnCarry(d) { const e = INSIDE.carry; if (e && e.mesh) e.mesh.rotation.y += d * Math.PI / 4; }
 addEventListener("keydown", e => { if (!INSIDE.carry) return; if (e.code === "KeyQ") turnCarry(1); if (e.code === "KeyE" || e.code === "KeyR") turnCarry(-1); });   // R turns it too, as in the builder
 /* ---------- the ACTION button ---------- */
+// A spaza or a tuck shop is too small to walk into: you buy at its window, like the real thing
+const WINDOW_SHOPS = new Set(["spaza", "tuckshop"]);
+function windowBuy() { WEB.shopTab = "buy"; WEB.shopCat = null; webShow(true, "shop"); storeLoad().then(() => WEB.open && webDraw()); }
 function interiorAction() {
   if (!cityMode() || (typeof carDriving === "function" && carDriving())) return false;
   const S = INSIDE.in;
@@ -16077,6 +16329,7 @@ function interiorAction() {
     return false;
   }
   const P = padNear(); if (!P) return false;
+  if (WINDOW_SHOPS.has(P.p.h.type)) { windowBuy(); return true; }
   // a home for sale: the first press shows the price, a second (within a few seconds) buys it
   if (!mayEnter(P.p.h) && typeof GILL_HOME_SALE === "function") { const S2 = GILL_HOME_SALE(P.p.h);
     if (S2.forSale) { if (INSIDE.offer === P.p.h && performance.now() - INSIDE.offerT < 6000) { INSIDE.offer = null; GILL_BUY_HOME_AT(P.p.h); return true; }
@@ -16089,6 +16342,7 @@ function interiorLabel() {
   if (INSIDE.in) { const R = INSIDE.in.room, near = q => Math.hypot(q.x - koda.pos.x, q.z - koda.pos.z) < 1.3;
     if (INSIDE.carry) return "PUT DOWN"; if (near(R.front)) return "GO OUT"; if (near(R.back)) return "BACK DOOR"; if (ownsHouse(INSIDE.in.h.id) && itemNear()) return "MOVE IT"; return null; }
   const P = padNear(); if (!P) return null;
+  if (WINDOW_SHOPS.has(P.p.h.type)) return "BUY AT WINDOW";
   if (!mayEnter(P.p.h) && typeof GILL_HOME_SALE === "function" && GILL_HOME_SALE(P.p.h).forSale) return INSIDE.offer === P.p.h ? "BUY IT" : "FOR SALE";
   return mayEnter(P.p.h) ? (P.side === "back" ? "BACK DOOR" : "GO IN") : "LOCKED";
 }
@@ -17030,7 +17284,9 @@ function drawerPictures() {
     // anything without its own model picture: photographed as the game builds it
     const needs = !img || ["enforcer", "person", "store", "horse", "hitch"].includes(p.kind) || (!p.model && p.kind !== "block" && p.kind !== "tile");
     if (!needs) return;
-    const im = img || document.createElement("img"); im.alt = ""; im.removeAttribute("src"); delete im.dataset.done; im.dataset.thumb = "p:" + B.cat + "|" + i;
+    // a picture made ahead of time first (so phones never have to photograph it); photographed only if that's missing
+    const im = img || document.createElement("img"); im.alt = ""; delete im.dataset.done; im.dataset.thumb = "p:" + B.cat + "|" + i;
+    im.src = "thumbs/p-" + (p.kind + "-" + (p.model || p.name)).toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".webp";
     if (!img) { im.style.display = "none"; b.insertBefore(im, b.firstChild); im.addEventListener("load", () => { im.style.display = ""; if (glyph) glyph.style.display = "none"; }, { once: true }); }
   });
   thumbFill(box);
@@ -20457,7 +20713,7 @@ async function storeSell(item, n) {
 }
 function storeEat(item) {
   const s = (STORE.state || []).find(x => x.item === item), heal = s ? s.heal : (STORE_LOCAL[item] || [0, 0, 0])[2];
-  if (!heal) return; if (health >= 5) { toast("You're full of beans already.", 2); return; }
+  if (!heal) return; if (health >= 5) { toast("Your hearts are already full. Keep it for later.", 2.5); return; }
   if (!takeItem(item, 1)) return; health = Math.min(5, health + heal); drawHearts(); popText("+" + heal + " ♥");
 }
 // the store's site, in the Web app on the phone (and at the counter)
@@ -20664,7 +20920,7 @@ function cornersBuild() {
       const A = legs[i], B = legs[(i + 1) % legs.length];
       // the biggest curve that fits: wide for a gentle bend, tighter where the roads meet at a sharp angle or are short
       let gp = B.a - A.a; if (gp <= 0) gp += Math.PI * 2;
-      const Rs = [CORNER.R, CORNER.R * 0.6, CORNER.R * 0.35];
+      const Rs = [CORNER.R, CORNER.R * 0.6, CORNER.R * 0.35, CORNER.R * 0.2];
       const Rk = Rs.find(R => cornerFillet(A, B, n, R, 0) && cornerFillet(A, B, n, R, 0.6)); if (!Rk) continue;
       for (const [key, out, y] of [["kerb", 0.6, 0.03], ["road", 0, 0.05]]) {
         const f = cornerFillet(A, B, n, Rk, out); if (!f) continue;
@@ -21663,7 +21919,7 @@ function gauntClear(all) {
   if (all) for (const e of c.foes) { const i = enemies.indexOf(e); if (i >= 0 && e.state !== "alert") { scene.remove(e.a.root); enemies.splice(i, 1); } }
   GAUNT.cur = null;
 }
-function gauntWall(c, x, z, yaw, width, h, mat) {   // a barrier straight across the road
+function gauntWall(c, x, z, yaw, width, h, mat) {   // a barrier straight across the road (yaw: the way the road runs)
   const m = new THREE.Mesh(new THREE.BoxGeometry(width, h, 0.6), mat); m.position.set(x, groundAt(x, z) + h / 2, z); m.rotation.y = yaw; m.castShadow = true; scene.add(m); c.meshes.push(m);
   const ax = Math.abs(Math.cos(yaw)) * width / 2 + Math.abs(Math.sin(yaw)) * 0.4, az = Math.abs(Math.sin(yaw)) * width / 2 + Math.abs(Math.cos(yaw)) * 0.4;
   const b = { minX: x - ax, maxX: x + ax, minZ: z - az, maxZ: z + az, top: groundAt(x, z) + h, base: groundAt(x, z), mats: [], faded: false, prop: "barrier" }; blockers.push(b); c.blocks.push(b); return m;
@@ -21682,7 +21938,7 @@ function gauntMake(kind, S) {
   GAUNT.cur = c;
   if (kind === "checkpoint") {
     const mat = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.8 }), stripe = new THREE.MeshStandardMaterial({ color: 0x7c2bd0, emissive: 0x3a0c66, roughness: 0.6 });
-    gauntWall(c, S.x, S.z, across, w, 1.1, mat); const top = gauntWall(c, S.x, S.z, across, w, 0.25, stripe); top.position.y += 0.6; c.blocks.pop();
+    gauntWall(c, S.x, S.z, S.yaw, w, 1.1, mat); const top = gauntWall(c, S.x, S.z, S.yaw, w, 0.25, stripe); top.position.y += 0.6; c.blocks.pop();
     for (const k of [-1, 1]) { const x = S.x + sx * side * k, z = S.z + sz * side * k; gauntFoe(c, x, z, [[x, z], [x + Math.sin(S.yaw) * 8, z + Math.cos(S.yaw) * 8], [x, z], [x - Math.sin(S.yaw) * 8, z - Math.cos(S.yaw) * 8]], false); }
     gauntFoe(c, S.x - Math.sin(S.yaw) * 6, S.z - Math.cos(S.yaw) * 6, [[S.x - Math.sin(S.yaw) * 6 + sx * 4, S.z - Math.cos(S.yaw) * 6 + sz * 4], [S.x - Math.sin(S.yaw) * 6 - sx * 4, S.z - Math.cos(S.yaw) * 6 - sz * 4]], false);
     { const cv = document.createElement("canvas"); cv.width = 512; cv.height = 128; const g2 = cv.getContext("2d"); g2.fillStyle = "#1b0f2b"; g2.fillRect(0, 0, 512, 128); g2.fillStyle = "#7c2bd0"; g2.fillRect(0, 108, 512, 20);
@@ -21698,7 +21954,7 @@ function gauntMake(kind, S) {
       for (let y = 0; y < 256; y += 16) { g2.fillStyle = "rgba(255,255,255,.18)"; g2.fillRect(0, y, 64, 3); }
       const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(6, 1);
       GAUNT.gateMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }); }
-    gauntWall(c, S.x, S.z, across, w + 4, 4.5, GAUNT.gateMat);
+    gauntWall(c, S.x, S.z, S.yaw, w + 4, 4.5, GAUNT.gateMat);
     // three pylons on the pavement before the gate, numbered, in a jumbled order along the street
     const order = [1, 2, 3].sort(() => Math.random() - 0.5);
     order.forEach((n, i) => {
@@ -21780,7 +22036,7 @@ function floatTick(dt) {
     const fx = p.P.front.x, fz = p.P.front.z, named = (typeof WARD !== "undefined" && WARD.stores.some(s => s.h === p.h || Math.hypot(s.x - fx, s.z - fz) < 9)) || (typeof STORE !== "undefined" && STORE.branches && STORE.branches.some(b => b.h === p.h || Math.hypot(b.x - fx, b.z - fz) < 9));
     if (named) continue;   // the clothing store or supermarket's own sign is already over this door
     live.add(p);
-    if (!FLOAT.pads.has(p)) { const sp = floatSign(FLOAT_NAMES[p.h.type] + " · GO IN", "#3b2477"); sp.position.set(p.P.front.x, groundAt(p.P.front.x, p.P.front.z) + 3, p.P.front.z); scene.add(sp); FLOAT.pads.set(p, sp); }
+    if (!FLOAT.pads.has(p)) { const sp = floatSign(FLOAT_NAMES[p.h.type] + (WINDOW_SHOPS.has(p.h.type) ? " · BUY AT WINDOW" : " · GO IN"), "#3b2477"); sp.position.set(p.P.front.x, groundAt(p.P.front.x, p.P.front.z) + 3, p.P.front.z); scene.add(sp); FLOAT.pads.set(p, sp); }
   }
   for (const [p, sp] of FLOAT.pads) if (!live.has(p)) { scene.remove(sp); FLOAT.pads.delete(p); }
   // the clothing stores
@@ -21947,9 +22203,21 @@ function preloadTick() {
   const done = near.filter(h => !h.busy && !h.batch && (h.made || h.tried)).length, n = near.length || 1;
   const forest = typeof FOREST === "undefined" || FOREST.ready, cars = typeof TRAFFIC === "undefined" || TRAFFIC.length >= Math.min(4, typeof ggCars === "function" ? ggCars() : 4);
   const f = Math.min(1, done / n) * 0.8 + (forest ? 0.1 : 0) + (cars ? 0.1 : 0), secs = (performance.now() - PRELOAD.t0) / 1000;
-  PRELOAD.el.querySelector("i").style.width = Math.round(f * 100) + "%"; PRELOAD.el.querySelector(".pl-t").textContent = Math.round(f * 100) + "%";
-  // the buildings are what matter; the trees and traffic follow within seconds
-  if (f >= 0.97 || (done / n >= 0.97 && secs > 15) || secs > PRELOAD.MAX) { PRELOAD.on = false; PRELOAD.el.style.display = "none"; lastT = performance.now(); }
+  // let in only once everything near is standing AND nothing is still being fetched (models, people, gear), and has
+  // stayed that way for two seconds, so the street doesn't keep filling in around you after the screen lifts
+  const quiet = PRELOAD.pend <= 0 && performance.now() - PRELOAD.lastLoad > 2000;
+  const shown = Math.min(f, quiet ? 1 : 0.95);
+  PRELOAD.el.querySelector("i").style.width = Math.round(shown * 100) + "%"; PRELOAD.el.querySelector(".pl-t").textContent = Math.round(shown * 100) + "%";
+  if ((f >= 0.97 && (quiet || secs > 40) && secs > 3) || secs > PRELOAD.MAX) { PRELOAD.on = false; PRELOAD.el.style.display = "none"; lastT = performance.now(); }
+}
+// every model the game fetches is counted while it comes in
+PRELOAD.pend = 0; PRELOAD.lastLoad = 0;
+for (const name of ["staticModel"]) {
+  try { const orig = eval(name); if (typeof orig !== "function") continue;
+    const wrapped = function (n) { if (typeof staticCache !== "undefined" && staticCache[n]) return orig.apply(this, arguments);   // already here: nothing to wait for
+      PRELOAD.pend++; PRELOAD.lastLoad = performance.now(); let p; try { p = orig.apply(this, arguments); } catch (e) { PRELOAD.pend--; throw e; }
+      Promise.resolve(p).finally(() => { PRELOAD.pend--; PRELOAD.lastLoad = performance.now(); }); return p; };
+    if (name === "staticModel") staticModel = wrapped; else if (name === "gearModel") gearModel = wrapped; else makeActor = wrapped; } catch (e) { }
 }
 { const _sf = startFreeRoam; startFreeRoam = function () { const r = _sf.apply(this, arguments); preloadShow(); return r; }; }
 setInterval(() => { try { preloadTick(); } catch (e) { } }, 250);
@@ -22137,6 +22405,7 @@ function walkInTick(dt) {
   const q = P.p.P[P.side], yaw = P.side === "back" ? (P.p.P.yaw || 0) + Math.PI : (P.p.P.yaw || 0);
   if (fx * -Math.sin(yaw) + fz * -Math.cos(yaw) < 0.5) return;   // only walking toward the door, not past it
   const h = P.p.h;
+  if (WINDOW_SHOPS.has(h.type)) return;   // bought at the window, not walked into
   if (!mayEnter(h)) return;   // a locked home: ACTION at the door says whose it is, or offers it for sale
   WALKIN.cool = 2; walkFade(() => beamIn(h, P.side));
 }
@@ -22152,3 +22421,11 @@ function walkInTick(dt) {
 // Testing on the live game: with ?dev=1 in the address, the console gets GILL_DEV.run("code") to look inside the
 // running game (where Koda is, which roads are near, jump somewhere). Off for everyone else.
 try { if (new URLSearchParams(location.search).get("dev") === "1") window.GILL_DEV = { run: s => eval(s) }; } catch (e) { }
+// Inside a room the camera stays inside its walls: turned round, it slides along the wall instead of going
+// through it into the dark outside the room.
+{ const _uc = updateCamera; updateCamera = function (dt, snap) { const r = _uc.apply(this, arguments);
+    try { const I = typeof INSIDE !== "undefined" && INSIDE.in && INSIDE.in.room; if (I && koda && !window.GILL_NOCAM) {
+      const m = 0.35, x0 = I.cx - I.W / 2 + m, x1 = I.cx + I.W / 2 - m, z0 = I.cz - I.D / 2 + m, z1 = I.cz + I.D / 2 - m, p = camera.position;
+      const nx = Math.min(x1, Math.max(x0, p.x)), nz = Math.min(z1, Math.max(z0, p.z)), ny = Math.min(I.y0 + 3.05, Math.max(I.y0 + 0.6, p.y));
+      if (nx !== p.x || nz !== p.z || ny !== p.y) { p.set(nx, ny, nz); camera.lookAt(koda.pos.x, koda.pos.y + 1.25, koda.pos.z); } } } catch (e) { }
+    return r; }; }

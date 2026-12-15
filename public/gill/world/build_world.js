@@ -183,7 +183,10 @@ clues.rooms = (CL.rooms || []).map(r => { const id = r.id.replace("room-", ""), 
 // the two lay side by side as one wide field of tar with two sets of lines, and cars ran in both. The narrower road
 // gives way: the stretch of it whose tar overlaps the wider road's (running the same way) is taken out, and what is left of it meets that
 // road (the ends are joined up by the next pass). Widths here are as the game lays them (town roads x1.5, others x2).
-{
+// It runs again once the corners are rounded, so nothing the later passes made lies on top of another road either.
+// A street drawn as a closed ring (round a block) has no ends: no pass treats its start and finish as a loose end.
+const isLoop = r => r.points.length > 3 && Math.hypot(r.points[0][0] - r.points[r.points.length - 1][0], r.points[0][1] - r.points[r.points.length - 1][1]) < 1;
+const undouble = () => {
   const gw = r => (r.width || 8) * (r.town ? 1.5 : 2);
   const ground = G.roads.filter(r => (r.level || "ground") === "ground" && r.points.length >= 2 && r.cls !== "driveway");
   const nearOn = (o, x, z) => { let b = { d: 1e9, ux: 0, uz: 0 }; const P = o.points; for (let k = 0; k + 1 < P.length; k++) { const [ax, az] = P[k], [bx, bz] = P[k + 1], vx = bx - ax, vz = bz - az, L = Math.hypot(vx, vz) || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / (L * L))), d = Math.hypot(ax + vx * t - x, az + vz * t - z); if (d < b.d) b = { d, ux: vx / L, uz: vz / L }; } return b; };
@@ -197,8 +200,8 @@ clues.rooms = (CL.rooms || []).map(r => { const id = r.id.replace("room-", ""), 
     for (let k = 0; k + 1 < P.length; k++) { const [ax, az] = P[k], [bx, bz] = P[k + 1], L = Math.hypot(bx - ax, bz - az); if (L < 0.01) continue; const ux = (bx - ax) / L, uz = (bz - az) / L;
       for (let s = 0; s < L; s += 2) { const x = ax + ux * s, z = az + uz * s; let inside = false, by = null; for (const B of wider) { if (x < B._bb[0] || z < B._bb[1] || x > B._bb[2] || z > B._bb[3]) continue; const q = nearOn(B, x, z); if (q.d < (gw(B) + wa) / 2 - 0.5 && Math.abs(q.ux * ux + q.uz * uz) > 0.9) { inside = true; by = B; break; } } S.push({ x, z, inside, by, k }); } }
     const last = P[P.length - 1]; S.push({ x: last[0], z: last[1], inside: S.length ? S[S.length - 1].inside : false, k: P.length - 1 });
-    // runs of 20 m or more inside are taken out
-    const drop = new Array(S.length).fill(false); for (let i = 0; i < S.length;) { if (!S[i].inside) { i++; continue; } let j = i; while (j < S.length && S[j].inside) j++; if ((j - i) * 2 >= 20) for (let t = i; t < j; t++) drop[t] = true; i = j; }
+    // runs of 12 m or more inside are taken out
+    const drop = new Array(S.length).fill(false); for (let i = 0; i < S.length;) { if (!S[i].inside) { i++; continue; } let j = i; while (j < S.length && S[j].inside) j++; if ((j - i) * 2 >= 12) for (let t = i; t < j; t++) drop[t] = true; i = j; }
     if (!drop.some(Boolean)) continue;
     // what's left, kept to its own corners: each kept stretch from its first sample to its last
     // each piece that stops where a dropped stretch began turns in to meet the wider road's middle: a proper T
@@ -215,7 +218,8 @@ clues.rooms = (CL.rooms || []).map(r => { const id = r.id.replace("room-", ""), 
   }
   for (const r of ground) delete r._bb; for (const r of out) delete r._bb;
   if (cut) { for (let i = G.roads.length - 1; i >= 0; i--) if (G.roads[i].gone) G.roads.splice(i, 1); G.roads.push(...out); }
-}
+};
+undouble();
 // NO LOOSE ENDS. A road that stops just short of another (the map maker's town streets end a few metres from the
 // road out of town, or a link road stops at the town's edge) is carried on to it: the end runs on, the way it was
 // heading, to the nearest point of another road within JOIN_MAX metres ahead of it. Driveways are left as they are.
@@ -223,7 +227,7 @@ clues.rooms = (CL.rooms || []).map(r => { const id = r.id.replace("room-", ""), 
   const JOIN_MAX = 70, TOUCH = 4;
   const ground = G.roads.filter(r => (r.level || "ground") === "ground" && r.points.length >= 2);
   const nearOn = (r, x, z) => { let b = null; const P = r.points; for (let i = 0; i + 1 < P.length; i++) { const [ax, az] = P[i], [bx, bz] = P[i + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)), px = ax + vx * t, pz = az + vz * t, d = Math.hypot(px - x, pz - z); if (!b || d < b.d) b = { d, x: px, z: pz }; } return b; };
-  for (const r of ground) { if (r.cls === "driveway") continue;
+  for (const r of ground) { if (r.cls === "driveway" || isLoop(r)) continue;
     for (const e of [0, 1]) {
       const P = r.points, end = e ? P[P.length - 1] : P[0], prev = e ? P[P.length - 2] : P[1];
       const touching = ground.some(o => { if (o === r) return false; const n = nearOn(o, end[0], end[1]); return n && n.d < TOUCH + (o.width || 8) / 2; });
@@ -253,7 +257,7 @@ clues.rooms = (CL.rooms || []).map(r => { const id = r.id.replace("room-", ""), 
 // S-bend instead: the road eases across over several times the offset and meets the next road head on.
 {
   const ground = G.roads.filter(r => (r.level || "ground") === "ground" && r.points.length >= 2 && r.cls !== "driveway");
-  const ends = []; for (const r of ground) for (const e of [0, 1]) ends.push({ r, e, p: e ? r.points[r.points.length - 1] : r.points[0] });
+  const ends = []; for (const r of ground) if (!isLoop(r)) for (const e of [0, 1]) ends.push({ r, e, p: e ? r.points[r.points.length - 1] : r.points[0] });
   const done = new Set(); let eased = 0;
   for (const A0 of ends) {
     const a = A0.r; if (done.has(a.id + A0.e)) continue;
@@ -295,17 +299,17 @@ clues.rooms = (CL.rooms || []).map(r => { const id = r.id.replace("room-", ""), 
   const ground = G.roads.filter(r => (r.level || "ground") === "ground" && r.points.length >= 2);
   for (let pass = 0; pass < 4; pass++) {
     const ends = new Map();
-    for (const r of ground) if (!r.gone) for (const e of [0, 1]) { const k = key(e ? r.points[r.points.length - 1] : r.points[0]); if (!ends.has(k)) ends.set(k, []); ends.get(k).push([r, e]); }
-    let merged = 0;
+    for (const r of ground) if (!r.gone && !isLoop(r)) for (const e of [0, 1]) { const k = key(e ? r.points[r.points.length - 1] : r.points[0]); if (!ends.has(k)) ends.set(k, []); ends.get(k).push([r, e]); }
+    let merged = 0; const used = new Set();   // a road joins one other per pass: its ends move when it does
     for (const [k, l] of ends) {
       if (l.length !== 2) continue;
       const [[a, ea], [b, eb]] = l;
-      if (a === b || a.gone || b.gone || a.cls !== b.cls || a.width !== b.width || (a.town || "") !== (b.town || "")) continue;
+      if (a === b || used.has(a) || used.has(b) || a.gone || b.gone || a.cls !== b.cls || a.width !== b.width || (a.town || "") !== (b.town || "")) continue;
       // a road from somewhere else passing right by this spot means it's a junction, not an L
       const [kx, kz] = k.split(",").map(Number);
       if (ground.some(r => r !== a && r !== b && !r.gone && r.points.some(p => Math.hypot(p[0] - kx, p[1] - kz) < 6))) continue;
       const A = ea ? a.points : a.points.slice().reverse(), Bp = eb ? b.points.slice().reverse() : b.points;
-      a.points = A.concat(Bp.slice(1)); b.gone = true; merged++;
+      a.points = A.concat(Bp.slice(1)); b.gone = true; used.add(a); used.add(b); merged++;
     }
     if (!merged) break;
   }
@@ -334,6 +338,7 @@ clues.rooms = (CL.rooms || []).map(r => { const id = r.id.replace("room-", ""), 
   };
   for (const r of G.roads) if ((r.level || "ground") === "ground") r.points = roundPts(r.points, RAD[r.cls] || 12);
 }
+undouble();
 // THE LAST LOOSE ENDS. After the doubles, jogs and corners are done, any road end still left hanging is dealt with:
 // one that has run on past the road it meets (a stub sticking out the far side) is cut back to that road; one that
 // stops short of another is carried on to it (small homes in the way make room); a ring of streets standing on its
