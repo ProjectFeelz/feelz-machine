@@ -41,6 +41,8 @@ export default function useSchoolSessions() {
       viral_course_url: config.viral_course_url,
       platform_course_url: config.platform_course_url,
       youtube_playlist_url: config.youtube_playlist_url,
+      next_season_opens_at: config.next_season_opens_at,
+      next_season_note: config.next_season_note,
       competition: config.competition,
     };
   }, []);

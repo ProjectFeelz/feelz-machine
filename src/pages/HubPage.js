@@ -122,6 +122,10 @@ export default function HubPage() {
   // competition is off or the viewer is outside the region.
   const sessionsGate = useSchoolSessions();
   const sessionsOpen = sessionsGate.enabled && sessionsGate.allowed && !sessionsGate.loading;
+  const sessionsClosed = (() => {
+    const c = sessionsGate.config?.competition;
+    return !!(c?.voting_close_at && Date.now() > new Date(c.voting_close_at).getTime());
+  })();
   const sessionsVotingOpen = (() => {
     const c = sessionsGate.config?.competition;
     if (!c) return false;
@@ -428,7 +432,8 @@ export default function HubPage() {
           {sessionsOpen && (
             <Section title="Sessions" icon={Trophy}>
               <LinkCard icon={Trophy} label={sessionsVotingOpen ? 'Vote, People\u2019s Choice' : 'Sessions'}
-                description={sessionsVotingOpen ? 'Hear the finalists and cast your vote' : 'The cover competition, open to everyone'}
+                description={sessionsVotingOpen ? 'Hear the finalists and cast your vote'
+                  : sessionsClosed ? `Meet the Season ${sessionsGate.config?.season || 1} winners` : 'The cover competition, open to everyone'}
                 path={sessionsVotingOpen ? '/sessions/vote' : '/sessions'}
                 color="bg-lime-500/20" />
               {sessionsVotingOpen && (

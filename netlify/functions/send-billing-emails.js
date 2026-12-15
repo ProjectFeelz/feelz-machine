@@ -103,6 +103,8 @@ const EMAILABLE_KINDS = new Set([
   // A Sessions entrant's own voting link while voting is open: a service
   // message about their entry, sent once, with the link in it.
   'sessions_share',
+  // A Sessions finalist's prize letter after the live final: what they won and what happens next.
+  'sessions_prize',
   'started', 'subscription_unmatched',
   // THE ONE THAT ACTUALLY FIRED.
   //
@@ -136,6 +138,8 @@ function buildEmail(n) {
   const cta   =
       kind === 'payment_failed'
         ? { label: 'Check your payment details', href: 'https://www.paypal.com/myaccount/autopay/' }
+    : kind === 'sessions_prize'
+        ? { label: 'See the winners', href: `${SITE_URL}/sessions/winners` }
     : kind === 'sessions_share'
         ? { label: 'Open my voting page', href: (n.metadata && n.metadata.link) || `${SITE_URL}/sessions/vote` }
     : kind === 'job_health'
@@ -150,12 +154,14 @@ function buildEmail(n) {
     <tr><td style="padding:28px 28px 8px;">
       <p style="margin:0 0 18px;font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:#8b5cf6;font-weight:700;">Feelz Machine</p>
       <h1 style="margin:0 0 12px;font-size:20px;line-height:1.3;color:#ffffff;font-weight:700;">${esc(title)}</h1>
-      <p style="margin:0 0 22px;font-size:15px;line-height:1.6;color:#b8b8b8;">${esc(body)}</p>
+      <p style="margin:0 0 22px;font-size:15px;line-height:1.6;color:#b8b8b8;">${esc(body).replace(/\n/g, '<br>')}</p>
       <a href="${esc(cta.href)}" style="display:inline-block;padding:11px 20px;background:#ffffff;color:#000000;text-decoration:none;border-radius:10px;font-size:14px;font-weight:600;">${esc(cta.label)}</a>
     </td></tr>
     <tr><td style="padding:22px 28px 26px;">
       <p style="margin:0;font-size:12px;line-height:1.6;color:#6b6b6b;">
-        ${kind === 'sessions_share'
+        ${kind === 'sessions_prize'
+          ? 'This is a message about your Feelz Machine Sessions prize.'
+          : kind === 'sessions_share'
           ? 'This is a message about your Feelz Machine Sessions entry, sent to every entrant while voting is open.'
           : kind === 'job_health'
           ? 'This is an automated check on Feelz Machine\'s scheduled jobs. You are getting it because you are an admin.'
@@ -166,7 +172,9 @@ function buildEmail(n) {
 </body></html>`;
 
   const text = `${title}\n\n${body}\n\n${cta.label}: ${cta.href}\n\n` +
-    (kind === 'sessions_share'
+    (kind === 'sessions_prize'
+      ? 'A message about your Feelz Machine Sessions prize.'
+      : kind === 'sessions_share'
       ? 'A message about your Feelz Machine Sessions entry.'
       : kind === 'job_health'
       ? 'Automated check on Feelz Machine scheduled jobs.'
@@ -332,7 +340,7 @@ exports.handler = async (event) => {
     }
   }
 
-  console.log('[billing-emails] done —', JSON.stringify({ sent, skipped, failed, read: pending.length, dryRun }));
+  console.log('[billing-emails] done:', JSON.stringify({ sent, skipped, failed, read: pending.length, dryRun }));
 
   // Emails actually sent. A send that failed is carried in the detail and
   // still counts as a run that worked, because the job did its job: the
@@ -356,4 +364,4 @@ exports.handler = async (event) => {
       dry_run: dryRun || undefined,
     }),
   };
-};
+};

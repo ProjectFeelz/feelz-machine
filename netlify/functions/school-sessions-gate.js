@@ -1,12 +1,12 @@
 // netlify/functions/school-sessions-gate.js
 // Tells the client whether School Sessions should be visible at all:
 //   - is the feature toggled on (school_sessions_config.is_enabled)
-//   - does this visitor pass the region check — South African IP (via
+//   - does this visitor pass the region check: South African IP (via
 //     Netlify's built-in geo header) OR an allowed-school match
 //
 // GET /.netlify/functions/school-sessions-gate?school=<name optional>
 //
-// Netlify injects `x-nf-geo` on every request that passes through its edge —
+// Netlify injects `x-nf-geo` on every request that passes through its edge:
 // a base64-encoded JSON blob with { country: { code, name }, city, ... }.
 // No third-party geo API needed.
 
@@ -48,7 +48,7 @@ exports.handler = async (event) => {
 
     const countryCode = getCountryCode(event);
     const inRegion = !countryCode || countryCode === config.allowed_country_code;
-    // ^ fail-open on missing geo header (local dev, some proxies strip it) —
+    // ^ fail-open on missing geo header (local dev, some proxies strip it):
     //   the school allow-list check below still applies if configured.
 
     let schoolAllowed = !config.require_school_allowlist;
@@ -81,13 +81,15 @@ exports.handler = async (event) => {
           viral_course_url: config.viral_course_url,
           platform_course_url: config.platform_course_url,
           youtube_playlist_url: config.youtube_playlist_url,
+          next_season_opens_at: config.next_season_opens_at,
+          next_season_note: config.next_season_note,
           competition: config.competition,
         },
       }),
     };
   } catch (err) {
     console.error('school-sessions-gate error:', err);
-    // Fail closed on unexpected errors — better to hide the feature than
+    // Fail closed on unexpected errors: better to hide the feature than
     // leak it to visitors it shouldn't reach.
     return {
       statusCode: 200,

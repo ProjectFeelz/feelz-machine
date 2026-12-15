@@ -23,6 +23,7 @@ import { useAuth } from '../contexts/AuthContext';
 import SchoolVipPrize from '../components/SchoolVipPrize';
 import useSchoolSessions from '../hooks/useSchoolSessions';
 import SessionsWinnersBanner from '../components/SessionsWinnersBanner';
+import SessionsSeasonResults, { SessionsPastSeasons } from '../components/SessionsSeasonResults';
 import DistrictNomination from '../components/DistrictNomination';
 import ShortlistSongs from '../components/ShortlistSongs';
 import SchoolCourseCard from '../components/SchoolCourseCard';
@@ -142,7 +143,7 @@ function YourEntryCard({ compId, user }) {
 // Public gallery of all entries, not just finalists. Paginated so a large
 // competition doesn't load everything at once.
 const PAGE_SIZE = 12;
-function EntryGallery({ compId }) {
+function EntryGallery({ compId, heading = 'Entries so far' }) {
   const [entries, setEntries] = React.useState([]);
   const [loading, setLoading] = React.useState(true);
   const [loadingMore, setLoadingMore] = React.useState(false);
@@ -204,7 +205,7 @@ function EntryGallery({ compId }) {
           who came here to enter had to scroll past everybody else first.
           Rolling it sideways gives the entries the same space while costing
           the page one card's height. */}
-      <p className="text-lime-400 text-xs lg:text-sm font-bold tracking-widest uppercase">Entries so far</p>
+      <p className="text-lime-400 text-xs lg:text-sm font-bold tracking-widest uppercase">{heading}</p>
 
       {/* The bleed is a PHONE thing.
           Running the strip past the page padding is what tells a thumb there
@@ -365,7 +366,7 @@ function SessionsActionBar({ phase, comp, eligible, rulesRead, onEnter, onRules,
   const left = closes ? new Date(closes).getTime() - Date.now() : 0;
   const days = Math.floor(left / 86400000), hours = Math.floor((left % 86400000) / 3600000);
   const clock = left > 0 ? (days > 0 ? `${days}d ${hours}h left` : `${hours}h left`) : null;
-  const label = voting ? (phase === 'done' ? 'Sessions is over: see the results' : 'Voting is open')
+  const label = voting ? (phase === 'done' ? `Season ${season || 1} is closed` : 'Voting is open')
     : phase === 'submissions' ? 'Entries are open' : `Season ${season || 1} is coming`;
   return (
     <div className="sticky top-0 z-30 -mx-6 lg:-mx-10 px-6 lg:px-10 py-3 mb-6 bg-black/90 backdrop-blur border-b border-white/[0.06] fm-sessions-bar">
@@ -378,8 +379,8 @@ function SessionsActionBar({ phase, comp, eligible, rulesRead, onEnter, onRules,
           {clock && <p className="text-[11px] text-white/45">{clock}</p>}
         </div>
         {voting ? (
-          <Link to="/sessions/vote" className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-lime-400 text-black text-sm font-extrabold whitespace-nowrap">
-            <ThumbsUp className="w-4 h-4" />{phase === 'done' ? 'Results' : 'Vote now'}
+          <Link to={phase === 'done' ? '/sessions/winners' : '/sessions/vote'} className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-lime-400 text-black text-sm font-extrabold whitespace-nowrap">
+            {phase === 'done' ? <><Trophy className="w-4 h-4" />See the winners</> : <><ThumbsUp className="w-4 h-4" />Vote now</>}
           </Link>
         ) : rulesRead ? (
           <button onClick={onEnter} className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-lime-400 text-black text-sm font-extrabold whitespace-nowrap">
@@ -490,8 +491,9 @@ export default function SchoolSessionsPage() {
   // but the canonical tag has to name one of the two and it should name the
   // one the competition is actually called.
   const pageUrl = `${BASE_URL}/sessions`;
-  const pageTitle = 'Sessions, write your verse · Feelz Machine';
-  const pageDesc = comp?.prize_breakdown_text || comp?.prize_description
+  const pageTitle = phase === 'done' ? `Sessions Season ${gate.config?.season || 1} winners · Feelz Machine` : 'Sessions, write your verse · Feelz Machine';
+  const pageDesc = phase === 'done' ? `Season ${gate.config?.season || 1} of Sessions is closed. Meet the winners, watch every performance, and see when Season ${nextSeason} opens.`
+    : comp?.prize_breakdown_text || comp?.prize_description
     || 'The chorus is done. Write your own verses over the backing track. Cash prizes. The public vote picks the top 20 and the judges choose the winner live.';
 
   // THE BUTTON, DEFINED ONCE AND PLACED TWICE.
@@ -505,9 +507,9 @@ export default function SchoolSessionsPage() {
   const ctaBlock = (!eligible && phase !== 'voting' && phase !== 'done') ? null
     : (phase === 'voting' || phase === 'done') ? (
       <button
-        onClick={() => navigate('/sessions/vote')}
+        onClick={() => navigate(phase === 'done' ? '/sessions/winners' : '/sessions/vote')}
         className="w-full lg:w-full lg:py-4 py-3.5 bg-lime-400 text-black font-bold lg:text-lg rounded-xl flex items-center justify-center space-x-2 hover:bg-lime-300 transition">
-        <span>{phase === 'done' ? 'See the results' : "Vote, People's Choice"}</span>
+        <span>{phase === 'done' ? 'See the winners' : "Vote, People's Choice"}</span>
         <ArrowRight className="w-4 h-4" />
       </button>
     ) : (
@@ -537,22 +539,100 @@ export default function SchoolSessionsPage() {
       </button>
     );
 
+  const head = (
+    <Helmet>
+      <title>{pageTitle}</title>
+      <meta name="description" content={pageDesc} />
+      <link rel="canonical" href={pageUrl} />
+      <meta property="og:title" content={pageTitle} />
+      <meta property="og:description" content={pageDesc} />
+      <meta property="og:url" content={pageUrl} />
+      <meta property="og:image" content={`${BASE_URL}/og-default.png`} />
+      <meta property="og:type" content="website" />
+      <meta name="twitter:card" content="summary_large_image" />
+      <meta name="twitter:title" content={pageTitle} />
+      <meta name="twitter:description" content={pageDesc} />
+      <meta name="twitter:image" content={`${BASE_URL}/og-default.png`} />
+    </Helmet>
+  );
+
+  // SEASON CLOSED.
+  //
+  // Between seasons the page is about the season that just finished: who won and what they won, every
+  // performance, and when the next season opens. How to enter, the rules and the clocks come back with the
+  // next season's competition, because they describe a season you can still take part in.
+  // The opening line reads from school_sessions_config: next_season_opens_at (a countdown once the date is set)
+  // or next_season_note (the words used until then, such as "at the end of January 2027").
+  if (phase === 'done') {
+    const season = gate.config?.season || 1;
+    const opensAt = gate.config?.next_season_opens_at;
+    const opensSoon = opensAt && new Date(opensAt).getTime() > Date.now();
+    const note = gate.config?.next_season_note;
+    return (
+      <div className="min-h-screen bg-black text-white">
+        {head}
+        <div className="max-w-lg lg:max-w-7xl mx-auto px-6 lg:px-10 pt-0 pb-24">
+          <SessionsActionBar phase={phase} comp={comp} eligible={eligible} rulesRead={rulesRead} season={season} onRules={() => {}} onEnter={() => {}} />
+          <div className="pt-8 lg:pt-10" />
+          <style>{`@media (min-width: 1024px) { .ss-col { background: ${TONES.column}; } }`}</style>
+          <div className="space-y-10 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-12 lg:items-start">
+            <div className="ss-col space-y-8 lg:col-span-5 lg:rounded-2xl lg:p-7 lg:border lg:border-white/[0.05]">
+              <div className="flex items-center space-x-2.5">
+                <div className="w-8 h-8 rounded-lg border border-lime-400 flex items-center justify-center text-lime-400 font-bold text-xs">FM</div>
+                <div>
+                  <p className="font-bold text-sm leading-none">FEELZ MACHINE</p>
+                  <p className="text-[10px] text-white/30 tracking-wider mt-0.5">MUSIC PLATFORM</p>
+                </div>
+              </div>
+
+              <div className="space-y-3 lg:space-y-4">
+                <p className="text-lime-400 text-xs lg:text-sm font-bold tracking-[0.2em] uppercase">Cover Competition · Season {season}</p>
+                <h1 className="text-4xl lg:text-6xl font-bold leading-[0.98] uppercase"><span className="text-lime-400">Sessions</span></h1>
+                <p className="text-white/60 text-sm lg:text-xl lg:max-w-xl leading-relaxed">
+                  Season {season} is closed. Thank you to everyone who entered, voted and watched the live final.
+                </p>
+                {entryCount !== null && entryCount > 0 && (
+                  <p className="text-xs lg:text-sm text-white/40 font-medium">
+                    <span className="text-lime-400 font-bold">{entryCount}</span> {entryCount === 1 ? 'entry' : 'entries'} in Season {season}
+                  </p>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-lime-400/40 bg-lime-400/[0.06] p-5 lg:p-6 space-y-3">
+                <p className="text-lime-400 text-xs font-black tracking-[0.25em] uppercase">Season {nextSeason}</p>
+                {opensSoon ? (
+                  <>
+                    <BigCountdown to={opensAt} label={`Season ${nextSeason} opens in`} />
+                    <p className="text-xs text-white/50">That is {phaseDate(opensAt)}.</p>
+                  </>
+                ) : (
+                  <p className="text-2xl lg:text-3xl font-bold leading-tight">Opens {note || 'soon'}</p>
+                )}
+                <p className="text-sm text-white/55 leading-relaxed">
+                  {opensSoon ? 'Entries open then, with a new song to cover.' : 'The exact date goes up here first.'} Watch the Season {season} performances below to see what the judges loved.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-10 lg:space-y-8 lg:col-span-7">
+              <SessionsSeasonResults compId={compId} season={season} />
+              {compId && (
+                <Panel tone="entries">
+                  <EntryGallery compId={compId} heading={`Every Season ${season} performance`} />
+                </Panel>
+              )}
+              <SessionsPastSeasons currentCompId={compId} />
+              <DistrictNomination nextSeason={nextSeason} />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-black text-white">
-      <Helmet>
-        <title>{pageTitle}</title>
-        <meta name="description" content={pageDesc} />
-        <link rel="canonical" href={pageUrl} />
-        <meta property="og:title" content={pageTitle} />
-        <meta property="og:description" content={pageDesc} />
-        <meta property="og:url" content={pageUrl} />
-        <meta property="og:image" content={`${BASE_URL}/og-default.png`} />
-        <meta property="og:type" content="website" />
-        <meta name="twitter:card" content="summary_large_image" />
-        <meta name="twitter:title" content={pageTitle} />
-        <meta name="twitter:description" content={pageDesc} />
-        <meta name="twitter:image" content={`${BASE_URL}/og-default.png`} />
-      </Helmet>
+      {head}
       {/* ONE SCREEN ON A DESKTOP, UNCHANGED ON A PHONE.
           Stacked, this page was fourteen sections deep and the entry button
           sat below all of them, so the thing somebody came to do was the last
@@ -802,6 +882,9 @@ export default function SchoolSessionsPage() {
             <EntryGallery compId={compId} />
           </Panel>
         )}
+
+        {/* Earlier seasons' winners, so they stay on the page while a new season runs. */}
+        <SessionsPastSeasons currentCompId={compId} />
 
         {/* Three-phase timeline */}
         <Panel tone="phases" className="space-y-3 lg:space-y-4">

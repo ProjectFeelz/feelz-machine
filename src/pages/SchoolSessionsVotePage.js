@@ -197,7 +197,7 @@ export default function SchoolSessionsVotePage() {
 
   return (
     <div className="min-h-screen bg-black text-white">
-      <div className="px-4 md:px-6 pt-6 pb-36 max-w-5xl mx-auto space-y-5">
+      <div className="px-4 md:px-6 pt-6 pb-36 max-w-5xl xl:max-w-7xl mx-auto space-y-5">
 
         {/* header: on a phone the voting badge sits under the name, clear of the app's floating buttons (live, bell, profile) */}
         <div className="flex flex-col items-start gap-2 md:flex-row md:items-center md:justify-between">
@@ -281,7 +281,9 @@ export default function SchoolSessionsVotePage() {
         )}
         {entries.length > 0 && shown.length === 0 && <p className="text-sm text-white/40 text-center py-6">Nobody matches that.</p>}
 
-        <div className="space-y-4">
+        {/* Two columns of performances on a wide screen, one on a phone or a narrow window. In two columns the
+            heat meter moves inside each card, under the buttons, so the cards keep their width. */}
+        <div className="space-y-4 xl:space-y-0 xl:grid xl:grid-cols-2 xl:gap-5 xl:items-start">
           {shown.map((f, idx) => {
             const rank = rankOf[f.id];
             const votes = voteCounts[f.id] || 0;
@@ -295,14 +297,14 @@ export default function SchoolSessionsVotePage() {
             return (
               <React.Fragment key={f.id}>
                 {cutHere && (
-                  <div className="flex items-center gap-3 py-1">
+                  <div className="flex items-center gap-3 py-1 xl:col-span-2">
                     <span className="h-px flex-1 bg-white/[0.15]" />
                     <span className="text-[10px] font-bold uppercase tracking-widest text-white/40">Top {SHORTLIST_SIZE} go through. Below needs votes</span>
                     <span className="h-px flex-1 bg-white/[0.15]" />
                   </div>
                 )}
-                <div className="md:grid md:grid-cols-[minmax(0,1fr)_120px] md:gap-4">
-                <article className={`md:max-w-[640px] rounded-2xl border overflow-hidden ${mineHere ? 'border-lime-400 bg-lime-400/[0.06]' : f.is_winner ? 'border-lime-400/60 bg-white/[0.03]' : 'border-white/[0.08] bg-white/[0.03]'}`}>
+                <div className="md:grid md:grid-cols-[minmax(0,1fr)_120px] md:gap-4 xl:block">
+                <article className={`md:max-w-[640px] xl:max-w-none rounded-2xl border overflow-hidden ${mineHere ? 'border-lime-400 bg-lime-400/[0.06]' : f.is_winner ? 'border-lime-400/60 bg-white/[0.03]' : 'border-white/[0.08] bg-white/[0.03]'}`}>
                   <div className="flex items-center gap-3 p-4">
                     <span className={`w-8 text-center text-lg font-extrabold tabular-nums ${inShortlist ? 'text-lime-400' : 'text-white/25'}`}>{rank + 1}</span>
                     <div className="w-14 h-14 md:w-20 md:h-20 rounded-xl bg-white/[0.06] overflow-hidden flex-shrink-0">
@@ -360,9 +362,9 @@ export default function SchoolSessionsVotePage() {
                       <Share2 className="w-4 h-4" />
                     </button>
                   </div>
-                  <div className="px-4 pb-4 md:hidden"><HeatMeter heat={heat} gained={gained} vertical={false} /></div>
+                  <div className="px-4 pb-4 md:hidden xl:block"><HeatMeter heat={heat} gained={gained} vertical={false} /></div>
                 </article>
-                <div className="hidden md:block"><HeatMeter heat={heat} gained={gained} /></div>
+                <div className="hidden md:block xl:hidden"><HeatMeter heat={heat} gained={gained} /></div>
                 </div>
               </React.Fragment>
             );
@@ -373,7 +375,7 @@ export default function SchoolSessionsVotePage() {
       {/* what you have left, always in view */}
       {phase === 'open' && entries.length > 0 && (
         <div className="fixed inset-x-0 z-40 px-4 md:pl-72 pointer-events-none" style={{ bottom: 'calc(80px + var(--safe-area-bottom, 0px))' }}>
-          <div className="max-w-5xl mx-auto pointer-events-auto md:pr-[136px]">
+          <div className="max-w-5xl xl:max-w-7xl mx-auto pointer-events-auto md:pr-[136px] xl:pr-0">
             {message && (
               <div className={`mb-2 rounded-xl px-4 py-2.5 text-sm font-semibold ${message.kind === 'err' ? 'bg-red-500 text-white' : 'bg-white text-black'}`}>{message.text}</div>
             )}
