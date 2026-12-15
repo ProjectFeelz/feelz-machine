@@ -374,18 +374,19 @@ export default function SchoolSessionsVotePage() {
             {message && (
               <div className={`mb-2 rounded-xl px-4 py-2.5 text-sm font-semibold ${message.kind === 'err' ? 'bg-red-500 text-white' : 'bg-white text-black'}`}>{message.text}</div>
             )}
-            <div className="rounded-2xl bg-zinc-900/95 backdrop-blur border border-white/10 px-4 py-3 flex items-center gap-3">
-              <span className="flex gap-1">
+            {/* the votes bar stands out from the cards behind it: lime while there are votes to give, white once they're in */}
+            <div className={`rounded-2xl px-4 py-3.5 flex items-center gap-3 shadow-[0_10px_40px_rgba(0,0,0,0.7)] ring-2 ${!user || left > 0 ? 'bg-lime-400 text-black ring-lime-200/60' : 'bg-white text-black ring-white/60'}`}>
+              <span className="flex gap-1.5">
                 {Array.from({ length: mine.allowance || 1 }).map((_, i) => (
-                  <span key={i} className={`w-3 h-3 rounded-full ${i < used ? 'bg-lime-400' : 'border border-white/30'}`} />
+                  <span key={i} className={`w-3.5 h-3.5 rounded-full ${i < used ? 'bg-black' : 'border-2 border-black/50'}`} />
                 ))}
               </span>
-              <span className="flex-1 text-xs text-white/70">
+              <span className="flex-1 text-sm font-extrabold">
                 {!user ? 'Sign in to vote. Everyone gets one vote.'
                   : left > 0 ? `You have ${left} vote${left === 1 ? '' : 's'} left${mine.judge ? ' (judges get 3)' : ''}.`
                     : 'All your votes are in. Take one back to change it.'}
               </span>
-              {!user && <Link to={`/login?redirect=${encodeURIComponent(location.pathname)}`} className="text-xs font-bold text-lime-400">Sign in</Link>}
+              {!user && <Link to={`/login?redirect=${encodeURIComponent(location.pathname)}`} className="text-xs font-extrabold bg-black text-lime-400 rounded-lg px-3 py-1.5">Sign in</Link>}
             </div>
           </div>
         </div>

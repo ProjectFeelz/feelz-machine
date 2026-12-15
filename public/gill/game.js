@@ -517,7 +517,7 @@ function repaintBuilding(blk, colour, mine = true) {
   if (mine) { HOUSE_PAINT[blk.paintKey] = colour || ""; delete FRIEND_PAINT[blk.paintKey]; try { localStorage.setItem("gill.housepaint", JSON.stringify(HOUSE_PAINT)); } catch (e) {} }
   else FRIEND_PAINT[blk.paintKey] = colour || "";
   blk.mesh.traverse(o => {
-    if (!o.isMesh) return;
+    if (!o.isMesh || o.userData.codeNoPaint) return;
     const base = o.userData.unpainted || o.material, i = blk.mats.indexOf(o.material);
     const next = colour ? paintMaterial(base, colour) : base;
     if (i >= 0) { next.transparent = o.material.transparent; next.opacity = o.material.opacity; blk.mats[i] = next; }
@@ -546,7 +546,634 @@ function paintMaterial(mat, colour) {
 }
 
 const OWN_LOOK = new Set(["phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "matchbox", "rdp", "spaza", "taxi", "towers", "union", "lukasrand", "mallgate", "tuscan", "jacaranda", "warehouse", "station", "flats", "taxirank", "filling", "townhouse", "cafe", "church", "v-quantum", "v-kombi", "v-golf", "v-jetta", "v-citi", "v-corolla", "lc-flats", "lc-tavern", "lc-hostel", "lc-rows", "mc-apt5", "mc-deco"]);
+/* ---------- code-built homes ----------
+   A township home built in code around the door kit: the walls go up around the doorway and the windows (real
+   openings, with frames, glass, sills and burglar bars), then the roof, the yard wall or fence, the gate and the path.
+   Looks are mixed per house from a few choices, so a street of them doesn't repeat:
+     walls  face brick (red, brown, salmon) or plaster painted (cream, mint, sky, peach, white)
+     roof   corrugated iron (galvanised, painted green, red, charcoal), gable
+     yard   a low face-brick wall with a steel gate, a palisade fence, or a precast concrete wall
+     extras a solar geyser on the roof, a satellite dish, a washing line, a water tank, a stoep with a pillar
+   Each house faces +z (the street), its front door at the centre of the front wall unless o.doorX says otherwise. */
+const CH = { tex: new Map(), mats: new Map() };
+const chMat = (key, make) => { let m = CH.mats.get(key); if (!m) { m = make(); CH.mats.set(key, m); } return m; };
+// textures drawn once: face brick with mortar, painted plaster, corrugated sheet, paving
+function chCanvasTex(key, w, h, draw) {
+  let t = CH.tex.get(key); if (t) return t;
+  const c = document.createElement("canvas"); c.width = w; c.height = h; draw(c.getContext("2d"), w, h);
+  t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; CH.tex.set(key, t); return t;
+}
+const chRnd = s => () => (s = (s * 16807) % 2147483647) / 2147483647;
+function chBrickTex(base) {   // one tile = 0.92 m wide, 1.02 m tall: 4 bricks a course, 12 courses
+  return chCanvasTex("brick" + base, 256, 284, (g, w, h) => {
+    const r = chRnd(base % 9973 + 7), c = new THREE.Color(base);
+    g.fillStyle = "#b9b2a6"; g.fillRect(0, 0, w, h);
+    const ch = h / 12, bw = w / 4;
+    for (let row = 0; row < 12; row++) for (let i = -1; i < 5; i++) {
+      const x = i * bw + (row % 2 ? bw / 2 : 0), k = 0.82 + r() * 0.3, hsl = {}; c.getHSL(hsl);
+      const col = new THREE.Color().setHSL(hsl.h + (r() - 0.5) * 0.02, hsl.s * (0.85 + r() * 0.25), hsl.l * k);
+      g.fillStyle = "#" + col.getHexString(); g.fillRect(x + 2, row * ch + 2, bw - 4, ch - 4);
+      g.fillStyle = "rgba(0,0,0," + (r() * 0.12) + ")"; g.fillRect(x + 2, row * ch + ch - 6, bw - 4, 4);
+    }
+  });
+}
+function chPlasterTex() {
+  return chCanvasTex("plaster", 256, 256, (g, w, h) => { const r = chRnd(99); g.fillStyle = "#ffffff"; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 2600; i++) { const v = 225 + r() * 30 | 0; g.fillStyle = `rgba(${v},${v},${v},0.5)`; g.fillRect(r() * w, r() * h, 2 + r() * 3, 2 + r() * 3); }
+    g.fillStyle = "rgba(90,80,70,0.10)"; g.fillRect(0, h - 26, w, 26); });   // a little dirt kicked up along the bottom
+}
+function chSheetTex() {
+  return chCanvasTex("sheet", 64, 256, (g, w, h) => { const r = chRnd(5); g.fillStyle = "#ffffff"; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 60; i++) { g.fillStyle = `rgba(120,90,60,${r() * 0.08})`; g.fillRect(r() * w, r() * h, 1 + r() * 4, 4 + r() * 30); } });
+}
+function chPaveTex() {
+  return chCanvasTex("pave", 128, 128, (g, w, h) => { const r = chRnd(11); g.fillStyle = "#9b958b"; g.fillRect(0, 0, w, h);
+    for (let y = 0; y < 4; y++) for (let x = 0; x < 2; x++) { const v = 170 + r() * 30 | 0; g.fillStyle = `rgb(${v},${v - 6},${v - 14})`; g.fillRect(x * 64 + (y % 2) * 32 + 2, y * 32 + 2, 60, 28); } });
+}
+// a box whose texture is laid at real size (tw x th metres a tile), so bricks are the same size on every wall
+function chBox(w, h, d, mat, tw = 1, th = 1) {
+  const g = new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv;
+  const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
+  for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) { const i = f * 4 + k; uv.setXY(i, uv.getX(i) * dims[f][0] / tw, uv.getY(i) * dims[f][1] / th); }
+  const m = new THREE.Mesh(g, mat); m.castShadow = m.receiveShadow = true; return m;
+}
+// a wall along x from x0 to x1 at depth z (its outside face toward +z when face = 1), with openings cut in it
+function chWall(g, x0, x1, z, H, T, holes, mat, tw, th, alongZ = false) {
+  const put = (a0, a1, y0, y1) => { if (a1 - a0 < 0.01 || y1 - y0 < 0.01) return; const m = chBox(alongZ ? T : a1 - a0, y1 - y0, alongZ ? a1 - a0 : T, mat, tw, th);
+    if (alongZ) m.position.set(z, (y0 + y1) / 2, (a0 + a1) / 2); else m.position.set((a0 + a1) / 2, (y0 + y1) / 2, z); g.add(m); };
+  const hs = holes.slice().sort((p, q) => p.a - q.a); let a = x0;
+  for (const o of hs) { put(a, o.a - o.w / 2, 0, H); put(o.a - o.w / 2, o.a + o.w / 2, 0, o.y0); put(o.a - o.w / 2, o.a + o.w / 2, o.y1, H); a = o.a + o.w / 2; }
+  put(a, x1, 0, H);
+}
+// a steel window: frame, four panes, a concrete sill, and burglar bars; in a wall facing +z (rotate for the others)
+function chWindow(W, Hh, o = {}) {
+  const g = new THREE.Group(), steel = chMat("steel" + (o.frame || 0x2b2b2e), () => new THREE.MeshStandardMaterial({ color: o.frame || 0x2b2b2e, roughness: 0.45, metalness: 0.5 }));
+  const glass = chMat("glass", () => new THREE.MeshStandardMaterial({ color: 0x9fc4d6, roughness: 0.05, metalness: 0.3, transparent: true, opacity: 0.55 }));
+  const curtain = chMat("curt" + (o.curtain || 0xe8dcc0), () => new THREE.MeshStandardMaterial({ color: o.curtain || 0xe8dcc0, roughness: 0.9 }));
+  const p = new THREE.Mesh(new THREE.PlaneGeometry(W, Hh), glass); p.position.z = -0.05; g.add(p);
+  const cu = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.48, Hh * 0.95), curtain); cu.position.set(-W * 0.26, 0, -0.12); g.add(cu);
+  const cu2 = cu.clone(); cu2.position.x = W * 0.26; g.add(cu2);
+  const inside = new THREE.Mesh(new THREE.PlaneGeometry(W, Hh), chMat("dark", () => new THREE.MeshBasicMaterial({ color: 0x241d18 }))); inside.position.z = -0.2; g.add(inside);
+  for (const [x, y, w, h] of [[0, Hh / 2, W + 0.06, 0.05], [0, -Hh / 2, W + 0.06, 0.05], [-W / 2, 0, 0.05, Hh], [W / 2, 0, 0.05, Hh], [0, 0, 0.035, Hh], [0, Hh * 0.12, W, 0.03]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.05), steel); b.position.set(x, y, -0.03); g.add(b); }
+  const sill = chBox(W + 0.16, 0.06, 0.16, chMat("conc", () => new THREE.MeshStandardMaterial({ color: 0xb8b2a6, roughness: 0.9 }))); sill.position.set(0, -Hh / 2 - 0.04, 0.04); g.add(sill);
+  if (o.bars !== false) { const bar = chMat("bars", () => new THREE.MeshStandardMaterial({ color: 0x1a1a1c, roughness: 0.4, metalness: 0.6 }));
+    for (let i = 0; i <= 6; i++) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, Hh, 5), bar); b.position.set(-W / 2 + W * i / 6, 0, 0.03); g.add(b); }
+    for (const y of [-Hh / 2 + 0.05, Hh / 2 - 0.05, 0]) { const b = new THREE.Mesh(new THREE.BoxGeometry(W, 0.02, 0.012), bar); b.position.set(0, y, 0.03); g.add(b); } }
+  return g;
+}
+// corrugated sheeting: a strip w wide (across the ribs) and l long (down the slope), ribs every 76 mm
+function chSheet(w, l, mat) {
+  const n = Math.round(w / 0.038), geo = new THREE.PlaneGeometry(w, l, n, 1), p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(p.getX(i) / 0.076 * Math.PI * 2) * 0.012);
+  geo.computeVertexNormals(); const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 1.2, uv.getY(i) * l / 3);
+  const m = new THREE.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; return m;
+}
+function makeCodeHouse(o = {}) {
+  const g = new THREE.Group(), r = chRnd((o.seed || 1) * 7919 + 13);
+  const W = o.w || 7.4, D = o.d || 6.2, H = 2.75, T = 0.22, pitch = o.pitch || 0.26;
+  // walls: face brick, or plaster painted a colour, with a darker plinth
+  const brick = o.walls === "brick";
+  const wallMat = brick ? chMat("brick" + o.brick, () => new THREE.MeshStandardMaterial({ map: chBrickTex(o.brick || 0x9a4a32), roughness: 0.92 }))
+    : chMat("plaster" + o.paint, () => new THREE.MeshStandardMaterial({ map: chPlasterTex(), color: o.paint || 0xf0e2b8, roughness: 0.95 }));
+  const tw = brick ? 0.92 : 2.5, th = brick ? 1.02 : 2.5;
+  // the door (from the door kit) and the windows: where they go
+  const doorX = o.doorX ?? 0, DW = 0.9, DH = 2.1;
+  const winF = [{ a: -W / 2 + 1.5, w: 1.2, y0: 0.95, y1: 2.15 }, { a: W / 2 - 1.5, w: 1.2, y0: 0.95, y1: 2.15 }];
+  const front = [{ a: doorX, w: DW + 0.02, y0: 0, y1: DH + 0.42 }, ...winF];
+  const back = [{ a: -1.2, w: 0.9, y0: 1.2, y1: 2.05 }, { a: 1.6, w: 1.2, y0: 0.95, y1: 2.15 }];
+  const side = [{ a: 0.4, w: 1.0, y0: 1.0, y1: 2.1 }];
+  chWall(g, -W / 2, W / 2, D / 2 - T / 2, H, T, front, wallMat, tw, th);
+  chWall(g, -W / 2, W / 2, -D / 2 + T / 2, H, T, back, wallMat, tw, th);
+  chWall(g, -D / 2 + T, D / 2 - T, -W / 2 + T / 2, H, T, side, wallMat, tw, th, true);
+  chWall(g, -D / 2 + T, D / 2 - T, W / 2 - T / 2, H, T, side, wallMat, tw, th, true);
+  // plinth and a floor slab
+  const conc = chMat("conc", () => new THREE.MeshStandardMaterial({ color: 0xb8b2a6, roughness: 0.9 }));
+  const slab = chBox(W + 0.3, 0.18, D + 0.3, chMat("slab", () => new THREE.MeshStandardMaterial({ color: 0x8e887d, roughness: 0.95 }))); slab.position.y = -0.06; g.add(slab);
+  if (!brick) { const pl = chMat("plinth" + o.paint, () => new THREE.MeshStandardMaterial({ color: new THREE.Color(o.paint || 0xf0e2b8).multiplyScalar(0.6), roughness: 0.9 }));
+    for (const [w, d, x, z] of [[W + 0.02, 0.02, 0, D / 2 + 0.005], [W + 0.02, 0.02, 0, -D / 2 - 0.005], [0.02, D, -W / 2 - 0.005, 0], [0.02, D, W / 2 + 0.005, 0]]) { const s = chBox(w, 0.32, d, pl); s.position.set(x, 0.16, z); g.add(s); } }
+  // the door kit, set into the front wall's opening
+  const door = doorKit(o.door || "trellis", { seed: o.seed || 1, open: o.open === true, color: o.doorColor }); door.position.set(doorX, 0, D / 2); g.add(door);
+  // windows in their openings
+  const add = (w, x, y, z, ry) => { w.position.set(x, y, z); w.rotation.y = ry; g.add(w); };
+  for (const h of winF) add(chWindow(h.w, h.y1 - h.y0, o), h.a, (h.y0 + h.y1) / 2, D / 2 - 0.02, 0);
+  for (const h of back) add(chWindow(h.w, h.y1 - h.y0, o), h.a, (h.y0 + h.y1) / 2, -D / 2 + 0.02, Math.PI);
+  for (const sd of [-1, 1]) for (const h of side) add(chWindow(h.w, h.y1 - h.y0, o), sd * (W / 2 - 0.02), (h.y0 + h.y1) / 2, h.a, sd * Math.PI / 2);
+  // the roof: a gable of corrugated sheets, ridge along x, an overhang all round, barge boards and a ridge cap
+  const roofCol = o.roof || 0x9aa1a6, sheet = chMat("roof" + roofCol, () => new THREE.MeshStandardMaterial({ map: chSheetTex(), color: roofCol, roughness: 0.55, metalness: o.roofMetal ?? 0.35, side: THREE.DoubleSide }));
+  const over = 0.45, run = D / 2 + over, rise = (D / 2) * Math.tan(pitch), slope = run / Math.cos(pitch);
+  for (const sd of [-1, 1]) { const s = chSheet(W + over * 2, slope, sheet); s.rotation.order = "YXZ"; s.rotation.x = -Math.PI / 2 + sd * pitch; if (sd < 0) s.rotation.y = Math.PI;
+    s.position.set(0, H + rise - Math.sin(pitch) * slope / 2 + 0.05, sd * run / 2); s.rotation.x = sd > 0 ? -Math.PI / 2 + pitch : -Math.PI / 2 + pitch; s.rotation.y = sd > 0 ? 0 : Math.PI; g.add(s); }
+  const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, W + over * 2, 10, 1, false, 0, Math.PI), sheet); ridge.rotation.z = Math.PI / 2; ridge.position.set(0, H + rise + 0.05, 0); g.add(ridge);
+  // the gable ends: wall up to the roof line, in the walls' finish
+  for (const sd of [-1, 1]) { const sh = new THREE.Shape(); sh.moveTo(-D / 2, 0); sh.lineTo(D / 2, 0); sh.lineTo(0, rise); sh.lineTo(-D / 2, 0);
+    const geo = new THREE.ExtrudeGeometry(sh, { depth: T, bevelEnabled: false }); const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / tw, uv.getY(i) / th);
+    const m = new THREE.Mesh(geo, wallMat); m.rotation.y = Math.PI / 2; m.position.set(sd * W / 2 - (sd > 0 ? T : 0), H, 0); m.castShadow = true; g.add(m); }
+  const fascia = chMat("fascia" + (o.fascia || 0xf2efe8), () => new THREE.MeshStandardMaterial({ color: o.fascia || 0xf2efe8, roughness: 0.6 }));
+  for (const sd of [-1, 1]) { const f = chBox(W + over * 2, 0.16, 0.03, fascia); f.position.set(0, H + rise - Math.tan(pitch) * run - 0.02, sd * run); g.add(f);
+    for (const sx of [-1, 1]) { const b = chBox(0.03, 0.18, slope, fascia); b.rotation.x = sd * pitch; b.position.set(sx * (W / 2 + over), H + rise - Math.sin(pitch) * slope / 2 + 0.02, sd * run / 2); g.add(b); } }
+  // a gutter and downpipe at the front
+  const gut = chMat("gutter", () => new THREE.MeshStandardMaterial({ color: 0xd8d6d0, roughness: 0.4, metalness: 0.2 }));
+  const gu = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, W + over * 2, 8, 1, false, Math.PI / 2, Math.PI), gut); gu.rotation.z = Math.PI / 2; gu.position.set(0, H + rise - Math.tan(pitch) * run - 0.1, run + 0.04); g.add(gu);
+  const dp = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, H + 0.2, 8), gut); dp.position.set(W / 2 + 0.05, (H + 0.2) / 2, D / 2 + 0.06); g.add(dp);
+  // extras
+  if (o.solar) { const sg = new THREE.Group(); const panel = chBox(1.0, 0.05, 1.6, chMat("pv", () => new THREE.MeshStandardMaterial({ color: 0x1c2a44, roughness: 0.25, metalness: 0.5 }))); sg.add(panel);
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1.1, 14), gut); tank.rotation.z = Math.PI / 2; tank.position.set(0, 0.25, -0.85); sg.add(tank);
+    sg.rotation.x = pitch; sg.position.set(-W / 4, H + rise * 0.55 + 0.12, D / 4 - 0.2); g.add(sg); }
+  if (o.dish) { const dsh = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 8, 0, Math.PI * 2, 0, 0.9), gut); dsh.rotation.x = -1.1; dsh.scale.set(1, 0.4, 1); dsh.position.set(W / 2 - 0.4, H + 0.35, D / 2 + 0.2); g.add(dsh);
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.5, 5), gut); arm.position.set(W / 2 - 0.4, H + 0.15, D / 2 + 0.15); g.add(arm); }
+  // the yard: grass, a paved path from the gate to the door, and the boundary
+  const PW = o.plot || 11.3, PD = o.plot || 11.3, fz = PD / 2 - 0.3, cz = D / 2 + (PD - D) / 2 - (PD - D) / 2;
+  const grass = new THREE.Mesh(new THREE.PlaneGeometry(PW, PD), chMat("grass", () => new THREE.MeshStandardMaterial({ color: 0x7d9a4a, roughness: 1 }))); grass.rotation.x = -Math.PI / 2; grass.position.set(0, 0.005, 0.6); grass.receiveShadow = true; g.add(grass);
+  const pm = chMat("pave", () => { const t = chPaveTex(); return new THREE.MeshStandardMaterial({ map: t, roughness: 0.95 }); });
+  const path = chBox(1.2, 0.04, fz + 0.6 - D / 2 - 0.45, pm, 0.8, 0.8); path.position.set(doorX, 0.02, (D / 2 + 0.45 + fz + 0.6) / 2); g.add(path);
+  const gateW = 1.4, yard = o.yard || "brickwall";
+  const segs = [[-PW / 2, fz + 0.6, doorX - gateW / 2, fz + 0.6], [doorX + gateW / 2, fz + 0.6, PW / 2, fz + 0.6], [PW / 2, fz + 0.6, PW / 2, fz + 0.6 - PD], [-PW / 2, fz + 0.6, -PW / 2, fz + 0.6 - PD], [-PW / 2, fz + 0.6 - PD, PW / 2, fz + 0.6 - PD]];
+  for (const [x0, z0, x1, z1] of segs) {
+    const L = Math.hypot(x1 - x0, z1 - z0), ang = Math.atan2(z1 - z0, x1 - x0), mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
+    if (yard === "brickwall") { const m = chBox(L, 0.9, 0.22, chMat("brick" + (o.wallBrick || 0x8f4a30), () => new THREE.MeshStandardMaterial({ map: chBrickTex(o.wallBrick || 0x8f4a30), roughness: 0.92 })), 0.92, 1.02); m.position.set(mx, 0.45, mz); m.rotation.y = -ang; g.add(m);
+      const cap = chBox(L, 0.06, 0.28, conc); cap.position.set(mx, 0.93, mz); cap.rotation.y = -ang; g.add(cap);
+      for (let s = 0; s <= L; s += 2.6) { const px = x0 + Math.cos(ang) * s, pz = z0 + Math.sin(ang) * s, p = chBox(0.36, 1.05, 0.36, chMat("brick" + (o.wallBrick || 0x8f4a30), () => null), 0.92, 1.02); p.material = m.material; p.position.set(px, 0.52, pz); g.add(p); } }
+    else if (yard === "palisade") { const steel = chMat("pal" + (o.fence || 0x3a4a3e), () => new THREE.MeshStandardMaterial({ color: o.fence || 0x3a4a3e, roughness: 0.5, metalness: 0.5 }));
+      for (const y of [0.25, 1.45]) { const rail = chBox(L, 0.05, 0.04, steel); rail.position.set(mx, y, mz); rail.rotation.y = -ang; g.add(rail); }
+      const n = Math.floor(L / 0.14); const geo = new THREE.BoxGeometry(0.06, 1.75, 0.02); const im = new THREE.InstancedMesh(geo, steel, n); const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -ang);
+      for (let i = 0; i < n; i++) { const s = (i + 0.5) * L / n; M4.compose(new THREE.Vector3(x0 + Math.cos(ang) * s, 0.87, z0 + Math.sin(ang) * s), Q, new THREE.Vector3(1, 1, 1)); im.setMatrixAt(i, M4); } im.castShadow = true; g.add(im);
+      for (let i = 0; i < n; i++) { } }
+  }
+  // the gate: steel, in the gap, standing open a little
+  const gs = chMat("gate", () => new THREE.MeshStandardMaterial({ color: 0x1d1d20, roughness: 0.45, metalness: 0.6 })), gate = new THREE.Group();
+  for (const [x, y, w, h] of [[gateW / 2, 0.08, gateW, 0.04], [gateW / 2, 1.2, gateW, 0.04], [0.02, 0.64, 0.04, 1.16], [gateW - 0.02, 0.64, 0.04, 1.16]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.03), gs); b.position.set(x, y, 0); gate.add(b); }
+  for (let i = 1; i < 10; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.018, 1.12, 0.018), gs); b.position.set(i * gateW / 10, 0.64, 0); gate.add(b); }
+  gate.position.set(doorX - gateW / 2, 0, fz + 0.6); gate.rotation.y = -0.5; g.add(gate);
+  // a washing line in the back yard
+  if (o.washing) { const pole = (x, z) => { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.9, 6), gs); p.position.set(x, 0.95, z); g.add(p); };
+    pole(-3.5, -D / 2 - 1.6); pole(2.5, -D / 2 - 1.6); const line = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 6, 4), gs); line.rotation.z = Math.PI / 2; line.position.set(-0.5, 1.85, -D / 2 - 1.6); g.add(line);
+    const cols = [0xd84a4a, 0x3a7bd5, 0xf2c230, 0xffffff, 0x45a36a];
+    for (let i = 0; i < 5; i++) { const c = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.65), new THREE.MeshStandardMaterial({ color: cols[i], side: THREE.DoubleSide, roughness: 0.9 })); c.position.set(-3 + i * 1.1, 1.52, -D / 2 - 1.6); g.add(c); } }
+  return g;
+}
+
+/* ---------- the rest of the town in code: shops, blocks, offices, sheds and civic buildings ----------
+   The same kit as the homes (walls with real openings, the door kit, steel windows, corrugated sheets, brick and
+   plaster at true size), plus flat roofs with parapets, hipped tile roofs, window bands on taller blocks, balconies,
+   shopfronts with signs, canopies and roller doors. Each kind is built to the size its plot gives it (foot) and no
+   taller than its height (ht), with the front (and its door) toward +z, the street. */
+const CB = {};
+const chStd = (col, rough = 0.8, metal = 0, extra = {}) => chMat("std" + col + "|" + rough + "|" + metal + JSON.stringify(extra), () => new THREE.MeshStandardMaterial(Object.assign({ color: col, roughness: rough, metalness: metal }, extra)));
+const chShopIn = () => chMat("shopin", () => new THREE.MeshBasicMaterial({ color: 0x4a4238 }));
+const chPick = (r, a) => a[Math.floor(r() * a.length) % a.length];
+function chTexMat(key, tex, col = 0xffffff, rough = 0.85, metal = 0) { return chMat("tm" + key + "|" + col, () => new THREE.MeshStandardMaterial({ map: tex, color: col, roughness: rough, metalness: metal })); }
+function chConcTex() { return chCanvasTex("conc", 256, 256, (g, w, h) => { const r = chRnd(31); g.fillStyle = "#c9c4ba"; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 1800; i++) { const v = 180 + r() * 50 | 0; g.fillStyle = `rgba(${v},${v - 3},${v - 8},0.35)`; g.fillRect(r() * w, r() * h, 2 + r() * 4, 2 + r() * 4); }
+  g.fillStyle = "rgba(0,0,0,0.08)"; for (let y = 0; y < h; y += 64) g.fillRect(0, y, w, 2); }); }
+function chTileTex() { return chCanvasTex("tile", 256, 256, (g, w, h) => { const r = chRnd(17); g.fillStyle = "#7a3a22"; g.fillRect(0, 0, w, h);
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const v = r(); g.fillStyle = `rgb(${150 + v * 50 | 0},${70 + v * 30 | 0},${40 + v * 20 | 0})`; const ox = (y % 2) * 16;
+    g.beginPath(); g.ellipse(x * 32 + 16 + ox, y * 32 + 18, 15, 17, 0, 0, Math.PI); g.fill(); g.fillStyle = "rgba(0,0,0,0.22)"; g.fillRect(x * 32 + ox, y * 32 + 30, 32, 3); } }); }
+function chBoardTex() { return chCanvasTex("board", 128, 256, (g, w, h) => { const r = chRnd(3); g.fillStyle = "#fff"; g.fillRect(0, 0, w, h);
+  for (let x = 0; x < w; x += 16) { g.fillStyle = `rgba(0,0,0,${0.06 + r() * 0.06})`; g.fillRect(x, 0, 2, h); g.fillStyle = `rgba(90,60,30,${r() * 0.06})`; g.fillRect(x + 3, 0, 11, h); } }); }
+function chRibTex() { return chCanvasTex("rib", 64, 64, (g, w, h) => { const gr = g.createLinearGradient(0, 0, w, 0); gr.addColorStop(0, "#d8d8d8"); gr.addColorStop(0.2, "#ffffff"); gr.addColorStop(0.5, "#cfcfcf"); gr.addColorStop(0.7, "#f0f0f0"); gr.addColorStop(1, "#c8c8c8"); g.fillStyle = gr; g.fillRect(0, 0, w, h); }); }
+// a storey of windows as a picture: glass with frames and curtains, repeated bay by bay, floor by floor
+function chBandTex(kind) { return chCanvasTex("band" + kind, 128, 128, (g, w, h) => {
+  const r = chRnd(kind.length * 13 + 5);
+  if (kind === "curtain") { g.fillStyle = "#2c4560"; g.fillRect(0, 0, w, h); const gr = g.createLinearGradient(0, 0, w, h); gr.addColorStop(0, "rgba(190,220,240,0.55)"); gr.addColorStop(0.5, "rgba(120,160,200,0.15)"); gr.addColorStop(1, "rgba(220,235,250,0.45)"); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    g.fillStyle = "#b8c2cc"; g.fillRect(0, 0, w, 10); g.fillRect(0, 0, 4, h); g.fillRect(w / 2 - 2, 10, 3, h); return; }
+  g.fillStyle = "#ffffff"; g.fillRect(0, 0, w, h);   // the wall between, tinted by the material
+  const x0 = 26, y0 = 30, ww = 76, hh = 70;
+  g.fillStyle = kind === "dark" ? "#3a3f46" : "#e8e6e0"; g.fillRect(x0 - 5, y0 - 5, ww + 10, hh + 12);
+  const gl = g.createLinearGradient(0, y0, 0, y0 + hh); gl.addColorStop(0, "#9fc4d6"); gl.addColorStop(1, "#4d6b7c"); g.fillStyle = gl; g.fillRect(x0, y0, ww, hh);
+  const cc = ["#e8dcc0", "#c9d6e0", "#e3c9a8", "#d8b26a", "#b8cfa8"][Math.floor(r() * 5)]; g.fillStyle = cc; g.fillRect(x0 + 2, y0 + 2, ww * 0.3, hh - 4); g.fillRect(x0 + ww * 0.7, y0 + 2, ww * 0.3 - 2, hh - 4);
+  g.fillStyle = kind === "dark" ? "#3a3f46" : "#e8e6e0"; g.fillRect(x0 + ww / 2 - 2, y0, 4, hh); g.fillRect(x0, y0 + hh * 0.3, ww, 3);
+  g.fillStyle = "#b9b4aa"; g.fillRect(x0 - 8, y0 + hh + 6, ww + 16, 6); }); }
+// a sign board: text on a colour, drawn once per wording
+function chSignMat(text, bg = "#1f5aa6", ink = "#ffffff", w = 512, h = 128) {
+  return chMat("sign" + text + bg + ink, () => { const t = chCanvasTex("sign" + text + bg + ink, w, h, (g) => { g.fillStyle = bg; g.fillRect(0, 0, w, h); g.strokeStyle = "rgba(255,255,255,0.5)"; g.lineWidth = 6; g.strokeRect(8, 8, w - 16, h - 16);
+    g.fillStyle = ink; let fs = h * 0.56; g.font = `900 ${fs}px Arial, sans-serif`; while (g.measureText(text).width > w - 50 && fs > 10) { fs -= 2; g.font = `900 ${fs}px Arial, sans-serif`; } g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, w / 2, h / 2 + 3); });
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return new THREE.MeshStandardMaterial({ map: t, roughness: 0.6, emissive: 0x222222, emissiveMap: t, emissiveIntensity: 0.25 }); });
+}
+function chSign(g, text, w, h, x, y, z, bg, ink, ry = 0) { const s = chBox(w, h, 0.08, chStd(0x2a2a2c, 0.5, 0.4)); s.position.set(x, y, z); s.rotation.y = ry; g.add(s);
+  const f = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.06, h - 0.06), chSignMat(text, bg, ink)); f.position.set(x + Math.sin(ry) * 0.045, y, z + Math.cos(ry) * 0.045); f.rotation.y = ry; g.add(f); return s; }
+// a facade box: a block of storeys with window bands drawn on it (the bands line up with the floors)
+function chBandBox(w, h, d, floorH, bayW, kind, col) {
+  const mat = chMat("bandm" + kind + col, () => { const t = chBandTex(kind); return new THREE.MeshStandardMaterial({ map: t, color: col, roughness: kind === "curtain" ? 0.15 : 0.85, metalness: kind === "curtain" ? 0.35 : 0 }); });
+  const m = chBox(w, h, d, mat, bayW, floorH); return m;
+}
+function chFlatRoof(g, W, D, y, o = {}) {
+  const top = chBox(W, 0.2, D, chStd(o.col || 0x6d6a66, 0.95)); top.position.set(0, y + 0.1, 0); g.add(top);
+  const P = o.parapet ?? 0.7, pm = o.pmat || chStd(o.pcol || 0xd6d0c4, 0.85), T = 0.2;
+  if (P > 0) for (const [w, d, x, z] of [[W + T, T, 0, D / 2], [W + T, T, 0, -D / 2], [T, D, W / 2, 0], [T, D, -W / 2, 0]]) { const p = chBox(w, P, d, pm); p.position.set(x, y + P / 2, z); g.add(p);
+    const c = chBox(w + 0.06, 0.06, d + 0.06, chStd(0xbcb6aa, 0.8)); c.position.set(x, y + P + 0.03, z); g.add(c); }
+  if (o.tank) { const t = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 1.6, 16), chStd(o.tankCol || 0x2c2f33, 0.6)); t.position.set(W / 2 - 1.5, y + 1.0, -D / 2 + 1.5); g.add(t); }
+  if (o.vents) for (let i = 0; i < o.vents; i++) { const v = chBox(1.2, 0.8, 1.0, chStd(0xa9aeb3, 0.5, 0.5)); v.position.set(-W / 2 + 2 + i * 2.2, y + 0.5, 0); g.add(v); }
+}
+function chHipRoof(W, D, rise, mat, over = 0.5) {   // a hipped roof over W x D, overhanging, with the tile texture laid at size
+  const w = W / 2 + over, d = D / 2 + over, ridge = Math.max(0, w - d);
+  const v = [[-w, 0, d], [w, 0, d], [w, 0, -d], [-w, 0, -d], [-ridge, rise, 0], [ridge, rise, 0]];
+  const faces = [[0, 1, 5, 4], [1, 2, 5], [2, 3, 4, 5], [3, 0, 4]], pos = [], uv = [];
+  for (const f of faces) { const tri = f.length === 4 ? [[f[0], f[1], f[2]], [f[0], f[2], f[3]]] : [f];
+    for (const t of tri) for (const i of t) { pos.push(...v[i]); uv.push((v[i][0] + v[i][2] * 0.3) / 2, (Math.hypot(v[i][2], v[i][1]) + v[i][1]) / 2); } }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, mat); m.castShadow = true; return m;
+}
+function chGableRoof(g, W, D, y, pitch, mat, o = {}) {   // a gable roof, ridge along x, of corrugated sheets or tiles
+  const over = o.over ?? 0.45, run = D / 2 + over, rise = (D / 2) * Math.tan(pitch), slope = run / Math.cos(pitch);
+  for (const sd of [-1, 1]) { const s = o.tiles ? new THREE.Mesh(new THREE.PlaneGeometry(W + over * 2, slope), mat) : chSheet(W + over * 2, slope, mat);
+    if (o.tiles) { const uv = s.geometry.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (W + over * 2) / 2, uv.getY(i) * slope / 2); s.castShadow = true; }
+    s.rotation.order = "YXZ"; s.rotation.x = -Math.PI / 2 + pitch; s.rotation.y = sd > 0 ? 0 : Math.PI; s.position.set(0, y + rise - Math.sin(pitch) * slope / 2 + 0.05, sd * run / 2); g.add(s); }
+  if (o.gableMat) for (const sd of [-1, 1]) { const sh = new THREE.Shape(); sh.moveTo(-D / 2, 0); sh.lineTo(D / 2, 0); sh.lineTo(0, rise); sh.lineTo(-D / 2, 0);
+    const geo = new THREE.ExtrudeGeometry(sh, { depth: 0.22, bevelEnabled: false }); const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / (o.tw || 1), uv.getY(i) / (o.th || 1));
+    const m = new THREE.Mesh(geo, o.gableMat); m.rotation.y = Math.PI / 2; m.position.set(sd * W / 2 - (sd > 0 ? 0.22 : 0), y, 0); m.castShadow = true; g.add(m); }
+  const fascia = chStd(o.fascia || 0xf2efe8, 0.6);
+  for (const sd of [-1, 1]) { const f = chBox(W + over * 2, 0.16, 0.03, fascia); f.position.set(0, y + rise - Math.tan(pitch) * run - 0.02, sd * run); g.add(f); }
+  return rise;
+}
+// a shopfront: an aluminium-framed glass front with a door from the door kit and a kick plate
+function chShopfront(g, x, z, w, h, o = {}) {
+  const frame = chStd(o.frame || 0x3a3d42, 0.4, 0.6), glass = null;
+  const gl = new THREE.Mesh(new THREE.PlaneGeometry(w, h - 0.4), chMat("shopglass", () => new THREE.MeshStandardMaterial({ color: 0x8fb5c8, roughness: 0.05, metalness: 0.4, transparent: true, opacity: 0.6 }))); gl.position.set(x, 0.4 + (h - 0.4) / 2, z - 0.04); g.add(gl);
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(w, h), chShopIn()); back.position.set(x, h / 2, z - 0.6); g.add(back);
+  const kick = chBox(w, 0.4, 0.06, frame); kick.position.set(x, 0.2, z - 0.03); g.add(kick);
+  for (let i = 0; i <= Math.max(2, Math.round(w / 1.4)); i++) { const n = Math.max(2, Math.round(w / 1.4)), m = chBox(0.06, h, 0.08, frame); m.position.set(x - w / 2 + w * i / n, h / 2, z - 0.03); g.add(m); }
+  const top = chBox(w, 0.08, 0.08, frame); top.position.set(x, h, z - 0.03); g.add(top);
+  if (o.door !== false) { const d = doorKit("glass", { open: false }); d.position.set(x + (o.doorX || 0), 0, z); g.add(d); }
+}
+function chRoller(g, x, z, w, h, col = 0x8e9399) {   // a roller shutter door, ribbed, in a steel frame
+  const m = chBox(w, h, 0.06, chMat("roll" + col, () => new THREE.MeshStandardMaterial({ map: chRibTex(), color: col, roughness: 0.5, metalness: 0.5 })), 0.12 * 8, 1); m.rotation.z = 0; m.position.set(x, h / 2, z);
+  const uv = m.geometry.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i) * h / 0.1, uv.getX(i)); g.add(m);
+  const box = chBox(w + 0.2, 0.35, 0.3, chStd(0x5b6066, 0.5, 0.5)); box.position.set(x, h + 0.17, z + 0.1); g.add(box);
+}
+function chCanopy(g, x, y, z, w, d, col = 0x5b6066, posts = true) { const c = chBox(w, 0.12, d, chStd(col, 0.5, 0.4)); c.position.set(x, y, z + d / 2); g.add(c);
+  if (posts) for (const sx of [-1, 1]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, y, 8), chStd(0x3a3d42, 0.4, 0.6)); p.position.set(x + sx * (w / 2 - 0.2), y / 2, z + d - 0.15); g.add(p); } }
+function chRail(g, x0, x1, z, y, h, col = 0x1d1d20, alongZ = false) {   // a balcony or ramp railing
+  const m = chStd(col, 0.45, 0.6), L = Math.abs(x1 - x0), n = Math.max(2, Math.round(L / 0.13));
+  const top = chBox(alongZ ? 0.05 : L, 0.05, alongZ ? L : 0.05, m); if (alongZ) top.position.set(z, y + h, (x0 + x1) / 2); else top.position.set((x0 + x1) / 2, y + h, z); g.add(top);
+  const geo = new THREE.BoxGeometry(0.02, h, 0.02), im = new THREE.InstancedMesh(geo, m, n + 1), M = new THREE.Matrix4();
+  for (let i = 0; i <= n; i++) { const a = x0 + (x1 - x0) * i / n; M.makeTranslation(alongZ ? z : a, y + h / 2, alongZ ? a : z); im.setMatrixAt(i, M); } g.add(im);
+}
+const chWallMat = (o, key = "") => o.walls === "brick" ? chMat("brick" + o.brick, () => new THREE.MeshStandardMaterial({ map: chBrickTex(o.brick || 0x9a4a32), roughness: 0.92 }))
+  : chMat("plaster" + (o.paint || 0xf0e2b8) + key, () => { const m = new THREE.MeshStandardMaterial({ map: chPlasterTex(), color: o.paint || 0xf0e2b8, roughness: 0.95 }); m.userData.paintWall = true; return m; });
+const chTW = o => o.walls === "brick" ? [0.92, 1.02] : [2.5, 2.5];
+// windows all along a wall of a storey: steel windows in openings, spaced every `every` metres, skipping where doors go
+function chWinRow(g, W, z, y0, H, every, o, skip = [], face = 1, alongZ = false) {
+  const holes = []; const n = Math.max(1, Math.floor(W / every));
+  for (let i = 0; i < n; i++) { const a = -W / 2 + (i + 0.5) * W / n; if (skip.some(s => Math.abs(s - a) < 1.4)) continue; holes.push({ a, w: Math.min(1.4, W / n - 0.8), y0: y0 + 0.95, y1: y0 + Math.min(2.15, H - 0.4) }); }
+  return holes;
+}
+function chStorey(g, W, D, y0, H, o, frontHoles = [], backHoles = null, sideHoles = null) {   // four walls of one storey, with openings, and their windows
+  const mat = chWallMat(o), [tw, th] = chTW(o), T = 0.22, grp = new THREE.Group(); grp.position.y = y0; g.add(grp);
+  const winF = frontHoles.length ? frontHoles : chWinRow(g, W, D / 2, 0, H, 2.6, o);
+  const winB = backHoles || chWinRow(g, W, -D / 2, 0, H, 3.2, o);
+  const winS = sideHoles || chWinRow(g, D - 2 * T, 0, 0, H, 3.4, o);
+  chWall(grp, -W / 2, W / 2, D / 2 - T / 2, H, T, winF, mat, tw, th); chWall(grp, -W / 2, W / 2, -D / 2 + T / 2, H, T, winB, mat, tw, th);
+  chWall(grp, -D / 2 + T, D / 2 - T, -W / 2 + T / 2, H, T, winS, mat, tw, th, true); chWall(grp, -D / 2 + T, D / 2 - T, W / 2 - T / 2, H, T, winS, mat, tw, th, true);
+  const add = (w, x, y, z, ry) => { w.position.set(x, y, z); w.rotation.y = ry; grp.add(w); };
+  for (const h of winF) if (!h.door) add(h.shop ? new THREE.Group() : chWindow(h.w, h.y1 - h.y0, o), h.a, (h.y0 + h.y1) / 2, D / 2 - 0.02, 0);
+  for (const h of winB) if (!h.door) add(chWindow(h.w, h.y1 - h.y0, o), h.a, (h.y0 + h.y1) / 2, -D / 2 + 0.02, Math.PI);
+  for (const sd of [-1, 1]) for (const h of winS) if (!h.door) add(chWindow(h.w, h.y1 - h.y0, o), sd * (W / 2 - 0.02), (h.y0 + h.y1) / 2, h.a, sd * Math.PI / 2);
+  const slab = chBox(W + 0.1, 0.2, D + 0.1, chStd(0xbab4a8, 0.9)); slab.position.y = H + 0.1; grp.add(slab);
+  return grp;
+}
+function chGround(g, W, D, col = 0x8e887d, y = 0.02, z = 0) { const p = chBox(W, 0.06, D, chMat("pave", () => new THREE.MeshStandardMaterial({ map: chPaveTex(), roughness: 0.95 })), 0.8, 0.8); p.position.set(0, y, z); g.add(p); }
+
+/* ---------- the kinds ---------- */
+const CODE_BLD = {
+  // homes
+  rdp: (r, F) => makeCodeHouse({ seed: r() * 1e5 | 0, w: 6.2, d: 5.2, plot: F, walls: "plaster", paint: chPick(r, [0xf1dc9a, 0xe9e4d8, 0xbfe0d0, 0xf2c6a8, 0xcfe0f0]), roof: chPick(r, [0xa9aeb3, 0x9aa1a6, 0x3f6b45, 0x7a2a22]), pitch: 0.24,
+    yard: chPick(r, ["palisade", "brickwall", "none"]), door: chPick(r, ["panel", "trellis"]), solar: r() < 0.5, dish: r() < 0.3, washing: r() < 0.4, frame: chPick(r, [0x2b2b2e, 0xf2efe8]), curtain: chPick(r, [0x9cc2d8, 0xe8dcc0, 0xd8b26a]) }),
+  rdp2: (r, F) => makeCodeHouse({ seed: r() * 1e5 | 0, w: 8, d: 6, plot: F, walls: "plaster", paint: chPick(r, [0xf1dc9a, 0xe0d6f0, 0xbfe0d0, 0xf2c6a8]), roof: chPick(r, [0xa9aeb3, 0x3f6b45, 0x5a2a22]), pitch: 0.26,
+    yard: chPick(r, ["palisade", "brickwall"]), door: chPick(r, ["panel", "trellis"]), solar: r() < 0.6, dish: r() < 0.4, washing: r() < 0.5, curtain: chPick(r, [0x9cc2d8, 0xe8dcc0]) }),
+  matchbox: (r, F) => makeCodeHouse({ seed: r() * 1e5 | 0, w: 7.4, d: 6.2, plot: F, walls: "brick", brick: chPick(r, [0x9a4a32, 0x8a5a3e, 0xb0603e, 0x7a3a2a]), roof: chPick(r, [0x3f6b45, 0xa9aeb3, 0x7a2a22, 0x3a3d42]), roofMetal: 0.2,
+    yard: chPick(r, ["brickwall", "palisade"]), wallBrick: chPick(r, [0x8a4a34, 0x9a5a3a]), door: "trellis", dish: r() < 0.5, washing: r() < 0.5, solar: r() < 0.25, curtain: chPick(r, [0xd8b26a, 0xe8dcc0, 0xc98a8a]) }),
+  wendy: (r, F) => chWendy(r, F),
+  townhouse: (r, F, H) => chTownhouse(r, F, H),
+  tuscan: (r, F, H) => chTuscan(r, F, H),
+  // blocks
+  apartments: (r, F, H) => chBlock(r, F, H, { floors: Math.min(5, Math.floor(H / 3)), balconies: true, kind: "light" }),
+  flats: (r, F, H) => chBlock(r, F, H, { floors: Math.min(4, Math.floor(H / 3.2)), balconies: false, walkways: true, kind: "light", brick: true }),
+  hostelblock: (r, F, H) => chHostel(r, F, H),
+  office: (r, F, H) => chTower(r, F, H),
+  // trade
+  shopstrip: (r, F, H) => chShopstrip(r, F, H),
+  spaza: (r, F, H) => chSpaza(r, F, H, "SPAZA"),
+  tuckshop: (r, F, H) => chContainerShop(r, F, H, "TUCK SHOP"),
+  shebeen: (r, F, H) => chShebeen(r, F, H),
+  warehouse: (r, F, H) => chWarehouse(r, F, H),
+  gym: (r, F, H) => chBoxBuilding(r, F, H, { sign: "GYM", signBg: "#111111", ink: "#ffd84d", glass: true, roller: true, col: 0x3a3d42 }),
+  studio: (r, F, H) => chBoxBuilding(r, F, H, { sign: "STUDIO", signBg: "#5a2d82", ink: "#ffffff", glass: true, col: 0x2f3236, neon: true, roller: true }),
+  mall: (r, F, H) => chMall(r, F, H),
+  // civic
+  clinic: (r, F, H) => chCivic(r, F, H, { sign: "CLINIC", bg: "#ffffff", ink: "#c62828", cross: true, floors: 1, ramp: true, paint: 0xf2efe8 }),
+  library: (r, F, H) => chCivic(r, F, H, { sign: "LIBRARY", bg: "#24425f", ink: "#ffffff", floors: 2, columns: true, paint: 0xe8dcc0 }),
+  school: (r, F, H) => chSchool(r, F, H),
+  hospital: (r, F, H) => chCivic(r, F, H, { sign: "HOSPITAL", bg: "#ffffff", ink: "#c62828", cross: true, floors: 4, paint: 0xf4f2ee, canopy: true }),
+  firestation: (r, F, H) => chFireStation(r, F, H),
+  church: (r, F, H) => chChurch(r, F, H),
+  taxirank: (r, F, H) => chRank(r, F, H),
+  shisanyama: (r, F, H) => chShisanyama(r, F, H),
+};
+// the size each kind is built to: [height, foot] as the game lays them out
+function chWendy(r, F) {
+  const g = new THREE.Group(), W = 4.2, D = 3.4, H = 2.3, col = chPick(r, [0x7a5a3a, 0xb9a27a, 0x4f6b4a, 0x8a3a2a, 0x3f5f7f]);
+  const wall = chMat("wendy" + col, () => new THREE.MeshStandardMaterial({ map: chBoardTex(), color: col, roughness: 0.9 }));
+  const T = 0.08, front = [{ a: -0.6, w: 0.8, y0: 0, y1: 1.95, door: true }, { a: 1.1, w: 0.8, y0: 0.9, y1: 1.7 }];
+  chWall(g, -W / 2, W / 2, D / 2 - T / 2, H, T, front, wall, 0.5, 1); chWall(g, -W / 2, W / 2, -D / 2 + T / 2, H, T, [], wall, 0.5, 1);
+  chWall(g, -D / 2 + T, D / 2 - T, -W / 2 + T / 2, H, T, [{ a: 0, w: 0.7, y0: 0.9, y1: 1.6 }], wall, 0.5, 1, true); chWall(g, -D / 2 + T, D / 2 - T, W / 2 - T / 2, H, T, [], wall, 0.5, 1, true);
+  const d = doorKit("panel", { w: 0.8, h: 1.95, open: false, color: 0xe8e2d4 }); d.position.set(-0.6, 0, D / 2); d.scale.set(1, 0.92, 1); g.add(d);
+  const w1 = chWindow(0.8, 0.8, { bars: false, frame: 0xf2efe8 }); w1.position.set(1.1, 1.3, D / 2 - 0.01); g.add(w1);
+  const w2 = chWindow(0.7, 0.7, { bars: false, frame: 0xf2efe8 }); w2.position.set(-W / 2 + 0.01, 1.25, 0); w2.rotation.y = -Math.PI / 2; g.add(w2);
+  const base = chBox(W + 0.3, 0.2, D + 0.3, chStd(0x8e887d, 0.95)); base.position.y = -0.05; g.add(base);
+  const roofCol = chPick(r, [0xa9aeb3, 0x5a2a22, 0x3f6b45]), sheet = chMat("roof" + roofCol, () => new THREE.MeshStandardMaterial({ map: chSheetTex(), color: roofCol, roughness: 0.55, metalness: 0.35, side: THREE.DoubleSide }));
+  chGableRoof(g, W, D, H, 0.42, sheet, { gableMat: wall, tw: 0.5, th: 1, over: 0.25 });
+  const yardM = chMat("grass", () => new THREE.MeshStandardMaterial({ color: 0x7d9a4a, roughness: 1 })), gr = new THREE.Mesh(new THREE.PlaneGeometry(F, F), yardM); gr.rotation.x = -Math.PI / 2; gr.position.y = 0.005; g.add(gr);
+  for (const [x0, z0, x1, z1] of [[-F / 2, F / 2 - 0.2, -0.8, F / 2 - 0.2], [0.8, F / 2 - 0.2, F / 2, F / 2 - 0.2], [-F / 2, -F / 2 + 0.2, F / 2, -F / 2 + 0.2]]) { const L = Math.hypot(x1 - x0, z1 - z0); for (let s = 0; s <= L; s += 1.6) { const p = chBox(0.08, 1.2, 0.08, chStd(0x6b5a44, 0.9)); p.position.set(x0 + (x1 - x0) * s / L, 0.6, z0); g.add(p); } for (const y of [0.4, 1.0]) { const w = chBox(L, 0.02, 0.02, chStd(0x55585c, 0.5, 0.5)); w.position.set((x0 + x1) / 2, y, z0); g.add(w); } }
+  return g;
+}
+function chTownhouse(r, F, HT) {
+  const g = new THREE.Group(), units = 2, UW = F * 0.42, W = UW * units, D = 7.2, H = 2.8;
+  const o = { walls: r() < 0.5 ? "brick" : "plaster", brick: chPick(r, [0xb0603e, 0x8a5a3e, 0xc2a27a]), paint: chPick(r, [0xe9e4d8, 0xd8d2c4, 0xf1dc9a, 0xc9d6e0]), frame: 0xf2efe8, curtain: chPick(r, [0x9cc2d8, 0xe8dcc0]), bars: false };
+  for (let u = 0; u < units; u++) { const x = -W / 2 + UW * (u + 0.5);
+    const ug = new THREE.Group(); ug.position.x = x; g.add(ug);
+    const f0 = [{ a: -UW / 2 + 1.7, w: 2.6, y0: 0, y1: 2.3, door: true }, { a: UW / 2 - 1.3, w: 0.95, y0: 0, y1: 2.52, door: true }];
+    chStorey(ug, UW, D, 0, H, o, f0, [{ a: 0, w: 1.6, y0: 0.95, y1: 2.15 }], []);
+    chRoller(ug, -UW / 2 + 1.7, D / 2 - 0.12, 2.6, 2.3, 0xe8e6e0);
+    const d = doorKit("panel", { seed: u + 3, open: false }); d.position.set(UW / 2 - 1.3, 0, D / 2); ug.add(d);
+    chStorey(ug, UW, D, H + 0.2, H, o, [{ a: -UW / 4, w: 1.4, y0: 0.95, y1: 2.15 }, { a: UW / 4, w: 1.4, y0: 0.95, y1: 2.15 }], [{ a: 0, w: 1.2, y0: 0.95, y1: 2.15 }], []);
+  }
+  const roofCol = chPick(r, [0x3a3d42, 0x7a2a22, 0x5b6066]), tiles = chMat("tiles" + roofCol, () => new THREE.MeshStandardMaterial({ map: chTileTex(), color: roofCol === 0x7a2a22 ? 0xffffff : roofCol, roughness: 0.8, side: THREE.DoubleSide }));
+  const hr = chHipRoof(W, D, 2.0, tiles, 0.45); hr.position.y = 2 * H + 0.4; g.add(hr);
+  chGround(g, W + 1, F - D, 0, 0.02, D / 2 + (F - D) / 2 - 0.4);
+  const fence = chStd(0x2f3a33, 0.5, 0.5);
+  for (const x of [-W / 2 - 0.3, W / 2 + 0.3]) { const p = chBox(0.2, 1.6, F - D, chWallMat(o)); p.position.set(x, 0.8, D / 2 + (F - D) / 2 - 0.4); g.add(p); }
+  return g;
+}
+function chTuscan(r, F, HT) {
+  const g = new THREE.Group(), W = Math.min(13, F * 0.68), D = 9, H = 3.0, o = { walls: "plaster", paint: chPick(r, [0xe8c89a, 0xf2dcb4, 0xd8a878, 0xe9d4b0]), frame: 0x5a4636, curtain: 0xe8dcc0, bars: false };
+  const front = [{ a: -W / 2 + 2.2, w: 3.2, y0: 0, y1: 2.4, door: true }, { a: 0.8, w: 1.1, y0: 0, y1: 2.52, door: true }, { a: W / 2 - 1.8, w: 1.6, y0: 0.8, y1: 2.3 }];
+  chStorey(g, W, D, 0, H, o, front);
+  chRoller(g, -W / 2 + 2.2, D / 2 - 0.12, 3.2, 2.4, 0xe8e6e0);
+  const d = doorKit("panel", { seed: 6, open: false, color: 0x6b4428 }); d.position.set(0.8, 0, D / 2); g.add(d);
+  chStorey(g, W - 2.5, D, H + 0.2, H, o, [{ a: -2, w: 1.6, y0: 0.6, y1: 2.4 }, { a: 2, w: 1.6, y0: 0.6, y1: 2.4 }]).position.x = 1.25;
+  chRail(g, -W / 2 + 0.2, -W / 2 + 2.4, D / 2, H + 0.4, 1.0);
+  const tiles = chMat("tilesT", () => new THREE.MeshStandardMaterial({ map: chTileTex(), roughness: 0.8, side: THREE.DoubleSide }));
+  const hr = chHipRoof(W - 2.5, D, 2.4, tiles, 0.6); hr.position.set(1.25, 2 * H + 0.4, 0); g.add(hr);
+  for (const sx of [-1, 1]) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 2.5, 12), chStd(0xf2efe8, 0.7)); c.position.set(0.8 + sx * 1.2, 1.25, D / 2 + 1.4); g.add(c); }
+  const porch = chBox(3.2, 0.25, 1.8, chWallMat(o)); porch.position.set(0.8, 2.6, D / 2 + 0.9); g.add(porch);
+  chGround(g, W + 2, F - D, 0, 0.02, D / 2 + (F - D) / 2 - 1);
+  const wm = chWallMat(o), z = F / 2 - 0.3;
+  for (const [x0, x1] of [[-F / 2, -W / 2 + 0.6], [-W / 2 + 3.8, -0.2], [1.8, F / 2]]) { const L = x1 - x0, m = chBox(L, 1.8, 0.22, wm, 2.5, 2.5); m.position.set((x0 + x1) / 2, 0.9, z); g.add(m); const c = chBox(L + 0.05, 0.08, 0.3, chStd(0x8a6a4a, 0.8)); c.position.set((x0 + x1) / 2, 1.84, z); g.add(c); }
+  chRoller(g, -W / 2 + 2.2, z, 3.2, 1.8, 0x3a3d42);
+  return g;
+}
+function chBlock(r, F, HT, s) {   // a block of flats: storeys of window bands over a ground floor with an entrance, balconies or walkways
+  const g = new THREE.Group(), W = F - 1.2, D = Math.min(F - 2, 11), fl = s.floors, FH = 3.0, col = chPick(r, [0xe9e4d8, 0xd8c8b0, 0xc9d6e0, 0xf1e3c0, 0xe0c8c0]);
+  const brick = s.brick && r() < 0.7, wall = brick ? chMat("brick" + 0x9a5a3a, () => new THREE.MeshStandardMaterial({ map: chBrickTex(0x9a5a3a), roughness: 0.92 })) : null;
+  // ground floor: walls with an entrance and windows
+  const o = brick ? { walls: "brick", brick: 0x9a5a3a } : { walls: "plaster", paint: col };
+  chStorey(g, W, D, 0, FH, o, [{ a: 0, w: 1.2, y0: 0, y1: 2.52, door: true }, { a: -W / 3, w: 1.6, y0: 0.95, y1: 2.15 }, { a: W / 3, w: 1.6, y0: 0.95, y1: 2.15 }]);
+  const d = doorKit("glass", { open: false }); d.position.set(0, 0, D / 2); d.scale.set(0.75, 1, 1); g.add(d);
+  // the storeys above: one box with the windows drawn on, floor by floor
+  const up = chBandBox(W, FH * (fl - 1), D, FH, 2.8, "light", brick ? 0xc08060 : col); up.position.y = FH + 0.2 + FH * (fl - 1) / 2; g.add(up);
+  if (brick) { up.material = chMat("bandbrick", () => { const t = chBandTex("light"); return new THREE.MeshStandardMaterial({ map: t, color: 0xc07a58, roughness: 0.9 }); }); }
+  for (let f = 1; f < fl; f++) { const band = chBox(W + 0.1, 0.18, D + 0.1, chStd(0xbcb6aa, 0.85)); band.position.y = FH * f + 0.2; g.add(band); }
+  if (s.balconies) for (let f = 1; f < fl; f++) for (const x of [-W / 3, W / 3]) { const y = FH * f + 0.2; const b = chBox(2.4, 0.15, 1.2, chStd(0xd6d0c4, 0.8)); b.position.set(x, y, D / 2 + 0.6); g.add(b); chRail(g, x - 1.2, x + 1.2, D / 2 + 1.18, y + 0.08, 1.0); }
+  if (s.walkways) for (let f = 1; f < fl; f++) { const y = FH * f + 0.2; const b = chBox(W, 0.15, 1.4, chStd(0xbab4a8, 0.85)); b.position.set(0, y, D / 2 + 0.7); g.add(b); chRail(g, -W / 2, W / 2, D / 2 + 1.38, y + 0.08, 1.0); }
+  chFlatRoof(g, W, D, FH * fl + 0.2, { tank: true, pcol: brick ? 0xb07a5a : col });
+  chGround(g, F, F - D, 0, 0.02, D / 2 + (F - D) / 2 - 0.5);
+  return g;
+}
+function chHostel(r, F, HT) {
+  const g = new THREE.Group(), W = F - 1, D = 8, FH = 3, o = { walls: "brick", brick: chPick(r, [0x9a5a3a, 0x8a4a32]) };
+  for (let f = 0; f < 2; f++) { const holes = []; const n = Math.floor(W / 3.2); for (let i = 0; i < n; i++) { const a = -W / 2 + (i + 0.5) * W / n; holes.push(i % 2 ? { a, w: 1.2, y0: 0.95, y1: 2.15 } : { a, w: 0.9, y0: 0, y1: 2.52, door: true }); }
+    chStorey(g, W, D, f * (FH + 0.2), FH, o, holes, null, []);
+    for (const h of holes) if (h.door) { const d = doorKit("panel", { seed: Math.round(h.a), open: false, w: 0.9 }); d.position.set(h.a, f * (FH + 0.2), D / 2); g.add(d); } }
+  const b = chBox(W, 0.15, 1.6, chStd(0xbab4a8, 0.85)); b.position.set(0, FH + 0.2, D / 2 + 0.8); g.add(b); chRail(g, -W / 2, W / 2, D / 2 + 1.58, FH + 0.28, 1.0);
+  for (const sx of [-1, 1]) { const st = chBox(1.2, FH + 0.2, 0.2, chStd(0xbab4a8, 0.85)); st.position.set(sx * (W / 2 + 0.6), (FH + 0.2) / 2, D / 2 + 0.5); st.rotation.x = 0; g.add(st); }
+  const sheet = chMat("roof" + 0x9aa1a6, () => new THREE.MeshStandardMaterial({ map: chSheetTex(), color: 0x9aa1a6, roughness: 0.55, metalness: 0.35, side: THREE.DoubleSide }));
+  chGableRoof(g, W, D + 1.6, 2 * FH + 0.4, 0.2, sheet, { over: 0.3 });
+  return g;
+}
+function chTower(r, F, HT) {
+  const g = new THREE.Group(), W = F - 2, fl = Math.max(4, Math.floor((HT - 2) / 3.6)), FH = 3.6, col = chPick(r, [0xffffff, 0xd8e6f0, 0xc8d8c8, 0xe8d8c0]);
+  // lobby: a glass front, a canopy, the sign
+  chStorey(g, W, W, 0, 4.2, { walls: "plaster", paint: 0xd6d0c4 }, [{ a: 0, w: W - 2, y0: 0, y1: 3.8, door: true }], [], []);
+  chShopfront(g, 0, W / 2, W - 2, 3.8, { frame: 0x2a2d32 });
+  chCanopy(g, 0, 3.9, W / 2, 6, 2.4, 0x2a2d32, false);
+  const glass = chBandBox(W, FH * fl, W, FH, 2.4, "curtain", col); glass.position.y = 4.4 + FH * fl / 2; g.add(glass);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const c = chBox(0.5, FH * fl + 4.4, 0.5, chStd(0xd6d0c4, 0.7)); c.position.set(sx * W / 2, (FH * fl + 4.4) / 2, sz * W / 2); g.add(c); }
+  chFlatRoof(g, W, W, 4.4 + FH * fl, { parapet: 1.0, vents: 3, pcol: 0xd6d0c4 });
+  chGround(g, F, F, 0, 0.02);
+  return g;
+}
+function chShopstrip(r, F, HT) {
+  const g = new THREE.Group(), W = F - 0.6, D = 7, H = 3.8, n = W > 17 ? 4 : 3, SW = W / n, col = chPick(r, [0xe9e4d8, 0xd8d2c4, 0xf1dc9a, 0xc9b8a0]);
+  const holes = []; for (let i = 0; i < n; i++) holes.push({ a: -W / 2 + SW * (i + 0.5), w: SW - 0.8, y0: 0, y1: 3.0, door: true });
+  const backH = [{ a: -W / 2 + 1.2, w: 0.9, y0: 0, y1: 2.1, door: true }]; for (let i = 0; i < n; i++) backH.push({ a: -W / 2 + SW * (i + 0.5) + 0.6, w: 1.2, y0: 1.6, y1: 2.5 });
+  chStorey(g, W, D, 0, H, { walls: "plaster", paint: col, frame: 0x3a3d42 }, holes, backH, [{ a: 0, w: 1.2, y0: 1.6, y1: 2.5 }]);
+  { const bd = doorKit("panel", { open: false, color: 0x3a3d42 }); bd.position.set(-W / 2 + 1.2, 0, -D / 2); bd.rotation.y = Math.PI; g.add(bd); }
+  const band = chBox(W + 0.25, 0.5, D + 0.25, chStd(chPick(r, [0x1f5aa6, 0xc62828, 0x2e7d32, 0x37474f, 0xf9a825]), 0.7)); band.position.y = H + 0.7; g.add(band);
+  const names = ["HAIR & BEAUTY", "PHONES", "BUTCHERY", "HARDWARE", "TAKEAWAYS", "CLOTHING", "PHARMACY", "BAKERY", "SHOES", "REPAIRS"], bgs = ["#c62828", "#1f5aa6", "#2e7d32", "#f9a825", "#6a1b9a", "#00838f", "#ef6c00", "#37474f"];
+  for (let i = 0; i < n; i++) { const x = -W / 2 + SW * (i + 0.5); chShopfront(g, x, D / 2, SW - 0.8, 3.0, { frame: chPick(r, [0x3a3d42, 0xe8e6e0]) });
+    chSign(g, chPick(r, names), SW - 0.6, 0.7, x, 3.45, D / 2 + 0.2, chPick(r, bgs), "#ffffff"); }
+  chCanopy(g, 0, 3.05, D / 2, W, 2.2, 0x5b6066, true);
+  chFlatRoof(g, W, D, H + 0.2, { parapet: 0.9, pcol: col });
+  chGround(g, F, F * 0.4, 0, 0.02, D / 2 + 1.5);
+  return g;
+}
+function chSpaza(r, F, HT, text) {
+  const g = new THREE.Group(), W = 4.6, D = 3.8, H = 2.6, col = chPick(r, [0xf2c230, 0x2f8fd8, 0xe23b2b, 0x45a36a, 0xff8a3d, 0xe9e4d8]);
+  const o = { walls: "plaster", paint: col };
+  chStorey(g, W, D, 0, H, o, [{ a: -0.8, w: 1.8, y0: 0.9, y1: 2.0 }, { a: 1.5, w: 0.85, y0: 0, y1: 2.1, door: true }], [], []);
+  const hatch = new THREE.Group(); const glass = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.1), chShopIn()); glass.position.z = -0.4; hatch.add(glass);
+  for (let i = 0; i <= 12; i++) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 1.1, 5), chStd(0x1a1a1c, 0.4, 0.6)); b.position.set(-0.9 + i * 0.15, 0, 0.02); hatch.add(b); }
+  hatch.position.set(-0.8, 1.45, D / 2); g.add(hatch);
+  const sill = chBox(2.0, 0.08, 0.35, chStd(0x6b4428, 0.7)); sill.position.set(-0.8, 0.9, D / 2 + 0.15); g.add(sill);
+  const d = doorKit("trellis", { seed: 2, open: false, w: 0.85, h: 2.1 }); d.position.set(1.5, 0, D / 2); g.add(d);
+  chSign(g, text, 3.4, 0.6, -0.4, 2.35, D / 2 + 0.05, chPick(r, ["#c62828", "#1f5aa6", "#2e7d32"]), "#ffffff");
+  const sheet = chMat("roof" + 0x9aa1a6, () => new THREE.MeshStandardMaterial({ map: chSheetTex(), color: 0x9aa1a6, roughness: 0.55, metalness: 0.35, side: THREE.DoubleSide }));
+  const rf = chSheet(W + 0.8, D + 1.4, sheet); rf.rotation.x = -Math.PI / 2 + 0.08; rf.position.set(0, H + 0.25, 0.3); g.add(rf);
+  // crates of cold drinks stacked by the door
+  const cr = [0xd32f2f, 0x1565c0, 0xf9a825];
+  for (let i = 0; i < 6; i++) { const c = chBox(0.45, 0.3, 0.35, chStd(cr[i % 3], 0.6)); c.position.set(-W / 2 - 0.4, 0.15 + (i % 3) * 0.31, D / 2 - 0.3 - Math.floor(i / 3) * 0.4); g.add(c); }
+  chGround(g, F, F - D, 0, 0.02, D / 2 + (F - D) / 2 - 0.4);
+  return g;
+}
+function chContainerShop(r, F, HT, text) {   // a shipping container shop, painted in bright stripes, with a serving window
+  const g = new THREE.Group(), W = 6.06, D = 2.44, H = 2.59, cols = [0xe23b2b, 0xf2c230, 0x2f8fd8, 0x45a36a, 0xff8a3d, 0x7b3fa0];
+  const c0 = chPick(r, cols), striped = r() < 0.5;
+  const shell = chBox(W, H, D, chMat("cont" + c0, () => new THREE.MeshStandardMaterial({ map: chRibTex(), color: c0, roughness: 0.5, metalness: 0.4 })), 0.3, 3); shell.position.y = H / 2 + 0.15; g.add(shell);
+  if (striped) for (let i = 0; i < 6; i++) { const s = chBox(W / 6, H, 0.02, chMat("cont" + cols[i], () => new THREE.MeshStandardMaterial({ map: chRibTex(), color: cols[i], roughness: 0.5, metalness: 0.4 })), 0.3, 3); s.position.set(-W / 2 + W / 12 + i * W / 6, H / 2 + 0.15, D / 2 + 0.011); g.add(s); }
+  for (const sx of [-1, 1]) for (const y of [0.15, H + 0.15]) { const rail = chBox(0.15, 0.15, D + 0.02, chStd(0x3a3d42, 0.5, 0.5)); rail.position.set(sx * (W / 2 - 0.07), y, 0); g.add(rail); }
+  const win = new THREE.Group(); const back = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.0), chShopIn()); back.position.z = 0.02; win.add(back);
+  for (let i = 0; i <= 14; i++) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 1.0, 5), chStd(0x1a1a1c, 0.4, 0.6)); b.position.set(-1.1 + i * 2.2 / 14, 0, 0.05); win.add(b); }
+  win.position.set(-0.8, 1.55, D / 2); g.add(win);
+  const flap = chBox(2.6, 0.06, 1.0, chMat("cont" + c0, () => new THREE.MeshStandardMaterial({ map: chRibTex(), color: c0, roughness: 0.5, metalness: 0.4 }))); flap.position.set(-0.8, 2.2, D / 2 + 0.45); flap.rotation.x = 0.35; g.add(flap);
+  const counter = chBox(2.4, 0.06, 0.4, chStd(0x6b4428, 0.7)); counter.position.set(-0.8, 1.05, D / 2 + 0.2); g.add(counter);
+  chSign(g, text, 2.6, 0.55, 1.6, 2.35, D / 2 + 0.06, "#ffffff", chPick(r, ["#c62828", "#1f5aa6", "#2e7d32"]));
+  const crate = [0xd32f2f, 0x1565c0, 0xf9a825]; for (let i = 0; i < 4; i++) { const c = chBox(0.45, 0.3, 0.35, chStd(crate[i % 3], 0.6)); c.position.set(2.2, 0.15 + i * 0.31, D / 2 + 0.4); g.add(c); }
+  chGround(g, F, F - D, 0, 0.02, D / 2 + (F - D) / 2 - 0.5);
+  return g;
+}
+function chShebeen(r, F, HT) {
+  const g = makeCodeHouse({ seed: r() * 1e5 | 0, w: 9, d: 6.5, plot: F, walls: "plaster", paint: chPick(r, [0x45a36a, 0x2f8fd8, 0xe9e4d8]), roof: 0xa9aeb3, yard: "brickwall", wallBrick: 0x8a4a34, door: "trellis" });
+  chCanopy(g, 0, 2.5, 3.25, 9, 2.6, 0x9aa1a6, true);
+  chSign(g, "TAVERN", 2.6, 0.6, -2.6, 2.3, 3.3, "#1b5e20", "#ffffff");
+  for (let i = 0; i < 3; i++) { const t = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.05, 14), chStd(0xf2efe8, 0.6)); t.position.set(-3 + i * 2.6, 0.75, 4.6); g.add(t);
+    const l = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.75, 6), chStd(0xf2efe8, 0.6)); l.position.set(-3 + i * 2.6, 0.37, 4.6); g.add(l);
+    for (const sx of [-1, 1]) { const c = chBox(0.42, 0.45, 0.42, chStd(chPick(r, [0xd32f2f, 0x1565c0, 0x2e7d32]), 0.6)); c.position.set(-3 + i * 2.6 + sx * 0.6, 0.22, 4.6); g.add(c); } }
+  return g;
+}
+function chWarehouse(r, F, HT) {
+  const g = new THREE.Group(), W = F - 2, D = Math.min(F - 6, 18), H = Math.min(HT - 3, 7), col = chPick(r, [0x9aa1a6, 0x8a9a8a, 0xb8b0a0, 0x7a8a9a]);
+  const clad = chMat("clad" + col, () => new THREE.MeshStandardMaterial({ map: chRibTex(), color: col, roughness: 0.55, metalness: 0.45 }));
+  const brick = chMat("brick" + 0x9a5a3a, () => new THREE.MeshStandardMaterial({ map: chBrickTex(0x9a5a3a), roughness: 0.92 }));
+  const T = 0.2, dk = [{ a: -W / 4, w: 4.5, y0: 0, y1: 4.5 }, { a: W / 4, w: 4.5, y0: 0, y1: 4.5 }, { a: 0, w: 1.0, y0: 0, y1: 2.52, door: true }];
+  chWall(g, -W / 2, W / 2, D / 2 - T / 2, 1.5, T, dk.map(h => ({ ...h })), brick, 0.92, 1.02);
+  const up = new THREE.Group(); up.position.y = 1.5; g.add(up);
+  chWall(up, -W / 2, W / 2, D / 2 - T / 2, H - 1.5, T, dk.filter(h => h.y1 > 2.6).map(h => ({ a: h.a, w: h.w, y0: 0, y1: h.y1 - 1.5 })), clad, 0.6, 1);
+  const L = new THREE.Group(); g.add(L); chWall(L, -W / 2, W / 2, -D / 2 + T / 2, H, T, [], clad, 0.6, 1); chWall(L, -D / 2 + T, D / 2 - T, -W / 2 + T / 2, H, T, [], clad, 0.6, 1, true); chWall(L, -D / 2 + T, D / 2 - T, W / 2 - T / 2, H, T, [], clad, 0.6, 1, true);
+  const over = new THREE.Group(); g.add(over); const filler = chBox(1.0, H - 2.52, T, clad); filler.position.set(0, 2.52 + (H - 2.52) / 2, D / 2 - T / 2); over.add(filler);
+  for (const x of [-W / 4, W / 4]) chRoller(g, x, D / 2 - 0.1, 4.5, 4.5, 0x6b7076);
+  const d = doorKit("panel", { open: false, color: 0x3a3d42 }); d.position.set(0, 0, D / 2); g.add(d);
+  const sheet = chMat("roof" + 0x9aa1a6, () => new THREE.MeshStandardMaterial({ map: chSheetTex(), color: 0x9aa1a6, roughness: 0.55, metalness: 0.35, side: THREE.DoubleSide }));
+  chGableRoof(g, W, D, H, 0.14, sheet, { over: 0.3, gableMat: clad, tw: 0.6, th: 1 });
+  chSign(g, chPick(r, ["DEPOT", "STORES", "LOGISTICS", "TIMBER & STEEL", "WHOLESALE"]), 5, 0.9, 0, H - 0.8, D / 2 + 0.05, chPick(r, ["#1f5aa6", "#c62828", "#37474f"]), "#ffffff");
+  chGround(g, F, F - D, 0, 0.02, D / 2 + (F - D) / 2 - 0.5);
+  return g;
+}
+function chBoxBuilding(r, F, HT, s) {   // a gym or a studio: a modern box with big glass, a roller door and a sign
+  const g = new THREE.Group(), W = F - 1.5, D = Math.min(F - 3, 10), H = Math.min(HT - 0.5, 6), o = { walls: "plaster", paint: s.col };
+  chStorey(g, W, D, 0, H, o, [{ a: -W / 4, w: W / 2 - 1, y0: 0, y1: 3.4, door: true }, { a: W / 4 + 0.5, w: 3.6, y0: 0, y1: 3.6, door: true }], null, []);
+  chShopfront(g, -W / 4, D / 2, W / 2 - 1, 3.4, { frame: 0x111111 });
+  if (s.roller) chRoller(g, W / 4 + 0.5, D / 2 - 0.1, 3.6, 3.6, 0x55585c);
+  chSign(g, s.sign, Math.min(6, W * 0.45), 1.0, -W / 4, H - 0.9, D / 2 + 0.06, s.signBg, s.ink);
+  if (s.neon) { const n = chBox(W, 0.06, 0.06, chMat("neon", () => new THREE.MeshBasicMaterial({ color: 0xff4fd8 }))); n.position.set(0, H - 0.15, D / 2 + 0.05); g.add(n); }
+  chFlatRoof(g, W, D, H + 0.2, { parapet: 0.6, pcol: s.col, vents: 2 });
+  chGround(g, F, F - D, 0, 0.02, D / 2 + (F - D) / 2 - 0.5);
+  return g;
+}
+function chMall(r, F, HT) {
+  const g = new THREE.Group(), W = F - 2, D = F * 0.6, H = Math.min(HT - 1, 10), o = { walls: "plaster", paint: chPick(r, [0xe8dcc8, 0xd6d0c4, 0xf2efe8]) };
+  chStorey(g, W, D, 0, H, o, [{ a: 0, w: 9, y0: 0, y1: 7, door: true }, { a: -W / 3, w: 6, y0: 0, y1: 3.4, door: true }, { a: W / 3, w: 6, y0: 0, y1: 3.4, door: true }], [], []);
+  chShopfront(g, 0, D / 2, 9, 7, { frame: 0x2a2d32 }); chShopfront(g, -W / 3, D / 2, 6, 3.4, { door: false }); chShopfront(g, W / 3, D / 2, 6, 3.4, { door: false });
+  const fr = chBox(11, H + 1.5, 1.2, chStd(0x37474f, 0.6)); fr.position.set(0, (H + 1.5) / 2, D / 2 + 0.3); fr.scale.set(1, 1, 1); g.add(fr);
+  const hole = chBox(9.2, 7.1, 1.3, chShopIn()); hole.position.set(0, 3.55, D / 2 + 0.3); g.add(hole);
+  chShopfront(g, 0, D / 2 + 0.95, 9, 7, { frame: 0x2a2d32 });
+  chSign(g, "SHOPPING CENTRE", 9, 1.3, 0, H - 0.2, D / 2 + 0.95, "#1f5aa6", "#ffffff");
+  for (const sx of [-1, 1]) chCanopy(g, sx * W / 3, 3.5, D / 2, 7, 2, 0x37474f, false);
+  chFlatRoof(g, W, D, H + 0.2, { parapet: 1.0, vents: 5 });
+  chGround(g, F, F - D, 0, 0.02, D / 2 + (F - D) / 2 - 0.5);
+  return g;
+}
+function chCivic(r, F, HT, s) {
+  const g = new THREE.Group(), fl = s.floors, FH = 3.2, W = F - 1.5, D = Math.min(F - 3, fl > 2 ? 14 : 9), o = { walls: "plaster", paint: s.paint, frame: 0x3a3d42, bars: fl === 1 };
+  for (let f = 0; f < fl; f++) chStorey(g, W, D, f * (FH + 0.2), FH, o, f === 0 ? [{ a: 0, w: 1.9, y0: 0, y1: 2.52, door: true }, ...chWinRow(g, W, D / 2, 0, FH, 2.8, o, [0])] : chWinRow(g, W, D / 2, 0, FH, 2.4, o));
+  const d = doorKit("glass", { open: false }); d.position.set(0, 0, D / 2); g.add(d);
+  const top = fl * (FH + 0.2);
+  if (fl === 1) { const sheet = chMat("roof" + 0x9aa1a6, () => new THREE.MeshStandardMaterial({ map: chSheetTex(), color: 0x9aa1a6, roughness: 0.55, metalness: 0.35, side: THREE.DoubleSide })); chGableRoof(g, W, D, top, 0.22, sheet, { gableMat: chWallMat(o), tw: 2.5, th: 2.5 }); }
+  else chFlatRoof(g, W, D, top, { parapet: 0.8, pcol: s.paint, tank: fl > 2 });
+  chSign(g, s.sign, Math.min(6, W * 0.5), 0.8, 0, Math.min(top - 0.6, FH + 0.1), D / 2 + 0.07, s.bg, s.ink);
+  if (s.cross) { const cm = chStd(0xc62828, 0.5); for (const [w, h] of [[0.9, 0.3], [0.3, 0.9]]) { const c = chBox(w, h, 0.1, cm); c.position.set(W / 2 - 1.2, Math.min(top - 1, 2.6), D / 2 + 0.1); g.add(c); } }
+  if (s.columns) { for (let i = 0; i < 4; i++) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, top, 16), chStd(0xf2efe8, 0.7)); c.position.set(-3 + i * 2, top / 2, D / 2 + 2); g.add(c); } const p = chBox(8, 0.5, 2.6, chStd(0xf2efe8, 0.7)); p.position.set(0, top + 0.25, D / 2 + 1.2); g.add(p); }
+  if (s.ramp) { const rp = chBox(1.4, 0.05, 4, chStd(0xb8b2a6, 0.9)); rp.position.set(-2.4, 0.12, D / 2 + 2); rp.rotation.x = 0.06; g.add(rp); chRail(g, D / 2 + 0.2, D / 2 + 4, -1.7, 0.2, 0.9, 0x9aa1a6, true); chRail(g, D / 2 + 0.2, D / 2 + 4, -3.1, 0.2, 0.9, 0x9aa1a6, true); }
+  if (s.canopy) chCanopy(g, 0, 3.2, D / 2, 6, 3.5, 0xf2efe8, true);
+  chGround(g, F, F - D, 0, 0.02, D / 2 + (F - D) / 2 - 0.5);
+  return g;
+}
+function chSchool(r, F, HT) {
+  const g = new THREE.Group(), W = F - 1, D = 8, H = 3.2, o = { walls: "brick", brick: chPick(r, [0x9a4a32, 0xb0603e]), frame: 0x2b2b2e };
+  const holes = [{ a: 0, w: 1.6, y0: 0, y1: 2.52, door: true }]; const n = Math.floor(W / 2.6); for (let i = 0; i < n; i++) { const a = -W / 2 + (i + 0.5) * W / n; if (Math.abs(a) > 1.6) holes.push({ a, w: 1.8, y0: 0.9, y1: 2.6 }); }
+  chStorey(g, W, D, 0, H, o, holes);
+  const d = doorKit("panel", { open: false, w: 1.5, color: 0x1f3a5a }); d.position.set(0, 0, D / 2); g.add(d);
+  chCanopy(g, 0, 2.9, D / 2, W, 2.2, 0x9aa1a6, true);
+  const sheet = chMat("roof" + 0x7a2a22, () => new THREE.MeshStandardMaterial({ map: chSheetTex(), color: 0x7a2a22, roughness: 0.55, metalness: 0.3, side: THREE.DoubleSide }));
+  chGableRoof(g, W, D, H + 0.2, 0.24, sheet, { gableMat: chWallMat(o), tw: 0.92, th: 1.02 });
+  chSign(g, "SCHOOL", 4, 0.7, 0, 3.6, D / 2 + 2.25, "#1f3a5a", "#ffffff");
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 7, 8), chStd(0xd8d6d0, 0.4, 0.5)); pole.position.set(W / 2 - 1, 3.5, D / 2 + 4); g.add(pole);
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.9), chStd(0x2e7d32, 0.7, 0, { side: THREE.DoubleSide })); flag.position.set(W / 2 - 0.3, 6.4, D / 2 + 4); g.add(flag);
+  chGround(g, F, F - D, 0, 0.02, D / 2 + (F - D) / 2 - 0.5);
+  return g;
+}
+function chFireStation(r, F, HT) {
+  const g = new THREE.Group(), W = F - 1.5, D = 11, H = Math.min(HT - 0.5, 7), o = { walls: "brick", brick: 0x8a3a2a, frame: 0x2b2b2e, bars: false };
+  chStorey(g, W, D, 0, H, o, [{ a: -W / 2 + 2.8, w: 4, y0: 0, y1: 4.6, door: true }, { a: -W / 2 + 7.4, w: 4, y0: 0, y1: 4.6, door: true }, { a: W / 2 - 2, w: 1.0, y0: 0, y1: 2.52, door: true }, { a: W / 2 - 2, w: 1.6, y0: 3.6, y1: 5.4 }], null, null);
+  for (const x of [-W / 2 + 2.8, -W / 2 + 7.4]) { chRoller(g, x, D / 2 - 0.1, 4, 4.6, 0xc62828); }
+  const d = doorKit("panel", { open: false, color: 0x7a1f2b }); d.position.set(W / 2 - 2, 0, D / 2); g.add(d);
+  chSign(g, "FIRE STATION", 6.5, 0.9, -W / 2 + 5.1, 5.6, D / 2 + 0.06, "#c62828", "#ffffff");
+  chFlatRoof(g, W, D, H + 0.2, { parapet: 0.6, pcol: 0x8a3a2a, pmat: chWallMat(o) });
+  const tw = chBox(2.6, H + 5, 2.6, chWallMat(o), 0.92, 1.02); tw.position.set(W / 2 - 1.5, (H + 5) / 2, -D / 2 + 1.5); g.add(tw);
+  { const tg = new THREE.Group(); tg.position.set(W / 2 - 1.5, 0, -D / 2 + 1.5); g.add(tg); chFlatRoof(tg, 2.6, 2.6, H + 5, { parapet: 0.4, pmat: chWallMat(o) }); }
+  chGround(g, F, F - D, 0, 0.02, D / 2 + (F - D) / 2 - 0.5);
+  return g;
+}
+function chChurch(r, F, HT) {
+  const g = new THREE.Group(), W = 8, D = F - 4, H = 4.5, white = r() < 0.5, o = white ? { walls: "plaster", paint: 0xf4f2ee, frame: 0x2b2b2e, bars: false } : { walls: "brick", brick: 0x9a5a3a, bars: false };
+  // the nave runs back from the street: its gable end and the arched door face the front
+  const nave = new THREE.Group(); nave.rotation.y = Math.PI / 2; g.add(nave);
+  const sideHoles = []; for (let i = 0; i < 4; i++) sideHoles.push({ a: -D / 2 + 2.5 + i * (D - 5) / 3, w: 1.0, y0: 1.2, y1: 3.6 });
+  chStorey(nave, D, W, 0, H, o, sideHoles, sideHoles, [{ a: 0, w: 1.8, y0: 0, y1: 3.0, door: true }]);
+  const d = doorKit("arch", { open: false }); d.position.set(0, 0, D / 2); g.add(d);
+  const roofCol = chPick(r, [0x3a3d42, 0x5b6066, 0x7a2a22]), sheet = chMat("roof" + roofCol, () => new THREE.MeshStandardMaterial({ map: chSheetTex(), color: roofCol, roughness: 0.55, metalness: 0.3, side: THREE.DoubleSide }));
+  chGableRoof(nave, D, W, H + 0.2, 0.62, sheet, { gableMat: chWallMat(o), tw: chTW(o)[0], th: chTW(o)[1], over: 0.3 });
+  const tw = chBox(2.4, H + 5, 2.4, chWallMat(o), chTW(o)[0], chTW(o)[1]); tw.position.set(0, (H + 5) / 2, D / 2 + 1.0); g.add(tw);
+  const sp = new THREE.Mesh(new THREE.ConeGeometry(1.9, 3.5, 4), sheet); sp.rotation.y = Math.PI / 4; sp.position.set(0, H + 5 + 1.75, D / 2 + 1.0); g.add(sp);
+  const cm = chStd(0xd4af37, 0.3, 0.8); for (const [w, h, y] of [[0.12, 1.2, 0], [0.7, 0.12, 0.2]]) { const c = chBox(w, h, 0.12, cm); c.position.set(0, H + 9 + 0.6 + y, D / 2 + 1.0); g.add(c); }
+  const dd = doorKit("arch", { open: false }); dd.position.set(0, 0, D / 2 + 2.2); g.add(dd);
+  chGround(g, F, 4, 0, 0.02, D / 2 + 2.5);
+  return g;
+}
+function chRank(r, F, HT) {   // a taxi rank: a long open canopy on steel posts, benches and a ticket booth
+  const g = new THREE.Group(), W = F - 2, D = 6, H = Math.min(HT - 0.5, 4.5);
+  const roof = chBox(W, 0.15, D, chMat("roof" + 0x9aa1a6, () => new THREE.MeshStandardMaterial({ map: chSheetTex(), color: 0x9aa1a6, roughness: 0.55, metalness: 0.35, side: THREE.DoubleSide }))); roof.position.set(0, H, 0); roof.rotation.x = 0.06; g.add(roof);
+  const steel = chStd(0xf2c230, 0.5, 0.4);
+  for (let x = -W / 2 + 0.5; x <= W / 2 - 0.4; x += 4) for (const z of [-D / 2 + 0.5, D / 2 - 0.5]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, H, 8), steel); p.position.set(x, H / 2, z); g.add(p); }
+  for (let x = -W / 2 + 2; x < W / 2 - 2; x += 4) { const b = chBox(2.4, 0.08, 0.45, chStd(0x6b4428, 0.7)); b.position.set(x, 0.45, -D / 2 + 1); g.add(b); const l = chBox(2.4, 0.4, 0.06, chStd(0x3a3d42, 0.5)); l.position.set(x, 0.22, -D / 2 + 1); g.add(l); }
+  const booth = chBox(2.4, 2.6, 2, chWallMat({ walls: "plaster", paint: 0x45a36a })); booth.position.set(W / 2 - 2, 1.3, -D / 2 + 1.5); g.add(booth);
+  chSign(g, "TAXI RANK", 4, 0.7, 0, H + 0.6, D / 2 - 0.3, "#f2c230", "#111111");
+  chGround(g, F, F * 0.7, 0, 0.02);
+  return g;
+}
+function chShisanyama(r, F, HT) {
+  const g = new THREE.Group(), W = F - 2, D = 6, H = 3;
+  chCanopy(g, 0, H, -D / 2, W, D, 0x9aa1a6, true);
+  for (const x of [-W / 2 + 0.3, W / 2 - 0.3]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, H, 8), chStd(0x3a3d42, 0.4, 0.6)); p.position.set(x, H / 2, -D / 2 + 0.2); g.add(p); }
+  for (let i = 0; i < 3; i++) { let b; try { b = CODE_FIT["c-braai"](); } catch (e) { b = chBox(1.2, 0.9, 0.6, chStd(0x2b2b2e, 0.5, 0.5)); } b.position.set(-W / 3 + i * W / 3, 0, -D / 2 + 1); g.add(b); }
+  chSign(g, "SHISA NYAMA", 4, 0.7, 0, H + 0.5, D / 2 - D + 0.2 + D, "#bf360c", "#ffffff");
+  chGround(g, F, F * 0.8, 0, 0.02);
+  return g;
+}
+/* ---------- one drawing per material ----------
+   A building is put together from hundreds of pieces; drawn like that it would cost hundreds of draw calls. Every
+   piece of the same material is merged into one mesh, so a house is a handful of draws. */
+function chMerge(root) {
+  root.updateMatrixWorld(true);
+  const groups = new Map(), N = new THREE.Matrix3(), M = new THREE.Matrix4(), I = new THREE.Matrix4();
+  const take = (geo, mw, mat) => { let g = geo.index ? geo.toNonIndexed() : geo.clone(); g.applyMatrix4(mw); if (!g.attributes.normal) g.computeVertexNormals();
+    let l = groups.get(mat); if (!l) groups.set(mat, l = []); l.push(g); };
+  root.traverse(o => {
+    if (o.isInstancedMesh) { for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, I); M.multiplyMatrices(o.matrixWorld, I); take(o.geometry, M, o.material); } return; }
+    if (o.isMesh && o.geometry && o.material && !Array.isArray(o.material)) take(o.geometry, o.matrixWorld, o.material);
+  });
+  const out = new THREE.Group();
+  for (const [mat, list] of groups) {
+    let n = 0; for (const g of list) n += g.attributes.position.count;
+    const P = new Float32Array(n * 3), Nn = new Float32Array(n * 3), U = new Float32Array(n * 2); let k = 0;
+    for (const g of list) { P.set(g.attributes.position.array, k * 3); Nn.set(g.attributes.normal.array, k * 3); if (g.attributes.uv) U.set(g.attributes.uv.array, k * 2); k += g.attributes.position.count; g.dispose(); }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(P, 3)); geo.setAttribute("normal", new THREE.BufferAttribute(Nn, 3)); geo.setAttribute("uv", new THREE.BufferAttribute(U, 2)); geo.computeBoundingSphere();
+    const m = new THREE.Mesh(geo, mat); m.castShadow = !mat.transparent; m.receiveShadow = true; if (!(mat.userData && mat.userData.paintWall)) m.userData.codeNoPaint = true; out.add(m);
+  }
+  return out;
+}
+// four looks of each kind, made once and shared: a house picks one by where it stands
+const CB_CACHE = new Map();
+function codeBuilding(name, x, z, ht, foot) {
+  if (!CODE_BLD[name]) return null;
+  const v = Math.abs(Math.floor(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453)) % 4, key = name + "|" + v + "|" + Math.round(foot * 10) + "|" + Math.round(ht * 10);
+  let t = CB_CACHE.get(key);
+  if (!t) { const r = chRnd((name.length * 9973 + v * 7919 + 17) % 2147483646 + 1); for (let i = 0; i < 3; i++) r(); t = chMerge(CODE_BLD[name](r, foot, ht)); t.userData.code = name; CB_CACHE.set(key, t); }
+  return t;
+}
+
 function staticModel(name) {
+  // a kind of building made in code (codeBuilding): no file to load
+  try { if (typeof name === "string" && !name.startsWith("hi:") && CODE_BLD[name]) { const gm = GG_MODEL[name] || [name, 6, 12]; return staticCache["code:" + name] || (staticCache["code:" + name] = Promise.resolve(codeBuilding(name, 0, 0, gm[1], gm[2]))); } } catch (e) { }
   if (name === "parkbay" && typeof parkBayTemplate === "function") return staticCache[name] || (staticCache[name] = Promise.resolve(parkBayTemplate()));
   if (name === "streetlamp") return staticCache[name] || (staticCache[name] = Promise.resolve(streetLampTemplate()));
   if (name === "stopsign" && typeof stopSignTemplate === "function") return staticCache[name] || (staticCache[name] = Promise.resolve(stopSignTemplate()));   // drawn in code, no file
@@ -756,7 +1383,7 @@ function thinLine(points, tol = 0.25) {
     if (worst > 0) { keep[worst] = 1; st.push([a, worst], [worst, b]); } }
   return points.filter((_, i) => keep[i]);
 }
-function roundBends(points, R = 9) {
+function roundBends(points, R = 9, keep = null) {
   if (!points || points.length < 3) return points;
   points = thinLine(points);
   if (points.length < 3) return points;
@@ -767,7 +1394,7 @@ function roundBends(points, R = 9) {
     if (l1 < 1e-3 || l2 < 1e-3) { out.push(points[i]); continue; }
     const u1x = (bx - ax) / l1, u1z = (bz - az) / l1, u2x = (cx - bx) / l2, u2z = (cz - bz) / l2;
     const th = Math.acos(Math.max(-1, Math.min(1, u1x * u2x + u1z * u2z)));
-    if (th < 0.12) { out.push(points[i]); continue; }
+    if (th < 0.12 || (keep && keep(bx, bz))) { out.push(points[i]); continue; }   // a corner where another road joins stays square: the junction's own rounded corners fit it
     const t = Math.min(R * Math.tan(Math.min(th, 2.6) / 2), l1 * 0.45, l2 * 0.45);
     const p1 = [bx - u1x * t, bz - u1z * t], p2 = [bx + u2x * t, bz + u2z * t], n = Math.max(2, Math.ceil(th / 0.14));
     for (let k = 0; k <= n; k++) { const q = k / n, w0 = (1 - q) * (1 - q), w1 = 2 * q * (1 - q), w2 = q * q;
@@ -776,9 +1403,9 @@ function roundBends(points, R = 9) {
   out.push(points[points.length - 1]);
   return out;
 }
-function ribbon(points, width, y, mat, step = 3, R = 9, geoOnly = false) {
+function ribbon(points, width, y, mat, step = 3, R = 9, geoOnly = false, keep = null) {
   // A strip laid over the land along a path of points.
-  points = R > 0 ? roundBends(points, R) : points;
+  points = R > 0 ? roundBends(points, R, keep) : points;
   const pos = [], uv = [], idx = [];
   let run = 0;
   for (let k = 0; k + 1 < points.length; k++) {
@@ -820,6 +1447,13 @@ function ribbon(points, width, y, mat, step = 3, R = 9, geoOnly = false) {
 }
 // how round a road's bends are: wide roads turn on a wider curve, so the inside of the bend is rounded too
 const bendR = r => Math.max(9, (r.width || 8) / 2 + 5);
+// is (x, z) where another road meets this one? (another road's line passes within 2 m) A bend there isn't rounded.
+const JGRID = { g: null };
+function joinKeep(self) {
+  if (!JGRID.g) { JGRID.g = new Map(); for (const r of WD.roads) { if ((r.level || "ground") !== "ground") continue; for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1];
+    for (let j = Math.floor(Math.min(az, bz) / 20) - 1; j <= Math.floor(Math.max(az, bz) / 20) + 1; j++) for (let i = Math.floor(Math.min(ax, bx) / 20) - 1; i <= Math.floor(Math.max(ax, bx) / 20) + 1; i++) { const key = i * 100003 + j; let l = JGRID.g.get(key); if (!l) JGRID.g.set(key, l = []); l.push([ax, az, bx, bz, r]); } } } }
+  return (x, z) => (JGRID.g.get(Math.floor(x / 20) * 100003 + Math.floor(z / 20)) || []).some(([ax, az, bx, bz, r]) => { if (r === self || r.gid === self.gid || r.cls === "driveway") return false; const vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)); return Math.hypot(ax + vx * t - x, az + vz * t - z) < 2; });
+}
 // Photo textures (ambientCG, free to use): colour, bumps and shine for real sand and mud.
 const texLoader = new THREE.TextureLoader();
 function photoTex(name) {
@@ -940,8 +1574,9 @@ function buildGround() {
     if (r.cls === "driveway" || r.cls === "gravel") { ribbon(r.points, r.width, 0.045, r.cls === "driveway" ? driveMat : gravelMat); continue; }   // no kerb, no centre line
     // Laid right on the land, so feet stand on the road, not in it.
     const J = roadJoins(r);
-    ribbon(J.pts, r.width + 1.2, 0.03, kerbMat, 3, bendR(r));
-    ribbon(J.pts, r.width, 0.05, roadMat, 3, bendR(r));
+    const jk = joinKeep(r);
+    ribbon(J.pts, r.width + 1.2, 0.03, kerbMat, 3, bendR(r), false, jk);
+    ribbon(J.pts, r.width, 0.05, roadMat, 3, bendR(r), false, jk);
     // where it carries on into a wider road, it widens to meet it over a few metres instead of stepping out
     for (const t of J.tapers) { taperStrip(t, 1.2, 0.03, kerbMat); taperStrip(t, 0, 0.05, roadMat); }
     for (const d of J.ends) DEAD_ENDS.push(Object.assign({ w: r.width }, d));
@@ -1085,7 +1720,9 @@ function glassSheen(mat) {
 async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = false, freeYaw = false, hi = false) {
   if (NATURAL_H[name]) height = Math.min(height, NATURAL_H[name] * (0.92 + ((x * 7 + z * 13) % 1 + 1) % 1 * 0.16));
   if (!force && (ridgeAt(x, z) > 0.3 || ridgeAt(x - 8, z - 8) > 0.6 || ridgeAt(x + 8, z + 8) > 0.6 || ridgeAt(x - 8, z + 8) > 0.6 || ridgeAt(x + 8, z - 8) > 0.6)) return;
-  const src = (hi && await staticModel("hi:" + name)) || await staticModel(name);   // the full-detail copy close up, when there is one
+  // a building made in code: one of its looks, picked by where it stands; else the model, in full detail close up when there is one
+  let src = null; try { if (CODE_BLD[name]) { const gm = GG_MODEL[name] || [name, 6, 12]; src = codeBuilding(name, x, z, gm[1], gm[2]); } } catch (e) { console.warn("code building", name, e); }
+  if (!src) src = (hi && await staticModel("hi:" + name)) || await staticModel(name);
   if (!src) return;
   const m = src.clone(true);
   m.rotation.y = freeYaw ? yaw : Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2);
@@ -1109,7 +1746,7 @@ async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = fals
     if (o.isMesh) {
       o.castShadow = true; o.receiveShadow = true;
       o.material = o.material.clone();
-      if (PAINTABLE.has(name)) { o.userData.unpainted = o.material; if (paint) o.material = paintMaterial(o.material, paint); }
+      if (PAINTABLE.has(name) && !o.userData.codeNoPaint) { o.userData.unpainted = o.material; if (paint) o.material = paintMaterial(o.material, paint); }   // a code-built house: only its plastered walls take paint
       // the building keeps the look it was made with (its texture, bumps, shine and roughness), with no
       // district tint or flattened finish laid over it
       if (!GG && o.material.color && !OWN_LOOK.has(name)) {
@@ -1898,6 +2535,7 @@ const GG_R = phone ? 120 : 190;   // how far away the real houses stand
 const GG_BOOT_R = phone ? 55 : 75;   // built before the title opens: just what's round the start (the rest comes in while you play)
 const CK_HI = 95;                 // closer than this, on a computer, a house is its full-detail copy
 const CK_HI_SET = new Set(["rdp", "rdp2", "matchbox", "wendy", "townhouse", "apartments", "hostelblock", "office", "shopstrip", "tuckshop", "shebeen", "church", "clinic", "school", "library", "studio", "gym", "taxirank", "filling", "trainstation"]);
+for (const k of Object.keys(CODE_BLD)) CK_HI_SET.delete(k);   // built in code: there's no fuller copy to swap in close up
 // Each house's look: 0 as built, 1 to 5 one of the house colours, so no two neighbours match.
 const GG_LOOK = new Map();
 for (const h of GG_HOUSES) GG_LOOK.set(paintKey(h.x, h.z), h.look || 0);
@@ -10845,6 +11483,10 @@ function buildTrafficNet() {
     if (!n.lit) continue;
     const ang = n.ends.map(en => { const [px, pz] = en.at === 0 ? en.e.pts[1] : en.e.pts[en.e.pts.length - 2]; return Math.atan2(px - n.x, pz - n.z); });
     n.axis = ang[0]; n.phase = (n.id * 7.3) % 40;
+    // the main road here: the one with the most ways in (it runs through), then the widest; its direction is the axis
+    { const cnt = new Map(); n.ends.forEach(en => { if (en.e.road) cnt.set(en.e.road, (cnt.get(en.e.road) || 0) + 1); });
+      const main = [...cnt.keys()].sort((p, q) => (cnt.get(q) - cnt.get(p)) || ((q.width || 0) - (p.width || 0)))[0];
+      const i = n.ends.findIndex(en => en.e.road === main); if (i >= 0) n.axis = ang[i]; n.axisRoads = new Set(main ? [main] : []); }
   }
   // in the suburbs and townships the crossings are stop streets, not lights (lights stay where a highway comes in):
   // the side roads stop, or at a crossing of equal roads every way stops
@@ -10857,7 +11499,12 @@ function buildTrafficNet() {
   const lit = nodes.filter(n => n.lit), seen = new Set();
   for (const n of lit) { if (seen.has(n)) continue; const grp = [n]; seen.add(n);
     for (let i = 0; i < grp.length; i++) for (const o of lit) if (!seen.has(o) && Math.hypot(o.x - grp[i].x, o.z - grp[i].z) < 35) { seen.add(o); grp.push(o); }
-    for (const o of grp) { o.phase = n.phase; o.axis = n.axis; o.group = n.id; } }
+    for (const o of grp) { o.phase = n.phase; o.axis = n.axis; o.group = n.id; }
+    // one main way through the whole crossing: every road that runs along the axis, at any of its points
+    const along = new Set(); for (const o of grp) for (const en of o.ends) { if (!en.e.road) continue; const P = en.at === 0 ? en.e.pts : en.e.pts.slice().reverse(), k = Math.min(1, P.length - 1);
+      const a = Math.atan2(P[k][0] - o.x, P[k][1] - o.z), d = Math.abs(((a - n.axis) % Math.PI + Math.PI * 1.5) % Math.PI - Math.PI / 2); if (d < Math.PI / 8) along.add(en.e.road); }
+    for (const r of n.axisRoads || []) along.add(r);
+    for (const o of grp) o.axisRoads = along; }
   // a stop line a few metres from a set of lights is part of that crossing: the lights run it, no stop sign there
   for (const n of nodes) if (!n.lit && n.stops.size && lit.some(o => Math.hypot(o.x - n.x, o.z - n.z) < 40)) n.stops.clear();
 }
@@ -10893,10 +11540,13 @@ function lightCycle() {
   return { g0, g1, amber: 3, clear: 2, total: g0 + g1 + 2 * (3 + 2) };
 }
 // The colour a driver arriving along angle `a` sees at junction n: "g", "a" or "r".
-function lightFor(n, a) {
+function lightFor(n, a, road) {
   const C = lightCycle(), t = (performance.now() / 1000 + n.phase) % C.total;
   const d = Math.abs(((a - n.axis) % Math.PI + Math.PI * 1.5) % Math.PI - Math.PI / 2);   // 0 = same road as axis
-  const mine = d > Math.PI / 4 ? 0 : 1;
+  // by road where it's known: the main road through the crossing goes on one green, every road crossing it on the
+  // other (by angle alone, a road meeting at a slant could share the main road's green)
+  const onAxis = road && n.axisRoads && n.axisRoads.size ? [...n.axisRoads].some(r => r === road || (r.gid && r.gid === road.gid)) : null;
+  const mine = onAxis !== null ? (onAxis ? 1 : 0) : d > Math.PI / 4 ? 0 : 1;
   const start = mine === 0 ? 0 : C.g0 + C.amber + C.clear, g = mine === 0 ? C.g0 : C.g1;
   const u = (t - start + C.total) % C.total;
   return u < g ? "g" : u < g + C.amber ? "a" : "r";
@@ -10951,11 +11601,11 @@ async function ggSignalHeads(n) {
     const id = "prop:signal:" + Math.round(ix) + "," + Math.round(iz);
     if (placed.some(p => !p.city && p.rec && p.rec.label === id)) continue;   // moved or removed in the builder
     // already standing (the road network was worked out again, so this is a new junction object for the same place): reuse it
-    const was = STREET_PROPS.find(sp => sp.id === id && sp.lens && sp.m.parent); if (was) { n.heads.push({ h: was.m, a: a + Math.PI, lens: was.lens }); continue; }
+    const was = STREET_PROPS.find(sp => sp.id === id && sp.lens && sp.m.parent); if (was) { n.heads.push({ h: was.m, a: a + Math.PI, lens: was.lens, road: en.e.road }); continue; }
     const m = src.clone(true); m.scale.setScalar(k); m.rotation.y = a; m.position.set(ix, terrainAt(ix, iz) - bx0.min.y * k, iz);
     const lens = {}; for (const [c, y] of [["r", 0.698], ["a", 0.413], ["g", 0.127]]) { const l = new THREE.Mesh(SIGNAL.geo, SIGNAL.off[c]); l.position.set(0, y, 0.235); m.add(l); lens[c] = l; }
     scene.add(m); FAR_CULL.push(m);
-    n.heads.push({ h: m, a: a + Math.PI, lens });
+    n.heads.push({ h: m, a: a + Math.PI, lens, road: en.e.road });
     STREET_PROPS.push({ id, name: "trafficlight", m, blk: null, x: ix, z: iz, yaw: a, w: 0.8, d: 0.8, h: 4.2, lens });
   }
   if (typeof cityProps === "function") cityProps();
@@ -10982,9 +11632,9 @@ function updateLights() {
     }
     if (!n.heads) continue;
     for (const hd of n.heads) {
-      if (hd.lens) { if (!near) continue; const c = lightFor(n, hd.a); for (const k of ["r", "a", "g"]) { const want = k === c ? SIGNAL.on[k] : SIGNAL.off[k]; if (hd.lens[k].material !== want) hd.lens[k].material = want; } continue; }
+      if (hd.lens) { if (!near) continue; const c = lightFor(n, hd.a, hd.road); for (const k of ["r", "a", "g"]) { const want = k === c ? SIGNAL.on[k] : SIGNAL.off[k]; if (hd.lens[k].material !== want) hd.lens[k].material = want; } continue; }
       hd.h.visible = near; if (!near) continue;
-      const c = lightFor(n, hd.a);
+      const c = lightFor(n, hd.a, hd.road);
       for (const k of ["r", "a", "g"]) hd.h.userData.lamps[k].emissiveIntensity = k === c ? 2.2 : 0;
     }
   }
@@ -11184,7 +11834,7 @@ async function updateTraffic(dt) {
       else c.stopDone = c.e;
     }
     if (node.lit && left < 40) {
-      const col = lightFor(node, Math.atan2(fx, fz)), stopAt = left - junctionBack(node, c.e) - c.kind.len / 2 - 0.4;   // the nose at the light
+      const col = lightFor(node, Math.atan2(fx, fz), c.e.road), stopAt = left - junctionBack(node, c.e) - c.kind.len / 2 - 0.4;   // the nose at the light
       if ((col === "r" || (col === "a" && stopAt > 3)) && stopAt > -1) want = Math.min(want, stopAt <= 0.4 ? 0 : Math.sqrt(2 * 3.5 * stopAt));
       else if (left < 14) want = Math.min(want, 7);   // slow for the turn
     }
@@ -15507,7 +16157,7 @@ async function ckMake(key, cap) {
   const g = src.clone(true);
   // photographed for its true colours: no shine or metal (there's no sky in the photo studio to reflect), painted if it's painted
   const flat = m => { const c = m.clone(); c.metalness = 0; c.metalnessMap = null; c.roughness = 1; c.envMap = null; return paint ? paintMaterial(c, paint) : c; };
-  g.traverse(o => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(flat) : flat(o.material); });
+  g.traverse(o => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(flat) : o.userData.codeNoPaint && paint ? flat(o.material) && (() => { const c = o.material.clone(); c.metalness = 0; c.roughness = 1; c.envMap = null; return c; })() : flat(o.material); });
   g.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(g), C = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
   // its textures have to be in before the pictures are taken
@@ -21166,7 +21816,7 @@ function dashesBuild(NETo, G) {
   const pos = [], uv = [], idx = [];
   for (const r of WD.roads) {
     if (r.cls === "driveway" || r.cls === "gravel" || (r.level || "ground") !== "ground" || r.points.length < 2) continue;
-    const line = roundBends(r.points, bendR(r)), C = cuts.get(r) || [];
+    const line = roundBends(r.points, bendR(r), joinKeep(r)), C = cuts.get(r) || [];
     // walk it in short steps, keeping the stretches outside every junction
     const runs = []; let cur = [];
     const out = (x, z) => !C.some(([cx, cz, rr]) => Math.abs(cx - x) < rr && Math.abs(cz - z) < rr && Math.hypot(cx - x, cz - z) < rr);
