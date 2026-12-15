@@ -20166,12 +20166,13 @@ const fzS = (r, w = 10, h = 7) => new THREE.SphereGeometry(r, w, h), fzC = (r0, 
 // a leg reaching up into the body (so no gap shows at the hip), with its foot or hoof
 const fzLeg = (len, r, c, foot) => {
   if (r < 0.02) return [{ g: fzC(r * 1.35, r * 0.8, len * 1.45, 6), p: [0, -len / 2 + len * 0.225, 0], c }].concat(foot ? [{ g: fzB(r * 2.6, r * 0.8, r * 3.4), p: [0, -len, r * 0.9], c: foot }] : []);   // a bird's thin leg
-  // a four-legged animal's leg, shaped like one: a thick thigh that starts inside the body and tapers into a slim
-  // shin, and a rounded foot or hoof. It turns at the top of the thigh, so the body always covers the joint.
-  const tr = Math.min(r * 1.7, len * 0.36), ty = Math.min(2.4, len * 0.5 / tr);   // short, stout legs (a pig) get a smaller thigh
-  return [{ g: fzS(tr, 8, 7), s: [0.75, ty, 1.0], p: [0, -len * 0.18, 0], c },
-    { g: fzC(r * 1.15, r * 0.8, len * 0.62, 7), p: [0, -len * 0.62, 0], c },
-    { g: fzS(r * 1.05, 7, 5), s: [1, 0.7, 1.3], p: [0, -len + r * 0.6, r * 0.3], c: foot || c }];
+  // a four-legged animal's leg: an upper leg that starts inside the body and tapers down to a slim knee, a lower
+  // leg, and a rounded foot or hoof. It turns at the top, inside the body, so no joint ever shows.
+  const up = len * 0.58, lo = len - up;
+  return [{ g: fzS(r * 1.7, 10, 7), p: [0, 0, 0], c }, { g: fzC(r * 1.7, r * 1.1, up, 10), p: [0, -up / 2, 0], c },
+    { g: fzS(r * 1.1, 10, 7), p: [0, -up, 0], c },
+    { g: fzC(r * 1.1, r * 0.8, lo, 10), p: [0, -up - lo / 2, 0], c },
+    { g: fzS(r * 1.1, 10, 7), s: [1, 0.6, 1.4], p: [0, -len + r * 0.55, r * 0.35], c: foot || c }];
 };
 
 /* ---------- the kinds: each a set of parts with a pivot, and how it moves ---------- */
@@ -20208,12 +20209,12 @@ const FZ_KINDS = {
     legFL: fzLeg(0.17, 0.022, WHITE), legFR: fzLeg(0.17, 0.022, WHITE), legBL: fzLeg(0.17, 0.025, WHITE), legBR: fzLeg(0.17, 0.025, WHITE) }),
     pivots: { head: [0, 0.3, 0.24], tail: [0, 0.24, -0.22], legFL: [0.055, 0.18, 0.15], legFR: [-0.055, 0.18, 0.15], legBL: [0.055, 0.18, -0.15], legBR: [-0.055, 0.18, -0.15] }, tint: ["body", "head", "tail", "legFL", "legFR", "legBL", "legBR"] },
   dog: { h: 0.55, walk: 1.1, run: 5, flee: 0, coats: [0x8a5a34, 0x1d1b1a, 0xd9b27a, 0xf2ede4, 0x6e5a48, 0xb07438], quad: true, parts: () => ({
-    body: [{ g: fzS(0.16), s: [1, 1, 2.0], p: [0, 0.38, 0], c: WHITE }, { g: fzS(0.13), s: [1, 1.05, 1.1], p: [0, 0.38, 0.22], c: WHITE }],
+    body: [{ g: fzS(0.16), s: [1, 1, 2.0], p: [0, 0.44, 0], c: WHITE }, { g: fzS(0.13), s: [1, 1.05, 1.1], p: [0, 0.44, 0.22], c: WHITE }],
     head: [{ g: fzS(0.11), s: [1, 1, 1.05], p: [0, 0.04, 0.02], c: WHITE }, { g: fzB(0.08, 0.09, 0.12), p: [0, -0.0, 0.13], c: WHITE }, { g: fzS(0.05), s: [0.5, 1.1, 0.5], p: [0.09, 0.02, -0.01], r: [0, 0, 0.25], c: 0x3a2a20 }, { g: fzS(0.05), s: [0.5, 1.1, 0.5], p: [-0.09, 0.02, -0.01], r: [0, 0, -0.25], c: 0x3a2a20 }],
     face: [{ g: fzS(0.022, 6, 4), p: [0, 0.03, 0.2], c: 0x111111 }, { g: fzS(0.016, 6, 4), p: [0.045, 0.07, 0.11], c: 0x111111 }, { g: fzS(0.016, 6, 4), p: [-0.045, 0.07, 0.11], c: 0x111111 }, { g: fzB(0.03, 0.005, 0.05), p: [0, -0.045, 0.15], c: 0xd9625a }],
     tail: [{ g: fzC(0.02, 0.03, 0.26, 6), p: [0, 0.12, 0], r: [-0.4, 0, 0], c: WHITE }],
-    legFL: fzLeg(0.3, 0.035, WHITE), legFR: fzLeg(0.3, 0.035, WHITE), legBL: fzLeg(0.3, 0.038, WHITE), legBR: fzLeg(0.3, 0.038, WHITE) }),
-    pivots: { head: [0, 0.52, 0.36], tail: [0, 0.44, -0.3], legFL: [0.08, 0.31, 0.22], legFR: [-0.08, 0.31, 0.22], legBL: [0.08, 0.31, -0.22], legBR: [-0.08, 0.31, -0.22] }, tint: ["body", "head", "tail", "legFL", "legFR", "legBL", "legBR"] },
+    legFL: fzLeg(0.36, 0.034, WHITE), legFR: fzLeg(0.36, 0.034, WHITE), legBL: fzLeg(0.36, 0.036, WHITE), legBR: fzLeg(0.36, 0.036, WHITE) }),
+    pivots: { head: [0, 0.58, 0.36], tail: [0, 0.5, -0.3], legFL: [0.08, 0.37, 0.22], legFR: [-0.08, 0.37, 0.22], legBL: [0.08, 0.37, -0.22], legBR: [-0.08, 0.37, -0.22] }, tint: ["body", "head", "tail", "legFL", "legFR", "legBL", "legBR"] },
   pig: { h: 0.7, walk: 0.7, run: 3, flee: 2.5, coats: [0xf2b6b0, 0xe9a39b, 0x3a2f2c, 0xd9a07a], quad: true, parts: () => ({
     body: [{ g: fzS(0.3), s: [1, 0.95, 1.6], p: [0, 0.42, 0], c: WHITE }],
     head: [{ g: fzS(0.19), s: [1, 0.95, 1], p: [0, 0.0, 0.05], c: WHITE }, { g: fzK(0.07, 0.12, 4), p: [0.12, 0.13, 0.03], r: [0.4, 0, -0.4], c: WHITE }, { g: fzK(0.07, 0.12, 4), p: [-0.12, 0.13, 0.03], r: [0.4, 0, 0.4], c: WHITE }],
