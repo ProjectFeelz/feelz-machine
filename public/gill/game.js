@@ -606,6 +606,22 @@ function chWall(g, x0, x1, z, H, T, holes, mat, tw, th, alongZ = false) {
   put(a, x1, 0, H);
 }
 // a steel window: frame, four panes, a concrete sill, and burglar bars; in a wall facing +z (rotate for the others)
+/* ---------- lights in the windows at night ----------
+   The window's dark inside is one shared material for the lit ones: by day it's the same dark as the rest, after dusk
+   it turns warm. The tower blocks' window bands get a second picture laid over them, a few of their windows lit. */
+const CH_NIGHT = { mats: [], bands: [] };
+function chLitMat() { return chMat("winLit", () => { const m = new THREE.MeshBasicMaterial({ color: 0x241d18 }); CH_NIGHT.mats.push(m); return m; }); }
+function chBandLit(kind) {
+  return chCanvasTex("bandlit" + kind, 512, 512, (g, w, h) => { const r = chRnd(kind.length * 31 + 7); g.fillStyle = "#000"; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { if (r() > 0.3) continue; const cx = i * 128, cy = j * 128, c = ["#ffd9a0", "#ffe9c4", "#fff3d6", "#ffc98a"][Math.floor(r() * 4)]; g.fillStyle = c;
+      if (kind === "curtain") g.fillRect(cx + 8, cy + 14, 52 + r() * 50, 108); else g.fillRect(cx + 26, cy + 30, 76, 70); } });
+}
+function nightWindowsTick() {
+  const night = typeof DAY === "undefined" || DAY.light == null ? 0 : Math.max(0, Math.min(1, (0.55 - DAY.light) / 0.35));
+  if (CH_NIGHT.last !== undefined && Math.abs(CH_NIGHT.last - night) < 0.02) return; CH_NIGHT.last = night;
+  for (const m of CH_NIGHT.mats) m.color.setRGB(0.14 + 0.86 * night, 0.11 + 0.72 * night, 0.09 + 0.45 * night).convertSRGBToLinear();
+  for (const m of CH_NIGHT.bands) m.emissiveIntensity = 1.3 * night;
+}
 function chWindow(W, Hh, o = {}) {
   const g = new THREE.Group(), steel = chMat("steel" + (o.frame || 0x2b2b2e), () => new THREE.MeshStandardMaterial({ color: o.frame || 0x2b2b2e, roughness: 0.45, metalness: 0.5 }));
   const glass = chMat("glass", () => new THREE.MeshStandardMaterial({ color: 0x9fc4d6, roughness: 0.05, metalness: 0.3, transparent: true, opacity: 0.55 }));
@@ -613,7 +629,9 @@ function chWindow(W, Hh, o = {}) {
   const p = new THREE.Mesh(new THREE.PlaneGeometry(W, Hh), glass); p.position.z = -0.05; g.add(p);
   const cu = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.48, Hh * 0.95), curtain); cu.position.set(-W * 0.26, 0, -0.12); g.add(cu);
   const cu2 = cu.clone(); cu2.position.x = W * 0.26; g.add(cu2);
-  const inside = new THREE.Mesh(new THREE.PlaneGeometry(W, Hh), chMat("dark", () => new THREE.MeshBasicMaterial({ color: 0x241d18 }))); inside.position.z = -0.2; g.add(inside);
+  // about one window in three has its light on after dark (the same ones every night)
+  const lit = ((CH.winN = (CH.winN || 0) + 1) * 2654435761 >>> 0) % 100 < 32;
+  const inside = new THREE.Mesh(new THREE.PlaneGeometry(W, Hh), lit ? chLitMat() : chMat("dark", () => new THREE.MeshBasicMaterial({ color: 0x241d18 }))); inside.position.z = -0.2; g.add(inside);
   for (const [x, y, w, h] of [[0, Hh / 2, W + 0.06, 0.05], [0, -Hh / 2, W + 0.06, 0.05], [-W / 2, 0, 0.05, Hh], [W / 2, 0, 0.05, Hh], [0, 0, 0.035, Hh], [0, Hh * 0.12, W, 0.03]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.05), steel); b.position.set(x, y, -0.03); g.add(b); }
   const sill = chBox(W + 0.16, 0.06, 0.16, chMat("conc", () => new THREE.MeshStandardMaterial({ color: 0xb8b2a6, roughness: 0.9 }))); sill.position.set(0, -Hh / 2 - 0.04, 0.04); g.add(sill);
   if (o.bars !== false) { const bar = chMat("bars", () => new THREE.MeshStandardMaterial({ color: 0x1a1a1c, roughness: 0.4, metalness: 0.6 }));
@@ -753,7 +771,8 @@ function chSign(g, text, w, h, x, y, z, bg, ink, ry = 0) { const s = chBox(w, h,
   const f = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.06, h - 0.06), chSignMat(text, bg, ink)); f.position.set(x + Math.sin(ry) * 0.045, y, z + Math.cos(ry) * 0.045); f.rotation.y = ry; g.add(f); return s; }
 // a facade box: a block of storeys with window bands drawn on it (the bands line up with the floors)
 function chBandBox(w, h, d, floorH, bayW, kind, col) {
-  const mat = chMat("bandm" + kind + col, () => { const t = chBandTex(kind); return new THREE.MeshStandardMaterial({ map: t, color: col, roughness: kind === "curtain" ? 0.15 : 0.85, metalness: kind === "curtain" ? 0.35 : 0 }); });
+  const mat = chMat("bandm" + kind + col, () => { const t = chBandTex(kind), e = chBandLit(kind).clone(); e.needsUpdate = true; e.wrapS = e.wrapT = THREE.RepeatWrapping; e.repeat.set(0.25, 0.25);
+    const m = new THREE.MeshStandardMaterial({ map: t, color: col, roughness: kind === "curtain" ? 0.15 : 0.85, metalness: kind === "curtain" ? 0.35 : 0, emissive: 0xffffff, emissiveMap: e, emissiveIntensity: 0 }); CH_NIGHT.bands.push(m); return m; });
   const m = chBox(w, h, d, mat, bayW, floorH); return m;
 }
 function chFlatRoof(g, W, D, y, o = {}) {
@@ -1261,7 +1280,12 @@ function codeBuilding(name, x, z, ht, foot) {
   if (!CODE_BLD[name]) return null;
   const v = Math.abs(Math.floor(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453)) % 4, key = name + "|" + v + "|" + Math.round(foot * 10) + "|" + Math.round(ht * 10);
   let t = CB_CACHE.get(key);
-  if (!t) { const r = chRnd((name.length * 9973 + v * 7919 + 17) % 2147483646 + 1); for (let i = 0; i < 3; i++) r(); t = chMerge(CODE_BLD[name](r, foot, ht)); t.userData.code = name; CB_CACHE.set(key, t); }
+  if (!t) { const r = chRnd((name.length * 9973 + v * 7919 + 17) % 2147483646 + 1); for (let i = 0; i < 3; i++) r();
+    const g = CODE_BLD[name](r, foot, ht);
+    // where its doors are (and which way each faces), before the pieces are merged away
+    const doors = []; g.updateMatrixWorld(true);
+    g.traverse(o => { if (o.userData && o.userData.door) { const p = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld), d = new THREE.Vector3(0, 0, 1).transformDirection(o.matrixWorld); doors.push({ x: p.x, y: p.y, z: p.z, dx: d.x, dz: d.z }); } });
+    t = chMerge(g); t.userData.code = name; t.userData.doors = doors; CB_CACHE.set(key, t); }
   return t;
 }
 
@@ -1476,7 +1500,9 @@ function thinLine(points, tol = 0.25) {
   const keep = new Uint8Array(points.length); keep[0] = keep[points.length - 1] = 1;
   const st = [[0, points.length - 1]];
   while (st.length) { const [a, b] = st.pop(); if (b - a < 2) continue; const [ax, az] = points[a], [bx, bz] = points[b], vx = bx - ax, vz = bz - az, L = Math.hypot(vx, vz) || 1e-9;
-    let worst = -1, wd = tol; for (let i = a + 1; i < b; i++) { const d = Math.abs((points[i][0] - ax) * vz - (points[i][1] - az) * vx) / L; if (d > wd) { wd = d; worst = i; } }
+    // a road that comes back round to where it started (a ring road) has its ends on one spot: there the distance is
+    // from that spot, not from a line between them, or the whole loop thinned away to nothing and the road wasn't drawn
+    let worst = -1, wd = tol; for (let i = a + 1; i < b; i++) { const d = L < 1e-6 ? Math.hypot(points[i][0] - ax, points[i][1] - az) : Math.abs((points[i][0] - ax) * vz - (points[i][1] - az) * vx) / L; if (d > wd) { wd = d; worst = i; } }
     if (worst > 0) { keep[worst] = 1; st.push([a, worst], [worst, b]); } }
   return points.filter((_, i) => keep[i]);
 }
@@ -1818,14 +1844,16 @@ async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = fals
   if (NATURAL_H[name]) height = Math.min(height, NATURAL_H[name] * (0.92 + ((x * 7 + z * 13) % 1 + 1) % 1 * 0.16));
   if (!force && (ridgeAt(x, z) > 0.3 || ridgeAt(x - 8, z - 8) > 0.6 || ridgeAt(x + 8, z + 8) > 0.6 || ridgeAt(x - 8, z + 8) > 0.6 || ridgeAt(x + 8, z - 8) > 0.6)) return;
   // a building made in code: one of its looks, picked by where it stands; else the model, in full detail close up when there is one
-  let src = null; try { if (CODE_BLD[name]) { const gm = GG_MODEL[name] || [name, 6, 12]; src = codeBuilding(name, x, z, gm[1], gm[2]); } } catch (e) { console.warn("code building", name, e); }
+  // A code-built one is made in real metres to fit the plot it stands on (so a door is a door's height next to Koda),
+  // not made at one size and shrunk to fit.
+  let src = null, real = false; try { if (CODE_BLD[name]) { const gm = GG_MODEL[name] || [name, 6, 12], fb = Math.max(6, Math.round(Math.min(maxFoot, gm[2] * 1.2) / 2) * 2); src = codeBuilding(name, x, z, Math.max(height, gm[1]), fb); real = !!src; } } catch (e) { console.warn("code building", name, e); }
   if (!src) src = (hi && await staticModel("hi:" + name)) || await staticModel(name);
   if (!src) return;
   const m = src.clone(true);
   m.rotation.y = freeYaw ? yaw : Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2);
   const box = new THREE.Box3().setFromObject(m);
   const size = box.getSize(new THREE.Vector3());
-  const k = Math.min(height / Math.max(0.001, size.y), maxFoot / Math.max(0.001, size.x, size.z));
+  const k = real ? Math.max(0.92, Math.min(1, maxFoot / Math.max(0.001, size.x, size.z))) : Math.min(height / Math.max(0.001, size.y), maxFoot / Math.max(0.001, size.x, size.z));
   m.scale.setScalar(k);
   const box2 = new THREE.Box3().setFromObject(m);
   const c = box2.getCenter(new THREE.Vector3());
@@ -2619,6 +2647,21 @@ const GG_MODEL = { rdp: ["rdp", 5.3, 11.3], rdp2: ["rdp2", 5.8, 12.5], matchbox:
 // how big a building is laid out: its own size, or its plot's when the plot is bigger (a mall on a big site)
 const ggFoot = (foot, h) => h.plot ? Math.min(foot, h.plot - 0.8) : Math.max(foot, Math.max(h.w || 0, h.d || 0));   // a home on a tidy grid fits its plot
 const GG_HOUSES = GG ? GG.towns.flatMap(t => t.houses.map(h => ({ ...h, town: t.id, made: null, busy: false }))) : [];
+/* Container tuck shops belong in the townships, one to a street block. On a shopping or market block a tuck shop
+   becomes a spaza (a brick corner shop that fits the same plot), and each township gets one tuck shop per
+   TUCK.CELL metres square, made from the house nearest that square's middle. Rules (tweak here):
+   TUCK.HOMES the township house kinds that can turn into a tuck shop; TUCK.CELL the size of a street block; TUCK.MIN houses a block needs. */
+if (GG) { const TUCK = { HOMES: new Set(["rdp", "rdp2", "matchbox"]), CELL: 80, MIN: 6 }, bt = {};
+  for (const t of GG.towns) for (const b of t.blocks) bt[b.id] = b.type;
+  for (const h of GG_HOUSES) if (h.type === "tuckshop" && bt[h.block] !== "township") h.type = "spaza";
+  const cells = {};
+  for (const h of GG_HOUSES) if (bt[h.block] === "township" && TUCK.HOMES.has(h.type)) (cells[h.block + ":" + Math.floor(h.x / TUCK.CELL) + ":" + Math.floor(h.z / TUCK.CELL)] ||= []).push(h);
+  for (const [k, list] of Object.entries(cells)) {
+    if (list.length < TUCK.MIN) continue;
+    const [, cx, cz] = k.split(":").map(Number), mx = (cx + 0.5) * TUCK.CELL, mz = (cz + 0.5) * TUCK.CELL;
+    const h = list.reduce((a, b) => Math.hypot(b.x - mx, b.z - mz) < Math.hypot(a.x - mx, a.z - mz) ? b : a);
+    h.type = "tuckshop"; h.forSale = false; h.price = null;
+  } }
 // Corridor Key: the real houses stand close round you (the closest in full detail on a computer); past them, out to
 // the haze, each house is a picture of itself on a box (see game_corridor.js), so the city reaches the horizon
 // for a handful of draws.
@@ -5736,7 +5779,9 @@ function settle() {
   keepApart();
   const g = groundAt(koda.pos.x, koda.pos.z);
   if (g === MUD) { if (koda.pos.y <= terrainAt(koda.pos.x, koda.pos.z) + 0.05) startSink(); else air = { vy: 0, speed: 3, kick: false, fall: true }; return; }
-  if (koda.pos.y > g + 0.05) { air = { vy: 0, speed: koda.moving ? 4 : 0, kick: false, fall: true }; return; }
+  // running down a hill or a step he keeps his feet on the ground (only a real drop, off a roof or a wall, is a fall),
+  // so going downhill doesn't flick between falling and landing every step and shake the view
+  if (koda.pos.y > g + 0.9) { air = { vy: 0, speed: koda.moving ? 4 : 0, kick: false, fall: true }; return; }
   koda.pos.y = g;
   // Remember solid ground a step back from any mud, to come back to after a dunk.
   const x = koda.pos.x, z = koda.pos.z;
@@ -6593,7 +6638,9 @@ function drawRadar(dt) {
   const spd = Math.hypot(RV.vx, RV.vz), ahead = Math.min(1, spd / 3);
   const RC = { x: koda.pos.x + RV.vx * 2 * ahead, z: koda.pos.z + RV.vz * 2 * ahead };
   const S2 = radarCv.width, R0 = S2 / 2, range = 42 + Math.min(70, spd * 1.4), k = (R0 - 4) / range;
-  radarYaw = angleLerp(radarYaw, cam.heading, Math.min(1, dt * 6));
+  // up on the radar is the way the camera really looks, in every view (Distance swings round behind the car too)
+  const cd = camera.getWorldDirection(drawRadar.cd || (drawRadar.cd = new THREE.Vector3())), cl = Math.hypot(cd.x, cd.z);
+  radarYaw = angleLerp(radarYaw, cl > 0.15 ? Math.atan2(cd.x, cd.z) : cam.heading, Math.min(1, dt * 6));
   rc.setTransform(1, 0, 0, 1, 0, 0);
   rc.clearRect(0, 0, S2, S2);
   rc.save();
@@ -11113,7 +11160,7 @@ const HOVER = 0.42;   // how high a car floats: low enough that its underglow li
 // Every car its own paint: light bodies take a colour, coloured ones turn round the wheel.
 // Taxis are mostly the white you know.
 // No plain greys: a grey car reads as an unfinished model, so silver is the palest it gets.
-const CAR_PAINTS = ["#e8d6a8", "#d9c08a", "#b9c4d0", "#5a6270", "#b3121c", "#e0452b", "#1e3a8a", "#2f6fd6",
+const CAR_PAINTS = ["#e8d6a8", "#d9c08a", "#b9c4d0", "#b3121c", "#e0452b", "#1e3a8a", "#2f6fd6",
   "#0f5132", "#2e7d32", "#f2b544", "#ffd84d", "#6b2b7a", "#d1c3a1", "#7d1d2c", "#38bdf8", "#ff7a1a", "#5c3d2e", "#ff5d8f", "#14b8a6"];
 const WARM_WHITES = ["#f3ead6", "#efe2c6", "#f6efe0", "#e9dcc0", "#f1e6cf"];
 function paintCar(m, kind, paint) {
@@ -11449,7 +11496,7 @@ async function makeCar(kind, paint) {
   const g = new THREE.Group(); g.add(body);
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(kind.len * 0.42, kind.len * 0.95), glowMat); glow.rotation.x = -Math.PI / 2; glow.position.y = -HOVER + 0.05; g.add(glow);
   scene.add(g);
-  const car = { g, body, glow, kind, paint: paint || null, t: Math.random() * 10, v: 0, yaw: 0, roll: 0, pitch: 0 };
+  const car = { g, body, glow, kind, paint: paint || null, t: Math.random() * 10, v: 0, yaw: 0, roll: 0, pitch: 0, hw: Math.max(0.5, (b2.max.x - b2.min.x) / 2) };   // its real half width, for bumping into other cars
   if (kind.ride) { glow.scale.set(0.8, 0.7, 1); }   // a bike hovers like the cars, with a slimmer glow under it
   if (!phone) { try { fitCabin(car); } catch (e) { /* no cabin, still a car */ } }
   if (!car.kind.ride && !OPEN_CARS.has(car.kind.m)) { try { glassBoxes(car); } catch (e) { /* the old window guess stays */ } }
@@ -11958,7 +12005,7 @@ function walkersNear(x, z, r) {
    aside and stops against other cars. */
 function carsSolid() {
   const cars = TRAFFIC.filter(c => c.g.visible).concat(PARKED_CARS);
-  const me = driving ? { x: koda.pos.x, z: koda.pos.z, yaw: driving.yaw, L: driving.kind.len / 2, W: driving.kind.len * 0.22 } : null;
+  const me = driving ? { x: koda.pos.x, z: koda.pos.z, yaw: driving.yaw, L: driving.kind.len / 2, W: driving.hw || driving.kind.len * 0.22 } : null;
   for (const c of cars) {
     const x = c.g.position.x, z = c.g.position.z, yaw = c.g.rotation.y, L = c.kind.len / 2 + 0.3, W = c.kind.len * 0.22 + 0.3;
     if (Math.abs(x - koda.pos.x) > 30 || Math.abs(z - koda.pos.z) > 30) continue;
@@ -11975,7 +12022,16 @@ function carsSolid() {
       if (p === koda && driving) continue;
       if (out(p.pos) && p === koda) koda.pos.y = Math.max(koda.pos.y, groundAt(koda.pos.x, koda.pos.z));
     }
-    if (me) out(koda.pos, me.W);   // the car you drive against this one
+    if (me) {   // the car you drive against this one: both as their real boxes (length and width from the models), pushed apart along the shallowest side
+      const oL = c.kind.len / 2, oW = c.hw || c.kind.len * 0.22, ms = Math.sin(me.yaw), mc = Math.cos(me.yaw), dx = koda.pos.x - x, dz = koda.pos.z - z;
+      let best = null;
+      for (const [ax, az] of [[ms, mc], [mc, -ms], [sy, cy], [cy, -sy]]) {
+        const rMe = me.L * Math.abs(ax * ms + az * mc) + me.W * Math.abs(ax * mc - az * ms), rO = oL * Math.abs(ax * sy + az * cy) + oW * Math.abs(ax * cy - az * sy);
+        const d = dx * ax + dz * az, o = rMe + rO - Math.abs(d); if (o <= 0) { best = null; break; }
+        if (!best || o < best.o) best = { o, ax: ax * Math.sign(d || 1), az: az * Math.sign(d || 1) };
+      }
+      if (best) { koda.pos.x += best.ax * best.o; koda.pos.z += best.az * best.o; }
+    }
   }
   if (me) {
     // People in the way of the car you're driving step aside.
@@ -13338,6 +13394,24 @@ BOOTLOG("game_street.js");
    money as everything else: Feelz credits when signed in, the cash on this device otherwise.
    The server sets every price (supabase/gill_street.sql); these only show them. */
 const STREET_PRICE = { fuel: 12, vetkoek: 15, mango: 10, cooldrink: 12, treat: 25, seeds: 20, bus: 25, taxi: 60, train: 35 };   // fares as the server charges them (supabase gill_fares_jobs.sql)
+/* ---------- the receipt: every purchase says what you bought, what it cost and what's left ----------
+   A card at the top of the screen, over everything (the phone's browser and the shop panel too), for a few seconds,
+   and the wallet in the browser's address bar updates with it. */
+const RECEIPT = { el: null, t: 0 };
+function receipt(what, cost) {
+  if (!RECEIPT.el) { const el = document.createElement("div"); el.style.cssText = "position:fixed;top:max(14px,env(safe-area-inset-top));left:50%;transform:translateX(-50%) translateY(-120%);z-index:200;pointer-events:none;background:#14101f;border:2px solid #f6d36b;border-radius:16px;padding:12px 20px;color:#fff;font:600 15px Inter,Arial,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.6);transition:transform .25s ease;min-width:min(340px,90vw);text-align:center"; document.body.appendChild(el); RECEIPT.el = el; }
+  RECEIPT.el.innerHTML = `<div style="font:900 12px Inter,Arial;letter-spacing:.2em;color:#f6d36b">PAID</div><div style="font:800 18px Inter,Arial;margin:4px 0 2px">${wesc(what)}</div><div><span style="color:#ff8a8a;font-weight:900">-${money(cost)}</span> · <span style="color:#cfc8e8">${money(wallet())} left</span></div>`;
+  RECEIPT.el.style.transform = "translateX(-50%) translateY(0)";
+  clearTimeout(RECEIPT.t); RECEIPT.t = setTimeout(() => { RECEIPT.el.style.transform = "translateX(-50%) translateY(-140%)"; }, 3200);
+  try { if (WEB.open) { const w = WEB.el.querySelector(".addr .wal"); if (w) w.textContent = "Wallet " + money(wallet()); } } catch (e) { }
+}
+const STREET_NAME = { fuel: "Fuel" };
+// the other tills (materials, homes, cars, the market, property, shop counters): a receipt from what the wallet lost
+{ const BUY_RPC = { gill_buy: "Building materials", gill_buy_home: "Your new home", gill_buy_car: "Your new car", gill_market_buy: "From the market", gill_buy_property: "Your property", gill_shop_buy: "From the shop" };
+  if (ONLINE && ONLINE.rpc) { const _rpc = ONLINE.rpc.bind(ONLINE);
+    // (a till's call is awaited as it is, so it runs once: the receipt waits on that same promise)
+    ONLINE.rpc = function (name, args) { if (!BUY_RPC[name]) return _rpc(name, args); const before = wallet(), p = Promise.resolve(_rpc(name, args));
+      p.then(r => setTimeout(() => { try { if (r && !r.error && wallet() < before) receipt(BUY_RPC[name], before - wallet()); } catch (e) { } }, 60), () => { }); return p; }; } }
 async function streetBuy(item, qty = 1) {
   const cost = (STREET_PRICE[item] || 0) * qty;
   if (wallet() < cost) { toast("Not enough credits. Take a job from the BAG.", 2.5); return false; }
@@ -13345,12 +13419,13 @@ async function streetBuy(item, qty = 1) {
     try {
       const { data, error } = await ONLINE.rpc("gill_street_buy", { p_item: item, p_qty: qty });
       if (error || !data) { if (!missingFn(error)) { toast(error && /Not enough/.test(error.message) ? "Not enough credits." : "Couldn't pay just now. Try again.", 2.5); return false; } }
-      else { credits = data.credits; drawInventory(); drawHotbar(); return true; }
+      else { credits = data.credits; drawInventory(); drawHotbar(); receipt(streetLabel(item, qty), cost); return true; }
     } catch (e) { toast("Couldn't pay just now. Try again.", 2.5); return false; }
   }
-  life.coins = Math.max(0, (life.coins || 0) - cost); lifeSave(); drawHotbar();
+  life.coins = Math.max(0, (life.coins || 0) - cost); lifeSave(); drawHotbar(); receipt(streetLabel(item, qty), cost);
   return true;
 }
+function streetLabel(item, qty) { const n = STREET_NAME[item] || String(item).replace(/[-_]/g, " ").replace(/^./, c => c.toUpperCase()); return item === "fuel" ? `Fuel, ${qty * 10}% of a tank` : (qty > 1 ? qty + " × " : "") + n; }
 
 /* A small panel for choosing what to buy: a title, a line, and up to four choices. Works with a
    tap, the number keys, or a controller (A, X, Y for the choices, B to close). */
@@ -14942,8 +15017,8 @@ BOOTLOG("game_fly.js");
    Plane:  RT (or W / up) is the throttle, LT (S / down) the brakes. Past take-off speed, the
            left stick (or the arrow keys) flies it: left and right bank and turn, up and down
            pitch the nose. Too slow in the air and it sinks. Touch down gently to land.
-   Heli:   the left stick (WASD) moves it, RT (Space) climbs, LT (C) comes down, and it turns to
-           face where it's going. It can hover anywhere and land anywhere.
+   Heli:   flown like a flight game or a drone: the left stick flies forward and turns (WASD), the right stick
+           slides sideways and climbs (Q/E), RT (Space) climbs, LT (C) comes down. It hovers and lands anywhere.
    V switches between the chase view and the cockpit. ACTION gets out, on the ground only.
    Buildings are solid: fly into one and you bounce off it and lose a heart. */
 const AIR_KINDS = {
@@ -15001,7 +15076,7 @@ function boardCraft(c) {
   if (typeof warpFx === "function") warpFx(c.x, c.y, c.z);
   pushMsg("note", c.kind === "plane"
     ? `In the ${c.K.name}. ${padLive() ? "RT is the throttle, LT the brakes; past take-off speed, the stick flies it." : "W for throttle, S for brakes; past take-off speed, the arrow keys fly it."} V for the cockpit. ACTION gets out once you've landed.`
-    : `In the ${c.K.name}. ${padLive() ? "RT climbs, LT comes down, the stick moves it." : "Space climbs, C comes down, WASD moves it."} V for the cockpit. ACTION gets out once you've landed.`, 6);
+    : `In the ${c.K.name}. ${padLive() ? "Left stick flies forward and turns, right stick slides sideways and climbs (RT and LT climb and sink too)." : "W/S fly forward and back, A/D turn, Q/E slide sideways, Space climbs, C comes down."} V for the cockpit. ACTION gets out once you've landed.`, 6);
   flyHud(true);
 }
 function leaveCraft() {
@@ -15027,7 +15102,11 @@ function flyInput() {
     up: Math.max(p ? pad.rt || 0 : 0, k("Space") ? 1 : 0, typeof flyBtn !== "undefined" && flyBtn.up ? 1 : 0),
     down: Math.max(p ? pad.lt || 0 : 0, k("KeyC") || k("ControlLeft") ? 1 : 0, typeof flyBtn !== "undefined" && flyBtn.down ? 1 : 0),
     mx: sx || (k("KeyD") ? 1 : 0) - (k("KeyA") ? 1 : 0) || (touch ? touch.x : 0),
-    mz: -(sy || (k("KeyS") ? 1 : 0) - (k("KeyW") ? 1 : 0)) || (touch ? -touch.z : 0)
+    mz: -(sy || (k("KeyS") ? 1 : 0) - (k("KeyW") ? 1 : 0)) || (touch ? -touch.z : 0),
+    // the helicopter's second stick (the right one): sideways and up/down, like a drone or a flight sim's "mode 2"
+    rx: p && Math.abs(pad.rx || 0) > 0.18 ? pad.rx : (k("KeyE") ? 1 : 0) - (k("KeyQ") ? 1 : 0),
+    ry: p && Math.abs(pad.ry || 0) > 0.18 ? -pad.ry : 0,
+    yawK: (k("ArrowRight") ? 1 : 0) - (k("ArrowLeft") ? 1 : 0), fwdK: (k("ArrowUp") ? 1 : 0) - (k("ArrowDown") ? 1 : 0)
   };
 }
 const flyBtn = { up: false, down: false };
@@ -15058,20 +15137,21 @@ function flyStep(dt) {
     }
     c.vx = Math.sin(c.yaw) * c.v * Math.cos(c.pitch); c.vz = Math.cos(c.yaw) * c.v * Math.cos(c.pitch);
   } else {
-    // the helicopter: climbs and sinks, moves where the stick points (from the camera's view), turns to face it
+    /* the helicopter, flown the way flight games and drones do it, so the view never fights you:
+         left stick   up/down flies forward and back, left/right turns the nose (A/D or the arrows on a keyboard)
+         right stick  left/right slides sideways (Q/E), up/down climbs and sinks; RT and LT (Space and C) climb and sink too
+       everything eases in and out: the turn builds up and settles, the speed carries, the body tilts into it gently */
     c.rotor = Math.min(1, c.rotor + dt * (FLY.on === c ? 0.8 : -0.5));
-    const lift = c.rotor >= 1 ? (I.up - I.down) * 9 : 0;
-    c.vy += (lift - c.vy) * Math.min(1, dt * 2.5);
-    const ca = cam.heading - Math.PI, cs = Math.cos(ca), sn = Math.sin(ca);
-    let wx = I.mx * cs + I.mz * sn, wz = -I.mx * sn + I.mz * cs;
-    if (FLY.cockpit) { c.yaw -= I.mx * 1.2 * dt; wx = Math.sin(c.yaw) * I.mz; wz = Math.cos(c.yaw) * I.mz; }   // from the seat: the stick turns and pushes ahead
-    if (c.ground) { wx = 0; wz = 0; }
-    const want = Math.hypot(wx, wz) > 0.05 ? c.K.top : 0;
-    c.vx += (wx * want - c.vx) * Math.min(1, dt * 1.2); c.vz += (wz * want - c.vz) * Math.min(1, dt * 1.2);
-    const sp = Math.hypot(c.vx, c.vz);
-    if (!FLY.cockpit && sp > 2) c.yaw = angleLerp(c.yaw, Math.atan2(c.vx, c.vz), Math.min(1, dt * 1.5));
-    const fwd = c.vx * Math.sin(c.yaw) + c.vz * Math.cos(c.yaw), side = c.vx * Math.cos(c.yaw) - c.vz * Math.sin(c.yaw);
-    c.pitch += (-fwd / c.K.top * 0.25 - c.pitch) * Math.min(1, dt * 2); c.roll += (side / c.K.top * 0.25 - c.roll) * Math.min(1, dt * 2);
+    const climb = clamp(I.up - I.down + I.ry, -1, 1), lift = c.rotor >= 1 ? climb * 8 : 0;
+    c.vy += (lift - c.vy) * Math.min(1, dt * 2);
+    const turn = clamp(I.mx || I.yawK, -1, 1), ahead = clamp(I.mz || I.fwdK, -1, 1), slide = clamp(I.rx, -1, 1);
+    c.yawV = (c.yawV || 0) + ((c.ground ? 0 : -turn * 1.3) - (c.yawV || 0)) * Math.min(1, dt * 3);
+    c.yaw += c.yawV * dt;
+    const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw), want = c.ground ? 0 : c.K.top;
+    const tvx = (fx * ahead * (ahead < 0 ? 0.5 : 1) + fz * slide * 0.6) * want, tvz = (fz * ahead * (ahead < 0 ? 0.5 : 1) - fx * slide * 0.6) * want;
+    c.vx += (tvx - c.vx) * Math.min(1, dt * 0.9); c.vz += (tvz - c.vz) * Math.min(1, dt * 0.9);
+    const fwd = c.vx * fx + c.vz * fz, side = c.vx * fz - c.vz * fx;
+    c.pitch += (-fwd / c.K.top * 0.22 - c.pitch) * Math.min(1, dt * 1.8); c.roll += (side / c.K.top * 0.22 - c.yawV * 0.08 - c.roll) * Math.min(1, dt * 1.8);
     if (c.ground && c.vy > 0.5) c.ground = false;
     if (c.disc) c.disc.rotation.z += dt * 40 * c.rotor;
   }
@@ -15946,13 +16026,29 @@ function fuelCard(level, st) {
   const d = Math.round(Math.hypot(st.x - koda.pos.x, st.z - koda.pos.z) / 10) * 10, out = level <= 0.02;
   FUELCARD.el.innerHTML = `<div style="font:900 18px Inter,Arial,sans-serif;color:${out ? "#ff6b5b" : "#f2b544"};letter-spacing:.06em">\u26fd ${out ? "FUEL IS FINISHED" : "FUEL IS LOW"}</div>
     <div style="margin:6px 0 12px;font-weight:600">${out ? "The tank is empty." : "Under a third of a tank left."} The nearest filling station is ${d} m away.</div>
-    <div style="display:flex;gap:8px"><button data-f="go" style="flex:1;padding:10px;border-radius:10px;border:0;background:#f2b544;color:#1a1204;font:900 14px Inter,Arial">Route me there</button>
-    <button data-f="no" style="flex:1;padding:10px;border-radius:10px;border:1px solid #f2b54488;background:transparent;color:#fff3d6;font:800 14px Inter,Arial">Keep my route</button></div>`;
-  FUELCARD.el.style.display = "block";
-  FUELCARD.el.onclick = e => { const b = e.target.closest("button"); if (!b) return; FUELCARD.el.style.display = "none";
-    if (b.dataset.f === "go") { if (!(WAYPOINT && WAYPOINT.label === "FUEL")) FUELCARD.prev = WAYPOINT; WAYPOINT = { x: st.x, z: st.z, label: "FUEL" }; } };
+    <div style="display:flex;gap:8px"><button data-f="go" style="flex:1;padding:10px;border-radius:10px;border:3px solid #fff3d6;background:#f2b544;color:#1a1204;font:900 14px Inter,Arial">Route me there<div style="font:700 11px Inter,Arial;opacity:.75;margin-top:2px">Enter · A</div></button>
+    <button data-f="no" style="flex:1;padding:10px;border-radius:10px;border:3px solid #f2b54455;background:transparent;color:#fff3d6;font:800 14px Inter,Arial">Keep my route<div style="font:700 11px Inter,Arial;opacity:.75;margin-top:2px">Esc · B</div></button></div>`;
+  FUELCARD.el.style.display = "block"; FUELCARD.st = st; FUELCARD.sel = 0; fuelCardSel(0);
+  FUELCARD.el.onclick = e => { const b = e.target.closest("button"); if (b) fuelCardPick(b.dataset.f); };
   clearTimeout(FUELCARD.t); FUELCARD.t = setTimeout(() => { if (FUELCARD.el) FUELCARD.el.style.display = "none"; }, 14000);
 }
+// The card answers to the keyboard and a controller too, not just the mouse: Enter or A takes the route, Esc or B
+// keeps yours; the arrows or the d-pad move between the two buttons, and Enter or A presses the lit one.
+const fuelCardOpen = () => !!(FUELCARD.el && FUELCARD.el.style.display === "block");
+function fuelCardSel(i) { FUELCARD.sel = i; if (!FUELCARD.el) return; FUELCARD.el.querySelectorAll("button").forEach((b, k) => b.style.borderColor = k === i ? "#fff3d6" : "#f2b54455"); }
+function fuelCardPick(f) {
+  if (!fuelCardOpen()) return; FUELCARD.el.style.display = "none"; const st = FUELCARD.st;
+  if (f === "go" && st) { if (!(WAYPOINT && WAYPOINT.label === "FUEL")) FUELCARD.prev = WAYPOINT; WAYPOINT = { x: st.x, z: st.z, label: "FUEL" }; }
+}
+addEventListener("keydown", e => { if (!fuelCardOpen()) return;
+  if (e.key === "Enter") { e.preventDefault(); e.stopImmediatePropagation(); fuelCardPick(FUELCARD.sel ? "no" : "go"); }
+  else if (e.key === "Escape" || e.key === "Backspace") { e.preventDefault(); e.stopImmediatePropagation(); fuelCardPick("no"); }
+  else if (e.key === "Tab") { e.preventDefault(); e.stopImmediatePropagation(); fuelCardSel(FUELCARD.sel ? 0 : 1); } }, true);
+{ let prev = []; const tick = () => { requestAnimationFrame(tick); if (!fuelCardOpen()) { prev = []; return; } const g = typeof getPad === "function" && getPad(); if (!g) return;
+    const on = i => !!(g.buttons[i] && (g.buttons[i].pressed || g.buttons[i].value > 0.5)), hit = i => on(i) && !prev[i];
+    if (hit(14)) fuelCardSel(0); if (hit(15)) fuelCardSel(1);
+    if (hit(0)) fuelCardPick(FUELCARD.sel ? "no" : "go"); else if (hit(1)) fuelCardPick("no");
+    prev = g.buttons.map((b, i) => on(i)); }; requestAnimationFrame(tick); }
 function fuelGuide() {
   const c = typeof carDriving === "function" && carDriving() && GILL_CARS.driving; if (!c || c.kind.ride) return;
   const f = c.fuel ?? 1;
@@ -16442,6 +16538,14 @@ function intLayout(h) {
 function intPads(h) {
   if (h.pads) return h.pads;   // a bunker: the ring sits on its hatch
   const b = h.made; if (!b) return null;
+  // a code-built building knows where its front door is: the mat goes right in front of that door
+  const cd = b.mesh && b.mesh.userData && b.mesh.userData.doors;
+  if (cd && cd.length) {
+    const fr = cd.filter(d => d.y < 0.6).sort((p, q) => q.dz - p.dz || q.z - p.z)[0] || cd[0], m = b.mesh;
+    m.updateMatrixWorld(true);
+    const at = m.localToWorld(new THREE.Vector3(fr.x + fr.dx * 0.75, fr.y, fr.z + fr.dz * 0.75)), dir = new THREE.Vector3(fr.dx, 0, fr.dz).transformDirection(m.matrixWorld);
+    return { front: { x: at.x, z: at.z }, back: null, yaw: Math.atan2(dir.x, dir.z) };
+  }
   // square to the walls (the house is set down square to the street), on its own ground: never on the road or
   // the pavement, never in another building. Close to the wall if the yard is small, slid along the wall if need be.
   const raw = h.yaw ?? ggFacing(h), yaw = Math.round(raw / (Math.PI / 2)) * (Math.PI / 2), fx = Math.round(Math.sin(yaw)), fz = Math.round(Math.cos(yaw));
@@ -16522,6 +16626,7 @@ function dkStrip(text, bg, ink) {
 }
 function doorKit(style = "panel", o = {}) {
   const g = new THREE.Group(), open = o.open !== false, seed = o.seed || 1, sw = o.swing || 1, holeCol = o.hole ?? 0x15110e, hz = o.holeZ;
+  g.userData.door = true;   // the code-built buildings find their own doors by this, to put the doormat at the real one
   const holeMat = () => dkMat("hole" + holeCol, () => new THREE.MeshBasicMaterial({ color: holeCol, toneMapped: false }));
   const woods = [0x6b4428, 0x8a5a32, 0x4a2f1c, 0x2f4a3a, 0x7a1f2b, 0x1f3a5a, 0xe8e2d4];
   if (style === "panel" || style === "trellis") {
@@ -19738,7 +19843,8 @@ async function stallsBuild() {
     const yaw = h.yaw ?? ggFacing(h), fx = Math.sin(yaw), fz = Math.cos(yaw), sx = fz, sz = -fx, turned = Math.round(yaw / (Math.PI / 2)) % 2 !== 0;
     const hd = ((turned ? h.w : h.d) || 10) / 2, hw = ((turned ? h.d : h.w) || 10) / 2;
     for (let i = 0; i < n; i++) { const side = (i - (n - 1) / 2) * 4.5 + (hw * 0.3) * (i % 2 ? 1 : -1), x = h.x + fx * (hd + 2.8) + sx * side, z = h.z + fz * (hd + 2.8) + sz * side, k = STALLS.KINDS[Math.floor(r() * STALLS.KINDS.length)];
-      jobs.push(placeThing(k, x, z, yaw + Math.PI, k === "stall" ? 3.2 : 2.2, { walk: true, pad: 0.3 })); }
+      const face = ggFacing({ x, z, town: h.town, rot: Math.round(yaw / (Math.PI / 2)) });   // its counter to the street it stands on
+      jobs.push(placeThing(k, x, z, face, k === "stall" ? 3.2 : 2.2, { walk: true, pad: 0.3 })); }
   }
   for (const t of GG.towns) for (const b of t.blocks.filter(b => b.type === "market")) for (let i = 0; i < STALLS.MARKET; i++) {
     const e = i % 4, u = 0.15 + r() * 0.7, x = e < 2 ? b.x + b.w * u : e === 2 ? b.x + 3 : b.x + b.w - 3, z = e === 0 ? b.z + 3 : e === 1 ? b.z + b.d - 3 : b.z + b.d * u, k = STALLS.KINDS[Math.floor(r() * STALLS.KINDS.length)];
@@ -20713,7 +20819,7 @@ function webShow(on, site) {
 }
 function webDraw() {
   if (!WEB.open) return; const S0 = SITES[WEB.site];
-  WEB.el.querySelector(".addr").innerHTML = `<b>${S0.host}</b>${WEB.page ? "/" + wesc(WEB.page.path) : ""}`;
+  WEB.el.querySelector(".addr").innerHTML = `<b>${S0.host}</b>${WEB.page ? "/" + wesc(WEB.page.path) : ""}<span class="wal" style="float:right;font-weight:800;color:#f6d36b">Wallet ${money(wallet())}</span>`;
   const tabs = WEB.el.querySelector(".tabs"); tabs.style.setProperty("--tabbg", S0.bg); tabs.style.setProperty("--tabfg", S0.fg);
   tabs.innerHTML = Object.entries(SITES).map(([k, s]) => `<button data-w="site" data-v="${k}" class="${WEB.site === k ? "on" : ""}">${s.name}</button>`).join("");
   const pg = WEB.el.querySelector(".page");
@@ -21651,7 +21757,7 @@ async function storeBuy(item, n) {
   const s = (STORE.state || []).find(x => x.item === item); if (!s) return false;
   if (STORE.server) { try { const { data, error } = await ONLINE.rpc("gill_store_buy", { p_item: item, p_qty: n }); if (error) { toast(error.message, 3); return false; } credits = data.credits; STORE.state = data.stock; drawInventory(); } catch (e) { toast("The till isn't answering. Try again.", 2.5); return false; } }
   else { if ((life.coins || 0) < s.buy * n) { toast("Not enough credits.", 2.5); return false; } life.coins -= s.buy * n; }
-  giveItem(item, n); popText("+" + n + " " + s.name.toUpperCase()); if (typeof sfxUnlock === "function") sfxUnlock(); return true;
+  giveItem(item, n); popText("+" + n + " " + s.name.toUpperCase()); if (typeof sfxUnlock === "function") sfxUnlock(); receipt(n + " × " + s.name, s.buy * n); return true;
 }
 async function storeSell(item, n) {
   const s = (STORE.state || []).find(x => x.item === item); if (!s || (life.items[item] || 0) < n) return false;
@@ -23257,7 +23363,7 @@ function raceSpots() {
   for (let t = 0; t < 400 && out.length < RACE.SPOTS; t++) {
     const r = big[Math.floor(rnd() * big.length)]; if (!r) break; const i = Math.floor(rnd() * (r.points.length - 1)), [ax, az] = r.points[i], [bx, bz] = r.points[i + 1];
     const x = (ax + bx) / 2, z = (az + bz) / 2; if (out.some(o => Math.hypot(o.x - x, o.z - z) < 700)) continue;
-    out.push({ x, z, id: out.length, yaw: Math.atan2(bx - ax, bz - az) });
+    out.push({ x, z, id: out.length, yaw: Math.atan2(bx - ax, bz - az), half: (r.width || 7) / 2 });
   }
   return (RACE.spots = out);
 }
@@ -23272,7 +23378,11 @@ function raceFlagTick() {
       const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
       for (const k of [-1, 1]) { const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 4, 8), new THREE.MeshStandardMaterial({ color: 0x222222 })); pole.position.set(k * 1.2, 2, 0); g.add(pole); }
       const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.3), new THREE.MeshStandardMaterial({ map: tex, side: THREE.DoubleSide })); flag.position.y = 3.4; g.add(flag);
-      const rd = roadDist(s.x, s.z), off = (rd.half || 4) + 2; g.position.set(s.x + Math.cos(s.yaw) * off, groundAt(s.x, s.z), s.z - Math.sin(s.yaw) * off); g.rotation.y = s.yaw; scene.add(g); s.g = g;
+      // on the verge beside the road, its banner turned to face the road so you read it driving past: the start of a race
+      const off = (s.half || 4) + 2.6, x = s.x + Math.cos(s.yaw) * off, z = s.z - Math.sin(s.yaw) * off;
+      const sc = document.createElement("canvas"); sc.width = 256; sc.height = 64; const q = sc.getContext("2d"); q.fillStyle = "#111"; q.fillRect(0, 0, 256, 64); q.fillStyle = "#ffd84d"; q.font = "900 30px Impact, Arial Black, sans-serif"; q.textAlign = "center"; q.textBaseline = "middle"; q.fillText("RACE START", 128, 34);
+      const st = new THREE.CanvasTexture(sc); st.colorSpace = THREE.SRGBColorSpace; const lab = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.6), new THREE.MeshBasicMaterial({ map: st, side: THREE.DoubleSide })); lab.position.y = 2.45; g.add(lab);
+      g.position.set(x, groundAt(x, z), z); g.rotation.y = s.yaw + Math.PI / 2; scene.add(g); s.g = g;
     } else if (d > 360 && s.g) { scene.remove(s.g); s.g = null; }
   }
 }
@@ -23403,13 +23513,13 @@ function walkInTick(dt) {
   if (!mayEnter(h)) return;   // a locked home: ACTION at the door says whose it is, or offers it for sale
   WALKIN.cool = 2; walkFade(() => beamIn(h, P.side));
 }
-{ const _tt = townTick; townTick = function (dt) { _tt(dt); try { walkInTick(dt); } catch (e) { } }; }
+{ const _tt = townTick; townTick = function (dt) { _tt(dt); try { walkInTick(dt); } catch (e) { } try { nightWindowsTick(); } catch (e) { } }; }
 // inside, the front wall has an open doorway with the light of the street in it
 { const _br = buildRoom; buildRoom = function (h) { const room = _br.apply(this, arguments);
     try { const kind = INT_OF[h.type] || "office", style = kind === "church" ? "arch" : /shop|grocer|supermarket|office/.test(kind) ? "glass" : "panel";
       let n = 0; for (const c of String(h.id)) n = (n * 31 + c.charCodeAt(0)) >>> 0;
       const kit = doorKit(style, { open: true, swing: -1, seed: n, hole: 0xdfeeff, holeZ: -0.008, color: kind === "tavern" ? 0x3a2416 : kind === "studio" ? 0x1f1d2a : undefined, trim: kind === "studio" ? 0x2b2838 : undefined });
-      kit.rotation.y = Math.PI; kit.position.set(room.front.x, room.y0, room.cz + room.D / 2 - 0.02); room.g.add(kit);
+      kit.rotation.y = Math.PI; kit.position.set(room.front.x, room.y0, room.cz + room.D / 2 - 0.12); room.g.add(kit);   // set in off the wall, so the open leaves never sit in the wall's face and flicker
       if (room.frontPad) room.frontPad.visible = false; if (room.backPad) room.backPad.visible = false; } catch (e) { }
     return room; }; }
 // Testing on the live game: with ?dev=1 in the address, the console gets GILL_DEV.run("code") to look inside the
@@ -23421,5 +23531,8 @@ try { if (new URLSearchParams(location.search).get("dev") === "1") window.GILL_D
     try { const I = typeof INSIDE !== "undefined" && INSIDE.in && INSIDE.in.room; if (I && koda && !window.GILL_NOCAM) {
       const m = 0.35, x0 = I.cx - I.W / 2 + m, x1 = I.cx + I.W / 2 - m, z0 = I.cz - I.D / 2 + m, z1 = I.cz + I.D / 2 - m, p = camera.position;
       const nx = Math.min(x1, Math.max(x0, p.x)), nz = Math.min(z1, Math.max(z0, p.z)), ny = Math.min(I.y0 + 3.05, Math.max(I.y0 + 0.6, p.y));
-      if (nx !== p.x || nz !== p.z || ny !== p.y) { p.set(nx, ny, nz); camera.lookAt(koda.pos.x, koda.pos.y + 1.25, koda.pos.z); } } } catch (e) { }
+      // eased, so walking between aisles or along a wall the picture glides instead of jumping from frame to frame
+      const S = INSIDE.camS && INSIDE.camS.room === I && !snap ? INSIDE.camS : (INSIDE.camS = { room: I, x: nx, y: ny, z: nz }), k = Math.min(1, (dt || 0.016) * 6);
+      S.x += (nx - S.x) * k; S.y += (ny - S.y) * k; S.z += (nz - S.z) * k;
+      p.set(S.x, S.y, S.z); camera.lookAt(koda.pos.x, koda.pos.y + 1.25, koda.pos.z); } } catch (e) { }
     return r; }; }
