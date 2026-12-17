@@ -12,6 +12,7 @@ import PriceBreakdown, { useQuote } from '../components/PriceBreakdown';
 import { supabase } from '../supabaseClient';
 import { screen } from '../utils/track';
 import { visibleNow } from '../utils/stories';
+import { makeSessionsCoverTest } from '../utils/sessionsCovers';
 import { showReceipt } from '../components/PurchaseReceipt';
 import { useAuth } from '../contexts/AuthContext';
 import { useTier } from '../contexts/useTier';
@@ -806,7 +807,15 @@ export default function ArtistProfilePage() {
           setTimeout(async () => { await triggerDownload(purchaseTrack); setPurchaseTrack(null); setPurchaseSuccess(false); }, 1500);
         } catch (err) { setPurchaseError(err.message); setPurchasing(false); }
       },
-      onError: (err) => { console.error('PayPal error:', err); setPurchaseError('Payment failed. Please try again.'); setPurchasing(false); },
+      // createOrder has already put the real reason on screen (an artist with
+      // no payment account, say, which no amount of trying again will fix).
+      // PayPal calls this straight afterwards, and it used to paste a generic
+      // retry line over the one sentence that actually helps.
+      onError: (err) => {
+        console.error('PayPal error:', err);
+        setPurchaseError(prev => prev || (err && err.message) || 'Payment failed. Please try again.');
+        setPurchasing(false);
+      },
       onCancel: () => { setPurchasing(false); },
     }).render('#paypal-checkout-container');
   }, [paypalReady, purchaseTrack?.id]);
@@ -998,6 +1007,21 @@ export default function ArtistProfilePage() {
       // Start with this artist's tracks
       const myTracks = tracks.map(t => ({ ...t, artist_name: artist.artist_name, artist_slug: artist.slug }));
       
+      // Competition covers are not radio. During a Sessions season the
+      // catalogue fills with other people's versions of one song, and a
+      // station that plays eleven of them back to back is not a station.
+      // Fetched here rather than on mount: it costs one query, and only
+      // when somebody actually presses Radio.
+      //
+      // The reference track, the original, is kept by the test itself.
+      const { data: shortlist } = await supabase
+        .from('school_sessions_shortlist_songs')
+        .select('title, reference_track:tracks(id)')
+        .eq('is_active', true);
+      const isSessionsCover = makeSessionsCoverTest(shortlist || []);
+      const playable = (list) => (list || []).filter(t =>
+        !t.is_competition_entry && !t.competition_id && !isSessionsCover(t));
+
       // Find artists with same genre
       if (artist.genre) {
         const { data: similar } = await supabase
@@ -1015,17 +1039,21 @@ export default function ArtistProfilePage() {
             .select('*, artists!tracks_artist_id_fkey(artist_name, slug)')
             .in('artist_id', simIds)
             .eq('is_published', true)
+            // Flagged entries never leave the competition. The unflagged
+            // covers are caught by isSessionsCover below.
+            .or('is_competition_entry.is.null,is_competition_entry.eq.false')
+            .is('competition_id', null)
             .order('stream_count', { ascending: false })
             .limit(30);
 
-          const normalised = (simTracks || []).map(t => ({
+          const normalised = playable(simTracks).map(t => ({
             ...t,
             artist_name: t.artists?.artist_name || 'Unknown',
             artist_slug: t.artists?.slug || null,
           }));
 
           // Interleave: play this artist first, then similar
-          const combined = [...myTracks, ...normalised];
+          const combined = [...playable(myTracks), ...normalised];
           if (combined.length > 0) {
             playTrack(combined[0], combined);
             setRadioLoading(false);
@@ -1035,8 +1063,9 @@ export default function ArtistProfilePage() {
       }
 
       // Fallback: just play this artist's tracks on shuffle
-      if (myTracks.length > 0) {
-        const shuffled = [...myTracks].sort(() => Math.random() - 0.5);
+      const ownPlayable = playable(myTracks);
+      if (ownPlayable.length > 0) {
+        const shuffled = [...ownPlayable].sort(() => Math.random() - 0.5);
         playTrack(shuffled[0], shuffled);
       }
     } catch (err) { console.error('Radio error:', err); }
@@ -2493,7 +2522,11 @@ export default function ArtistProfilePage() {
                               setPwywPurchaseSuccess(false);
                             }, 1500);
                           },
-                          onError: () => setPwywPurchaseError('Payment failed. Please try again.'),
+                          // This createOrder throws without setting a message, so the
+                          // error PayPal hands back is the only place the server's
+                          // sentence survives. Taking it is the whole fix.
+                          onError: (err) => setPwywPurchaseError(
+                            (err && err.message) || 'Payment failed. Please try again.'),
                           onCancel: () => {},
                         }).render('#paypal-pwyw-container');
                       }, 0);
