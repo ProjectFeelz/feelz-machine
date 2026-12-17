@@ -11,31 +11,35 @@ seconds later, by a version from six days earlier. It took three fixes with
 it that were already deployed and working. Nobody typed anything. Git was
 not involved: the reflog holds nothing but commits.
 
-Here is what happens. VS Code keeps your unsaved tabs when you close it and
-puts them back when you open it. A tab can sit there unsaved for days. When
-a file is changed by anything outside the editor, that stale tab still
-believes it holds the real file, and the next save writes it back over the
-top. Nothing warns you, and the change looks like it simply never happened.
+Here is what happens. An editor holds the file in memory. If that copy has
+unsaved changes it is kept when the editor closes and restored when it
+opens, so a tab can sit unsaved for days. When the file is then changed by
+anything outside the editor, the stale copy still believes it is the real
+file, and the next save writes it back over the top. Nothing warns you, and
+the change looks like it simply never happened.
 
-Two things keep you safe:
+VS Code calls this Hot Exit. Its forks behave the same way, and so do
+several other editors.
 
-1. `.vscode/settings.json` in this repo sets `"files.autoSave": "afterDelay"`
-   with a one second delay, so every file saves a second after you stop
-   typing. A tab that is never unsaved has nothing stale to write. It is
-   committed on purpose. Please do not turn it off.
-2. Turn off Hot Exit in your own settings, which is the part a repo cannot
+Three things keep you safe:
+
+1. Save as you type, so no copy is ever stale. In VS Code and anything
+   built on it, that is `files.autoSave` set to `afterDelay` with
+   `files.autoSaveDelay` at 1000. Put it in `.vscode/settings.json` at the
+   root of this repo and it applies to everyone who opens the project.
+2. Turn Hot Exit off in your own settings, which is the part a repo cannot
    set for you:
 
    ```
    "files.hotExit": "off"
    ```
 
-   Unsaved work is then dropped when you close the editor instead of being
-   kept and resurrected later.
+   Unsaved work is then dropped when the editor closes instead of being
+   kept and brought back later.
+3. Close your tabs before you run git.
 
-If you are about to run git, close your editor tabs first. If a change you
-made goes missing, check the file size on disk before you redo the work.
-A file that got smaller is the clue.
+If a change goes missing, check the file size on disk before you redo the
+work. A file that got smaller is the clue.
 
 ## Features
 ## For Artists
