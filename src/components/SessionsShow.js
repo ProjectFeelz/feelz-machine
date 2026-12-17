@@ -49,20 +49,57 @@ export const SOUND = {
 };
 
 /* ---------- hearing an act: one player for the whole page ---------- */
-const PREVIEW = { el: null, id: null, subs: new Set() };
+const PREVIEW = { el: null, id: null, subs: new Set(), problems: new Set() };
+// WHY THIS EXISTS
+//
+// On the night of the first final the host pressed Stage and no song came
+// out, and nothing anywhere said why. previewPlay had four ways to give up
+// without a word: no file on the entry, and a play() promise that was
+// rejected and thrown away by an empty catch. A browser refusing to play
+// audio looks exactly like a working button on a quiet track.
+//
+// Anything that stops the song now says so, out loud, on the host controls.
+function previewProblem(msg) { PREVIEW.problems.forEach(f => f(msg)); }
 function previewTell() { PREVIEW.subs.forEach(f => f(PREVIEW.id && PREVIEW.el && !PREVIEW.el.paused ? PREVIEW.id : null)); }
 export function previewPlay(entry) {
-  const url = entry?.track?.file_url; if (!url) return;
-  if (!PREVIEW.el) { PREVIEW.el = new Audio(); PREVIEW.el.addEventListener('ended', () => { PREVIEW.id = null; previewTell(); }); PREVIEW.el.addEventListener('pause', previewTell); PREVIEW.el.addEventListener('play', previewTell); }
+  const url = entry?.track?.file_url;
+  if (!url) { previewProblem(`There is no audio file on this entry, so there is nothing to play. Use the TikTok instead.`); return; }
+  if (!PREVIEW.el) {
+    PREVIEW.el = new Audio();
+    PREVIEW.el.addEventListener('ended', () => { PREVIEW.id = null; previewTell(); });
+    PREVIEW.el.addEventListener('pause', previewTell);
+    PREVIEW.el.addEventListener('play', () => { previewProblem(''); previewTell(); });
+    // The file itself failing: a dead link, a file that was moved, a format
+    // this browser will not take. The error event is the only place this
+    // arrives, because play() has already resolved by then.
+    PREVIEW.el.addEventListener('error', () => {
+      previewProblem('The song would not load. The file may have moved, or the link has expired.');
+    });
+  }
   if (PREVIEW.id === entry.id && !PREVIEW.el.paused) { PREVIEW.el.pause(); return; }
   if (PREVIEW.id !== entry.id) { PREVIEW.el.src = url; PREVIEW.id = entry.id; }
-  PREVIEW.el.play().catch(() => {});
+  previewProblem('');
+  PREVIEW.el.play().catch(err => {
+    // NotAllowedError is the browser refusing to start audio that no tap
+    // asked for. It is the likeliest one here, because Stage plays the song
+    // as a side effect of a button rather than from the tap itself.
+    const blocked = err && (err.name === 'NotAllowedError' || /gesture|interact/i.test(err.message || ''));
+    previewProblem(blocked
+      ? 'The browser blocked the song because it started on its own. Press the play button next to the act.'
+      : `The song would not play: ${err?.message || err}`);
+  });
 }
 export function previewStop() { if (PREVIEW.el) PREVIEW.el.pause(); }
 export function usePlaying() {
   const [id, setId] = useState(null);
   useEffect(() => { PREVIEW.subs.add(setId); return () => { PREVIEW.subs.delete(setId); }; }, []);
   return id;
+}
+// The last reason a song did not play, cleared the moment one does.
+export function usePreviewProblem() {
+  const [msg, setMsg] = useState('');
+  useEffect(() => { PREVIEW.problems.add(setMsg); return () => { PREVIEW.problems.delete(setMsg); }; }, []);
+  return msg;
 }
 function PlayBtn({ e, big = false }) {
   const playing = usePlaying() === e.id;
@@ -415,6 +452,7 @@ export function ShowControls({ live, compId }) {
   const { state, ballot, tally, crowd, pts, pcRank, byId } = live;
   const [busy, setBusy] = useState(null), [err, setErr] = useState('');
   const [autoPlay, setAutoPlay] = useState(true);
+  const playProblem = usePreviewProblem();
   // a button that changes something big asks to be tapped twice, on the button itself (a browser can quietly
   // block pop-up confirm boxes after a few, and then the button would do nothing)
   const [arm, setArm] = useState(null);
@@ -445,6 +483,38 @@ export function ShowControls({ live, compId }) {
         <p className="text-sm font-bold">Host controls · round {state.round}</p>
         <a href="/sessions/live/screen" target="_blank" rel="noreferrer" className="text-xs text-lime-400 font-semibold">Open the OBS screen</a>
       </div>
+
+      {/*
+        IS VOTING OPEN. THE WHOLE FIRST FINAL CAME DOWN TO THIS.
+        ───────────────────────────────────────────────────────
+        sessions_live_vote and sessions_live_crowd_vote both refuse with "The
+        live round is closed" unless school_sessions_config.live_vote_open is
+        true. On the night it was false, so every judge tap and every audience
+        tap was turned away and the board finished on nought across the row.
+
+        The only thing that said so was the wording on one button in a grid of
+        twelve, which is not something anybody reads while hosting. So the
+        state is stated here, in a colour, with the count of votes that have
+        actually landed beside it. A row of zeroes while it says OPEN is a
+        different problem from a row of zeroes while it says CLOSED, and the
+        host can tell them apart at a glance.
+      */}
+      <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl px-3 py-2.5 border ${
+        state.open ? 'bg-lime-400/10 border-lime-400/40' : 'bg-red-500/10 border-red-500/40'}`}>
+        <span className={`text-sm font-black tracking-wide ${state.open ? 'text-lime-300' : 'text-red-300'}`}>
+          {state.open ? 'VOTING IS OPEN' : 'VOTING IS CLOSED'}
+        </span>
+        <span className="text-[11px] text-white/55">
+          {state.judges_voted || 0} judge{(state.judges_voted || 0) === 1 ? '' : 's'} voted
+          {' · '}
+          {state.crowd_voters || 0} in the crowd
+        </span>
+        {!state.open && (
+          <span className="text-[11px] text-white/45">
+            Nothing can be voted on until you press Open voting.
+          </span>
+        )}
+      </div>
       {/* the act on stage, and its song: plays here, so the stream hears it (OBS takes the desktop sound) */}
       <div className="flex items-center gap-3 rounded-xl bg-black/40 border border-white/[0.08] p-2.5">
         {onStage ? <PlayBtn e={onStage} big /> : <span className="w-11 h-11 rounded-full bg-white/5 flex-shrink-0" />}
@@ -454,6 +524,7 @@ export function ShowControls({ live, compId }) {
         </div>
         <label className="flex items-center gap-1.5 text-[11px] text-white/60 flex-shrink-0"><input type="checkbox" checked={autoPlay} onChange={e => setAutoPlay(e.target.checked)} />Play each act's song when it goes on stage</label>
       </div>
+      {playProblem && <p className="text-xs text-amber-300 -mt-2">{playProblem}</p>}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {state.open ? <Btn k="close" label="Close voting" icon={Lock} onClick={() => call('admin_sessions_live', { p_competition_id: compId, p_open: false, p_reset: false }, 'close')} />
           : <Btn k="open" tone="red" label="Open voting" icon={Radio} onClick={() => call('admin_sessions_live', { p_competition_id: compId, p_open: true, p_reset: false }, 'open')} />}
