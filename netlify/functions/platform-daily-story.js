@@ -112,6 +112,18 @@ const REAL_COUNTS_ONLY = true;
 const MEMORY_KEY  = 'platform_story_recent';
 const MEMORY_DAYS = 45;
 
+// How many cards go up each morning.
+//
+// It was one. One card a day on a ring nobody else is posting to meant the
+// platform's own story was the whole feature, and a single card cannot be
+// both the welcome, the thing to go and play, and the thing you did not know
+// the app could do. Five gives the rotation room to be different every time
+// somebody opens it.
+//
+// Nine kinds feed five slots, and no kind is used twice in one run, so a
+// quiet day still fills without repeating itself.
+const CARDS_PER_RUN = 5;
+
 // ── Who it posts as ─────────────────────────────────────────────────────────
 
 // Resolved at call time, not module load, so a value set in the database
@@ -168,6 +180,25 @@ const ARTIST_TIPS = [
   'Open pre-orders before a release so people can save it the day you announce it.',
   'Set a Tip Goal. People give more when they can see what they are giving towards.',
   'Post a Thought of the Day, up to three times a day. It is what keeps you in feeds.',
+];
+
+// Things the app can already do that people do not know about.
+//
+// ARTIST_TIPS above is for somebody who makes music. This list is for anybody,
+// and it exists because of a measured fact rather than a hunch: not one artist
+// has posted a story in fourteen days. The feature works. Nobody knows it is
+// there. The same is true of half of what is on this list.
+const FEATURE_TIPS = [
+  { title: 'You can post a story', line: 'Tap your own picture on your profile. It stays up for 24 hours, same as anywhere else.' },
+  { title: 'Songs follow the words', line: 'Open a track and switch to Lyrics. If the artist timed them, the words light up as they are sung.' },
+  { title: 'Take it into a tunnel', line: 'Save a song for offline and it plays with no signal at all.' },
+  { title: 'There are games in here', line: 'Feelz Run and G.I.L.L. are in the app, and finishing a run counts as a play for the artist.' },
+  { title: 'Get paid for telling a friend', line: 'Share your affiliate link. When somebody joins and pays for a plan, 20 percent is yours every month.' },
+  { title: 'Artists go live here', line: 'Follow somebody and you are told the moment they start a stream.' },
+  { title: 'Thirty seconds of a voice', line: 'Voice Memos sit on an artist profile. They do what a text post cannot.' },
+  { title: 'Every sale goes to the artist', line: 'Buy a download and the whole price reaches the person who made it. Feelz Machine takes nothing.' },
+  { title: 'Your own page, your own colours', line: 'Artists can set the colours, the font and the background of their profile in Profile, Edit.' },
+  { title: 'Chat rooms are open', line: 'Talk to other people listening right now instead of into the void.' },
 ];
 
 // ── Small helpers ───────────────────────────────────────────────────────────
@@ -564,25 +595,182 @@ function buildTip(memory) {
   return null;
 }
 
+// Something the app does that the reader probably has not tried. Educational
+// rather than promotional: it names the thing and says where it is.
+function buildFeatureTip(memory) {
+  const startOfYear = Date.UTC(new Date().getUTCFullYear(), 0, 1);
+  const dayOfYear = Math.floor((Date.now() - startOfYear) / 86400000);
+  for (let i = 0; i < FEATURE_TIPS.length; i++) {
+    const tip = FEATURE_TIPS[(dayOfYear * 3 + i) % FEATURE_TIPS.length];
+    if (usedRecently(memory, { subject: tip.title, withinDays: 25 })) continue;
+    return {
+      kind: 'feature_tip',
+      subject: tip.title,
+      caption: tip.title,
+      story: {
+        kicker: 'DID YOU KNOW',
+        title: tip.title,
+        lines: [tip.line],
+        cta: 'Have a look',
+      },
+    };
+  }
+  return null;
+}
+
+// What went up in the last seven days. A count on its own is a statistic; a
+// count with a name on it is a reason to go and listen.
+function pickNewThisWeek(catalogue, memory) {
+  const since = Date.now() - 7 * 86400000;
+  const fresh = catalogue.filter(t => new Date(t.created_at).getTime() >= since);
+  if (fresh.length < 3) return null;
+  if (usedRecently(memory, { kind: 'new_this_week', withinDays: 5 })) return null;
+
+  const artists = new Set(fresh.map(t => t.artist_id)).size;
+  const names = [...new Set(fresh.map(t => t.artists?.artist_name).filter(Boolean))].slice(0, 3);
+
+  return {
+    kind: 'new_this_week',
+    subject: 'new_this_week',
+    caption: `${fresh.length} new songs went up this week`,
+    story: {
+      kicker: 'THIS WEEK',
+      title: `${fresh.length} new songs`,
+      lines: names.length ? [`From ${names.join(', ')} and others.`] : [],
+      stats: [
+        { value: formatNumber(fresh.length), label: 'songs added' },
+        { value: formatNumber(artists),      label: 'artists posting' },
+      ],
+      cta: 'Hear them first',
+    },
+  };
+}
+
+// The genre carrying the most listening, and somebody in it. Gives a listener
+// a door marked with something they already like.
+function pickGenreSpotlight(catalogue, memory) {
+  const byGenre = new Map();
+  for (const t of catalogue) {
+    const g = (t.genre || '').trim();
+    if (!g) continue;
+    const row = byGenre.get(g) || { plays: 0, tracks: 0, artists: new Set() };
+    row.plays  += t.stream_count || 0;
+    row.tracks += 1;
+    row.artists.add(t.artists?.artist_name);
+    byGenre.set(g, row);
+  }
+  const ranked = [...byGenre.entries()]
+    .filter(([g, r]) => r.tracks >= 3 && !usedRecently(memory, { subject: g, withinDays: 14 }))
+    .sort((a, b) => b[1].plays - a[1].plays);
+  if (!ranked.length) return null;
+
+  const [genre, row] = ranked[0];
+  const names = [...row.artists].filter(Boolean).slice(0, 3);
+
+  return {
+    kind: 'genre_spotlight',
+    subject: genre,
+    caption: `${genre} on Feelz Machine`,
+    story: {
+      kicker: 'IF YOU LIKE',
+      title: genre,
+      lines: names.length ? [`${names.join(', ')} are all here.`] : [],
+      stats: [
+        { value: formatNumber(row.tracks), label: `${genre} tracks` },
+        { value: formatNumber(row.plays),  label: 'plays between them' },
+      ],
+      cta: 'Open Browse',
+    },
+  };
+}
+
+// A song that went up recently and that almost nobody has played. The honest
+// version of fear of missing out: being early is a real thing here, because
+// the catalogue is small enough that one person can be first.
+function pickUnheard(catalogue, memory) {
+  const since = Date.now() - 21 * 86400000;
+  const quiet = catalogue
+    .filter(t => new Date(t.created_at).getTime() >= since)
+    .filter(t => (t.stream_count || 0) <= 5)
+    .filter(t => !usedRecently(memory, { subject: t.id, withinDays: 30 }))
+    .filter(t => !usedRecently(memory, { subject: t.artists?.artist_name, withinDays: 5 }));
+  if (!quiet.length) return null;
+
+  const t = quiet[Math.floor(Math.random() * quiet.length)];
+  const plays = t.stream_count || 0;
+
+  return {
+    kind: 'unheard',
+    subject: t.id,
+    artistSubject: t.artists?.artist_name,
+    caption: `${t.title} by ${t.artists?.artist_name}, barely played`,
+    story: {
+      kicker: 'NOBODY HAS HEARD THIS YET',
+      title: t.title,
+      lines: [
+        `${t.artists?.artist_name} put this up and it has ${plays === 0 ? 'no plays at all' : `${plays} ${plays === 1 ? 'play' : 'plays'}`}.`,
+        'Be the one who found it.',
+      ],
+      cta: 'Play it',
+    },
+  };
+}
+
 // Preference order, then cooldowns. A kind with nothing to say drops out, so
 // the ring always has something in it.
-function choose(catalogue, memory) {
+//
+// skipKinds holds what has already gone up in THIS run, so five cards in one
+// morning are five different kinds rather than the same one five times.
+function choose(catalogue, memory, skipKinds = new Set()) {
+  // The kind cooldowns were written when one card went up a day. Five a day
+  // with the same holds left the second morning two cards short, so they are
+  // now one day for anything whose SUBJECT varies: the pickers already refuse
+  // to name the same artist or track twice, which is the repetition that
+  // actually matters. Only the kinds that say the same thing every time, the
+  // platform counters most of all, keep a long hold.
   const options = [
-    () => (usedRecently(memory, { kind: 'new_artist',  withinDays: 2 }) ? null : pickNewArtist(catalogue, memory)),
-    () => (usedRecently(memory, { kind: 'new_release', withinDays: 2 }) ? null : pickNewRelease(catalogue, memory)),
-    () => (usedRecently(memory, { kind: 'most_played', withinDays: 3 }) ? null : pickMostPlayed(catalogue, memory)),
-    () => (usedRecently(memory, { kind: 'community',   withinDays: 4 }) ? null : buildCommunity(catalogue)),
+    () => (usedRecently(memory, { kind: 'new_artist',      withinDays: 1 }) ? null : pickNewArtist(catalogue, memory)),
+    () => (usedRecently(memory, { kind: 'unheard',         withinDays: 1 }) ? null : pickUnheard(catalogue, memory)),
+    () => (usedRecently(memory, { kind: 'new_release',     withinDays: 1 }) ? null : pickNewRelease(catalogue, memory)),
+    () => (usedRecently(memory, { kind: 'feature_tip',     withinDays: 1 }) ? null : buildFeatureTip(memory)),
+    () => (usedRecently(memory, { kind: 'most_played',     withinDays: 1 }) ? null : pickMostPlayed(catalogue, memory)),
+    () => (usedRecently(memory, { kind: 'genre_spotlight', withinDays: 2 }) ? null : pickGenreSpotlight(catalogue, memory)),
+    () => (usedRecently(memory, { kind: 'new_this_week',   withinDays: 5 }) ? null : pickNewThisWeek(catalogue, memory)),
+    () => (usedRecently(memory, { kind: 'community',       withinDays: 4 }) ? null : buildCommunity(catalogue)),
     () => buildTip(memory),
   ];
 
   for (const option of options) {
     const picked = option();
-    if (picked) return picked;
+    if (picked && !skipKinds.has(picked.kind)) return picked;
   }
 
   // Everything on cooldown at once can only happen on a quiet platform with a
-  // full memory. The counter is always true, so it is the floor.
-  return buildCommunity(catalogue);
+  // full memory. The counter is always true, so it is the floor, but only if
+  // this run has not already used it.
+  return skipKinds.has('community') ? null : buildCommunity(catalogue);
+}
+
+// Fills the morning. Each pick is written into a working copy of the memory
+// before the next one is chosen, so the cooldowns that stop a card repeating
+// across days also stop it repeating inside a single run.
+function chooseMany(catalogue, memory, want) {
+  const chosen = [];
+  const skipKinds = new Set();
+  let working = memory;
+
+  for (let i = 0; i < want; i++) {
+    const picked = choose(catalogue, working, skipKinds);
+    if (!picked) break;
+    chosen.push(picked);
+    skipKinds.add(picked.kind);
+    const now = new Date().toISOString();
+    working = [...working, { kind: picked.kind, subject: picked.subject, on: now }];
+    if (picked.artistSubject) {
+      working = [...working, { kind: picked.kind, subject: picked.artistSubject, on: now }];
+    }
+  }
+  return chosen;
 }
 
 // ── The run ─────────────────────────────────────────────────────────────────
@@ -618,8 +806,8 @@ const handler = async () => {
   try {
     const [catalogue, memory] = await Promise.all([loadCatalogue(), readMemory()]);
 
-    const picked = choose(catalogue, memory);
-    if (!picked) {
+    const chosen = chooseMany(catalogue, memory, CARDS_PER_RUN);
+    if (!chosen.length) {
       // Nothing published at all. There is no honest story to tell about an
       // empty platform, and an empty ring beats a card about nothing.
       console.warn('[platform-daily-story] nothing to post: no published tracks');
@@ -627,22 +815,35 @@ const handler = async () => {
     }
 
     const dateStr = new Date().toLocaleDateString('en-ZA', { weekday: 'long', day: 'numeric', month: 'long' });
-    const svg = renderStory({ ...picked.story, dateStr });
+    const today   = new Date().toISOString().slice(0, 10);
 
-    // The name carries the date rather than being one fixed file, because a
-    // public Supabase URL is CDN cached: reusing a name would serve yesterday's
-    // picture for today's story. The sweep below keeps that from growing.
-    const filename = `platform-story-${new Date().toISOString().slice(0, 10)}.svg`;
-    const path     = `platform/${filename}`;
-    const { error: upErr } = await supabase.storage
-      .from(MEDIA_BUCKET)
-      .upload(path, Buffer.from(svg, 'utf8'), {
-        contentType: 'image/svg+xml',
-        upsert: true,
-      });
-    if (upErr) throw upErr;
+    // Each card is rendered and uploaded before any of them is posted, so a
+    // storage failure halfway through does not leave half a morning on the
+    // ring with no explanation. A card that will not upload is dropped and the
+    // rest still go.
+    const built = [];
+    for (let i = 0; i < chosen.length; i++) {
+      const picked = chosen[i];
+      const svg = renderStory({ ...picked.story, dateStr });
 
-    const { data: { publicUrl } } = supabase.storage.from(MEDIA_BUCKET).getPublicUrl(path);
+      // The name carries the date rather than being one fixed file, because a
+      // public Supabase URL is CDN cached: reusing a name would serve
+      // yesterday's picture for today's story. The index keeps the five cards
+      // of one morning apart. The sweep below keeps that from growing.
+      const path = `platform/platform-story-${today}-${i + 1}.svg`;
+      const { error: upErr } = await supabase.storage
+        .from(MEDIA_BUCKET)
+        .upload(path, Buffer.from(svg, 'utf8'), {
+          contentType: 'image/svg+xml',
+          upsert: true,
+        });
+      if (upErr) { console.warn(`[platform-daily-story] ${picked.kind} not uploaded:`, upErr.message); continue; }
+
+      const { data: { publicUrl } } = supabase.storage.from(MEDIA_BUCKET).getPublicUrl(path);
+      built.push({ picked, publicUrl });
+    }
+
+    if (!built.length) throw new Error('no card could be uploaded');
 
     // Clear out yesterday's GENERATED story, and only that.
     //
@@ -665,13 +866,15 @@ const handler = async () => {
       .lt('created_at', new Date(Date.now() - 20 * 3600000).toISOString());
     if (delErr) console.warn('[platform-daily-story] old story not removed:', delErr.message);
 
-    const { error: insErr } = await supabase.from('artist_stories').insert({
-      artist_id:  PLATFORM_ARTIST_ID,
-      media_url:  publicUrl,
-      media_type: 'image',
-      caption:    picked.caption,
-      expires_at: new Date(Date.now() + 24 * 3600000).toISOString(),
-    });
+    const { error: insErr } = await supabase.from('artist_stories').insert(
+      built.map(({ picked, publicUrl }) => ({
+        artist_id:  PLATFORM_ARTIST_ID,
+        media_url:  publicUrl,
+        media_type: 'image',
+        caption:    picked.caption,
+        expires_at: new Date(Date.now() + 24 * 3600000).toISOString(),
+      }))
+    );
     // Checked rather than ignored: an upload with no row behind it is an image
     // nobody will ever see, and that is the shape of failure this whole job has
     // been in since it was written.
@@ -679,9 +882,12 @@ const handler = async () => {
 
     // Remember what went out, including the artist behind a release, so the
     // five-day hold on an artist works whichever kind featured them.
-    const today = new Date().toISOString();
-    const added = [{ kind: picked.kind, subject: picked.subject, on: today }];
-    if (picked.artistSubject) added.push({ kind: picked.kind, subject: picked.artistSubject, on: today });
+    const stamp = new Date().toISOString();
+    const added = [];
+    for (const { picked } of built) {
+      added.push({ kind: picked.kind, subject: picked.subject, on: stamp });
+      if (picked.artistSubject) added.push({ kind: picked.kind, subject: picked.artistSubject, on: stamp });
+    }
     await writeMemory([...memory, ...added]);
 
     // Sweep old generated files. Best effort on purpose, because the story is already
@@ -689,10 +895,12 @@ const handler = async () => {
     // success as a failure. A warning in the log is the right weight for it.
     try {
       const { data: old } = await supabase.storage.from(MEDIA_BUCKET)
-        .list('platform', { limit: 200, sortBy: { column: 'name', order: 'asc' } });
+        .list('platform', { limit: 1000, sortBy: { column: 'name', order: 'asc' } });
       const cutoff = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10);
       const stale  = (old || [])
-        .filter(o => /^platform-story-\d{4}-\d{2}-\d{2}\.svg$/.test(o.name))
+        // The -N suffix arrived when one card a morning became five. The
+        // older unsuffixed names still have to match or they are never swept.
+        .filter(o => /^platform-story-\d{4}-\d{2}-\d{2}(-\d+)?\.svg$/.test(o.name))
         .filter(o => o.name.slice(15, 25) < cutoff)
         .map(o => `platform/${o.name}`);
       if (stale.length) {
@@ -704,10 +912,13 @@ const handler = async () => {
       console.warn('[platform-daily-story] sweep threw:', sweepErr?.message);
     }
 
-    console.log(`[platform-daily-story] Done — ${picked.kind} — ${publicUrl}`);
-    // `created` so wrapHandler records items=1 rather than 0: a run that posted
-    // a story has to look different in job_runs from a run that posted none.
-    return { statusCode: 200, body: JSON.stringify({ ok: true, created: 1, kind: picked.kind, url: publicUrl }) };
+    const kinds = built.map(b => b.picked.kind);
+    console.log(`[platform-daily-story] Done — ${built.length} posted — ${kinds.join(', ')}`);
+    // `created` so wrapHandler records the real number rather than 0: a run
+    // that posted has to look different in job_runs from a run that posted
+    // none, and a run that posted two has to look different from one that
+    // posted five.
+    return { statusCode: 200, body: JSON.stringify({ ok: true, created: built.length, kinds }) };
 
   } catch (err) {
     console.error('[platform-daily-story] Error:', err.message);

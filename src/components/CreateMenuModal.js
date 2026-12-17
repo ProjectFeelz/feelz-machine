@@ -6,8 +6,6 @@ import { sendArtistBroadcast } from '../utils/notify';
 import { useTier, FEATURE_LABELS } from '../contexts/useTier';
 import { useAuth } from '../contexts/AuthContext';
 import useSchoolSessions from '../hooks/useSchoolSessions';
-import useLiveStreams, { liveStreamsLine } from '../hooks/useLiveStreams';
-import useDirectLive from '../hooks/useDirectLive';
 import {
   X, ChevronDown, Loader, Check, Send, Music, Youtube, Search, Radio, Plus, Disc3,
 } from 'lucide-react';
@@ -17,59 +15,20 @@ import MerchConnectSheet from './MerchConnectSheet';
 import MerchParked from './MerchParked';
 import { MERCH_PARKED } from '../config/features';
 import { tap } from '../utils/track';
-import { searchTracks } from '../utils/searchTracks';
-import StreamThumbPicker from './StreamThumbPicker';
 import CreateMenuSection, { MENU_TINTS } from './CreateMenuSection';
-import {
-  Trophy, Camera, Mic, TrendingUp, HeartHandshake, Store, Coins, Wallet,
-  Megaphone, MessagesSquare, Mail, Radar, Pencil, Star, ShoppingBag, User,
-  Settings, Inbox, GraduationCap, Calendar,
-} from 'lucide-react';
 
 // Exact copy of the "+" create menu from ArtistProfilePage.js — same
 // dimensions (maxWidth 360, maxHeight 85vh), same styling, same tab flow.
 // Kept fully self-contained (its own state/handlers) so it can be mounted
 // from anywhere — the profile page's own "+" button, or the mobile nav's
 // center plus button — without the two call sites fighting over shared state.
-// Groups that are always open: what's running right now, and making music.
-const ALWAYS_OPEN = ['Happening now', 'Create'];
-
-// The three kinds of show, picked first in the Go live panel.
-const LIVE_KINDS = [
-  { id: 'review', icon: Disc3,   title: 'Live reviews',    sub: 'Play artists\' tracks, the room rates them', grad: 'from-fuchsia-500 to-amber-400' },
-  { id: 'party',  icon: Music,   title: 'Listening party', sub: 'Tracks in sync for everyone, with chat',      grad: 'from-pink-500 to-violet-600' },
-  { id: 'video',  icon: Youtube, title: 'Video stream',    sub: 'You on camera, fans watch and chat',          grad: 'from-red-500 to-pink-500' },
-];
-
-function SetupToggle({ on, onChange, title, sub }) {
-  return (
-    <button type="button" onClick={() => onChange(!on)} className="w-full flex items-center gap-3 px-4 py-3.5 text-left">
-      <span className="flex-1 min-w-0">
-        <span className="block text-sm font-bold text-white">{title}</span>
-        <span className="block text-xs text-white/45 leading-snug">{sub}</span>
-      </span>
-      <span className={`relative w-11 h-6 rounded-full flex-shrink-0 transition ${on ? 'bg-emerald-400' : 'bg-white/15'}`}>
-        <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${on ? 'left-[22px]' : 'left-0.5'}`} />
-      </span>
-    </button>
-  );
-}
-
-export default function CreateMenuModal({ artist, user, onClose, primaryColor = '#90AF2F', bgColor = '#000000', initialTab = 'menu' }) {
+export default function CreateMenuModal({ artist, user, onClose, primaryColor = '#90AF2F', bgColor = '#000000' }) {
   const navigate = useNavigate();
   const sessionsGate = useSchoolSessions();
-  const liveNow = useLiveStreams();
-  const directCfg = useDirectLive();
-  // Once direct streaming is switched on it is the first choice.
-  useEffect(() => { if (directCfg.canHost) setLiveMode(m => (m === 'youtube' ? 'direct' : m)); }, [directCfg.canHost]); // eslint-disable-line react-hooks/exhaustive-deps
   const { isAdmin } = useAuth();
-  // Story, voice memo and message fans share one panel, with a switch at the top.
-  const [shareTab, setShareTab] = useState('story');
   // Newsletter shortcut, shown only to admins and newsletter editors so
   // Jane can reach it in one tap instead of Monetize > Affiliates > Newsletter.
   const [canNewsletter, setCanNewsletter] = useState(false);
-  // Which folded group is open (one at a time); Create and Happening now never fold.
-  const [openGroup, setOpenGroup] = useState(null);
 
   // ── My Top Pick ───────────────────────────────────────────────────────
   // The control for this existed only in ProfileSetup.js (/setup). The
@@ -179,10 +138,7 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
     return { ...item, id: `${item.id}_locked`, sub: `${needs} only, upgrade to unlock` };
   };
 
-  // 'menu' | 'share' | 'live' | 'toppick'. Other pages can open straight
-  // onto a panel (the Live Studio opens 'live').
-  const [createTab, setCreateTab] = useState(initialTab === 'live' || initialTab === 'share' ? initialTab : 'menu');
-  const openedDirect = initialTab === 'live' || initialTab === 'share';
+  const [createTab, setCreateTab] = useState('menu'); // 'menu' | 'story' | 'dm' | 'memo' | 'live' | 'toppick'
   const [showMerchConnect, setShowMerchConnect] = useState(false);
   const [showMerchParked, setShowMerchParked]   = useState(false);
 
@@ -191,8 +147,7 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
   const [dmSent, setDmSent] = useState(false);
 
   const [liveTitle, setLiveTitle] = useState(artist ? `${artist.artist_name}'s Live Session` : '');
-  const [liveMode, setLiveMode] = useState('youtube');
-  const [liveError, setLiveError] = useState('');
+  const [liveMode, setLiveMode] = useState('audio');
   const [liveYoutubeUrl, setLiveYoutubeUrl] = useState('');
   const [scheduleMode, setScheduleMode] = useState(false);
   const [scheduledAt, setScheduledAt] = useState('');
@@ -201,22 +156,6 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
   const [trackResults, setTrackResults] = useState([]);
   const [searchingTracks, setSearchingTracks] = useState(false);
   const [startingSession, setStartingSession] = useState(false);
-  // Set up before going live: what the show is, reviews, Sessions entries, slow mode.
-  const [liveKind, setLiveKind] = useState('review');       // 'review' | 'party' | 'video'
-  const [liveReviews, setLiveReviews] = useState(true);
-  const [liveSessions, setLiveSessions] = useState(false);
-  const [liveSlow, setLiveSlow] = useState(0);
-  const [titleTouched, setTitleTouched] = useState(false);
-  const [liveThumb, setLiveThumb] = useState(null);
-  const kindTitle = (k) => k === 'review' ? `${artist?.artist_name || 'Live'} Live Reviews`
-    : k === 'party' ? `${artist?.artist_name || 'Live'} Listening Party` : `${artist?.artist_name || 'Live'} Live`;
-  useEffect(() => { if (artist && !titleTouched) setLiveTitle(kindTitle(liveKind)); }, [artist?.id, liveKind]); // eslint-disable-line react-hooks/exhaustive-deps
-  const pickKind = (k) => {
-    setLiveKind(k);
-    setLiveReviews(k === 'review');
-    if (k === 'party') setLiveMode('audio');
-    else if (liveKind === 'party' || (k === 'video' && liveMode === 'audio')) setLiveMode('youtube');
-  };
 
   const close = () => {
     onClose();
@@ -228,9 +167,10 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
     if (!artist?.id || trackSearch.trim().length < 2) { setTrackResults([]); return; }
     setSearchingTracks(true);
     const t = setTimeout(async () => {
-      // Any published song on Feelz Machine, by title or by artist.
-      const rows = await searchTracks(supabase, trackSearch, { limit: 10, exclude: queueTracks.map(q => q.id) });
-      setTrackResults(rows);
+      const { data } = await supabase.from('tracks').select('id,title,cover_artwork_url,duration')
+        .eq('artist_id', artist.id).eq('is_published', true)
+        .ilike('title', `%${trackSearch.trim()}%`).limit(8);
+      setTrackResults((data || []).filter(t => !queueTracks.find(q => q.id === t.id)));
       setSearchingTracks(false);
     }, 300);
     return () => clearTimeout(t);
@@ -250,33 +190,13 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
       if (existing) { setCreateTab('menu'); navigate(`/session/${existing.id}`); setStartingSession(false); return; }
       const title = liveTitle.trim() || `${artist.artist_name}'s Live Session`;
       const isScheduled = scheduleMode && scheduledAt;
-      // Direct from OBS: the artist's Cloudflare live input, made on first use.
-      let cfLiveUid = null;
-      if (liveMode === 'direct') {
-        const { data: { session: auth } } = await supabase.auth.getSession();
-        const r = await fetch('/.netlify/functions/cf-live', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'setup', token: auth?.access_token }),
-        }).then(x => x.json()).catch(() => ({}));
-        if (!r.uid) throw new Error('Direct streaming is not set up yet');
-        cfLiveUid = r.uid;
-      }
       const { data: session, error } = await supabase.from('listening_sessions').insert({
         artist_id: artist.id, title, mode: liveMode,
         status: isScheduled ? 'scheduled' : 'live',
         ...(isScheduled ? { scheduled_at: new Date(scheduledAt).toISOString() } : {}),
         ...(liveMode === 'youtube' && liveYoutubeUrl ? { youtube_url: liveYoutubeUrl } : {}),
-        ...(cfLiveUid ? { cf_live_uid: cfLiveUid } : {}),
-        reviews_open: liveReviews,
-        ...(liveThumb ? { thumbnail_url: liveThumb } : {}),
-        slow_mode_seconds: liveSlow,
       }).select().single();
       if (error) throw error;
-      // Every Sessions entry straight into the review queue (platform hosts).
-      if (liveReviews && liveSessions && isAdmin) {
-        const { error: sErr } = await supabase.rpc('session_add_sessions_entries', { p_session: session.id });
-        if (sErr) console.warn('Sessions entries not added:', sErr.message);
-      }
       const { data: { session: authSession } } = await supabase.auth.getSession();
       fetch('/.netlify/functions/notify-session-live', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -289,7 +209,7 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
       }
       close();
       if (!scheduleMode || !scheduledAt) navigate(`/session/${session.id}`);
-    } catch (err) { console.error('Start session error:', err); setLiveError(err.message || 'Could not start the stream. Try again.'); }
+    } catch (err) { console.error('Start session error:', err); }
     setStartingSession(false);
   };
 
@@ -370,56 +290,13 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
   }
 
   return createPortal(
-    <div className={`fixed inset-0 z-[600] flex justify-center bg-black/80 backdrop-blur-sm md:pl-64 ${createTab === 'menu' ? 'items-center px-6' : 'items-end sm:items-center sm:px-6'}`}
+    <div className="fixed inset-0 z-[600] flex items-center justify-center px-6 bg-black/80 backdrop-blur-sm md:pl-64"
       onClick={close}>
-      <div className={`w-full overflow-y-auto overflow-x-hidden ${createTab === 'menu' ? 'rounded-3xl' : 'rounded-t-[28px] sm:rounded-3xl'}`}
-        style={createTab === 'menu'
-          ? { maxWidth: 360, maxHeight: '85vh', backgroundColor: '#0f0f0f', border: '1px solid rgba(255,255,255,0.08)', boxShadow: '0 32px 64px rgba(0,0,0,0.6)' }
-          : { maxWidth: 560, maxHeight: 'min(94vh, calc(100dvh - 12px))', minHeight: '62vh', backgroundColor: '#0c0b10', border: '1px solid rgba(255,255,255,0.08)', boxShadow: '0 -20px 80px rgba(0,0,0,0.7)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+      <div className="w-full overflow-y-auto overflow-x-hidden rounded-3xl"
+        style={{ maxWidth: 360, maxHeight: '85vh', backgroundColor: '#0f0f0f', border: '1px solid rgba(255,255,255,0.08)', boxShadow: '0 32px 64px rgba(0,0,0,0.6)' }}
         onClick={e => e.stopPropagation()}>
 
-        {/* Panel hero: big, so the panel reads as its own place */}
-        {createTab !== 'menu' && (() => {
-          const P = {
-            live:    { icon: Radio,     title: 'Go live',         sub: 'Stream to your fans now, or set a time and let them know', grad: 'from-red-500 via-pink-500 to-violet-600' },
-            share:   { icon: Megaphone, title: 'Share with fans', sub: 'A story, a voice memo or a message to everyone who follows you', grad: 'from-violet-600 via-fuchsia-500 to-amber-400' },
-            toppick: { icon: Star,      title: 'Top pick',        sub: 'The first thing a new listener hears on your profile', grad: 'from-amber-400 via-orange-500 to-pink-500' },
-          }[createTab] || { icon: Plus, title: 'Create', sub: '', grad: 'from-violet-600 to-pink-500' };
-          const Icon = P.icon;
-          return (
-            <div className="relative overflow-hidden">
-              <div className={`absolute inset-0 bg-gradient-to-br ${P.grad} opacity-25`} />
-              <div className="absolute -right-10 -top-10 w-48 h-48 rounded-full bg-white/10 blur-3xl" />
-              <div className="relative px-5 pt-3 pb-5">
-                <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/25 sm:hidden" />
-                <div className="flex items-center justify-between">
-                  {/* Opened straight onto this panel (Go live on Feelz Live, the
-                      Live Studio): back closes it and leaves you on that page. */}
-                  <button onClick={openedDirect ? close : () => setCreateTab('menu')} aria-label={openedDirect ? 'Back' : 'Back to the menu'}
-                    className="h-9 px-3 flex items-center gap-1 rounded-full bg-black/30 hover:bg-black/50 text-xs font-bold text-white/80 transition">
-                    <ChevronDown className="w-4 h-4 rotate-90" /> {openedDirect ? 'Back' : 'Menu'}
-                  </button>
-                  <button onClick={close} aria-label="Close"
-                    className="w-9 h-9 flex items-center justify-center rounded-full bg-black/30 hover:bg-black/50 transition">
-                    <X className="w-4 h-4 text-white/80" />
-                  </button>
-                </div>
-                <div className="mt-4 flex items-center gap-4">
-                  <span className={`w-14 h-14 rounded-2xl bg-gradient-to-br ${P.grad} flex items-center justify-center shadow-lg flex-shrink-0`}>
-                    <Icon className="w-7 h-7 text-white" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-2xl font-black text-white leading-tight">{P.title}</p>
-                    <p className="text-sm text-white/60 leading-snug">{P.sub}</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          );
-        })()}
-
         {/* Header */}
-        {createTab === 'menu' && (
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.06]">
           <div className="flex items-center space-x-2">
             {createTab !== 'menu' && (
@@ -437,9 +314,8 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
             <X className="w-4 h-4 text-white/60" />
           </button>
         </div>
-        )}
 
-        <div className={createTab === 'menu' ? 'p-4 space-y-3' : `px-5 pt-4 space-y-4 ${createTab === 'live' || (createTab === 'share' && shareTab === 'dm') ? 'pb-0' : 'pb-6'}`}>
+        <div className="p-4 space-y-3">
 
           {/* ── Menu ── */}
           {createTab === 'menu' && (
@@ -461,103 +337,145 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
                 they are gone rather than left to rot.
               */}
               {[
-                // ORDERED BY WHAT ARTISTS USE MOST (app_events, menu_* taps).
-                // Whatever is running right now first, then making music,
-                // then the money, then fans, profile, account, and help last.
-                // Extra features sit in their own bands so the top stays short.
-                // Watch live is always here, so the Live page can be found on
-                // a phone when nobody is streaming.
-                { heading: 'Happening now', icon: Trophy, tint: MENU_TINTS.now, items: [
-                    ...(sessionsGate.enabled && sessionsGate.allowed && !sessionsGate.loading
-                      ? [{ id: 'sessions', icon: Trophy, label: 'Enter Sessions', sub: 'The cover competition, open to everyone' }]
-                      : []),
-                    { id: 'live_streams', icon: Radio, label: 'Watch live', sub: liveStreamsLine(liveNow) || 'Streams, replays and what is coming up' },
-                  ] },
                 {
                   heading: 'Create',
-                  icon: Music,
                   tint: MENU_TINTS.create,
                   items: [
-                    { id: 'upload', icon: Music, label: 'Upload Track', sub: 'Add new music to your profile' },
-                    gated('live_streaming', { id: 'live', icon: Radio, label: 'Go Live', sub: 'Start a live session' }),
-                    // Story, voice memo and message to fans share one panel.
-                    (hasFeature('stories') || hasFeature('voice_memo') || hasFeature('fan_broadcast'))
-                      ? { id: 'share', icon: Megaphone, label: 'Share with fans', sub: 'A story, a voice memo or a message' }
-                      : { id: 'share_locked', icon: Megaphone, label: 'Share with fans', sub: 'Pro only, upgrade to unlock' },
-                    { id: 'chats', icon: MessagesSquare, label: 'Chat Rooms', sub: 'Your rooms and artist chats' },
-                    // Was under Reach your fans, where it was the one item not
-                    // about your audience. It finds people to MAKE things with,
-                    // so it belongs with the making.
-                    { id: 'radar', icon: Radar, label: 'Collab Radar', sub: 'Find artists to work with' },
-                  ],
-                },
-                {
-                  // Money owed to you and money you can make, together.
-                  heading: 'Your money',
-                  icon: Wallet,
-                  tint: MENU_TINTS.money,
-                  items: [
-                    { id: 'earnings', icon: TrendingUp, label: 'Earnings and stats', sub: 'What you have made and who is listening' },
-                    { id: 'splits', icon: HeartHandshake, label: 'Splits', sub: 'Collab shares owed to you and by you' },
-                    { id: 'retail', icon: Store, label: 'Feelz Retail', sub: 'Put your music in venues and get paid for it' },
-                    { id: 'affiliates', icon: Coins, label: 'Affiliate Programme', sub: 'Earn by bringing people to the platform', tint: MENU_TINTS.earn },
-                    // Merch was under Your profile, which made this group every
-                    // way you get paid EXCEPT the one where you sell something.
-                    // Your profile is how your page looks; this is how you earn.
-                    MERCH_PARKED
-                      ? { id: 'merch_parked', icon: ShoppingBag, label: 'Merch Store', sub: 'Paused, tap to see why' }
-                      : isPremium
-                        ? { id: 'merch', icon: ShoppingBag, label: 'Merch Store', sub: 'Connect Printful · sell to your fans' }
-                        : { id: 'merch_locked', icon: ShoppingBag, label: 'Merch Store', sub: 'Premium only, upgrade to unlock' },
+                    { id: 'upload', icon: '🎵', label: 'Upload Track', sub: 'Add new music to your profile' },
+                    gated('stories', { id: 'story', icon: '📸', label: 'Add Story', sub: 'Share a 24hr clip with fans' }),
+                    // 'Thought of the Day' removed. It wrote to artist_thoughts
+                    // and rendered in exactly one place — the artist's own
+                    // profile — so the entry sat in the create menu offering a
+                    // post almost nobody made and nobody found. Voice Memo and
+                    // Story cover the same "say something today" intent and
+                    // both actually surface.
+                    gated('voice_memo', { id: 'memo', icon: '🎙️', label: 'Voice Memo', sub: 'Record a message for your fans' }),
+                    gated('live_streaming', { id: 'live', icon: '🔴', label: 'Go Live', sub: 'Start a live session' }),
                   ],
                 },
                 {
                   heading: 'Reach your fans',
-                  icon: Megaphone,
                   tint: MENU_TINTS.fans,
                   items: [
+                    gated('fan_broadcast', { id: 'dm', icon: '📣', label: 'Message Fans', sub: 'Send a notification to all followers' }),
+                    { id: 'chats', icon: '💬', label: 'Chats',        sub: 'Your rooms and artist chats' },
+                    // COLLAB RADAR. The thing that turns two artists into a
+                    // track, and it lived only on the Hub, which is the page
+                    // nobody opens. Here rather than under Account because
+                    // finding somebody to work with is reaching people, not
+                    // administration.
+                    { id: 'radar', icon: '🛰️', label: 'Collab Radar', sub: 'Find artists to work with' },
                     ...(canNewsletter
-                      ? [{ id: 'newsletter', icon: Mail, label: 'Newsletter', sub: 'Write an update for the app or venues' }]
+                      ? [{ id: 'newsletter', icon: '📨', label: 'Newsletter', sub: 'Write an update for the app or venues' }]
                       : []),
-                    // Moved up out of Account. Somebody who wants fewer emails
-                    // and cannot find the switch marks the next one as spam
-                    // instead, which costs every artist on the platform their
-                    // deliverability. It belongs where mail is on your mind.
-                    { id: 'contactprefs', icon: Inbox, label: 'Email preferences', sub: 'Choose what reaches your inbox' },
                   ],
                 },
                 {
                   heading: 'Your profile',
-                  icon: User,
                   tint: MENU_TINTS.profile,
                   items: [
-                    { id: 'edit',    icon: Pencil, label: 'Edit Profile', sub: 'Update your bio, photo and links' },
-                    { id: 'toppick', icon: Star, label: 'Top Pick',     sub: 'Choose the track or album your profile leads with' },
+                    { id: 'edit',    icon: '✏️', label: 'Edit Profile', sub: 'Update your bio, photo and links' },
+                    { id: 'toppick', icon: '⭐', label: 'Top Pick',     sub: 'Choose the track or album your profile leads with' },
+                    // Merch is parked (src/config/features.js). The entry stays
+                    // visible rather than vanishing, because an artist who set a
+                    // store up should be told it is paused, not left wondering
+                    // where it went. Tapping it explains; it does not open a shop.
+                    MERCH_PARKED
+                      ? { id: 'merch_parked', icon: '🛍️', label: 'Merch Store', sub: 'Paused, tap to see why' }
+                      : isPremium
+                        ? { id: 'merch', icon: '🛍️', label: 'Merch Store', sub: 'Connect Printful · sell to your fans' }
+                        : { id: 'merch_locked', icon: '🛍️', label: 'Merch Store', sub: 'Premium only, upgrade to unlock' },
                   ],
                 },
-                // ACCOUNT IS GONE, AND IT WAS THREE DOORS TO ONE ROOM.
-                //
-                // Hub, Settings and Edit Profile all land on the same unified
-                // artist page now. A menu that offers the same destination
-                // three times under three names is not giving you three
-                // choices, it is making you work out that they are the same.
-                // Edit Profile in Your profile is the one that says what it
-                // does, so it is the one that stays. Email preferences moved
-                // up to Reach your fans. Hub is still in the sidebar for
-                // admins.
                 {
-                  heading: 'Help',
-                  icon: GraduationCap,
+                  // SETTINGS, AND WHY IT IS NOT THE SAME ROW AS EDIT PROFILE
+                  //
+                  // /profile and /profile/edit are two different pages whose
+                  // names do not distinguish them. /profile/edit is the bio and
+                  // photo form in the group above. /profile is the account: the
+                  // PayPal details an artist is paid through, the theme editor,
+                  // and the rest. Nothing in this menu pointed at it, so the
+                  // only way an artist reached the page that pays them was to
+                  // already know the address — and "Edit Profile" is where they
+                  // looked first, which is the whole problem. Its own group, so
+                  // the two never read as the same thing again.
+                  heading: 'Account',
+                  tint: MENU_TINTS.account,
+                  items: [
+                    { id: 'settings', icon: '⚙️', label: 'Settings', sub: 'Payments, theme and account' },
+                    // EARNINGS, THE PAGE THAT JUSTIFIES THE WHOLE PLATFORM.
+                    //
+                    // This menu linked /dashboard?tab=upload and nothing else
+                    // on the dashboard, so the only way to the page showing
+                    // what you have been paid was to land on the dashboard and
+                    // find the right tab. An artist deciding whether this is
+                    // worth their time is deciding on that screen, and it was
+                    // three taps and a guess away.
+                    { id: 'earnings', icon: '📈', label: 'Earnings and stats', sub: 'What you have made and who is listening' },
+                    // FEELZ RETAIL, A SECOND INCOME NOBODY COULD FIND.
+                    //
+                    // Getting a song into venues pays separately from
+                    // streaming, and nothing in this menu pointed at it.
+                    { id: 'retail', icon: '🏬', label: 'Feelz Retail', sub: 'Put your music in venues and get paid for it' },
+                    // SPLITS, FOR THE SAME REASON AS SETTINGS
+                    //
+                    // /splits is the ledger of collaborator shares: what you
+                    // are owed on other people's sales, and what you owe on
+                    // yours. It is where a collaborator confirms a share
+                    // reached them.
+                    //
+                    // The whole app linked to it from one place: a text link
+                    // on the Payments tab of /profile, which itself had no
+                    // entry point in this menu until today. So a collaborator
+                    // told to "confirm when it reaches you" had to already
+                    // know the address of a page two levels inside another
+                    // page they could not find either.
+                    { id: 'splits', icon: '🤝', label: 'Splits', sub: 'Collab shares owed to you and by you' },
+                    // THE AFFILIATE PROGRAMME, FOR THE THIRD TIME FOR THE SAME
+                    // REASON.
+                    //
+                    // /affiliates is a page that pays artists for bringing
+                    // people to the platform, and the only way in was through
+                    // the hub menu, which almost nobody opens. Settings and
+                    // Splits were both buried the same way and both got moved
+                    // here; this is the last of the three.
+                    //
+                    // In Account rather than More on purpose. It is money
+                    // owed to you, which is what the rest of this group is.
+                    { id: 'affiliates', icon: '💸', label: 'Affiliate Programme', sub: 'Earn by bringing people to the platform' },
+                    // EMAIL PREFERENCES, WHICH MATTER MORE THAN THEY LOOK.
+                    //
+                    // Somebody who wants fewer emails and cannot find the
+                    // switch marks the next one as spam instead, and that
+                    // costs deliverability for every other artist on the
+                    // platform. The cheapest place to keep an inbox is a
+                    // visible way out of it.
+                    { id: 'contactprefs', icon: '✉️', label: 'Email preferences', sub: 'Choose what reaches your inbox' },
+                  ],
+                },
+                {
+                  // Last on purpose. Nothing here is an action on your own
+                  // catalogue, and somebody who needs it is looking for it
+                  // rather than reaching past it.
+                  //
+                  // Sessions is in this group for the same reason: it is the
+                  // one thing you go and take part in, so it does not compete
+                  // with Upload. It appears only when the gate says the
+                  // competition is running and this viewer is eligible. The
+                  // gate fails closed, so between seasons the row is simply
+                  // not here and nobody has to remember to remove it.
+                  heading: 'More',
                   tint: MENU_TINTS.more,
                   items: [
-                    { id: 'course', icon: GraduationCap, label: 'How to Use Feelz Machine', sub: 'Recording, uploading, splits, getting paid' },
+                    { id: 'course', icon: '🎓', label: 'How to Use Feelz Machine', sub: 'Recording, uploading, splits, getting paid' },
+                    ...(sessionsGate.enabled && sessionsGate.allowed && !sessionsGate.loading
+                      ? [{ id: 'sessions', icon: '🏆', label: 'Enter Sessions', sub: 'The cover competition, open to everyone' }]
+                      : []),
+                    { id: 'game', icon: '\u{1F3AE}', label: 'Feelz Run', sub: 'Play the game, earn credits' },
                   ],
                 },
-              ].map(({ heading, icon, tint, items }) => (
-                <CreateMenuSection key={heading} heading={heading} icon={icon} tint={tint}
-                  collapsible={!ALWAYS_OPEN.includes(heading)}
-                  open={openGroup === heading}
-                  onToggle={() => setOpenGroup(g => (g === heading ? null : heading))}
+              ].map(({ heading, tint, items }) => (
+                <CreateMenuSection key={heading} heading={heading} tint={tint}
                   items={items.filter(Boolean).map(it => ({
                     ...it,
                     onClick: () => {
@@ -567,13 +485,11 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
                       // have just added five on a hunch.
                       tap('menu_' + it.id);
                       const id = it.id;
-                      if (id === 'live') { setCreateTab('live'); }
-                      else if (id === 'share') { setShareTab(hasFeature('stories') ? 'story' : hasFeature('voice_memo') ? 'memo' : 'dm'); setCreateTab('share'); }
-                      else if (id === 'live_streams') { close(); navigate('/live'); }
+                      if (id === 'live') { setCreateTab('live'); setLiveTitle(`${artist?.artist_name}'s Live Session`); }
+                      else if (id === 'memo') { setCreateTab('memo'); }
                       else if (id === 'upload') { close(); navigate('/dashboard?tab=upload'); }
                       else if (id === 'edit') { close(); navigate('/profile/edit'); }
                       // The account page, not the bio form. See the Account group above.
-                      else if (id === 'hub') { close(); navigate('/hub'); }
                       else if (id === 'settings') { close(); navigate('/profile'); }
                       else if (id === 'splits') { close(); navigate('/splits'); }
                       else if (id === 'affiliates') { close(); navigate('/affiliates'); }
@@ -591,11 +507,21 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
                       else if (id === 'chats') { close(); navigate('/community'); }
                       else if (id === 'course') { close(); navigate('/learn'); }
                       else if (id === 'sessions') { close(); navigate('/sessions'); }
+                      // Feelz Run is a static game in public/run: a full page
+                      // load, same origin, so it opens inside the app window.
+                      else if (id === 'game') { close(); window.location.href = '/run/'; }
                       else setCreateTab(id);
                     },
                   }))} />
               ))}
             </>
+          )}
+
+          {/* ── Story ── */}
+          {createTab === 'story' && (
+            <div className="rounded-2xl border border-white/[0.06] overflow-hidden" style={{ background: 'rgba(255,255,255,0.02)' }}>
+              <StoryUpload artistId={artist.id} inline onUploaded={close} />
+            </div>
           )}
 
           {/* ── My Top Pick ── */}
@@ -680,184 +606,88 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
             </div>
           )}
 
-          {/* ── Share with fans: story, voice memo, message ── */}
-          {createTab === 'share' && (() => {
-            const tabs = [
-              { id: 'story', label: 'Story',      icon: Camera,    feature: 'stories' },
-              { id: 'memo',  label: 'Voice memo', icon: Mic,       feature: 'voice_memo' },
-              { id: 'dm',    label: 'Message',    icon: Megaphone, feature: 'fan_broadcast' },
-            ];
-            const current = tabs.find(t => t.id === shareTab) || tabs[0];
-            const allowed = hasFeature(current.feature);
-            return (
-              <div className="space-y-4">
-                <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-white/[0.05] border border-white/[0.06]">
-                  {tabs.map(t => (
-                    <button key={t.id} onClick={() => setShareTab(t.id)}
-                      className={`flex flex-col items-center justify-center gap-1 py-3 rounded-xl text-xs font-black transition ${shareTab === t.id ? 'bg-white text-black shadow' : 'text-white/60 hover:text-white hover:bg-white/[0.05]'}`}>
-                      <t.icon className="w-5 h-5" />
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
+          {/* ── Voice Memo ── */}
+          {createTab === 'memo' && (
+            <VoiceMemoUpload artistId={artist.id} onUploaded={close} />
+          )}
 
-                {!allowed ? (
-                  <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-6 text-center">
-                    <p className="text-base font-black text-white">{FEATURE_LABELS?.[current.feature] || current.label} comes with a higher plan</p>
-                    <p className="text-sm text-white/50 mt-1">Upgrade to unlock it.</p>
-                    <button onClick={() => { close(); navigate('/upgrade'); }}
-                      className="mt-4 w-full py-3.5 rounded-2xl text-base font-black" style={{ backgroundColor: primaryColor, color: bgColor }}>
-                      See plans
-                    </button>
-                  </div>
-                ) : shareTab === 'story' ? (
-                  <div className="rounded-2xl border border-white/[0.08] overflow-hidden bg-white/[0.02] fm-panel-big">
-                    <StoryUpload artistId={artist.id} inline onUploaded={close} />
-                  </div>
-                ) : shareTab === 'memo' ? (
-                  <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 fm-panel-big">
-                    <VoiceMemoUpload artistId={artist.id} onUploaded={close} />
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    <p className="text-sm text-white/60">Goes to everyone who follows you, in their notifications and on their phone.</p>
-                    <textarea rows={6} maxLength={280} value={dmMessage}
-                      onChange={e => setDmMessage(e.target.value)}
-                      placeholder="New music on Friday? Going live tonight? Tell them."
-                      className="w-full px-4 py-3.5 bg-white/[0.06] rounded-2xl text-white text-base outline-none resize-none border border-white/[0.08] focus:border-white/25 transition placeholder-white/25" />
-                    <div className="flex justify-end"><span className="text-xs text-white/30">{dmMessage.length}/280</span></div>
-                    <div className="sticky bottom-0 -mx-5 px-5 pt-4 mt-2 bg-gradient-to-t from-[#0c0b10] via-[#0c0b10] to-[#0c0b10]/0" style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom, 0px))' }}>
-                    <button onClick={sendDMToFollowers} disabled={!dmMessage.trim() || dmSending || dmSent}
-                      className="w-full py-4 rounded-2xl text-base font-black transition disabled:opacity-40 flex items-center justify-center gap-2"
-                      style={{ backgroundColor: primaryColor, color: bgColor }}>
-                      {dmSending ? <Loader className="w-5 h-5 animate-spin" /> : dmSent ? <><Check className="w-5 h-5" /><span>Sent</span></> : <><Send className="w-5 h-5" /><span>Send to my followers</span></>}
-                    </button>
-                    </div>
-                  </div>
-                )}
-                <style>{`
-                  .fm-panel-big input, .fm-panel-big textarea { font-size: 16px; }
-                  .fm-panel-big button { min-height: 44px; }
-                `}</style>
-              </div>
-            );
-          })()}
+          {/* ── Message Fans ── */}
+          {createTab === 'dm' && (
+            <div className="space-y-3">
+              <p className="text-xs text-white/30">Sends a push notification to everyone following you.</p>
+              <textarea rows={4} maxLength={280} value={dmMessage}
+                onChange={e => setDmMessage(e.target.value)}
+                placeholder="Share an update, a hint about new music, or let them know you're going live..."
+                className="w-full px-3 py-2.5 bg-white/[0.06] rounded-xl text-white text-sm outline-none resize-none border border-white/[0.06] focus:border-white/20 transition placeholder-white/20" />
+              <button onClick={sendDMToFollowers} disabled={!dmMessage.trim() || dmSending || dmSent}
+                className="w-full py-3 rounded-2xl text-sm font-semibold transition disabled:opacity-40 flex items-center justify-center space-x-2"
+                style={{ backgroundColor: primaryColor, color: bgColor }}>
+                {dmSending ? <Loader className="w-4 h-4 animate-spin" /> : dmSent ? <><Check className="w-4 h-4" /><span>Sent!</span></> : <><Send className="w-4 h-4" /><span>Send to followers</span></>}
+              </button>
+            </div>
+          )}
 
           {/* ── Go Live ── */}
           {createTab === 'live' && (
-            <div className="space-y-5">
-              {/* What the show is */}
-              <div className="space-y-2">
-                <label className="text-xs text-white/50 font-black uppercase tracking-[0.15em]">What is the show?</label>
-                <div className="grid grid-cols-3 gap-2.5">
-                  {LIVE_KINDS.map(k => {
-                    const on = liveKind === k.id;
-                    return (
-                      <button key={k.id} onClick={() => pickKind(k.id)}
-                        className={`text-left p-3.5 rounded-2xl border-2 transition ${on ? 'border-white bg-white/[0.08]' : 'border-white/[0.08] bg-white/[0.03] hover:border-white/20'}`}>
-                        <span className={`w-10 h-10 rounded-xl flex items-center justify-center mb-2.5 bg-gradient-to-br ${on ? k.grad : 'from-white/[0.08] to-white/[0.08]'}`}>
-                          <k.icon className="w-5 h-5 text-white" />
-                        </span>
-                        <span className="block text-sm font-black text-white leading-tight">{k.title}</span>
-                        <span className="block text-[11px] text-white/50 mt-1 leading-snug">{k.sub}</span>
-                      </button>
-                    );
-                  })}
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-xs text-white/40 font-medium uppercase tracking-wider">Session Title</label>
+                <input value={liveTitle} onChange={e => setLiveTitle(e.target.value)}
+                  placeholder="Give your session a name..." maxLength={80}
+                  className="w-full px-3 py-2.5 bg-white/[0.06] border border-white/[0.08] rounded-xl text-sm text-white placeholder-white/25 focus:outline-none focus:border-white/20" />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs text-white/40 font-medium uppercase tracking-wider">Stream Type</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button onClick={() => setLiveMode('audio')}
+                    className={`flex items-center justify-center space-x-2 py-3 rounded-xl border text-sm font-medium transition ${liveMode === 'audio' ? 'bg-white/15 border-white/20 text-white' : 'bg-white/[0.04] border-white/[0.06] text-white/40'}`}>
+                    <Music className="w-4 h-4" /><span>Audio Queue</span>
+                  </button>
+                  <button onClick={() => setLiveMode('youtube')}
+                    className={`flex items-center justify-center space-x-2 py-3 rounded-xl border text-sm font-medium transition ${liveMode === 'youtube' ? 'bg-red-500/20 border-red-500/30 text-red-400' : 'bg-white/[0.04] border-white/[0.06] text-white/40'}`}>
+                    <Youtube className="w-4 h-4" /><span>YouTube Live</span>
+                  </button>
                 </div>
               </div>
-
-              {/* How it reaches fans */}
-              {liveKind !== 'party' && (
-                <div className="space-y-2">
-                  <label className="text-xs text-white/50 font-black uppercase tracking-[0.15em]">How you stream</label>
-                  <div className={`grid gap-1.5 p-1.5 rounded-2xl bg-white/[0.05] border border-white/[0.06] ${(directCfg.canHost ? 2 : 1) + (liveKind === 'review' ? 1 : 0) === 3 ? 'grid-cols-3' : (directCfg.canHost || liveKind === 'review') ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                    {[
-                      { id: 'youtube', label: 'Video via YouTube' },
-                      ...(directCfg.canHost ? [{ id: 'direct', label: 'Direct from OBS' }] : []),
-                      ...(liveKind === 'review' ? [{ id: 'audio', label: 'Audio in the app' }] : []),
-                    ].map(o => (
-                      <button key={o.id} onClick={() => setLiveMode(o.id)}
-                        className={`py-3 px-2 rounded-xl text-xs sm:text-sm font-black transition ${liveMode === o.id ? 'bg-white text-black' : 'text-white/60 hover:text-white'}`}>
-                        {o.label}
-                      </button>
-                    ))}
-                  </div>
-                  <p className="text-xs text-white/40">
-                    {liveMode === 'audio'
-                      ? 'No camera needed. Tracks play to everyone in sync while you talk in the chat.'
-                      : liveMode === 'direct'
-                        ? 'OBS streams straight into Feelz Machine. Your server and key are in the Live Studio.'
-                        : 'Stream from OBS to YouTube as usual. Fans watch it here, without ads or suggestions.'}
-                  </p>
-                </div>
-              )}
-
-              <div className="space-y-2">
-                <label className="text-xs text-white/50 font-black uppercase tracking-[0.15em]">Title</label>
-                <input value={liveTitle} onChange={e => { setLiveTitle(e.target.value); setTitleTouched(true); }}
-                  placeholder="Live Reviews Night, Beat Session, Q and A" maxLength={80}
-                  className="w-full px-4 py-3.5 bg-white/[0.06] border border-white/[0.08] rounded-2xl text-base text-white placeholder-white/25 focus:outline-none focus:border-white/25" />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs text-white/50 font-black uppercase tracking-[0.15em]">Thumbnail (optional)</label>
-                <StreamThumbPicker artistId={artist?.id} value={liveThumb} onChange={setLiveThumb} />
-              </div>
-
-              {liveMode === 'youtube' && (
-                <div className="space-y-2">
-                  <label className="text-xs text-white/50 font-black uppercase tracking-[0.15em]">YouTube live link</label>
-                  <input value={liveYoutubeUrl} onChange={e => setLiveYoutubeUrl(e.target.value)}
-                    placeholder="https://youtube.com/live/..."
-                    className="w-full px-4 py-3.5 bg-white/[0.06] border border-white/[0.08] rounded-2xl text-base text-white placeholder-white/25 focus:outline-none focus:border-red-500/50" />
-                  <p className="text-xs text-white/40">You can add or change it on the stream page too.</p>
-                </div>
-              )}
-
               {liveMode === 'audio' && (
                 <div className="space-y-2">
-                  <label className="text-xs text-white/50 font-black uppercase tracking-[0.15em]">Tracks to play (optional)</label>
+                  <label className="text-xs text-white/40 font-medium uppercase tracking-wider">Queue Tracks (optional)</label>
                   <div className="relative">
-                    <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30" />
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-white/30" />
                     <input value={trackSearch} onChange={e => setTrackSearch(e.target.value)}
-                      placeholder="Search songs or artists"
-                      className="w-full pl-11 pr-4 py-3.5 bg-white/[0.06] border border-white/[0.08] rounded-2xl text-base text-white placeholder-white/25 focus:outline-none focus:border-white/25" />
-                    {searchingTracks && <Loader className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-white/30" />}
+                      placeholder="Search your tracks..."
+                      className="w-full pl-9 pr-3 py-2.5 bg-white/[0.06] border border-white/[0.08] rounded-xl text-sm text-white placeholder-white/25 focus:outline-none focus:border-white/20" />
+                    {searchingTracks && <Loader className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 animate-spin text-white/30" />}
                   </div>
-                  {trackSearch.trim().length >= 2 && !searchingTracks && trackResults.length === 0 && (
-                    <p className="text-xs text-white/40 px-1">No songs or artists called "{trackSearch.trim()}" on Feelz Machine yet.</p>
-                  )}
                   {trackResults.length > 0 && (
-                    <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl overflow-hidden">
+                    <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl overflow-hidden">
                       {trackResults.map(track => (
                         <button key={track.id} onClick={() => addToLiveQueue(track)}
-                          className="w-full flex items-center gap-3 px-3 py-3 hover:bg-white/[0.06] transition text-left border-b border-white/[0.04] last:border-0">
-                          <div className="w-10 h-10 rounded-lg bg-white/[0.06] flex-shrink-0 overflow-hidden">
-                            {track.cover_artwork_url ? <img src={track.cover_artwork_url} alt="" className="w-full h-full object-cover" /> : <Music className="w-4 h-4 text-white/20 m-auto mt-3" />}
+                          className="w-full flex items-center space-x-3 px-3 py-2.5 hover:bg-white/[0.06] transition text-left border-b border-white/[0.04] last:border-0">
+                          <div className="w-8 h-8 rounded-lg bg-white/[0.06] flex-shrink-0 overflow-hidden">
+                            {track.cover_artwork_url ? <img src={track.cover_artwork_url} alt="" className="w-full h-full object-cover" /> : <Music className="w-3.5 h-3.5 text-white/20 m-auto mt-2" />}
                           </div>
                           <div className="flex-1 min-w-0">
-                            <p className="text-sm font-bold text-white truncate">{track.title}</p>
-                            <p className="text-xs text-white/40 truncate">{[track.artist_name, fmtLiveDuration(track.duration)].filter(Boolean).join(' · ')}</p>
+                            <p className="text-sm text-white truncate">{track.title}</p>
+                            {track.duration && <p className="text-[10px] text-white/30">{fmtLiveDuration(track.duration)}</p>}
                           </div>
-                          <Plus className="w-5 h-5 text-white/50 flex-shrink-0" />
+                          <Plus className="w-4 h-4 text-white/40 flex-shrink-0" />
                         </button>
                       ))}
                     </div>
                   )}
                   {queueTracks.length > 0 && (
-                    <div className="space-y-1.5">
+                    <div className="space-y-1">
                       {queueTracks.map((track, i) => (
-                        <div key={track.id} className="flex items-center gap-3 px-3 py-2.5 rounded-2xl bg-white/[0.05] border border-white/[0.06]">
-                          <span className="text-xs font-black text-white/30 w-4 text-center">{i + 1}</span>
-                          <div className="w-9 h-9 rounded-lg bg-white/[0.06] flex-shrink-0 overflow-hidden">
-                            {track.cover_artwork_url ? <img src={track.cover_artwork_url} alt="" className="w-full h-full object-cover" /> : <Music className="w-4 h-4 text-white/20 m-auto mt-2.5" />}
+                        <div key={track.id} className="flex items-center space-x-2.5 px-2 py-2 rounded-xl bg-white/[0.04] border border-white/[0.06]">
+                          <span className="text-[10px] text-white/20 w-4 text-center">{i + 1}</span>
+                          <div className="w-7 h-7 rounded-md bg-white/[0.06] flex-shrink-0 overflow-hidden">
+                            {track.cover_artwork_url ? <img src={track.cover_artwork_url} alt="" className="w-full h-full object-cover" /> : <Music className="w-3 h-3 text-white/20 m-auto mt-2" />}
                           </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-sm text-white truncate">{track.title}</p>
-                            {track.artist_name && <p className="text-[11px] text-white/40 truncate">{track.artist_name}</p>}
-                          </div>
-                          <button onClick={() => removeFromLiveQueue(track.id)} aria-label="Remove" className="w-9 h-9 flex items-center justify-center rounded-xl hover:bg-white/[0.08] transition">
-                            <X className="w-4 h-4 text-white/40" />
+                          <p className="text-xs text-white flex-1 truncate">{track.title}</p>
+                          {track.duration && <p className="text-[10px] text-white/30 flex-shrink-0">{fmtLiveDuration(track.duration)}</p>}
+                          <button onClick={() => removeFromLiveQueue(track.id)} className="p-1 rounded-lg hover:bg-white/[0.08] transition">
+                            <X className="w-3.5 h-3.5 text-white/30" />
                           </button>
                         </div>
                       ))}
@@ -865,69 +695,30 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
                   )}
                 </div>
               )}
-
-              {/* Set up before going live. Moderators, music and polls stay on the stream page. */}
-              <div className="space-y-2">
-                <label className="text-xs text-white/50 font-black uppercase tracking-[0.15em]">Set up</label>
-                <div className="rounded-2xl bg-white/[0.04] border border-white/[0.07] divide-y divide-white/[0.06]">
-                  <SetupToggle on={liveReviews} onChange={setLiveReviews}
-                    title="Take tracks for review"
-                    sub="Artists in the chat send a track, you play it and the room rates it" />
-                  {isAdmin && liveReviews && (
-                    <SetupToggle on={liveSessions} onChange={setLiveSessions}
-                      title="Add the Sessions entries"
-                      sub="Every cover entry goes into your review queue, with its artwork, artist and bio on screen as it plays" />
-                  )}
-                  <div className="px-4 py-3.5">
-                    <p className="text-sm font-bold text-white">Slow mode</p>
-                    <p className="text-xs text-white/45 mb-2.5">How long people wait between messages. Change it any time on the stream.</p>
-                    <div className="flex gap-1.5 flex-wrap">
-                      {[0, 5, 15, 30, 60].map(sec => (
-                        <button key={sec} onClick={() => setLiveSlow(sec)}
-                          className={`px-3.5 py-2 rounded-xl text-xs font-black transition ${liveSlow === sec ? 'bg-white text-black' : 'bg-white/[0.06] text-white/60 hover:bg-white/[0.1]'}`}>
-                          {sec ? `${sec}s` : 'Off'}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+              {liveMode === 'youtube' && (
+                <div className="space-y-1.5">
+                  <label className="text-xs text-white/40 font-medium uppercase tracking-wider">YouTube Live URL (optional)</label>
+                  <input value={liveYoutubeUrl} onChange={e => setLiveYoutubeUrl(e.target.value)}
+                    placeholder="https://youtube.com/live/..."
+                    className="w-full px-3 py-2.5 bg-white/[0.06] border border-white/[0.08] rounded-xl text-sm text-white placeholder-white/25 focus:outline-none focus:border-red-500/40" />
                 </div>
-              </div>
-
-              {/* When */}
-              <div className="space-y-2">
-                <label className="text-xs text-white/50 font-black uppercase tracking-[0.15em]">When</label>
-                <div className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-white/[0.05] border border-white/[0.06]">
-                  <button onClick={() => setScheduleMode(false)}
-                    className={`py-3 rounded-xl text-sm font-black transition ${!scheduleMode ? 'bg-white text-black' : 'text-white/60'}`}>Right now</button>
-                  <button onClick={() => setScheduleMode(true)}
-                    className={`py-3 rounded-xl text-sm font-black transition ${scheduleMode ? 'bg-white text-black' : 'text-white/60'}`}>Schedule it</button>
-                </div>
-                {scheduleMode && (
-                  <>
-                    <input type="datetime-local" value={scheduledAt} onChange={e => setScheduledAt(e.target.value)}
-                      min={new Date().toISOString().slice(0, 16)}
-                      className="w-full px-4 py-3.5 bg-white/[0.06] border border-white/[0.08] rounded-2xl text-base text-white focus:outline-none focus:border-violet-500/50" />
-                    <p className="text-xs text-white/40">Fans get a heads-up now, a reminder 15 minutes before, and an alert when you go live.</p>
-                  </>
-                )}
-              </div>
-
-              <button onClick={() => { close(); navigate('/live/studio'); }}
-                className="w-full py-3 rounded-2xl text-sm font-bold text-white/60 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] transition">
-                Open your Live Studio
+              )}
+              <button onClick={() => setScheduleMode(v => !v)}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl border text-sm transition ${scheduleMode ? 'bg-purple-500/15 border-purple-500/30 text-purple-300' : 'bg-white/[0.04] border-white/[0.06] text-white/40'}`}>
+                <span>📅 Schedule for later</span><span className="text-xs">{scheduleMode ? 'On' : 'Off'}</span>
               </button>
-              {liveError && <p className="text-sm text-red-300 text-center">{liveError}</p>}
-
-              {/* Pinned, so the main button is always in reach on a small screen. */}
-              <div className="sticky bottom-0 -mx-5 px-5 pt-4 mt-2 bg-gradient-to-t from-[#0c0b10] via-[#0c0b10] to-[#0c0b10]/0" style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom, 0px))' }}>
+              {scheduleMode && (
+                <input type="datetime-local" value={scheduledAt} onChange={e => setScheduledAt(e.target.value)}
+                  min={new Date().toISOString().slice(0, 16)}
+                  className="w-full px-3 py-2.5 bg-white/[0.06] border border-white/[0.08] rounded-xl text-sm text-white focus:outline-none focus:border-purple-500/40" />
+              )}
               <button onClick={startLiveSession}
                 disabled={startingSession || !liveTitle.trim() || (scheduleMode && !scheduledAt)}
-                className={`w-full py-4 rounded-2xl disabled:opacity-40 transition text-white font-black text-base flex items-center justify-center gap-2 shadow-lg ${scheduleMode ? 'bg-gradient-to-r from-violet-600 to-pink-500' : 'bg-gradient-to-r from-red-500 to-pink-500'}`}>
+                className={`w-full py-3 rounded-xl disabled:opacity-40 transition text-white font-semibold text-sm flex items-center justify-center space-x-2 ${scheduleMode ? 'bg-purple-500 hover:bg-purple-400' : 'bg-red-500 hover:bg-red-400'}`}>
                 {startingSession
-                  ? <><Loader className="w-5 h-5 animate-spin" /><span>{scheduleMode ? 'Scheduling' : 'Starting'}</span></>
-                  : scheduleMode ? <><Calendar className="w-5 h-5" /><span>Schedule stream</span></> : <><Radio className="w-5 h-5" /><span>Go live now</span></>}
+                  ? <><Loader className="w-4 h-4 animate-spin" /><span>{scheduleMode ? 'Scheduling...' : 'Starting...'}</span></>
+                  : scheduleMode ? <><span>📅</span><span>Schedule Stream</span></> : <><Radio className="w-4 h-4" /><span>Go Live</span></>}
               </button>
-              </div>
             </div>
           )}
 

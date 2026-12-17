@@ -247,11 +247,15 @@
 [functions."rotate-featured"]
   schedule = "20 0 * * *"
 
-# Tops up the Stories rail when the artists have been quiet. Runs after
-# rotate-featured above, so the Featured card names a board that has already
-# turned over for the day rather than yesterday's.
-[functions."platform-stories"]
-  schedule = "10 5 * * *"
+# platform-stories was REMOVED on 17 December. It duplicated
+# platform-daily-story, which already posts to the same rail and has done
+# since November. It ran 7 times, recorded ok every time, and posted nothing
+# on any of them: it uploaded SVG to the `stories` bucket, whose allowed types
+# do not include image/svg+xml, so every upload was refused and the loop moved
+# on. platform-daily-story writes to `platform-media`, which does allow it.
+#
+# Delete netlify/functions/platform-stories.js as well. It is not scheduled
+# any more, but a file that looks like a working job is worse than no file.
 
 # hourly, at 41 past
 #
