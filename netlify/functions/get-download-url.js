@@ -141,29 +141,62 @@ exports.handler = async (event) => {
   const isPwyw = track.pay_what_you_want === true;
   const pwywFloor = isPwyw ? (Number(track.minimum_price) || 0) : 0;
 
-  // A PWYW TRACK IS NEVER FREE, FLOOR OR NO FLOOR.
+  // WHO IS ALLOWED TO SELL, AND WHAT COUNTS AS PRICED.
   //
-  // This used to read `isPwyw ? pwywFloor <= 0 : ...`, on the reasoning that a
-  // pay-what-you-want track with no minimum means the artist chose to allow
-  // $0. They did not choose it. Leaving the minimum blank is the DEFAULT, and
-  // on 10 December 138 published songs and one beat, across 93 artists, were
-  // sitting in exactly that state: the row read "Pay What You Want · you
-  // choose", the price worked out to zero, this function took the free branch
-  // and handed over the file. Nobody was ever asked for an amount. Those
-  // artists believed their music was for sale.
+  // This had two previous answers and both were wrong in opposite directions.
   //
-  // "Name your price" is a QUESTION. A question nobody is asked has not been
-  // answered, so it cannot be treated as the answer $0. Pay-what-you-want now
-  // always takes the paid branch, which means no purchase row, no file, and
-  // the client is told purchase_required and shows the amount screen.
+  // It first read `isPwyw ? pwywFloor <= 0 : ...`, treating a blank minimum as
+  // the artist choosing to allow zero. On 10 December that was giving away 138
+  // published songs that their artists believed were for sale.
   //
-  // An artist who genuinely wants a track given away still can, and more
-  // plainly than before: turn pay-what-you-want off and leave the price at 0.
-  // That is a real choice, made on purpose, and it reads as free everywhere.
+  // So on 11 December it became `isPwyw ? false : ...` — pay-what-you-want is
+  // never free. That was right for the tracks somebody had actually priced and
+  // badly wrong for everything else, because pay-what-you-want is ON BY
+  // DEFAULT at upload. Nobody chose it. On 17 December 145 tracks sat in that
+  // state, 109 of them belonging to FREE TIER artists, who are not entitled to
+  // sell at all and mostly have no way to be paid. Every one of those was
+  // asking listeners for money the artist had never asked for, and the
+  // checkout then refused the sale because there was nowhere to send it.
+  //
+  // The answer is two questions, in this order.
+  //
+  // FIRST: may this artist sell? download_sales is minTier 'pro'. A free tier
+  // artist's download is free, whatever is set on the row, including a
+  // pay-what-you-want minimum set before they dropped to free. The tier is the
+  // entitlement and the row is just a setting; when they disagree the
+  // entitlement wins. This is enforced HERE rather than in the upload form
+  // because the form is a suggestion and this function is the door.
+  //
+  // SECOND, for an artist who may sell: a pay-what-you-want track with no
+  // floor is free, because "name your price" is a question and a question
+  // nobody was asked has not been answered. A floor above zero is a price and
+  // is charged for.
   //
   // This changes nothing for anyone who already bought: the branch below
   // honours any completed purchase or grant at whatever price is set now.
-  const trackIsFree = isPwyw ? false : effectivePrice <= 0;
+  let sellerTier = 'free';
+  if (track.artist_id) {
+    // Read on its own rather than embedded in the track select. `tracks` has
+    // more than one foreign key to `artists`, and an unnamed embed answers
+    // HTTP 300 the moment that is true, which is how the artists embed took
+    // the whole site down on 2026-09-08.
+    const { data: sellerRow, error: sellerErr } = await adminClient
+      .from('artists').select('tier').eq('id', track.artist_id).maybeSingle();
+    if (sellerErr) {
+      // Refuse rather than guess. Guessing 'free' gives away a paid track;
+      // guessing 'premium' charges for one that should be free.
+      console.error('[get-download-url] seller tier lookup failed:', sellerErr.message);
+      return { statusCode: 503, body: JSON.stringify({ error: 'Could not check this track just now. Please try again.' }) };
+    }
+    sellerTier = String(sellerRow?.tier || 'free').toLowerCase();
+  }
+  const sellerMaySell = sellerTier === 'pro' || sellerTier === 'premium';
+
+  const trackIsFree = !sellerMaySell
+    ? true
+    : isPwyw
+      ? pwywFloor <= 0
+      : effectivePrice <= 0;
 
   // ── Listener download quota check ───────────────────────────────────────────
   // Free listeners cannot download. Pro listeners get 3 free downloads/month.

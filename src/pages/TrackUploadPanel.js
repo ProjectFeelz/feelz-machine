@@ -199,7 +199,19 @@ const BLANK_TRACK = {
   // would be charging for it without having chosen to. Zero with the toggle on
   // is "name your price, including nothing", which is strictly better than a
   // plain free download: the fan who wants to pay is able to.
-  pay_what_you_want: true, minimum_price: '0',
+  // OFF BY DEFAULT, AND THAT IS A REVERSAL.
+  //
+  // The reasoning above is still sound for an artist who CHOOSES
+  // pay-what-you-want. It was not sound as a default, because the toggle is
+  // only rendered once a download price is above zero, so an artist who never
+  // sets a price never sees it and never chooses anything. By 17 December that
+  // had quietly switched it on for 145 published tracks whose artists had made
+  // no decision at all, 109 of them on the free tier, which cannot sell.
+  //
+  // A setting nobody can see is not a default, it is a surprise. The artist
+  // turns this on when they set a price, which is the moment it means
+  // something.
+  pay_what_you_want: false, minimum_price: '0',
   is_preorder: false, release_date: null, preorder_early_access: false,
   track_number: '1', audio_file: null, cover_file: null, has_versions: false,
   youtube_url: '', ai_content: 'human',

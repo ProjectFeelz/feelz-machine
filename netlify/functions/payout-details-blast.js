@@ -254,15 +254,41 @@ exports.handler = async (event) => {
       };
     }
 
-    // ── 4. In-app notification first ──────────────────────────────────────
+    // ── 4. Email first, then the tag ──────────────────────────────────────
     //
-    // Before the email, deliberately. The notification is what the dedupe
-    // reads, so if this run dies halfway the people already written to are
-    // recorded and the next run skips them. The other order would re-email
-    // everyone it had already reached.
+    // THIS ORDER WAS THE OTHER WAY ROUND, AND IT COST US ELEVEN ARTISTS.
+    //
+    // The notification carries TAG, and TAG is what the audience query excludes
+    // on the next run. Writing it before the send meant that anyone whose email
+    // failed was marked as written to and could never be reached again. On
+    // 17 December that happened to eleven of a hundred and five: the send hit
+    // what looked like a provider rate limit, those eleven got an in-app
+    // notification and nothing in their inbox, and a second run skipped them.
+    //
+    // So the email goes first and only the people it actually reached are
+    // tagged. The cost of this order is the one the old comment worried about:
+    // a crash between the send and the insert would re-email whoever had
+    // already gone out. That window is seconds, and a duplicate email is a
+    // smaller harm than an artist who can never be told again.
+    //
+    // Concurrency is 2 rather than 8 for the same reason. This is a blast to a
+    // hundred people once, not a queue that has to drain fast, and the provider
+    // refusing a third of a burst is the failure that started all this.
+    const mail = recipients.length
+      ? await sendMany(recipients, buildEmail, { concurrency: 2 })
+      : { attempted: 0, sent: 0, failed: [], results: [] };
+
+    // Who may now be tagged: everyone the email reached, plus everyone who has
+    // no address at all. The second group is reachable only in the app, so the
+    // notification is the whole message for them rather than a receipt for one.
+    const sentTo = new Set((mail.results || []).filter(r => r.ok).map(r => r.email));
+    const noAddressUserIds = userIds.filter(uid => !emailOf.has(uid));
+    const emailedUserIds = userIds.filter(uid => sentTo.has(emailOf.get(uid)));
+    const toNotify = [...new Set([...emailedUserIds, ...noAddressUserIds])];
+
     let notified = 0;
-    for (let i = 0; i < userIds.length; i += 100) {
-      const batch = userIds.slice(i, i + 100);
+    for (let i = 0; i < toNotify.length; i += 100) {
+      const batch = toNotify.slice(i, i + 100);
       const { error } = await supabase.from('notifications').insert(
         batch.map(uid => ({
           user_id: uid,
@@ -275,11 +301,6 @@ exports.handler = async (event) => {
       if (error) console.error('[payout-details-blast] notification batch failed:', error.message);
       else notified += batch.length;
     }
-
-    // ── 5. Email ──────────────────────────────────────────────────────────
-    const mail = recipients.length
-      ? await sendMany(recipients, buildEmail)
-      : { attempted: 0, sent: 0, failed: [] };
 
     console.log(
       `[payout-details-blast] ${audience}: ${targets.length} artists, ` +
@@ -295,7 +316,13 @@ exports.handler = async (event) => {
         notified,
         emailAttempted: mail.attempted,
         emailSent: mail.sent,
-        emailFailed: mail.failed.map(f => f.email),
+        // The reason, not just the address. A list of addresses says eleven
+        // failed; it does not say whether to retry them, fix an address, or
+        // slow the send down.
+        emailFailed: mail.failed.map(f => ({ email: f.email, status: f.status || null, error: f.error || 'unknown' })),
+        // Nobody here was tagged, so these are the ones a second run will
+        // pick up again.
+        retryable: mail.failed.length,
       }),
     };
 
