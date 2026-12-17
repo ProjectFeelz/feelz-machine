@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { screen } from '../utils/track';
 import { useNavigate } from 'react-router-dom';
 import useGoBack from '../hooks/useGoBack';
 import { supabase } from '../supabaseClient';
@@ -36,6 +37,11 @@ function StatCard({ icon: Icon, label, value, sub, color = 'text-purple-400' }) 
 }
 
 export default function AffiliatePage() {
+  // Counted so the sidebar can one day be ordered by what people
+  // actually open, instead of by somebody's guess. screen() returns the
+  // function that records how long they stayed.
+  React.useEffect(() => screen('affiliates'), []);
+
   const navigate  = useNavigate();
   // Back that works on a cold deep link. navigate(-1) does nothing when
   // this page IS the first history entry, which is every shared link and

@@ -12,6 +12,7 @@
 
 import { coverUrl } from '../utils/coverUrl';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { screen } from '../utils/track';
 import { makeSessionsCoverTest } from '../utils/sessionsCovers';
 import { useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
@@ -1325,6 +1326,11 @@ function CommentSheetOverlay({ track, user, onClose, focusComment = null }) {
 }
 
 export default function ForYouPage() {
+  // Counted so the sidebar can one day be ordered by what people
+  // actually open, instead of by somebody's guess. screen() returns the
+  // function that records how long they stayed.
+  React.useEffect(() => screen('for_you'), []);
+
   const { user, artist, isBeatmaker, loading: authLoading } = useAuth();
   const navigate    = useNavigate();
   const {

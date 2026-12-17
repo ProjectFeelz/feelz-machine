@@ -12,6 +12,7 @@
 // Adding a game later is adding an entry here.
 
 import React, { useEffect, useState } from 'react';
+import { screen } from '../utils/track';
 import { Helmet } from 'react-helmet-async';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
@@ -386,6 +387,11 @@ function PhoneGames() {
 }
 
 export default function GamesPage() {
+  // Counted so the sidebar can one day be ordered by what people
+  // actually open, instead of by somebody's guess. screen() returns the
+  // function that records how long they stayed.
+  React.useEffect(() => screen('games'), []);
+
   const navigate = useNavigate();
   usePadNav();
   const open = (g) => {

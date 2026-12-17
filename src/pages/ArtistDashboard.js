@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { screen } from '../utils/track';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
@@ -504,6 +505,11 @@ const TAB_TITLES = {
 // The line is back. Catalog, Collabs and Analytics live here. Profile, Edit,
 // Theme and Payments live on /profile, which renders ProfilePage directly.
 export default function ArtistDashboard({ defaultTab = 'analytics' }) {
+  // Counted so the sidebar can one day be ordered by what people
+  // actually open, instead of by somebody's guess. screen() returns the
+  // function that records how long they stayed.
+  React.useEffect(() => screen('dashboard'), []);
+
   const navigate = useNavigate();
   const { artist, isMaster, isBeatmaker } = useAuth();
 

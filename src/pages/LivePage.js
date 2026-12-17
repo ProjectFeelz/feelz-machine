@@ -10,6 +10,7 @@
  */
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { screen } from '../utils/track';
 import { useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import {
@@ -216,6 +217,11 @@ const FILTERS = [
 ];
 
 export default function LivePage() {
+  // Counted so the sidebar can one day be ordered by what people
+  // actually open, instead of by somebody's guess. screen() returns the
+  // function that records how long they stayed.
+  React.useEffect(() => screen('live'), []);
+
   const navigate = useNavigate();
   const { user, artist } = useAuth();
   const { customerCode } = useDirectLive();

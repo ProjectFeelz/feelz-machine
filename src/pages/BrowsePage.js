@@ -1,5 +1,6 @@
 import { Helmet } from 'react-helmet-async';
 import React, { useState, useEffect, useRef } from 'react';
+import { screen } from '../utils/track';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 import TrackActionSheet from '../components/TrackActionSheet';
@@ -153,6 +154,11 @@ function SectionLabel({ icon: Icon, title, subtitle }) {
 }
 
 export default function BrowsePage() {
+  // Counted so the sidebar can one day be ordered by what people
+  // actually open, instead of by somebody's guess. screen() returns the
+  // function that records how long they stayed.
+  React.useEffect(() => screen('browse'), []);
+
   const navigate = useNavigate();
   const { user, isAdmin } = useAuth();
   const { playTrack, currentTrack, isPlaying, togglePlay } = usePlayer();

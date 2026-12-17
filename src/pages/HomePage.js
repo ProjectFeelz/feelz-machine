@@ -1,6 +1,7 @@
 import { coverUrl } from '../utils/coverUrl';
 import { Helmet } from 'react-helmet-async';
 import React, { useState, useEffect, useRef } from 'react';
+import { screen } from '../utils/track';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../contexts/AuthContext';
 import { useStreakContext } from '../contexts/StreakContext';
@@ -252,6 +253,11 @@ const HERO_ACCENTS = {
 };
 
 export default function HomePage() {
+  // Counted so the sidebar can one day be ordered by what people
+  // actually open, instead of by somebody's guess. screen() returns the
+  // function that records how long they stayed.
+  React.useEffect(() => screen('home'), []);
+
   const { user, artist } = useAuth();
   const { playTrack, currentTrack, isPlaying, togglePlay, replaceQueue } = usePlayer();
   const { discoveryStreak, recordDiscovery } = useStreakContext();

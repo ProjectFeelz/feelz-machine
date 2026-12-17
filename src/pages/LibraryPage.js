@@ -1,5 +1,6 @@
 import { Helmet } from 'react-helmet-async';
 import React, { useState, useEffect } from 'react';
+import { screen } from '../utils/track';
 import { useAuth } from '../contexts/AuthContext';
 import { useTier } from '../contexts/useTier';
 import { getListenerFeature } from '../contexts/useTier';
@@ -40,6 +41,11 @@ function applyTheme(themeKey) {
 }
 
 export default function LibraryPage() {
+  // Counted so the sidebar can one day be ordered by what people
+  // actually open, instead of by somebody's guess. screen() returns the
+  // function that records how long they stayed.
+  React.useEffect(() => screen('library'), []);
+
   const { user, isArtist } = useAuth();
   const { listenerTierSlug } = useTier();
   const offline = useOfflineLibrary();
