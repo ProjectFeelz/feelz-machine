@@ -1,12 +1,13 @@
 /**
  * AdminGrowth.js
- * Merges: AdminBroadcast + AdminAffiliates
+ * Merges: AdminBroadcast + AdminAffiliates + the payout blast
  * Route: /admin/growth
  */
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import AdminBroadcast from './AdminBroadcast';
 import AdminAffiliates from './AdminAffiliates';
+import PayoutBlastPanel from '../components/admin/PayoutBlastPanel';
 import { useAuth } from '../contexts/AuthContext';
 import { ArrowLeft, TrendingUp } from 'lucide-react';
 
@@ -33,7 +34,7 @@ export default function AdminGrowth() {
   // unrecognised value would otherwise set `tab` to a string no panel matches
   // and render a page with nothing on it.
   const [searchParams] = useSearchParams();
-  const TABS = ['broadcast', 'affiliates'];
+  const TABS = ['broadcast', 'affiliates', 'payouts'];
   const asked = searchParams.get('tab');
   const initialTab = TABS.includes(asked) ? asked : 'broadcast';
 
@@ -62,11 +63,14 @@ export default function AdminGrowth() {
         <div className="flex space-x-1 p-1 bg-white/[0.03] rounded-xl border border-white/[0.06]">
           <Tab active={tab === 'broadcast'}  onClick={() => switchTab('broadcast')}>Broadcasts</Tab>
           <Tab active={tab === 'affiliates'} onClick={() => switchTab('affiliates')}>Affiliates</Tab>
+          <Tab active={tab === 'payouts'}    onClick={() => switchTab('payouts')}>Payouts</Tab>
         </div>
       </div>
 
       <div className={tab === 'broadcast'  ? '' : 'hidden'}>{mounted.broadcast  && <AdminBroadcast  embedded />}</div>
       <div className={tab === 'affiliates' ? '' : 'hidden'}>{mounted.affiliates && <AdminAffiliates embedded />}</div>
+      {/* Lazy like the other two, so opening Growth does not mount it. */}
+      <div className={tab === 'payouts'    ? '' : 'hidden'}>{mounted.payouts    && <PayoutBlastPanel />}</div>
     </div>
   );
 }
