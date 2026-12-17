@@ -517,6 +517,10 @@ export default function FullPlayer() {
   const [showActionSheet, setShowActionSheet] = useState(false);
   const [displayMode, setDisplayMode]         = useState('artwork');
   const [lyrics, setLyrics]                   = useState(null);
+  // The theme travels with the words, not with the track object. See the
+  // fetch below: a track that arrives without its lyrics is fetched here,
+  // and that fetch used to ask for the words and nothing else.
+  const [lyricsTheme, setLyricsTheme]         = useState(null);
   // The uploaded video used to autoplay and loop on its own clock, so it was
   // wherever it happened to be when you opened the player rather than where
   // the song is. This keeps it on the song's clock.
@@ -639,20 +643,30 @@ export default function FullPlayer() {
 
   // Fetch lyrics when track changes or lyrics mode is entered
   useEffect(() => {
-    if (!currentTrack?.id) { setLyrics(null); return; }
+    if (!currentTrack?.id) { setLyrics(null); setLyricsTheme(null); return; }
     // Fetch lyrics, only if the track object doesn't already have them
     if (currentTrack.lyrics !== undefined) {
       setLyrics(currentTrack.lyrics || null);
+      setLyricsTheme(currentTrack.lyrics_theme || null);
       return;
     }
     setLyricsLoading(true);
+    // lyrics_theme is selected here as well, and this is the whole bug.
+    //
+    // A track that reaches the player already carrying its words also carries
+    // its theme, because TRACK_COLUMNS selects both. A track that arrives
+    // without them is topped up by this query, which asked for the words
+    // alone. The colour the artist chose was then never on the object the
+    // view reads, so the sweep fell back to white every time, while the same
+    // song on For You, fetched the other way, was the right colour.
     supabase
       .from('tracks')
-      .select('lyrics')
+      .select('lyrics, lyrics_theme')
       .eq('id', currentTrack.id)
       .maybeSingle()
       .then(({ data }) => {
         setLyrics(data?.lyrics || null);
+        setLyricsTheme(data?.lyrics_theme || null);
         setLyricsLoading(false);
       });
   }, [currentTrack?.id]);
@@ -883,7 +897,7 @@ export default function FullPlayer() {
                 lyrics={lyrics}
                 currentTime={currentTime}
                 duration={duration}
-                themeKey={currentTrack?.lyrics_theme}
+                themeKey={lyricsTheme || currentTrack?.lyrics_theme}
                 empty={
                   <div className="flex-1 flex flex-col items-center justify-center text-center px-8 space-y-3">
                     <div className="w-14 h-14 rounded-2xl bg-white/[0.05] flex items-center justify-center">
