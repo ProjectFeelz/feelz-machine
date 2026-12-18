@@ -18687,6 +18687,20 @@ function cityReveal(batch) {
   setTimeout(go, 1500);
   try { renderer.compileAsync(scene, camera).then(go, go); } catch (e) { go(); }
 }
+// ANYTHING NEW, LEARNED BEFORE IT IS DRAWN. A street warms itself up as it arrives, but a car, a person, the
+// weather or the inside of a room can still bring a material the graphics card has never seen, and the first
+// frame it is drawn stops dead. Every few seconds of play, whatever is in the scene that the card has not
+// learned yet is learned in the background. Everything it already knows is skipped, so this costs a walk of
+// the scene and nothing more.
+if (GG && typeof renderer !== "undefined" && renderer.compileAsync) {
+  let warming = false;
+  setInterval(() => {
+    if (warming || state !== "play" || document.hidden) return;
+    warming = true;
+    const done = () => { warming = false; };
+    try { renderer.compileAsync(scene, camera).then(done, done); } catch (e) { done(); }
+  }, 4000);
+}
 // the next street: the nearest house still to build, and every other one on its street close enough to need building
 // THE CITY COMES UP AHEAD OF YOU. Where you'll be in a few seconds (from how fast and which way you're going, on
 // foot or driving) is where the real buildings are made, and everything in the half circle in front of you comes in
