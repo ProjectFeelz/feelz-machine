@@ -294,7 +294,10 @@ undouble();
 // road, so its lines run round the bend instead of crossing over each other; then every sharp bend in a road is
 // rounded off (wider roads, wider curves). A bend where another road joins stays a corner, so nothing comes adrift.
 {
-  const RAD = { street: 9, lane: 6, main: 16, highway: 34, gravel: 10, driveway: 4 };
+  // How wide a curve each kind of road turns on. These are long, flowing curves, not corners with the edge taken
+  // off: a highway sweeps round over about 80 m, a main road over 36. A curve is still cut back to fit the
+  // stretches either side of it, so a short street corner stays a street corner.
+  const RAD = { street: 14, lane: 9, main: 36, highway: 80, gravel: 12, driveway: 5 };
   const key = p => Math.round(p[0]) + "," + Math.round(p[1]);
   const ground = G.roads.filter(r => (r.level || "ground") === "ground" && r.points.length >= 2);
   for (let pass = 0; pass < 4; pass++) {
@@ -315,7 +318,59 @@ undouble();
   }
   for (let i = G.roads.length - 1; i >= 0; i--) if (G.roads[i].gone) G.roads.splice(i, 1);
   const endsAt = new Set(); for (const r of G.roads) if (r.points.length) { endsAt.add(key(r.points[0])); endsAt.add(key(r.points[r.points.length - 1])); }
-  const roundPts = (pts, R) => {
+  // NO EXTRA POINTS. A point sitting on top of its neighbour, or sitting in a straight line between them, is not a
+  // bend. It still stops the curve either side from using the whole stretch, so it goes. A point another road ends
+  // on stays where it is.
+  const tidy = pts => {
+    const o = [];
+    for (const p of pts) { const q = o[o.length - 1]; if (q && Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.4) continue; o.push(p.slice()); }
+    for (let i = o.length - 2; i > 0; i--) {
+      const a = o[i - 1], b = o[i], c = o[i + 1];
+      if (endsAt.has(key(b))) continue;
+      const ax = b[0] - a[0], az = b[1] - a[1], bx = c[0] - b[0], bz = c[1] - b[1], la = Math.hypot(ax, az), lb = Math.hypot(bx, bz);
+      if (la < 0.01 || lb < 0.01) continue;
+      if ((ax * bx + az * bz) / (la * lb) > 0.9995) o.splice(i, 1);
+    }
+    return o.length >= 2 ? o : pts;
+  };
+  for (const r of G.roads) if ((r.level || "ground") === "ground" && r.points.length > 2) r.points = tidy(r.points);
+  // NO STAIRCASES. A road that steps round a block in a run of short left, right, left corners is one road heading
+  // one way the long way round. The whole run is replaced by the straight line between its two ends, so it runs
+  // through instead of stopping at every corner. A run that another road meets, or that would have to cross a
+  // building, is left exactly as it was.
+  {
+    const side = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]));
+    const ang = (a, b, c) => { const ax = a[0] - b[0], az = a[1] - b[1], bx = c[0] - b[0], bz = c[1] - b[1], la = Math.hypot(ax, az), lb = Math.hypot(bx, bz); return (la < 0.01 || lb < 0.01) ? Math.PI : Math.acos(Math.max(-1, Math.min(1, (ax * bx + az * bz) / (la * lb)))); };
+    const seg = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const blocked = (a, b, hw) => { const L = seg(a, b); for (let u = 2; u < L; u += 3) { const x = a[0] + (b[0] - a[0]) * u / L, z = a[1] + (b[1] - a[1]) * u / L;
+      for (const t of G.towns) for (const h of t.houses || []) if (Math.abs(h.x - x) < (h.w || 8) / 2 + hw && Math.abs(h.z - z) < (h.d || 8) / 2 + hw) return true; } return false; };
+    let straightened = 0;
+    for (const r of G.roads) {
+      if ((r.level || "ground") !== "ground" || r.cls === "driveway" || isLoop(r) || (r.tunnels && r.tunnels.length)) continue;
+      const hw = (r.width || 8) * (r.town ? 1.5 : 2) / 2 + 1;
+      for (let guard = 0; guard < 8; guard++) {
+        const P = r.points; let did = false;
+        for (let i = 1; i + 1 < P.length && !did; i++) {
+          if (endsAt.has(key(P[i]))) continue;
+          let j = i;
+          while (j + 1 < P.length && !endsAt.has(key(P[j]))
+            && ang(P[j - 1], P[j], P[j + 1]) < Math.PI * 0.8
+            && seg(P[j - 1], P[j]) < 90 && seg(P[j], P[j + 1]) < 90
+            && (j === i || side(P[j - 2], P[j - 1], P[j]) === -side(P[j - 1], P[j], P[j + 1]))) j++;
+          const turns = j - i;
+          if (turns < 3) continue;
+          const A = P[i - 1], B = P[j], L = seg(A, B); if (L < 20) continue;
+          // the steps must sit close to the line that replaces them, or this is a detour, not a staircase
+          const off = Math.max(...P.slice(i, j).map(q => Math.abs((q[0] - A[0]) * (B[1] - A[1]) - (q[1] - A[1]) * (B[0] - A[0])) / L));
+          if (off > 60 || blocked(A, B, hw)) continue;
+          r.points = P.slice(0, i).concat(P.slice(j)); straightened++; did = true;
+        }
+        if (!did) break;
+      }
+    }
+    G.straightened = straightened;
+  }
+  const roundPts = (pts, R, MOVE) => {
     if (!pts || pts.length < 3) return pts;
     const closed = Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1;
     const P = closed ? pts.slice(0, -1) : pts.slice(), n = P.length, o = [];
@@ -326,17 +381,26 @@ undouble();
       let joined = false; for (let dx = -3; dx <= 3 && !joined; dx++) for (let dz = -3; dz <= 3 && !joined; dz++) if (endsAt.has((Math.round(cur[0]) + dx) + "," + (Math.round(cur[1]) + dz))) joined = true;
       const prev = P[(i - 1 + n) % n], next = P[(i + 1) % n];
       const ax = prev[0] - cur[0], az = prev[1] - cur[1], bx = next[0] - cur[0], bz = next[1] - cur[1], la = Math.hypot(ax, az), lb = Math.hypot(bx, bz);
-      if (joined || la < 1 || lb < 1) { o.push(cur.slice()); continue; }
+      if (la < 1 || lb < 1) { o.push(cur.slice()); continue; }
       const ang = Math.acos(Math.max(-1, Math.min(1, (ax * bx + az * bz) / (la * lb))));
       if (ang > Math.PI * 0.89) { o.push(cur.slice()); continue; }
-      const t = Math.min(R / Math.tan(ang / 2), la * 0.45, lb * 0.45);
+      // How much of each stretch either side the curve may use. At the road's own end nothing joins on, so the
+      // curve may take nearly the whole of a short last stretch: that is what turns a 20 m stub and a square
+      // corner into one sweep instead of a little turn that goes nowhere. In the middle it takes just under
+      // half, so two curves next to each other never run into one another.
+      const room = (k, l) => (!closed && (k === 0 || k === n - 1)) ? l * 0.92 : l * 0.49;
+      let t = Math.min(R / Math.tan(ang / 2), room((i - 1 + n) % n, la), room((i + 1) % n, lb));
+      // Another road ends right on this bend. The bend still rounds, so the car is not stopped by a square
+      // corner, but only far enough that the corner stays under the mouth of the road joining here: that road
+      // still meets this one's tar, so nothing comes adrift.
+      if (joined) t = Math.min(t, MOVE / Math.max(0.05, 0.5 * Math.cos(ang / 2)));
       const p0 = [cur[0] + ax / la * t, cur[1] + az / la * t], p2 = [cur[0] + bx / lb * t, cur[1] + bz / lb * t], steps = Math.max(4, Math.round((Math.PI - ang) / 0.15));
       for (let k = 0; k <= steps; k++) { const u = k / steps, w0 = (1 - u) * (1 - u), w1 = 2 * u * (1 - u), w2 = u * u; o.push([+(w0 * p0[0] + w1 * cur[0] + w2 * p2[0]).toFixed(1), +(w0 * p0[1] + w1 * cur[1] + w2 * p2[1]).toFixed(1)]); }
     }
     if (closed) o.push(o[0].slice());
     return o;
   };
-  for (const r of G.roads) if ((r.level || "ground") === "ground") r.points = roundPts(r.points, RAD[r.cls] || 12);
+  for (const r of G.roads) if ((r.level || "ground") === "ground") r.points = roundPts(r.points, RAD[r.cls] || 12, Math.min(12, (r.width || 8) * (r.town ? 1.5 : 2) / 2));
 }
 undouble();
 // THE LAST LOOSE ENDS. After the doubles, jogs and corners are done, any road end still left hanging is dealt with:
@@ -452,6 +516,41 @@ undouble();
     for (let tries = 0; tries < 3; tries++) { const q = nearest(h.x, h.z); if (!q || q.d >= half + KERB) break; const gap = half + KERB - q.d;
       if (gap <= 4) { const dx = h.x - q.px, dz = h.z - q.pz, l = Math.hypot(dx, dz) || 1; h.x = +(h.x + dx / l * (gap + 0.3)).toFixed(1); h.z = +(h.z + dz / l * (gap + 0.3)).toFixed(1); }
       else { h.plot = Math.max(7, 2 * (q.d - KERB) + 0.8); break; } } }
+}
+// NOT ONE POINT MORE THAN THE SHAPE NEEDS. The curves are drawn with a lot of little steps. Any point the road
+// would pass within 20 cm of anyway is dropped, which is nothing on the ground and a third off the size of the
+// map the game has to load. The two ends of every road are always kept, so nothing that meets it comes adrift.
+{
+  const thin = (P, eps) => {
+    if (P.length < 3) return P;
+    // A road drawn as a ring starts and finishes in the same place, so the line between its two ends is no line
+    // at all and everything in between would measure as being on it. A ring is thinned in two halves instead.
+    if (Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) < 1) {
+      const h = P.length >> 1;
+      return thin(P.slice(0, h + 1), eps).concat(thin(P.slice(h), eps).slice(1));
+    }
+    const keep = new Array(P.length).fill(false); keep[0] = keep[P.length - 1] = true;
+    const stack = [[0, P.length - 1]];
+    while (stack.length) {
+      const [a, b] = stack.pop(); if (b - a < 2) continue;
+      const ax = P[a][0], az = P[a][1], L = Math.hypot(P[b][0] - ax, P[b][1] - az) || 1;
+      let far = -1, fd = eps;
+      for (let i = a + 1; i < b; i++) { const d = Math.abs((P[i][0] - ax) * (P[b][1] - az) - (P[i][1] - az) * (P[b][0] - ax)) / L; if (d > fd) { fd = d; far = i; } }
+      if (far < 0) continue;
+      keep[far] = true; stack.push([a, far], [far, b]);
+    }
+    return P.filter((p, i) => keep[i]);
+  };
+  const runLen = P => { let s = 0; for (let i = 1; i < P.length; i++) s += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); return s; };
+  let before = 0, after = 0, kept = 0;
+  for (const r of G.roads) {
+    if (r.points.length < 3) continue;
+    const was = runLen(r.points), t = thin(r.points, 0.2);
+    // a road that came out of this shorter than it went in has lost a piece of its shape, so it keeps all its points
+    if (t.length < 2 || runLen(t) < was * 0.99) { kept++; continue; }
+    before += r.points.length; after += t.length; r.points = t;
+  }
+  G.thinned = [before, after, kept];
 }
 const roads = G.roads.filter(r => r.level !== "under" && r.level !== "sky" && r.points.length >= 2).map(r => ({ name: r.name || r.cls, width: r.width, points: r.points, cls: r.cls, town: r.town, limit: r.limit, gid: r.id }));
 const world = { size: G.size, regions: Object.values(REG).map(n => ({ name: n, note: "", colour: "#9a9a9a" })), zones, roads, river: [], bridges: [], songs: OLD.songs, gauteng: true };

@@ -1432,6 +1432,12 @@ const lampBulbMat = new THREE.MeshStandardMaterial({ color: 0xffd28a, emissive: 
 // (the tar of both overlaps, so no wedge of verge shows at an angled junction); an end that carries straight on
 // into a wider road gets a taper, so the edge eases out to the wider road's edge.
 const DEAD_ENDS = [];
+// Where the tar actually ends up, as it is laid: the rounded middle line of every strip with the half width of
+// its kerb, plus the round end of every dead end and every stretch that widens into another road. The grass uses
+// this and not the road's saved points, because the strip is rounded at the bends and runs on past a road's last
+// point: measuring from the saved points put tufts on the tar at every corner and every dead end.
+const ROAD_KEEP = [];
+const keepLine = (pts, hw) => { for (let k = 0; k + 1 < pts.length; k++) ROAD_KEEP.push([pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], hw]); };
 function roadJoins(r) {
   let pts = r.points.map(p => p.slice()); const tapers = [], ends = [], others = WD.roads.filter(o => o !== r && o.cls !== "driveway" && o.cls !== "gravel" && (o.level || "ground") === "ground" && o.points.length >= 2);
   // the nearest point of a road, and the way it runs there
@@ -1694,7 +1700,7 @@ function buildGround() {
   const driveMat = new THREE.MeshStandardMaterial({ color: 0xbdb6aa, map: paveTex, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 });   // a road drawn across a driveway lies on top of it
   const gravelMat = new THREE.MeshStandardMaterial({ color: 0x9d9182, map: gravelTex, roughness: 1, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 });
   for (const r of WD.roads) {
-    if (r.cls === "driveway" || r.cls === "gravel") { ribbon(r.points, r.width, 0.045, r.cls === "driveway" ? driveMat : gravelMat); continue; }   // no kerb, no centre line
+    if (r.cls === "driveway" || r.cls === "gravel") { ribbon(r.points, r.width, 0.045, r.cls === "driveway" ? driveMat : gravelMat); keepLine(roundBends(r.points, 9), r.width / 2 + 0.6); continue; }   // no kerb, no centre line
     // Laid right on the land, so feet stand on the road, not in it.
     const J = roadJoins(r);
     const jk = joinKeep(r);
@@ -1703,6 +1709,9 @@ function buildGround() {
     // where it carries on into a wider road, it widens to meet it over a few metres instead of stepping out
     for (const t of J.tapers) { taperStrip(t, 1.2, 0.03, kerbMat); taperStrip(t, 0, 0.05, roadMat); }
     for (const d of J.ends) DEAD_ENDS.push(Object.assign({ w: r.width }, d));
+    keepLine(roundBends(J.pts, bendR(r), jk), r.width / 2 + 1.4);
+    for (const t of J.tapers) ROAD_KEEP.push([t.x, t.z, t.x + t.dx * t.len, t.z + t.dz * t.len, Math.max(t.w0, t.w1) / 2 + 1.4]);
+    for (const d of J.ends) ROAD_KEEP.push([d.x, d.z, d.x, d.z, r.width / 2 + 1.4]);
   }
   window.GILL_GROUND.dashMat = dashMat;   // the centre lines are drawn with the corners (dashesBuild), once the junctions are known
   // every dead end's round end, all in one drawing for the kerb and one for the road
@@ -11015,12 +11024,11 @@ function plantGrass() {
   if (grassAt && Math.hypot(c.x - grassAt.x, c.z - grassAt.z) < 5) return;
   grassAt = { x: c.x, z: c.z };
   const R = phone ? 24 : 36, step = phone ? 0.5 : 0.36, near = GREENS.filter(q => c.x > q.x0 - R && c.x < q.x0 + q.w + R && c.z > q.z0 - R && c.z < q.z0 + q.d + R);
-  // Only the road pieces near here, so laying the meadow is quick.
+  // Only the tar near here, so laying the meadow is quick. ROAD_KEEP is the tar as it was actually laid.
   const segs = [];
-  for (const rd of WD.roads) for (let k = 0; k + 1 < rd.points.length; k++) {
-    const [ax, az] = rd.points[k], [bx, bz] = rd.points[k + 1];
+  for (const [ax, az, bx, bz, hw] of ROAD_KEEP) {
     if (Math.max(ax, bx) < c.x - R - 10 || Math.min(ax, bx) > c.x + R + 10 || Math.max(az, bz) < c.z - R - 10 || Math.min(az, bz) > c.z + R + 10) continue;
-    segs.push([ax, az, bx - ax, bz - az, rd.width / 2 + 0.5]);
+    segs.push([ax, az, bx - ax, bz - az, hw]);
   }
   const onRd = (x, z) => segs.some(([ax, az, vx, vz, hw]) => { const L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)); return Math.hypot(x - ax - vx * t, z - az - vz * t) < hw; });
   let n = 0;
