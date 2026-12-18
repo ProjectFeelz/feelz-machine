@@ -16398,6 +16398,11 @@ async function ckMake(key, cap) {
 }
 // where a house stands, worked out just as placeBuilding stands the real one
 function ckPlace(h, k) {
+  // A house never moves, and the picture it is drawn as never changes shape, so where that picture stands is
+  // worked out once and kept. Filling the far houses in again is then a copy instead of a sum, which is the
+  // difference between a frame that stutters and one that does not. If the builder moves a house, the numbers
+  // below no longer match and it is worked out again.
+  if (h._ckM && h._ckK === k && h._ckX === h.x && h._ckZ === h.z && h._ckY === h.yaw) return h._ckM;
   const [model, ht, foot] = GG_MODEL[h.type] || ["matchbox", 5, 9];
   let height = ht; const maxFoot = ggFoot(foot, h);
   if (NATURAL_H[model]) height = Math.min(height, NATURAL_H[model] * (0.92 + ((h.x * 7 + h.z * 13) % 1 + 1) % 1 * 0.16));
@@ -16407,7 +16412,8 @@ function ckPlace(h, k) {
   _ckS.makeScale(s, s, s); _ckM.multiplyMatrices(_ckR, _ckS); _ckB.copy(k.box).applyMatrix4(_ckM);
   const cx = (_ckB.min.x + _ckB.max.x) / 2, cz = (_ckB.min.z + _ckB.max.z) / 2, base = terrainAt(h.x, h.z) - 0.02;
   _ckM.premultiply(new THREE.Matrix4().makeTranslation(h.x - cx, base - _ckB.min.y, h.z - cz));
-  return _ckM;
+  h._ckK = k; h._ckX = h.x; h._ckZ = h.z; h._ckY = h.yaw;
+  return (h._ckM = _ckM.clone());
 }
 function ckFill(p) {
   for (const k of CK.keys.values()) if (k && k.im) k.n = 0;
@@ -16433,7 +16439,15 @@ function ckFill(p) {
 function ckTick() {
   if (!GG || !koda || typeof GG_HOUSES === "undefined") return;
   const p = koda.pos;
-  if (CK.dirty || !CK.at || Math.hypot(p.x - CK.at.x, p.z - CK.at.z) > 25) ckFill(p);
+  if (!(CK.dirty || !CK.at || Math.hypot(p.x - CK.at.x, p.z - CK.at.z) > 25)) return;
+  // Every street that finishes arriving asks for the far houses to be filled in again. Driving through a town
+  // that is several streets a second, so they are gathered up and done at most twice a second instead of on
+  // every ask. Nothing is lost: a house that has just been built is simply left out of the pictures a moment
+  // longer, which is where it already was.
+  const now = performance.now();
+  if (CK.at && now - (CK.last || 0) < 450) return;
+  CK.last = now;
+  ckFill(p);
 }
 if (GG) { const _ttc = townTick; let n = 0; townTick = function (dt) { _ttc(dt); if (++n % 10 === 0) try { ckTick(); } catch (e) { console.warn(e); } }; }
 
