@@ -18631,7 +18631,7 @@ BOOTLOG("game_city2.js");
    Every building you can reach is solid even while it's still a picture, so nobody walks or drives through one.
    Rules (tweak here): CITY2.FADE seconds to fade in; CITY2.BATCH the most houses in one street batch; CITY2.SOLID how far
    round you pictures are made solid (m). */
-const CITY2 = { FADE: 1.4, BATCH: 40, SOLID: 170, AHEAD: 3.5, fades: [], ghosts: new Map(), t: 0, last: null, vx: 0, vz: 0, fx: 0, fz: 1 };
+const CITY2 = { FADE: 1.4, BATCH: 40, SOLID: 170, AHEAD: 3.5, fades: [], ghosts: new Map(), warmed: new WeakSet(), t: 0, last: null, vx: 0, vz: 0, fx: 0, fz: 1 };
 function cityFadeIn(blk, then) {
   if (!blk || !blk.mats) { then && then(); return; }
   for (const m of blk.mats) { if (m.userData.fadeKeep === undefined) m.userData.fadeKeep = [m.transparent, m.opacity, m.depthWrite]; m.transparent = true; m.opacity = 0; m.needsUpdate = true; }
@@ -18660,7 +18660,18 @@ const streetOf = h => h.town + "|" + String(h.address || "").replace(/^\d+[a-z]?
   ggUnmake = function (h) { h.shown = undefined; h.batch = null; return _um.apply(this, arguments); };
 }
 function cityReveal(batch) {
-  for (const h of batch.ready) { h.batch = null; if (!h.made) continue; h.made.mesh.visible = true; const blk = h.made; cityFadeIn(blk, () => { if (h.made === blk) { h.shown = true; if (typeof CK !== "undefined") CK.dirty = true; } }); }
+  const show = () => { for (const h of batch.ready) { h.batch = null; if (!h.made) continue; h.made.mesh.visible = true; const blk = h.made; cityFadeIn(blk, () => { if (h.made === blk) { h.shown = true; if (typeof CK !== "undefined") CK.dirty = true; } }); } };
+  // THE CARD LEARNS THE STREET BEFORE THE STREET IS SHOWN. The first time a material is drawn, the graphics card
+  // has to build a program for it, and that stops the frame dead: it is the jolt you feel as a new street arrives.
+  // Here the street's buildings are made but still hidden, and compiling walks hidden things too, so this is the
+  // last moment it is free. Only materials never seen before are worth waiting for, so a street of the usual
+  // houses goes up at once. If the card takes too long, the street is shown anyway rather than kept waiting.
+  const fresh = [];
+  for (const h of batch.ready) if (h.made && h.made.mats) for (const m of h.made.mats) if (m && !CITY2.warmed.has(m)) { CITY2.warmed.add(m); fresh.push(m); }
+  if (!fresh.length || !renderer.compileAsync) { show(); return; }
+  let done = false; const go = () => { if (done) return; done = true; show(); };
+  setTimeout(go, 1500);
+  try { renderer.compileAsync(scene, camera).then(go, go); } catch (e) { go(); }
 }
 // the next street: the nearest house still to build, and every other one on its street close enough to need building
 // THE CITY COMES UP AHEAD OF YOU. Where you'll be in a few seconds (from how fast and which way you're going, on
@@ -19942,6 +19953,42 @@ const GILL_PERF = window.GILL_PERF = { on: /[?&]perf=1/.test(location.search), f
   report() { return { frames: this.frames, total: Object.fromEntries(Object.entries(this.tot).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, +v.toFixed(1)])), worst: this.worst.slice(0, 12) }; } };
 {
   const wrap = (name, fn) => function (...a) { if (!GILL_PERF.on) return fn.apply(this, a); const t = performance.now(); try { return fn.apply(this, a); } finally { const d = performance.now() - t; GILL_PERF.frame[name] = (GILL_PERF.frame[name] || 0) + d; GILL_PERF.tot[name] = (GILL_PERF.tot[name] || 0) + d; } };
+  // the jobs that hang off townTick, each timed on its own, so a heavy frame can be read back to the one that
+  // caused it instead of all of them together
+  try { driversTick = wrap("driversTick", driversTick); } catch (e) { }
+  try { paxTick = wrap("paxTick", paxTick); } catch (e) { }
+  try { ggTrainTick = wrap("ggTrainTick", ggTrainTick); } catch (e) { }
+  try { ggLampTick = wrap("ggLampTick", ggLampTick); } catch (e) { }
+  try { cabinsTick = wrap("cabinsTick", cabinsTick); } catch (e) { }
+  try { thinkTick = wrap("thinkTick", thinkTick); } catch (e) { }
+  try { doorsTick = wrap("doorsTick", doorsTick); } catch (e) { }
+  try { actionTick = wrap("actionTick", actionTick); } catch (e) { }
+  try { warpTick = wrap("warpTick", warpTick); } catch (e) { }
+  try { prankTick = wrap("prankTick", prankTick); } catch (e) { }
+  try { flyTick = wrap("flyTick", flyTick); } catch (e) { }
+  try { garageTick = wrap("garageTick", garageTick); } catch (e) { }
+  try { houseDoorsTick = wrap("houseDoorsTick", houseDoorsTick); } catch (e) { }
+  try { kitTick = wrap("kitTick", kitTick); } catch (e) { }
+  try { cityFadeTick = wrap("cityFadeTick", cityFadeTick); } catch (e) { }
+  try { citySolidTick = wrap("citySolidTick", citySolidTick); } catch (e) { }
+  try { forestTick = wrap("forestTick", forestTick); } catch (e) { }
+  try { transitTick = wrap("transitTick", transitTick); } catch (e) { }
+  try { ggBillboards = wrap("ggBillboards", ggBillboards); } catch (e) { }
+  try { ggStopSigns = wrap("ggStopSigns", ggStopSigns); } catch (e) { }
+  try { ckTick = wrap("ckTick", ckTick); } catch (e) { }
+  try { tunTick = wrap("tunTick", tunTick); } catch (e) { }
+  try { fwyTick = wrap("fwyTick", fwyTick); } catch (e) { }
+  try { crashTick = wrap("crashTick", crashTick); } catch (e) { }
+  try { cropsFill = wrap("cropsFill", cropsFill); } catch (e) { }
+  try { landTick = wrap("landTick", landTick); } catch (e) { }
+  try { carryTick = wrap("carryTick", carryTick); } catch (e) { }
+  try { ggSignalTick = wrap("ggSignalTick", ggSignalTick); } catch (e) { }
+  try { ggBridges = wrap("ggBridges", ggBridges); } catch (e) { }
+  try { fuelGuide = wrap("fuelGuide", fuelGuide); } catch (e) { }
+  try { ggGuardRails = wrap("ggGuardRails", ggGuardRails); } catch (e) { }
+  try { trailsMake = wrap("trailsMake", trailsMake); } catch (e) { }
+  try { mirrorCamTick = wrap("mirrorCamTick", mirrorCamTick); } catch (e) { }
+  try { streamTick = wrap("streamTick", streamTick); } catch (e) { }
   try { forestFill = wrap("forestFill", forestFill); } catch (e) { }
   try { ggStreamTick = wrap("ggStreamTick", ggStreamTick); } catch (e) { }
   try { grassTick = wrap("grassTick", grassTick); } catch (e) { }
