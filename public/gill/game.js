@@ -15684,7 +15684,12 @@ function forestFades() {
   const on = (list, U, mode) => { for (const t of list || []) { if (!t) continue; for (const im of (t.parts || (t.im ? [t.im] : []))) im.material = Array.isArray(im.material) ? im.material.map(mt => fadeMat(mt, U, mode)) : fadeMat(im.material, U, mode); } };
   on(FOREST.near, FADE.T, "in"); on(FOREST.far, FADE.T, "out"); on(FOREST.grass, FADE.G, "in"); on(FOREST.grassFar, FADE.GF, "band"); on(FOREST.rocks, FADE.K, "edge");
 }
-const FOREST_NEAR = phone ? 70 : 110, FOREST_FAR = phone ? 330 : 760, FOREST_CELL = 16;
+// How far off the real trees stand before the far trees' pictures take over. The real ones are heavy: the models
+// run from 1,300 to 6,800 triangles each and about two hundred of each kind stand at once, which came to seven
+// million triangles a frame in open country and cost ten milliseconds of every frame. The pictures beyond this
+// line cost almost nothing, so pulling the line in is the single biggest thing the card gets back. Raise it if
+// the change of a tree into its picture becomes noticeable on the move.
+const FOREST_NEAR = phone ? 52 : 80, FOREST_FAR = phone ? 330 : 760, FOREST_CELL = 16;
 const forestHash = (i, j, s) => { let h = (i * 73856093) ^ (j * 19349663) ^ (s * 83492791); h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 // how many trees a 16 m patch holds, by the ground under it
 function forestSpots(i, j) {
@@ -16440,12 +16445,11 @@ function ckTick() {
   if (!GG || !koda || typeof GG_HOUSES === "undefined") return;
   const p = koda.pos;
   if (!(CK.dirty || !CK.at || Math.hypot(p.x - CK.at.x, p.z - CK.at.z) > 25)) return;
-  // Every street that finishes arriving asks for the far houses to be filled in again. Driving through a town
-  // that is several streets a second, so they are gathered up and done at most twice a second instead of on
-  // every ask. Nothing is lost: a house that has just been built is simply left out of the pictures a moment
-  // longer, which is where it already was.
+  // A short gather-up, so a burst of streets all landing at once is one fill and not ten. It has to stay short:
+  // a house that has finished fading in keeps its flat picture until the next fill, and a picture standing inside
+  // a solid building for half a second is exactly the pop a street makes as it arrives.
   const now = performance.now();
-  if (CK.at && now - (CK.last || 0) < 450) return;
+  if (CK.at && now - (CK.last || 0) < 100) return;
   CK.last = now;
   ckFill(p);
 }
@@ -18646,9 +18650,16 @@ BOOTLOG("game_city2.js");
    Rules (tweak here): CITY2.FADE seconds to fade in; CITY2.BATCH the most houses in one street batch; CITY2.SOLID how far
    round you pictures are made solid (m). */
 const CITY2 = { FADE: 1.4, BATCH: 40, SOLID: 170, AHEAD: 3.5, fades: [], ghosts: new Map(), warmed: new WeakSet(), t: 0, last: null, vx: 0, vz: 0, fx: 0, fz: 1 };
+// A street is set up to fade before the card is asked to learn it, so that what the card learns is the see-through
+// form it will actually be drawn in. Learning it solid and then turning it see-through makes the card build it a
+// second time, on the very frame the street appears, which is the jolt and the pop this was meant to remove.
+function cityFadePrep(blk) {
+  if (!blk || !blk.mats) return;
+  for (const m of blk.mats) { if (m.userData.fadeKeep === undefined) m.userData.fadeKeep = [m.transparent, m.opacity, m.depthWrite]; m.transparent = true; m.opacity = 0; m.needsUpdate = true; }
+}
 function cityFadeIn(blk, then) {
   if (!blk || !blk.mats) { then && then(); return; }
-  for (const m of blk.mats) { if (m.userData.fadeKeep === undefined) m.userData.fadeKeep = [m.transparent, m.opacity, m.depthWrite]; m.transparent = true; m.opacity = 0; m.needsUpdate = true; }
+  cityFadePrep(blk);
   CITY2.fades.push({ blk, t: 0, then });
 }
 function cityFadeTick(dt) {
@@ -18681,7 +18692,7 @@ function cityReveal(batch) {
   // last moment it is free. Only materials never seen before are worth waiting for, so a street of the usual
   // houses goes up at once. If the card takes too long, the street is shown anyway rather than kept waiting.
   const fresh = [];
-  for (const h of batch.ready) if (h.made && h.made.mats) for (const m of h.made.mats) if (m && !CITY2.warmed.has(m)) { CITY2.warmed.add(m); fresh.push(m); }
+  for (const h of batch.ready) if (h.made && h.made.mats) { cityFadePrep(h.made); for (const m of h.made.mats) if (m && !CITY2.warmed.has(m)) { CITY2.warmed.add(m); fresh.push(m); } }
   if (!fresh.length || !renderer.compileAsync) { show(); return; }
   let done = false; const go = () => { if (done) return; done = true; show(); };
   setTimeout(go, 1500);
@@ -22416,7 +22427,21 @@ function stacksDraw() {
 { const _tt = toTitle; toTitle = function () { _tt.apply(this, arguments); try { stacksDraw(); holoStart(); } catch (e) { console.warn(e); }
     // while you're on the title, the graphics card learns every material in the city (in the background where it can),
     // so the first moments of play don't stop to do it
-    if (!toTitle.warmed && renderer.compileAsync) { toTitle.warmed = true; setTimeout(() => { try { renderer.compileAsync(scene, camera).catch(() => { }); } catch (e) { } }, 1500); } }; }
+    if (!toTitle.warmed && renderer.compileAsync) { toTitle.warmed = true; setTimeout(() => { try { renderer.compileAsync(scene, camera).catch(() => { }); } catch (e) { } }, 1500); }
+    // THE SLOW ONE-OFF JOBS, DONE WHILE NOBODY IS DRIVING. The highway guard rails, the stop signs and the
+    // tunnels each used to build themselves whole on the first frame of play that asked for them, and each one
+    // cost between a tenth and a sixth of a second in that single frame. Here they are built on the title
+    // screen, one at a time with a breath between, where a slow frame costs nothing.
+    if (!toTitle.prebuilt) {
+      toTitle.prebuilt = true;
+      const jobs = [
+        () => { if (typeof ggGuardRails === "function") ggGuardRails(); },
+        () => { if (typeof ggStopSigns === "function") ggStopSigns(); },
+        () => { if (typeof tunBuild === "function" && typeof TUN !== "undefined" && !TUN.made) tunBuild(); },
+      ];
+      const next = () => { const j = jobs.shift(); if (!j) return; try { j(); } catch (e) { console.warn("prebuild", e); } setTimeout(next, 150); };
+      setTimeout(next, 400);
+    } }; }
 
 /* ---------- the hologram ---------- */
 const HOLO = { SPIN: 0.08, FPS: phone ? 24 : 40, r: null, scene: null, cam: null, yaw: 0.6, tilt: 0.62, UP: 5, zoom: 1, drag: null, last: 0, raf: 0, made: false, idle: 0 };

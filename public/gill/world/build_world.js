@@ -517,6 +517,30 @@ undouble();
       if (gap <= 4) { const dx = h.x - q.px, dz = h.z - q.pz, l = Math.hypot(dx, dz) || 1; h.x = +(h.x + dx / l * (gap + 0.3)).toFixed(1); h.z = +(h.z + dz / l * (gap + 0.3)).toFixed(1); }
       else { h.plot = Math.max(7, 2 * (q.d - KERB) + 0.8); break; } } }
 }
+// NO FRAGMENTS. What is left when a doubled stretch is taken out, and nothing further along to join it to, is a
+// short piece of road hanging in the air. At a main road's width a 20 m piece is almost square, and the game lays
+// it with a kerb and a round end, so it reads as a sharp lump stuck on the end of whatever it touches. A piece
+// shorter than its own width, or shorter than 25 m with an end that meets nothing, is taken away. A short link
+// that joins two roads at both ends stays, because that is a real piece of road.
+{
+  const gw = r => (r.width || 8) * (r.town ? 1.5 : 2);
+  const ground = G.roads.filter(r => (r.level || "ground") === "ground" && r.points.length >= 2 && r.cls !== "driveway");
+  const lenOf = r => { let L = 0; for (let i = 1; i < r.points.length; i++) L += Math.hypot(r.points[i][0] - r.points[i - 1][0], r.points[i][1] - r.points[i - 1][1]); return L; };
+  const touchAt = (o, x, z) => { for (let k = 0; k + 1 < o.points.length; k++) { const [ax, az] = o.points[k], [bx, bz] = o.points[k + 1], vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)); if (Math.hypot(ax + vx * t - x, az + vz * t - z) < gw(o) / 2 + 2) return true; } return false; };
+  const hits = (r, p) => ground.filter(o => o !== r && touchAt(o, p[0], p[1]));
+  const gone = new Set();
+  for (const r of ground) {
+    if (isLoop(r)) continue;
+    const L = lenOf(r), P = r.points;
+    if (L < 1) { gone.add(r); continue; }
+    if (L >= gw(r) * 1.3) continue;   // longer than it is wide: a road, however short
+    const A = hits(r, P[0]), B = hits(r, P[P.length - 1]);
+    // nothing at one end, or the same road at both ends: either way it leads nowhere a car could not already go
+    if (!A.length || !B.length || A.some(o => B.includes(o))) gone.add(r);
+  }
+  if (gone.size) { for (let i = G.roads.length - 1; i >= 0; i--) if (gone.has(G.roads[i])) G.roads.splice(i, 1); }
+  G.fragments = gone.size;
+}
 // NOT ONE POINT MORE THAN THE SHAPE NEEDS. The curves are drawn with a lot of little steps. Any point the road
 // would pass within 20 cm of anyway is dropped, which is nothing on the ground and a third off the size of the
 // map the game has to load. The two ends of every road are always kept, so nothing that meets it comes adrift.
