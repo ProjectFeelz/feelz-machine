@@ -18669,7 +18669,7 @@ BOOTLOG("game_city2.js");
    Every building you can reach is solid even while it's still a picture, so nobody walks or drives through one.
    Rules (tweak here): CITY2.FADE seconds to fade in; CITY2.BATCH the most houses in one street batch; CITY2.SOLID how far
    round you pictures are made solid (m). */
-const CITY2 = { FADE: 1.4, BATCH: 40, SOLID: 170, AHEAD: 3.5, fades: [], ghosts: new Map(), warmed: new WeakSet(), t: 0, last: null, vx: 0, vz: 0, fx: 0, fz: 1 };
+const CITY2 = { FADE: 1.4, BATCH: 40, SOLID: 170, AHEAD: 3.5, gain: 0.5, fades: [], ghosts: new Map(), warmed: new WeakSet(), t: 0, last: null, vx: 0, vz: 0, fx: 0, fz: 1 };
 // A street is set up to fade before the card is asked to learn it, so that what the card learns is the see-through
 // form it will actually be drawn in. Learning it solid and then turning it see-through makes the card build it a
 // second time, on the very frame the street appears, which is the jolt and the pop this was meant to remove.
@@ -18743,7 +18743,7 @@ if (GG && typeof renderer !== "undefined" && renderer.compileAsync) {
 // new half in front is the first to come in. Behind you they're kept a while before going back to pictures.
 function cityReach(h, p) {
   const dx = h.x - p.x, dz = h.z - p.z, d = Math.hypot(dx, dz) || 1, front = (dx * CITY2.fx + dz * CITY2.fz) / d;
-  return d / (front > 0 ? 1 + 0.5 * front : 1);   // the distance as it counts: in front, it counts as nearer
+  return d / (front > 0 ? 1 + CITY2.gain * front : 1);   // the distance as it counts: in front, it counts as nearer
 }
 ggStreamTick = function (dt) {
   if (!GG) return;
@@ -18756,14 +18756,22 @@ ggStreamTick = function (dt) {
     if (sp > 0.8) { CITY2.fx = CITY2.vx / sp; CITY2.fz = CITY2.vz / sp; }
     else if (typeof camera !== "undefined") { const f = new THREE.Vector3(); camera.getWorldDirection(f); const l = Math.hypot(f.x, f.z) || 1; CITY2.fx = f.x / l; CITY2.fz = f.z / l; }
   }
-  if ((ggT -= dt) > 0) return; ggT = PRELOAD.on ? 0.02 : 0.3;
-  const sp = Math.min(40, Math.hypot(CITY2.vx, CITY2.vz)), p = { x: koda.pos.x + CITY2.vx * Math.min(1, sp / 40) * CITY2.AHEAD, z: koda.pos.z + CITY2.vz * Math.min(1, sp / 40) * CITY2.AHEAD };
-  p.x = koda.pos.x + CITY2.vx * CITY2.AHEAD; p.z = koda.pos.z + CITY2.vz * CITY2.AHEAD;   // where you'll be in a few seconds
+  // HOW FAST YOU ARE GOING CHANGES WHAT GETS BUILT. One building takes about a frame to make, so the city can
+  // put up roughly twenty a second. At 120 on the N1 you pass more than that, and the street arrives late.
+  // Three things change with speed. The city looks further ahead, so what is built is in front of you and not
+  // beside you. It decides more often, so it is not holding a stale list. And it builds a shorter way out,
+  // leaving the far ones as the flat pictures they already are, which nobody can tell apart at that speed and
+  // which cost the card nothing. Slowing down brings the real ones back out to the full distance.
+  const sp = Math.hypot(CITY2.vx, CITY2.vz), fast = Math.min(1, sp / 30);
+  CITY2.gain = 0.5 + fast * 1.1;
+  if ((ggT -= dt) > 0) return; ggT = PRELOAD.on ? 0.02 : 0.3 - fast * 0.18;
+  const p = { x: koda.pos.x + CITY2.vx * CITY2.AHEAD, z: koda.pos.z + CITY2.vz * CITY2.AHEAD };   // where you'll be in a few seconds
+  const makeR = GG_R * (1 - fast * 0.28);   // how far out the real ones are built; what is already built stays
   for (const h of GG_HOUSES) if (h.made && !h.batch && cityReach(h, p) > GG_R + 60 && Math.hypot(h.x - koda.pos.x, h.z - koda.pos.z) > GG_R * 0.8) ggUnmake(h);
   if (!phone) { let swaps = 0; for (const h of GG_HOUSES) { if (swaps >= 2) break; if (!h.made || h.busy || h.batch || h.type === "trafficlight" || !CK_HI_SET.has((GG_MODEL[h.type] || [])[0])) continue;
     const want = h.hi ? ggWantHi(h, 30) : ggWantHi(h); if (want !== !!h.hi) { swaps++; ggSwap(h, want); } } }
   if (ggQueue > 0) return;
-  const todo = GG_HOUSES.filter(h => !h.made && !h.busy && !h.gone && !h.batch && (cityReach(h, p) < GG_R || Math.hypot(h.x - koda.pos.x, h.z - koda.pos.z) < GG_R * 0.6));
+  const todo = GG_HOUSES.filter(h => !h.made && !h.busy && !h.gone && !h.batch && (cityReach(h, p) < makeR || Math.hypot(h.x - koda.pos.x, h.z - koda.pos.z) < makeR * 0.6));
   if (!todo.length) return;
   todo.sort((a, b) => cityReach(a, p) - cityReach(b, p));
   const streets = []; const take = [];
