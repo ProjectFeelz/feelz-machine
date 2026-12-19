@@ -6758,7 +6758,6 @@ function drawRadar(dt) {
   for (const d of drones) dot(d.x, d.z, 3, d.spotted > 0 ? "#ff5a46" : "#fff1a8");
   for (const sh of shrines) dot(sh.x, sh.z, 3.5, save.shrines && save.shrines[sh.q.id] ? "#ffd27a" : "#8a8578");
   for (const o of ownedMarks()) dot(o.x, o.z, o.r || 4, o.col);   // your house, your horse, your pet
-  for (const [, o] of coop.others) if (o.root) dot(o.root.position.x, o.root.position.z, 5, '#ffffff');   // friends in the room
   if (typeof mapPlaces === "function") for (const o of mapPlaces()) if (o.radar) dot(o.x, o.z, 3, o.col);   // fuel and clinics close by
   // The way to go, along the roads, like a GTA route.
   if (guidePath && guidePath.length) {
@@ -6780,6 +6779,40 @@ function drawRadar(dt) {
     rc.save(); rc.translate(R0 + px, R0 + pz); rc.rotate(Math.PI / 4);
     rc.fillStyle = "#ffd27a"; rc.strokeStyle = "#1b1203"; rc.lineWidth = 2 * dpr;
     rc.fillRect(-5 * dpr, -5 * dpr, 10 * dpr, 10 * dpr); rc.strokeRect(-5 * dpr, -5 * dpr, 10 * dpr, 10 * dpr);
+    rc.restore();
+  }
+  // FRIENDS IN THE ROOM. They used to be a plain white dot the same size as everything else, drawn only while
+  // they were inside the radar's reach — so a friend was hard to pick out of the roads and street dots, and the
+  // moment they were more than a hundred metres off there was nothing to steer by at all. Now each one is drawn
+  // in their own room colour with a dark edge, bigger than anything else on the radar, and when they are out of
+  // reach they sit on the rim as an arrow pointing their way with how far off they are beside it. The position
+  // is the last one they actually sent, not the smoothed one the body is walking towards.
+  for (const [id, o] of coop.others) {
+    const fx = o.tx !== undefined ? o.tx : o.root && o.root.position.x, fz = o.tz !== undefined ? o.tz : o.root && o.root.position.z;
+    if (fx === undefined || fx === null) continue;
+    const col = hexCol(COOP_COLOURS[(o.c || 0) % COOP_COLOURS.length] || o.colour);
+    const dx = fx - RC.x, dz = fz - RC.z;
+    const c2 = Math.cos(Math.PI + radarYaw), s3 = Math.sin(Math.PI + radarYaw);
+    let px = (dx * c2 - dz * s3) * k, pz = (dx * s3 + dz * c2) * k;
+    const len = Math.hypot(px, pz), lim = R0 - 11 * dpr, away = len > lim;
+    if (away) { px *= lim / len; pz *= lim / len; }
+    rc.save(); rc.translate(R0 + px, R0 + pz);
+    if (away) {
+      rc.rotate(Math.atan2(pz, px) + Math.PI / 2);
+      rc.fillStyle = col; rc.strokeStyle = "rgba(0,0,0,.9)"; rc.lineWidth = 2 * dpr;
+      rc.beginPath(); rc.moveTo(0, -7 * dpr); rc.lineTo(5.5 * dpr, 5 * dpr); rc.lineTo(-5.5 * dpr, 5 * dpr); rc.closePath();
+      rc.fill(); rc.stroke();
+      rc.restore();
+      // how far off, just inside the arrow
+      const m = Math.round(Math.hypot(dx, dz)), lab = m > 999 ? (m / 1000).toFixed(1) + "km" : m + "m";
+      const inx = R0 + px * 0.84, inz = R0 + pz * 0.84;
+      rc.font = `900 ${8.5 * dpr}px Inter, sans-serif`; rc.textAlign = "center"; rc.textBaseline = "middle";
+      rc.strokeStyle = "rgba(0,0,0,.9)"; rc.lineWidth = 3 * dpr; rc.strokeText(lab, inx, inz);
+      rc.fillStyle = col; rc.fillText(lab, inx, inz);
+      continue;
+    }
+    rc.fillStyle = "rgba(0,0,0,.85)"; rc.beginPath(); rc.arc(0, 0, 6.5 * dpr, 0, 7); rc.fill();
+    rc.fillStyle = col; rc.beginPath(); rc.arc(0, 0, 4.5 * dpr, 0, 7); rc.fill();
     rc.restore();
   }
   // North, on the rim.
@@ -9402,7 +9435,7 @@ async function coopPos(m) {
   if ("dv" in m) o.dv = m.dv || null;          // what they are driving, and who is riding with them: only sent
   if ("ps" in m) o.ps = m.ps || null;          // when it changes, so a missing one means no change
   // how fast they are moving, so between updates they carry on moving instead of stopping and jumping
-  { const now = performance.now(), dts = o.lastAt ? (now - o.lastAt) / 1000 : 0; if (dts > 0.02 && dts < 0.6) { o.vx = (m.x - o.mx) / dts; o.vz = (m.z - o.mz) / dts; } else { o.vx = 0; o.vz = 0; } o.lastAt = now; o.mx = m.x; o.mz = m.z; }
+  { const now = performance.now(), dts = o.lastAt ? (now - o.lastAt) / 1000 : 0; if (dts > 0.02 && dts < 1.4) { o.vx = (m.x - o.mx) / dts; o.vz = (m.z - o.mz) / dts; o.gap = dts; } else { o.vx = 0; o.vz = 0; } o.lastAt = now; o.mx = m.x; o.mz = m.z; }
   o.tx = m.x; o.ty = m.y; o.tz = m.z; o.yaw = m.yaw; o.anim = m.an; o.seen = performance.now();
   // the slow-changing fields are only sent when they change, so one that isn't here means "same as before"
   if ("rh" in m) o.rh = m.rh || null;
@@ -9459,7 +9492,9 @@ function updateCoop(dt) {
   for (const [id, o] of coop.others) {
     if (!o.a) continue;
     const k = Math.min(1, dt * 10);
-    if (o.lastAt && performance.now() - o.lastAt < 350) { o.tx += (o.vx || 0) * dt; o.tz += (o.vz || 0) * dt; }   // carried on along their way until the next update lands
+    // carried on along their way until the next update lands. Someone far off only sends once a second or so
+    // now, so the wait follows how often they are actually heard from — otherwise their dot froze and jumped.
+    if (o.lastAt && performance.now() - o.lastAt < Math.min(1400, Math.max(350, (o.gap || 0.1) * 1600))) { o.tx += (o.vx || 0) * dt; o.tz += (o.vz || 0) * dt; }
     o.root.position.x += (o.tx - o.root.position.x) * k; o.root.position.y += (o.ty - o.root.position.y) * k; o.root.position.z += (o.tz - o.root.position.z) * k;
     // EVERY PERSON IN THE ROOM USED TO COST THE SAME, wherever they stood: a full body, posed and stepped on
     // every frame, with a name tag drawn over the top of the world. Someone three kilometres away cost exactly
