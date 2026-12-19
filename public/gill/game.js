@@ -9316,7 +9316,11 @@ function nameTag(text, colour) {
 }
 // A full room spills over: once ROOM_MAX are in, the next to arrive gets the room's next copy
 // (ABCD, then ABCD 2, ABCD 3...), so a crowd never overloads one city.
-const ROOM_MAX = 8;
+// Sixteen, not eight: positions now go out at a rate that follows how near anyone is (COOP_SEND), which cut
+// what a room costs by about six times spread out and about half in a crowd. Sixteen people standing in one
+// square is the worst case and it sits inside Supabase's 2,500 messages a second on the Pro plan. On the Free
+// plan the ceiling is 100 a second and even eight was over it, so this number belongs on a paid project.
+const ROOM_MAX = 16;
 async function coopJoin(code, shard = 1) {
   code = (code || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
   if (!ONLINE) { coopRender(); return; }
@@ -9394,27 +9398,81 @@ async function coopPos(m) {
     const tag = nameTag(["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][m.c % 6], COOP_COLOURS[m.c % COOP_COLOURS.length]); tag.position.y = 2.15; o.root.add(tag);
     o.root.position.set(m.x, m.y, m.z); o.loading = false; coopRender();
   }
-  o.c = m.c; o.dv = m.dv || null; o.ps = m.ps || null;
+  o.c = m.c;
+  if ("dv" in m) o.dv = m.dv || null;          // what they are driving, and who is riding with them: only sent
+  if ("ps" in m) o.ps = m.ps || null;          // when it changes, so a missing one means no change
   // how fast they are moving, so between updates they carry on moving instead of stopping and jumping
   { const now = performance.now(), dts = o.lastAt ? (now - o.lastAt) / 1000 : 0; if (dts > 0.02 && dts < 0.6) { o.vx = (m.x - o.mx) / dts; o.vz = (m.z - o.mz) / dts; } else { o.vx = 0; o.vz = 0; } o.lastAt = now; o.mx = m.x; o.mz = m.z; }
-  o.tx = m.x; o.ty = m.y; o.tz = m.z; o.yaw = m.yaw; o.anim = m.an; o.rh = m.rh || null; o.pk = m.pk || null; o.seen = performance.now(); coopGear(o, m);
+  o.tx = m.x; o.ty = m.y; o.tz = m.z; o.yaw = m.yaw; o.anim = m.an; o.seen = performance.now();
+  // the slow-changing fields are only sent when they change, so one that isn't here means "same as before"
+  if ("rh" in m) o.rh = m.rh || null;
+  if ("pk" in m) o.pk = m.pk || null;
+  if ("gr" in m || "jf" in m) coopGear(o, m);
+}
+// HOW OFTEN YOUR POSITION GOES OUT. It used to go out ten times a second, always, to everyone in the room.
+// Supabase counts every message sent AND every copy delivered, so a room of N costs about 10 x N x N events a
+// second: eight people is 640, sixteen is 2,560, which is the whole project's budget. But nobody can see you
+// from across the city. So the rate follows the nearest person in the room: ten times a second when someone is
+// close enough to watch you, four times a second in the next street, and just over once a second when the
+// nearest player is half a kilometre away. Standing still costs less again.
+// A room of eight spread round the city now costs a fraction of what it did, and the only time it runs at the
+// full rate is when it matters — when someone is actually looking at you.
+const COOP_SEND = { near: 0.1, mid: 0.25, far: 0.8, idle: 0.5 };
+function coopNearest() {
+  let d = Infinity, n = 0;
+  for (const o of coop.others.values()) { if (!o.root) continue;
+    const r = Math.hypot(o.root.position.x - koda.pos.x, o.root.position.z - koda.pos.z);
+    if (r < d) d = r; if (r < 250) n++; }
+  return { d, n };
+}
+function coopRate(moving) {
+  if (!coop.others.size) return COOP_SEND.near;          // alone so far: the next person to arrive must see you
+  const { d, n } = coopNearest();
+  let t = d < 80 ? COOP_SEND.near : d < 250 ? COOP_SEND.mid : COOP_SEND.far;
+  // a crowd is the one case the distance rule can't help with: everyone is close, so everyone sends fast, and
+  // the cost of that climbs with the square of the crowd. In a crowd each person sends a little slower — the
+  // movement between updates is filled in anyway, so it looks the same.
+  if (n > 3) t *= Math.min(2.5, Math.sqrt(n / 3));
+  if (!moving && t < COOP_SEND.idle) t = COOP_SEND.idle;  // standing still: nothing to follow
+  return t;
 }
 function updateCoop(dt) {
   if (!coop.ch) return;
   coop.sendT -= dt;
   if (coop.sendT <= 0 && koda) {
-    coop.sendT = 0.1;
     const an = koda.current ? koda.current.getClip().name : "idle";
-    coop.ch.send({ type: "broadcast", event: "pos", payload: { id: coop.id, c: coop.colour, x: +koda.pos.x.toFixed(2), y: +koda.pos.y.toFixed(2), z: +koda.pos.z.toFixed(2), yaw: +koda.yaw.toFixed(2), an, rh: koda.riding ? koda.riding.key : null, pk: LIFE.pet ? LIFE.pet.kind : null, gr: gearSig(), jf: jet.on ? 1 : 0, dv: typeof coopDriveSig === "function" ? coopDriveSig() : null, ps: typeof PASSENGER !== "undefined" ? PASSENGER.of : null } });
+    const moved = !coop.last || Math.hypot(koda.pos.x - coop.last.x, koda.pos.z - coop.last.z) > 0.15
+      || Math.abs(koda.yaw - coop.last.yaw) > 0.05 || an !== coop.last.an;
+    coop.sendT = coopRate(moved);
+    const p = { id: coop.id, c: coop.colour, x: +koda.pos.x.toFixed(2), y: +koda.pos.y.toFixed(2), z: +koda.pos.z.toFixed(2), yaw: +koda.yaw.toFixed(2), an };
+    // what you are riding, wearing, driving and who is in the car with you hardly ever changes, but it was going
+    // out ten times a second with everything else. Now it goes out when it changes, and once a second anyway so
+    // anyone who missed one catches up.
+    const slow = { rh: koda.riding ? koda.riding.key : null, pk: LIFE.pet ? LIFE.pet.kind : null, gr: gearSig(),
+      jf: jet.on ? 1 : 0, dv: typeof coopDriveSig === "function" ? coopDriveSig() : null,
+      ps: typeof PASSENGER !== "undefined" ? PASSENGER.of : null };
+    const sig = JSON.stringify(slow), now = performance.now();
+    if (sig !== coop.slowSig || !coop.slowAt || now - coop.slowAt > 1000) { Object.assign(p, slow); coop.slowSig = sig; coop.slowAt = now; }
+    coop.last = { x: koda.pos.x, z: koda.pos.z, yaw: koda.yaw, an };
+    coop.ch.send({ type: "broadcast", event: "pos", payload: p });
   }
   for (const [id, o] of coop.others) {
     if (!o.a) continue;
     const k = Math.min(1, dt * 10);
     if (o.lastAt && performance.now() - o.lastAt < 350) { o.tx += (o.vx || 0) * dt; o.tz += (o.vz || 0) * dt; }   // carried on along their way until the next update lands
     o.root.position.x += (o.tx - o.root.position.x) * k; o.root.position.y += (o.ty - o.root.position.y) * k; o.root.position.z += (o.tz - o.root.position.z) * k;
-    o.a.face(o.yaw, Math.min(1, dt * 10));
-    if (o.anim && o.a.has(o.anim)) o.a.play(o.anim, { once: /^(punch|combo|elbowup|knee|hurricane|roundhouse|spinflip|crescent|frontflip|backflip|roll|dodge|jump|vault|takedown|kick|flykick)$/.test(o.anim) && o.a.current && o.a.current.getClip().name !== o.anim });
-    o.a.update(dt);
+    // EVERY PERSON IN THE ROOM USED TO COST THE SAME, wherever they stood: a full body, posed and stepped on
+    // every frame, with a name tag drawn over the top of the world. Someone three kilometres away cost exactly
+    // as much as someone next to you. Now a body is only posed when you could see it, and put away entirely
+    // when it is too far off to be more than a speck. They still show on the radar and the map.
+    const d = Math.hypot(o.root.position.x - koda.pos.x, o.root.position.z - koda.pos.z);
+    const show = d < 300, live = show && (d < 70 || (typeof onScreen === "function" && onScreen(o.root.position.x, o.root.position.y + 1, o.root.position.z, 2)));
+    if (o.root.visible !== show) o.root.visible = show;
+    if (live) {
+      o.a.face(o.yaw, Math.min(1, dt * 10));
+      if (o.anim && o.a.has(o.anim)) o.a.play(o.anim, { once: /^(punch|combo|elbowup|knee|hurricane|roundhouse|spinflip|crescent|frontflip|backflip|roll|dodge|jump|vault|takedown|kick|flykick)$/.test(o.anim) && o.a.current && o.a.current.getClip().name !== o.anim });
+      o.a.update(dt);
+    }
     coopRide(id, o); coopPet(id, o); if (typeof coopCarTick === "function") try { coopCarTick(id, o, dt); } catch (e) { }
   }
 }
