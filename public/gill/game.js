@@ -1917,15 +1917,23 @@ async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = fals
   if (!src) return;
   const m = src.clone(true);
   m.rotation.y = freeYaw ? yaw : Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2);
+  // HOW BIG IT IS, WORKED OUT ONCE. Measuring a building means touching every corner of every piece of it, and
+  // this used to be done three times over: once to size it, once after it was scaled, once after it was put
+  // down. The second two are the first one with sums done to it. Scaling happens about the building's own
+  // origin, so every corner simply moves that much further from it; putting it down moves every corner by the
+  // same step. A house is twenty thousand triangles, so this is two thirds of the measuring gone.
   const box = new THREE.Box3().setFromObject(m);
   const size = box.getSize(new THREE.Vector3());
   const k = real ? Math.max(0.92, Math.min(1, maxFoot / Math.max(0.001, size.x, size.z))) : Math.min(height / Math.max(0.001, size.y), maxFoot / Math.max(0.001, size.x, size.z));
+  const p0 = m.position.clone();
   m.scale.setScalar(k);
-  const box2 = new THREE.Box3().setFromObject(m);
+  const grow = (v) => v.sub(p0).multiplyScalar(k).add(p0);
+  const box2 = new THREE.Box3(grow(box.min.clone()), grow(box.max.clone()));
   const c = box2.getCenter(new THREE.Vector3());
   const hx = (box2.max.x - box2.min.x) / 2, hz = (box2.max.z - box2.min.z) / 2;
   const base = (force ? terrainAt(x, z) : Math.min(terrainAt(x - hx, z - hz), terrainAt(x + hx, z - hz), terrainAt(x - hx, z + hz), terrainAt(x + hx, z + hz))) - (force ? 0.02 : 0.15);
   m.position.set(x - c.x, base - box2.min.y, z - c.z);
+  const moved = m.position.clone().sub(p0);
   const mats = [];
   // Every building takes on its district's colour, so a street reads as one place:
   // warm brick in the Lower City, grey concrete in the Middle, pale stone Upper, green Restored, sand out east.
@@ -1949,7 +1957,7 @@ async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = fals
     }
   });
   scene.add(m); FAR_CULL.push(m);
-  const b = new THREE.Box3().setFromObject(m);
+  const b = box2.clone().translate(moved);
   const blk = { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, base, mesh: m, mats, faded: false, building: name, cells: GG && !OPEN_BUILDINGS.has(name) ? yardCells(m, base, b, name + "|" + (hi ? 1 : 0) + "|" + Math.round(m.rotation.y / (Math.PI / 2)) + "|" + k.toFixed(3), x, z) : buildingCells(m, base, b, !OPEN_BUILDINGS.has(name)), paintKey: PAINTABLE.has(name) ? paintKey(x, z) : null };
   blockers.push(blk);
   // (no added roller doors: a building shows its own doors, as it was made)
