@@ -6855,8 +6855,21 @@ function drawBigMap() {
   const roadPath = r => { g.beginPath(); r.points.forEach(([x, z], i) => i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z))); };
   for (const r of WD.roads) { g.strokeStyle = "#08080a"; g.lineWidth = Math.max(4 * dpr, r.width * k) + 3 * dpr; roadPath(r); g.stroke(); }
   for (const r of WD.roads) { g.strokeStyle = /bridge/i.test(r.name) ? "#cdb68a" : "#e8e3d6"; g.lineWidth = Math.max(4 * dpr, r.width * k); roadPath(r); g.stroke(); }
+  // EVERY building in the world, read from the map itself. The map used to draw only what was standing — and a
+  // building is only built when you are near it — so away from Koda the towns showed up empty.
+  if (GG && typeof GG_HOUSES !== "undefined") {
+    const pad = 40, x0 = MAPV.cx - cv.width / 2 / k - pad, x1 = MAPV.cx + cv.width / 2 / k + pad;
+    const z0 = MAPV.cz - cv.height / 2 / k - pad, z1 = MAPV.cz + cv.height / 2 / k + pad;
+    for (const h of GG_HOUSES) {
+      if (h.gone || h.type === "trafficlight" || h.x < x0 || h.x > x1 || h.z < z0 || h.z > z1) continue;
+      const M = GG_MODEL[h.type]; if (!M) continue;
+      const f = ggFoot(M[2], h), sz = Math.max(1.5 * dpr, f * k);
+      g.fillStyle = M[1] >= 10 ? "#6d6b7a" : "#5d5b68";   // a tall one reads a shade lighter
+      g.fillRect(X(h.x) - sz / 2, Z(h.z) - sz / 2, sz, sz);
+    }
+  }
   for (const b of blockers) {
-    if (b.mud || (b.top - b.base) < 2.5) continue;
+    if (b.mud || (b.top - b.base) < 2.5 || b.ggId) continue;
     g.fillStyle = b.building ? "#5d5b68" : "#4a4952";
     g.fillRect(X(b.minX), Z(b.minZ), (b.maxX - b.minX) * k, (b.maxZ - b.minZ) * k);
   }
@@ -6876,6 +6889,13 @@ function drawBigMap() {
   // Names and what each lit place holds.
   g.textAlign = "center"; g.textBaseline = "middle";
   const fs = clamp(k * 6, 11 * dpr, 18 * dpr), fs2 = fs * 0.82;
+  // the towns, by name, so you can tell where you are looking without knowing the shape of the map
+  if (GG) for (const t of GG.towns) {
+    g.font = `900 ${clamp(k * 9, 12 * dpr, 22 * dpr)}px Inter, sans-serif`;
+    g.lineWidth = 5 * dpr; g.strokeStyle = "rgba(0,0,0,.9)"; g.fillStyle = "rgba(255,255,255,.82)";
+    const tx = X(t.x + t.w / 2), tz = Z(t.z + t.h / 2);
+    g.strokeText(t.name.toUpperCase(), tx, tz); g.fillText(t.name.toUpperCase(), tx, tz);
+  }
   for (const q of S.quadrants) {
     const c = zoneCenter(q), qd = mission && mission.quads.find(x => x.q === q);
     g.font = `900 ${fs}px Inter, sans-serif`; g.lineWidth = 4 * dpr; g.strokeStyle = "rgba(0,0,0,.85)";
@@ -11764,14 +11784,44 @@ function buildTrafficNet() {
   // lit junctions a few metres apart (a wide crossing drawn as two or three meeting points) are one set of lights:
   // they share one clock and one main way, so one road is green through all of them while the other waits
   const lit = nodes.filter(n => n.lit), seen = new Set();
+  // which roads meet at a set of lights: two sets a little further apart still belong together when the same road
+  // runs through both (a wide crossing, or a dual carriageway drawn as two), so they share one clock
+  const RS = new Map(lit.map(n => [n, new Set(n.ends.filter(en => en.e.road).map(en => en.e.road.gid || en.e.road))]));
+  const together = (a, b) => { const d = Math.hypot(a.x - b.x, a.z - b.z); if (d < 35) return true;
+    if (d >= 70) return false; const A = RS.get(a); return [...RS.get(b)].some(g => A.has(g)); };
   for (const n of lit) { if (seen.has(n)) continue; const grp = [n]; seen.add(n);
-    for (let i = 0; i < grp.length; i++) for (const o of lit) if (!seen.has(o) && Math.hypot(o.x - grp[i].x, o.z - grp[i].z) < 35) { seen.add(o); grp.push(o); }
+    for (let i = 0; i < grp.length; i++) for (const o of lit) if (!seen.has(o) && together(o, grp[i])) { seen.add(o); grp.push(o); }
     for (const o of grp) { o.phase = n.phase; o.axis = n.axis; o.group = n.id; }
     // one main way through the whole crossing: every road that runs along the axis, at any of its points
     const along = new Set(); for (const o of grp) for (const en of o.ends) { if (!en.e.road) continue; const P = en.at === 0 ? en.e.pts : en.e.pts.slice().reverse(), k = Math.min(1, P.length - 1);
       const a = Math.atan2(P[k][0] - o.x, P[k][1] - o.z), d = Math.abs(((a - n.axis) % Math.PI + Math.PI * 1.5) % Math.PI - Math.PI / 2); if (d < Math.PI / 8) along.add(en.e.road); }
     for (const r of n.axisRoads || []) along.add(r);
     for (const o of grp) o.axisRoads = along; }
+  // A GREEN WAVE along each main road. The sets of lights on it used to run on clocks that had nothing to do with
+  // each other, so a car doing the limit was stopped at one crossing after the next. Now each set along a road
+  // opens a little after the one before it, by the time it takes to drive between them, and a car keeping to the
+  // limit rolls through on green. The longest road through a crossing sets its clock.
+  {
+    const WAVE = 13.9;   // metres a second, about 50 km/h
+    const along = (r, x, z) => { let best = 0, bd = Infinity, run = 0;
+      for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1];
+        const vx = bx - ax, vz = bz - az, L = Math.hypot(vx, vz) || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / (L * L)));
+        const d = Math.hypot(ax + vx * t - x, az + vz * t - z); if (d < bd) { bd = d; best = run + L * t; } run += L; }
+      return best; };
+    const byRoad = new Map();
+    for (const n of lit) for (const en of n.ends) { const r = en.e.road;
+      if (!r || (r.cls !== "main" && r.cls !== "highway") || !(n.axisRoads && n.axisRoads.has(r))) continue;
+      let l = byRoad.get(r); if (!l) byRoad.set(r, l = new Map()); if (!l.has(n.group)) l.set(n.group, n); }
+    const waved = new Set(), C = lightCycle().total;
+    for (const [r, l] of [...byRoad].sort((a, b) => b[1].size - a[1].size)) {
+      if (l.size < 2) continue;
+      const list = [...l.values()].filter(n => !waved.has(n.group)).map(n => ({ n, s: along(r, n.x, n.z) })).sort((a, b) => a.s - b.s);
+      if (list.length < 2) continue;
+      const base = list[0].n.phase, ph = new Map();
+      for (const it of list) { waved.add(it.n.group); ph.set(it.n.group, ((base - (it.s - list[0].s) / WAVE) % C + C) % C); }
+      for (const n of nodes) if (n.lit && ph.has(n.group)) n.phase = ph.get(n.group);
+    }
+  }
   // a stop line a few metres from a set of lights is part of that crossing: the lights run it, no stop sign there
   for (const n of nodes) if (!n.lit && n.stops.size && lit.some(o => Math.hypot(o.x - n.x, o.z - n.z) < 40)) n.stops.clear();
 }
@@ -11813,7 +11863,9 @@ function lightFor(n, a, road) {
   // by road where it's known: the main road through the crossing goes on one green, every road crossing it on the
   // other (by angle alone, a road meeting at a slant could share the main road's green)
   const onAxis = road && n.axisRoads && n.axisRoads.size ? [...n.axisRoads].some(r => r === road || (r.gid && r.gid === road.gid)) : null;
-  const mine = onAxis !== null ? (onAxis ? 1 : 0) : d > Math.PI / 4 ? 0 : 1;
+  // the main road through the crossing takes the long green (g0). It used to take the short one, so in rush hour
+  // the side street held a 26 second green while the main road crawled on 12.
+  const mine = onAxis !== null ? (onAxis ? 0 : 1) : d > Math.PI / 4 ? 1 : 0;
   const start = mine === 0 ? 0 : C.g0 + C.amber + C.clear, g = mine === 0 ? C.g0 : C.g1;
   const u = (t - start + C.total) % C.total;
   return u < g ? "g" : u < g + C.amber ? "a" : "r";
