@@ -16867,10 +16867,18 @@ function intPads(h) {
   // a code-built building knows where its front door is: the mat goes right in front of that door
   const cd = b.mesh && b.mesh.userData && b.mesh.userData.doors;
   if (cd && cd.length) {
-    const fr = cd.filter(d => d.y < 0.6).sort((p, q) => q.dz - p.dz || q.z - p.z)[0] || cd[0], m = b.mesh;
-    m.updateMatrixWorld(true);
-    const at = m.localToWorld(new THREE.Vector3(fr.x + fr.dx * 0.75, fr.y, fr.z + fr.dz * 0.75)), dir = new THREE.Vector3(fr.dx, 0, fr.dz).transformDirection(m.matrixWorld);
-    return { front: { x: at.x, z: at.z }, back: null, yaw: Math.atan2(dir.x, dir.z) };
+    // A SHOPFRONT HAS MORE THAN ONE DOOR. A mat used to go at one of them, picked by how far forward it sat, so
+    // on a library, a parade of shops or an office front you walked up to a door and the mat was ten metres away
+    // beside another one. Every door on the front gets its own mat now; two a couple of metres apart are one
+    // doorway and share one.
+    const m = b.mesh; m.updateMatrixWorld(true);
+    const low = cd.filter(d => d.y < 0.6), list = (low.length ? low : [cd[0]]).sort((p, q) => q.dz - p.dz || q.z - p.z);
+    const at = fr => { const w = m.localToWorld(new THREE.Vector3(fr.x + fr.dx, fr.y, fr.z + fr.dz)),
+      dir = new THREE.Vector3(fr.dx, 0, fr.dz).transformDirection(m.matrixWorld);
+      return { x: w.x, z: w.z, yaw: Math.atan2(dir.x, dir.z) }; };
+    const keep = [];
+    for (const fr of list) { const q = at(fr); if (!keep.some(o => Math.hypot(o.x - q.x, o.z - q.z) < 2.5)) keep.push(q); if (keep.length >= 6) break; }
+    return { front: { x: keep[0].x, z: keep[0].z }, back: null, yaw: keep[0].yaw, more: keep.slice(1) };
   }
   // square to the walls (the house is set down square to the street), on its own ground: never on the road or
   // the pavement, never in another building. Close to the wall if the yard is small, slid along the wall if need be.
@@ -17183,16 +17191,31 @@ function intPadsTick() {
     if (!h.made || h.type === "trafficlight" || !INT_OF[h.type] || Math.abs(h.x - koda.pos.x) > 16 || Math.abs(h.z - koda.pos.z) > 16) continue;   // only the doors next to you glow
     if (!enterable(h)) continue;
     let p = INSIDE.pads.find(q => q.h === h && q.blk === h.made);
-    if (!p) { const P = intPads(h); if (!P) continue; p = { h, blk: h.made, P, front: doorMesh(P.front.x, groundAt(P.front.x, P.front.z) + (h.padLift || 0), P.front.z, P.yaw, mayEnter(h) || (typeof GILL_HOME_SALE === "function" && GILL_HOME_SALE(h).forSale), h.made), back: null }; INSIDE.pads.push(p); }
+    if (!p) { const P = intPads(h); if (!P) continue;
+      const open = mayEnter(h) || (typeof GILL_HOME_SALE === "function" && GILL_HOME_SALE(h).forSale);
+      const mk = (q, yaw) => doorMesh(q.x, groundAt(q.x, q.z) + (h.padLift || 0), q.z, yaw, open, h.made);
+      p = { h, blk: h.made, P, front: mk(P.front, P.yaw), back: null, extra: (P.more || []).map(q => mk(q, q.yaw)) };
+      INSIDE.pads.push(p); }
     p.keep = true;
   }
-  for (let i = INSIDE.pads.length - 1; i >= 0; i--) { const p = INSIDE.pads[i]; if (p.keep) continue; scene.remove(p.front); if (p.back) scene.remove(p.back); INSIDE.pads.splice(i, 1); }
+  for (let i = INSIDE.pads.length - 1; i >= 0; i--) { const p = INSIDE.pads[i]; if (p.keep) continue; scene.remove(p.front); if (p.back) scene.remove(p.back); for (const m of p.extra || []) scene.remove(m); INSIDE.pads.splice(i, 1); }
   padMat.opacity = 0.45 + Math.sin(performance.now() / 280) * 0.2;
 }
+// How close you have to stand. It was 1.3 m from a mat set only 0.75 m out from the door, so on anything with a
+// step, a pillar or a paved apron in front of it you could be standing on the paving looking at the door and
+// still be out of reach. The mat is a metre out now and you are near it from 1.8 m away.
+const PAD_REACH = 1.8;
 function padNear() {
   if (!koda) return null;
-  for (const p of INSIDE.pads) for (const side of ["front"]) { const q = p.P[side]; if (!q) continue; if (Math.hypot(q.x - koda.pos.x, q.z - koda.pos.z) < 1.3) return { p, side }; }
-  return null;
+  let best = null;
+  for (const p of INSIDE.pads) {
+    for (const q of [p.P.front, ...(p.P.more || [])]) {
+      if (!q) continue;
+      const d = Math.hypot(q.x - koda.pos.x, q.z - koda.pos.z);
+      if (d < PAD_REACH && (!best || d < best.d)) best = { p, side: "front", q, yaw: q.yaw ?? p.P.yaw, d };
+    }
+  }
+  return best;   // the nearest door, not the first one found
 }
 // who may go in: anyone into a shop or office; a home only its owner, or the owner's friends in the room when invited
 // Not every building has a way in, so a street of friends isn't spread across a dozen rooms: one home in three,
@@ -21944,7 +21967,7 @@ async function landCatch() {
    what you can see. They are simple figures (shirt, trousers, skin, each their own colours), three drawings for all of
    them, the same corridor way as the far houses and traffic. Up close (inside CROWD.NEAR) they give way to the real
    people. Rules (tweak here): CROWD.N how many, CROWD.NEAR / CROWD.FAR where they show. */
-const CROWD = { N: phone ? 140 : 420, NEAR: 70, FAR: phone ? 420 : 700, made: false, list: [], ims: null, at: null };
+const CROWD = { N: phone ? 140 : 420, NEAR: 70, FAR: phone ? 420 : 700, BAND: 18, made: false, list: [], ims: null, at: null };
 function crowdMake() {
   if (CROWD.made || !GG) return; CROWD.made = true;
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
@@ -21993,8 +22016,15 @@ function crowdTick(dt) {
   for (const p of CROWD.list) {
     if (p.walk) { p.run += p.walk * dt; if (p.run > 40) { p.run = 0; } p.x = p.x0 + p.vx * p.run; p.z = p.z0 + p.vz * p.run; }
     const d = Math.hypot(p.x - px, p.z - pz); if (d < CROWD.NEAR || d > CROWD.FAR) continue;   // up close the real people take over
+    // THEY USED TO BLINK. A far-off figure appeared and vanished on the metre, and the near edge sits at 70 m in
+    // clear air where you see it happen. Over the last stretch at each end they grow in and shrink away instead,
+    // which costs nothing: it is a number in the matrix they are already drawn with, not a change to the
+    // material, so there is no new shader to build and nothing for the frame to stop for.
+    const g = Math.min(1, (d - CROWD.NEAR) / CROWD.BAND, (CROWD.FAR - d) / (CROWD.BAND * 2));
+    if (g < 0.03) continue;
+    const sc = p.s * g;
     const bob = p.walk ? Math.abs(Math.sin(t * 7 + p.ph)) * 0.04 : 0, sway = p.walk ? 0 : Math.sin(t * 0.8 + p.ph) * 0.15;
-    _cq2.setFromAxisAngle(_cu, p.yaw + sway); _crm.compose(_cv2.set(p.x, groundAt(p.x, p.z) + bob, p.z), _cq2, _cs2.set(p.s, p.s, p.s));
+    _cq2.setFromAxisAngle(_cu, p.yaw + sway); _crm.compose(_cv2.set(p.x, groundAt(p.x, p.z) + bob, p.z), _cq2, _cs2.set(sc, sc, sc));
     for (const im of CROWD.ims) im.setMatrixAt(n, _crm);
     for (let j = 0; j < 3; j++) CROWD.ims[j].setColorAt(n, _zc.setHex(p.c[j]));   // its own colours go with it, whichever slot it's in
     n++;
@@ -23926,7 +23956,7 @@ function walkInTick(dt) {
     return;
   }
   const P = padNear(); if (!P) return;
-  const q = P.p.P[P.side], yaw = P.side === "back" ? (P.p.P.yaw || 0) + Math.PI : (P.p.P.yaw || 0);
+  const yaw = P.yaw || 0;
   if (fx * -Math.sin(yaw) + fz * -Math.cos(yaw) < 0.5) return;   // only walking toward the door, not past it
   const h = P.p.h;
   if (WINDOW_SHOPS.has(h.type)) return;   // bought at the window, not walked into
@@ -24105,8 +24135,8 @@ try { if (new URLSearchParams(location.search).get("dev") === "1") window.GILL_D
       if (m && m[1] !== here) show();
     } catch (e) { /* offline, or the page could not be asked: try again later */ }
   };
-  setTimeout(look, 20000);
-  setInterval(look, 300000);
+  setTimeout(look, 8000);
+  setInterval(look, 120000);
   addEventListener("visibilitychange", () => { if (!document.hidden) look(); });
   window.GILL_UPDATE = { version: here, check: look };
 }
