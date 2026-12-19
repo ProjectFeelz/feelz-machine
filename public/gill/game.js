@@ -102,6 +102,18 @@ var TUN_ROADS = GG ? (GG.roads || []).filter(r => r.level === "under" && r.point
 // the surface, so the streets it was drawn to link still meet
 if (GG) for (const r of (GG.roads || [])) if (r.level === "under" && r.points && r.points.length >= 2 && ROAD_LEN(r) < 400 && !WD.roads.some(o => o.gid === r.id))
   WD.roads.push({ name: r.name || r.cls, cls: r.cls, town: r.town, limit: r.limit, gid: r.id, points: r.points, width: Math.round(r.width * (r.town ? 1.5 : 2)), widened: true });
+// A LINK IS NOT A SQUARE OF TAR. A road no longer than it is wide gets laid as a slab with a rounded end stuck on
+// it, and reads as a lump on the end of whatever it joins rather than as a road. A twenty metre link between two
+// main roads was being laid fifteen metres wide. Any road is brought in until it is at least twice as long as it
+// is wide. Nothing comes adrift at the ends: a road already widens out over a few metres where it runs into a
+// wider one, so a narrowed link still meets both roads square.
+if (GG) for (const r of WD.roads) {
+  if (r.narrowed) continue;
+  r.narrowed = true;
+  const L = ROAD_LEN(r); if (!(L > 0)) continue;
+  const w = Math.round(L / 2.2);
+  if (w < r.width) r.width = Math.max(5, w);
+}
 // What lies on the ground anywhere on the map: a town's own sheet where there is one, the world's sheet
 // everywhere else. One letter per cell: m mountain, h hill, f forest, v grass, d desert, w water.
 const GGR = GG ? (() => {
@@ -721,7 +733,13 @@ function makeCodeHouse(o = {}) {
   const gs = chMat("gate", () => new THREE.MeshStandardMaterial({ color: 0x1d1d20, roughness: 0.45, metalness: 0.6 })), gate = new THREE.Group();
   for (const [x, y, w, h] of [[gateW / 2, 0.08, gateW, 0.04], [gateW / 2, 1.2, gateW, 0.04], [0.02, 0.64, 0.04, 1.16], [gateW - 0.02, 0.64, 0.04, 1.16]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.03), gs); b.position.set(x, y, 0); gate.add(b); }
   for (let i = 1; i < 10; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.018, 1.12, 0.018), gs); b.position.set(i * gateW / 10, 0.64, 0); gate.add(b); }
-  gate.position.set(doorX - gateW / 2, 0, fz + 0.6); gate.rotation.y = -0.5; g.add(gate);
+  gate.position.set(doorX - gateW / 2, 0, fz + 0.6); gate.rotation.y = -0.5;
+  // the gate is the only way into the yard, and it stands open: it must not be walked into. Everything between
+  // knee and chest height is taken as solid when the house's footprint is worked out, and the gate's own bars sit
+  // right in that band, so without this the gate closed the one gap in the fence and the door mat behind it could
+  // not be reached at all.
+  gate.traverse(o => { o.userData.noBlock = true; });
+  g.add(gate);
   // a washing line in the back yard
   if (o.washing) { const pole = (x, z) => { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.9, 6), gs); p.position.set(x, 0.95, z); g.add(p); };
     pole(-3.5, -D / 2 - 1.6); pole(2.5, -D / 2 - 1.6); const line = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 6, 4), gs); line.rotation.z = Math.PI / 2; line.position.set(-0.5, 1.85, -D / 2 - 1.6); g.add(line);
@@ -1916,6 +1934,7 @@ function buildingCells(root, base, box, solid = false) {
   root.updateMatrixWorld(true);
   root.traverse(o => {
     if (!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
+    if (o.userData && o.userData.noBlock) return;   // a gate standing open is a way through, not a wall
     const pos = o.geometry.attributes.position, idx = o.geometry.index, n = idx ? idx.count : pos.count;
     for (let t = 0; t + 2 < n; t += 3) {
       const i0 = idx ? idx.getX(t) : t, i1 = idx ? idx.getX(t + 1) : t + 1, i2 = idx ? idx.getX(t + 2) : t + 2;
@@ -1974,6 +1993,7 @@ function yardCells(root, base, box, key, x, z) {
       root.updateMatrixWorld(true);
       root.traverse(o => {
         if (!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
+        if (o.userData && o.userData.noBlock) return;   // a gate standing open is a way through, not a wall
         const pos = o.geometry.attributes.position, idx = o.geometry.index, n = idx ? idx.count : pos.count;
         for (let t = 0; t + 2 < n; t += 3) {
           A.fromBufferAttribute(pos, idx ? idx.getX(t) : t).applyMatrix4(o.matrixWorld);
