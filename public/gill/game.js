@@ -5699,6 +5699,9 @@ function updateKoda(dt) {
   koda.update(dt);
   settle();
 }
+// How quickly the steering winds on and comes back, in lock a second. `on` is at a standstill, and it eases off
+// as the speed climbs (`ease` metres a second is where it has halved). `back` is the wheel self-centring.
+const CAR_STEER = { on: 2.2, ease: 30, back: 4.5 };
 /* Driving: a car, not a person. The stick (or keys) push it forward and back and steer it round
    in an arc; it never spins on the spot, carries its speed, and settles into the line of the
    street when you let the steering go. */
@@ -5714,17 +5717,14 @@ function roadDirAt(x, z) {   // the way the road under (x, z) runs; only the roa
   return best ? best[0] : null;
 }
 function driveCar(dt) {
-  if (CAR.yaw === null || !CAR.on) { CAR.yaw = koda.yaw; CAR.v = 0; CAR.on = true; CAR.gear = 0; CAR.shiftT = 0; }
+  if (CAR.yaw === null || !CAR.on) { CAR.yaw = koda.yaw; CAR.v = 0; CAR.on = true; CAR.gear = 0; CAR.shiftT = 0; CAR.steerA = 0; }   // a new car starts with its wheel straight
   const fx = Math.sin(CAR.yaw), fz = Math.cos(CAR.yaw);
   // the stick in the car's own terms: how much ahead, how much to the side
   let ahead = input.x * fx + input.z * fz, right = input.x * fz - input.z * fx;
   // On the keyboard the car drives the same in every view: W/Up goes, S/Down brakes and backs up, A/D steer.
   // (The stick on a touch screen stays "push the way you want to go", seen from the camera.)
   if (!stick.mag) { const kv = (a, b) => (keys.has(a) || keys.has(b) ? 1 : 0), kz = kv("KeyW", "ArrowUp") - kv("KeyS", "ArrowDown"), kx = kv("KeyD", "ArrowRight") - kv("KeyA", "ArrowLeft");
-    if (kz || kx) { const m = keys.has("ShiftLeft") || keys.has("ShiftRight") ? 1 : 0.8; ahead = kz * m; right = -kx; }
-    // a key is all or nothing, so the wheel turns in over about half a second and straightens as smoothly when let go
-    const want = kx ? -kx : 0; CAR.keySteer = (CAR.keySteer || 0) + (want - (CAR.keySteer || 0)) * Math.min(1, dt * (want ? 2.2 : 4));
-    if (kz || kx || Math.abs(CAR.keySteer) > 0.02) right = CAR.keySteer; }
+    if (kz || kx) { const m = keys.has("ShiftLeft") || keys.has("ShiftRight") ? 1 : 0.8; ahead = kz * m; right = -kx; } }
   // A controller drives like a racing game: RT goes, LT brakes and, held once stopped, reverses.
   // The stick only steers.
   if (pad.live && performance.now() - pad.live < 500 && !stick.mag) {
@@ -5757,10 +5757,21 @@ function driveCar(dt) {
   if (Math.abs(CAR.v) < 0.05 && Math.abs(ahead) < 0.15) CAR.v = 0;
   // steering: needs the car moving, tighter slow, gentler fast, the other way in reverse
   CAR.thr = ahead > 0.15 ? ahead : 0; CAR.brk = ahead < -0.15 && CAR.v > 0.4;   // the brake pedal lights the brake lights   // how hard the pedal is down, for the engine's note
-  const steer = Math.abs(right) > 0.12 ? right : 0, sp = Math.abs(CAR.v);
+  const want = Math.abs(right) > 0.12 ? right : 0, sp = Math.abs(CAR.v);
+  const SS = save.steerSpeed || 0.7;   // the Steering dial in the pause menu
+  // THE WHEEL TAKES TIME TO TURN. Pushing the stick used to put the car on full lock in the same frame, so every
+  // turn snapped round instead of sweeping. Now the lock winds on like a wheel in your hands: about a second to
+  // full lock at town speed, slower the faster you are going (nobody whips the wheel at 100), and it comes back
+  // to straight about twice as quickly, the way a real one self-centres when you let go.
+  // The Steering dial still sets how sharp the car is; these set how quickly it gets there.
+  const wind = CAR_STEER.on * (0.6 + SS * 0.6) / (1 + sp / CAR_STEER.ease);
+  const a0 = CAR.steerA || 0, backing = Math.abs(want) < Math.abs(a0) || (want && Math.sign(want) !== Math.sign(a0));
+  const rate = backing ? CAR_STEER.back : wind;
+  CAR.steerA = a0 + clamp(want - a0, -rate * dt, rate * dt);
+  if (Math.abs(CAR.steerA) < 0.01) CAR.steerA = 0;
+  const steer = CAR.steerA;
   // a car turns as fast as its speed lets it: barely at a crawl, about 55 degrees a second at town speed, gentler fast,
   // so a push on the stick from standing never spins it round
-  const SS = save.steerSpeed || 0.7;   // the Steering dial in the pause menu
   CAR.yaw += steer * SS * (1.3 / (1 + sp / 16)) * Math.min(1, sp / 6) * Math.sign(CAR.v || 1) * dt;
   // Assisted turning: steer at a junction or bend and the car finds the road you're turning onto and swings
   // round onto it in a smooth curve, easing off the speed for the corner, then straightens up along it.
@@ -5775,7 +5786,7 @@ function driveCar(dt) {
         // the way the stick points (a positive steer turns left here), more than a nudge, less than a U-turn
         if (Math.sign(diff) === Math.sign(steer) && Math.abs(diff) > 0.3 && Math.abs(diff) < 2.1 && (!best || dd < best.dd)) best = { yaw, diff, dd }; } }
     if (best) {
-      CAR.yaw += clamp(best.diff, -1, 1) * Math.min(1, dt * 2.6 * SS) * Math.abs(steer);
+      CAR.yaw += clamp(best.diff, -1, 1) * Math.min(1, dt * 2.0 * SS) * Math.abs(steer);
       const corner = 8 + 10 * (1 - Math.min(1, Math.abs(best.diff) / 1.57));   // a right-angle turn at about 30 km/h
       if (CAR.v > corner) CAR.v = Math.max(corner, CAR.v - 14 * dt);
     }
@@ -6733,17 +6744,33 @@ function drawRadar(dt) {
   }
   rc.lineCap = "round"; rc.lineJoin = "round";
   const roadLine = r => { rc.beginPath(); r.points.forEach(([x, z], i) => i ? rc.lineTo(x, z) : rc.moveTo(x, z)); };
-  for (const r of WD.roads) { rc.strokeStyle = "rgba(0,0,0,.7)"; rc.lineWidth = r.width + 2.5 / k; roadLine(r); rc.stroke(); }
-  for (const r of WD.roads) { rc.strokeStyle = "#a9a69f"; rc.lineWidth = r.width; roadLine(r); rc.stroke(); }   // one solid colour, so where two roads join there is no seam
+  // ONLY THE ROADS YOU CAN SEE. The radar shows about a hundred metres of a city six kilometres across, and it
+  // was drawing all 320 roads — every one of their 3,283 points, twice, sixty times a second. Each road's box is
+  // worked out once and kept, and anything outside the circle is skipped.
+  const seeW = range + 30;
+  const near = [];
+  for (const r of WD.roads) {
+    let b = r._bb;
+    if (!b || b.n !== r.points.length) { let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+      for (const [x, z] of r.points) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+      b = r._bb = { x0, z0, x1, z1, n: r.points.length }; }
+    const w = r.width / 2;
+    if (b.x1 + w < RC.x - seeW || b.x0 - w > RC.x + seeW || b.z1 + w < RC.z - seeW || b.z0 - w > RC.z + seeW) continue;
+    near.push(r);
+  }
+  for (const r of near) { rc.strokeStyle = "rgba(0,0,0,.7)"; rc.lineWidth = r.width + 2.5 / k; roadLine(r); rc.stroke(); }
+  for (const r of near) { rc.strokeStyle = "#a9a69f"; rc.lineWidth = r.width; roadLine(r); rc.stroke(); }   // one solid colour, so where two roads join there is no seam
   rc.fillStyle = "rgba(140,96,56,.95)";
-  for (const m of muds) rc.fillRect(m.minX, m.minZ, m.maxX - m.minX, m.maxZ - m.minZ);
+  for (const m of muds) { if (m.maxX < RC.x - seeW || m.minX > RC.x + seeW || m.maxZ < RC.z - seeW || m.minZ > RC.z + seeW) continue;
+    rc.fillRect(m.minX, m.minZ, m.maxX - m.minX, m.maxZ - m.minZ); }
   for (const b of nearBlocks(RC.x, RC.z, range + 10)) {
     if (b.mud) continue;
     rc.fillStyle = b.top - b.base >= 3 ? "rgba(190,190,200,.55)" : "rgba(190,190,200,.22)";
     rc.fillRect(b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ);
   }
   rc.fillStyle = "rgba(255,210,122,.25)";
-  for (const a of roofs) rc.fillRect(a.x - a.w / 2, a.z - a.d / 2, a.w, a.d);
+  for (const a of roofs) { if (Math.abs(a.x - RC.x) > seeW || Math.abs(a.z - RC.z) > seeW) continue;
+    rc.fillRect(a.x - a.w / 2, a.z - a.d / 2, a.w, a.d); }
   // Parts you can see, people to talk to, guards.
   const dot = (x, z, r, col) => { rc.fillStyle = col; rc.beginPath(); rc.arc(x, z, r / k, 0, 7); rc.fill(); };
   if (mission) for (const qd of mission.quads) if (qd.orb && !qd.hidden && !qd.done) dot(qd.orb.position.x, qd.orb.position.z, 4, hexCol(PART_COLOURS[qd.k]));
