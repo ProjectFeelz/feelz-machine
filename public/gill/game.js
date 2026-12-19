@@ -9056,15 +9056,63 @@ function buildHitches() {
       break;
     }
   }
+  // SOMEWHERE TO TIE A HORSE OUT OF TOWN. There was one rail per story quadrant, which is twelve in the whole
+  // world and every one of them inside a town, so a ride into the veld had nowhere to stop. These stand back
+  // from the quieter country roads, a good way apart, facing the road.
+  if (!GG) return;
+  const rr = rng(9173);
+  const roads = WD.roads.filter(r2 => !r2.town && (r2.cls === "main" || r2.cls === "street" || r2.cls === "gravel") && r2.points.length > 1);
+  const put = [];
+  for (const rd of roads) {
+    for (let k = 0; k + 1 < rd.points.length; k++) {
+      const [ax, az] = rd.points[k], [bx, bz] = rd.points[k + 1], L = Math.hypot(bx - ax, bz - az);
+      if (L < 40) continue;
+      const u = 0.3 + rr() * 0.4, cxp = ax + (bx - ax) * u, czp = az + (bz - az) * u;
+      const ux = (bx - ax) / L, uz = (bz - az) / L, side = rr() < 0.5 ? 1 : -1, off = (rd.width || 8) / 2 + 5 + rr() * 4;
+      const x = cxp + uz * off * side, z = czp - ux * off * side;
+      if (onRoad(x, z, 4) || onRiver(x, z, 5) || ridgeAt(x, z) > 0.25 || blocked(x, z, 4.2)) continue;
+      if (put.some(p => Math.hypot(p.x - x, p.z - z) < 260)) continue;
+      put.push({ x, z });
+      addHitch(x, z, Math.atan2(cxp - x, czp - z) + Math.PI, 2 + (rr() < 0.35 ? 1 : 0), rr);
+      if (put.length >= 24) return;
+      break;
+    }
+  }
 }
 // Free roam: riders patrol the roads, two to a district.
 function spawnRoadRiders() {
   const r = rng(4242), kinds = Object.keys(ENEMIES).filter(k => k !== "gilded"), m = mission;
+  const ride = (x, z, route) => makeRider(kinds[Math.floor(r() * kinds.length)], x, z, route, { roam: true })
+    .then(e => { if (mission !== m) { scene.remove(e.a.root); removeHorse(e.horse); enemies.splice(enemies.indexOf(e), 1); } }).catch(() => null);
   for (const q of S.quadrants) {
     if (r() < 0.45) continue;
     const cx = q.x0 + q.w / 2, cz = q.z0 + q.d / 2, route = [];
     for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + r(), s = freeSpot(cx + Math.cos(a) * 24, cz + Math.sin(a) * 24, 1); route.push(new THREE.Vector3(s.x, floorAt(s.x, s.z), s.z)); }
-    makeRider(kinds[Math.floor(r() * kinds.length)], route[0].x, route[0].z, route, { roam: true }).then(e => { if (mission !== m) { scene.remove(e.a.root); removeHorse(e.horse); enemies.splice(enemies.indexOf(e), 1); } }).catch(() => null);
+    ride(route[0].x, route[0].z, route);
+  }
+  // RIDERS OUT IN THE COUNTRY. A road between towns with nothing on it is just a long drive. These patrol the
+  // back roads, a stretch at a time, so there is something to come round a bend into. The highways are left
+  // alone on purpose: a drive from one town to the next, or a run out to look at the place, stays yours.
+  if (!GG) return;
+  const back = WD.roads.filter(rd => !rd.town && rd.cls !== "highway" && rd.cls !== "driveway" && rd.points.length > 1);
+  const taken = [];
+  let made = 0;
+  for (let t = 0; t < 400 && made < (phone ? 4 : 8); t++) {
+    const rd = back[Math.floor(r() * back.length)]; if (!rd) break;
+    const k = Math.floor(r() * (rd.points.length - 1));
+    const [ax, az] = rd.points[k], [bx, bz] = rd.points[k + 1], L = Math.hypot(bx - ax, bz - az);
+    if (L < 60) continue;
+    const ux = (bx - ax) / L, uz = (bz - az) / L, s0 = 10 + r() * (L - 40), run = Math.min(70, L - s0 - 10);
+    const x = ax + ux * s0, z = az + uz * s0;
+    if (taken.some(p => Math.hypot(p.x - x, p.z - z) < 420)) continue;
+    // never within sight of a highway, so the fast roads stay clear
+    if (WD.roads.some(h => h.cls === "highway" && h.points.some(([hx, hz]) => Math.hypot(hx - x, hz - z) < 150))) continue;
+    taken.push({ x, z });
+    const route = [];
+    for (let i = 0; i < 4; i++) { const u = (i % 2 === 0 ? 0 : 1) * run, side = (i < 2 ? 1 : -1) * ((rd.width || 8) / 2 + 3);
+      const px = x + ux * u + uz * side, pz = z + uz * u - ux * side;
+      route.push(new THREE.Vector3(px, floorAt(px, pz), pz)); }
+    ride(route[0].x, route[0].z, route); made++;
   }
 }
 
@@ -14155,9 +14203,22 @@ async function makeWild() {
   const r = rng(4242), open = (x, z, pad = 2) => !inPlace(x, z) && !onRoad(x, z, pad) && !onRiver(x, z, pad) && ridgeAt(x, z) < 0.3 && !blocked(x, z, 1);
   const trees = ["commontree_1", "commontree_2", "commontree_3", "commontree_4", "commontree_5", "twistedtree_1", "twistedtree_3"];
   const centres = [];
-  for (let t = 0; t < 400 && centres.length < (phone ? 4 : BUSY ? 10 : 7); t++) {
-    const x = 30 + r() * (WORLD_W - 60), z = 30 + r() * (WORLD_H - 60);
-    if (open(x, z, 18) && (!GG || GGR.at(x, z) === "f") && !centres.some(c => Math.hypot(c.x - x, c.z - z) < 70)) centres.push({ x, z });
+  // WHERE THE WILD THINGS GO. These were only ever put down on forest ground, which is a quarter of the world,
+  // so the open veld and the hills had nothing growing on them at all and nothing to find. The veld is where a
+  // horse is ridden and it should not be the emptiest part of the map. Forest, veld and hill all count now,
+  // forest still first because that is where a clearing belongs, and there are more of them to cover the
+  // bigger stretch of land.
+  const WILD_GROUND = GG ? { f: 1, v: 1, h: 1 } : null;
+  const want = phone ? 7 : BUSY ? 18 : 12;
+  for (const only of ["f", null]) {
+    for (let t = 0; t < 600 && centres.length < want; t++) {
+      const x = 30 + r() * (WORLD_W - 60), z = 30 + r() * (WORLD_H - 60);
+      if (!open(x, z, 18)) continue;
+      if (GG) { const g = GGR.at(x, z); if (only ? g !== only : !WILD_GROUND[g]) continue; }
+      else if (only) continue;
+      if (centres.some(c => Math.hypot(c.x - x, c.z - z) < 70)) continue;
+      centres.push({ x, z });
+    }
   }
   const jobs = [];
   for (const c of centres) {

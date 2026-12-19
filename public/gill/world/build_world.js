@@ -64,9 +64,48 @@ for (const t of W.towns) {
   {
     // a plot is never smaller than the biggest home on the block (their sizes at Koda's scale, as the game lays them,
     // game_gg.js GG_MODEL), so neighbours never run into each other
-    const PLOT = { township: 13, suburb: 17, flats: 18 }, EDGE = 5, FOOT = { rdp: 11.3, rdp2: 12.5, matchbox: 11.3, wendy: 7.5, townhouse: 16.3, tuscan: 21, spaza: 8.8, tuckshop: 7.5, shebeen: 13.8, apartments: 15, flats: 14, hostelblock: 22 };
+    const PLOT = { township: 13, suburb: 17, flats: 18, cbd: 20, market: 14, services: 26, industrial: 30 }, EDGE = 5,
+      FOOT = { rdp: 11.3, rdp2: 12.5, matchbox: 11.3, wendy: 7.5, townhouse: 16.3, tuscan: 21, spaza: 8.8, tuckshop: 7.5, shebeen: 13.8, apartments: 15, flats: 14, hostelblock: 22,
+        office: 17, warehouse: 26, shopstrip: 20, mall: 30, church: 18, clinic: 15, school: 20, library: 16, hospital: 22, firestation: 16, studio: 12, gym: 14, ghosthouse: 18, taxirank: 24, filling: 18, trainstation: 34, shisanyama: 14 };
+    // how each kind of block is laid out, and the gap a person on foot can always walk through
+    const LAY = { township: "rows", suburb: "rows", flats: "bars", cbd: "wall", market: "wall", services: "strip", industrial: "yard" }, ALLEY = 4;
+    // the standing places for one block: rows of homes with streets and walk-throughs between them, a street wall
+    // round a town-centre block with lanes cut into it, bars, strips or yards. Every gap is at least ALLEY wide
+    // except the one between two homes that back on to each other, which is the rear boundary they share.
+    const places = (kind, b, S, need) => {
+      const flat = b.w >= b.d, L = flat ? b.w : b.d, W = flat ? b.d : b.w;
+      const put = (a, c) => flat ? [b.x + a, b.z + c] : [b.x + c, b.z + a];
+      const mid = (arr, span) => { if (!arr.length) return arr; const slack = (span - EDGE * 2 - (arr[arr.length - 1] - arr[0])) / 2; return arr.map(v => v + slack); };
+      const out = [];
+      if (kind === "wall") {
+        for (let ring = 0; ring < 40; ring++) {
+          const inset = EDGE + S / 2 + ring * (S + ALLEY);
+          if (inset * 2 + S > Math.min(L, W)) break;
+          const al = L - inset * 2, ac = W - inset * 2;
+          const na = Math.max(1, Math.floor(al / (S + 0.8)) + 1), pa = na > 1 ? al / (na - 1) : 0;
+          const nc = Math.max(0, Math.floor(ac / (S + 0.8)) - 1), pc = nc > 0 ? ac / (nc + 1) : 0;
+          for (let i = 0; i < na; i++) { if (na > 5 && i === (na >> 1)) continue;   // a lane into the middle
+            const a = na > 1 ? inset + i * pa : inset + al / 2;
+            out.push(put(a, inset)); if (ac > S) out.push(put(a, inset + ac)); }
+          for (let j = 1; j <= nc; j++) { out.push(put(inset, inset + j * pc)); if (al > S) out.push(put(inset + al, inset + j * pc)); }
+          if (out.length >= need) break;
+        }
+        return out;
+      }
+      const pair = kind === "rows" ? S : 0;                                     // homes back on to each other
+      const street = S + ALLEY * (kind === "yard" ? 1.5 : kind === "strip" ? 1.2 : kind === "bars" ? 1.6 : 1.4);
+      const cross = []; for (let c = EDGE + S / 2; c <= W - EDGE - S / 2 + 0.01; ) { cross.push(c);
+        c += (pair && cross.length % 2 === 1 && c + pair + S / 2 + EDGE <= W) ? pair : street; }
+      const step = S + (kind === "yard" ? ALLEY : kind === "strip" ? ALLEY : kind === "bars" ? ALLEY : 1.4);
+      const along = []; for (let a = EDGE + S / 2; a <= L - EDGE - S / 2 + 0.01; a += step) { along.push(a);
+        if (along.length % 8 === 0) a += ALLEY; }                               // a walk-through every eighth home
+      const C = mid(cross, W), A = mid(along, L);
+      for (const c of C) for (const a of A) out.push(put(a, c));
+      return out;
+    };
     for (const b of town.blocks) { if (!PLOT[b.type]) continue;
-      const list = town.houses.filter(h => HOME.includes(h.type) && h.x >= b.x && h.x <= b.x + b.w && h.z >= b.z && h.z <= b.z + b.d);
+      const homes = LAY[b.type] === "rows" || LAY[b.type] === "bars";
+      const list = town.houses.filter(h => (homes ? HOME.includes(h.type) : true) && h.x >= b.x && h.x <= b.x + b.w && h.z >= b.z && h.z <= b.z + b.d);
       if (list.length < 2) continue;
       // the plot the homes want; on a crowded block, the biggest plot that still gives every home one (the game fits
       // each home to its plot, h.plot)
@@ -74,16 +113,42 @@ for (const t of W.towns) {
       const segs = []; for (const r of out.roads) { if ((r.level || "ground") !== "ground" || r.cls === "driveway") continue; const hw = (r.width || 8) * (r.town ? 1.5 : 2) / 2;
         for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1]; if (Math.max(ax, bx) < b.x - 40 || Math.min(ax, bx) > b.x + b.w + 40 || Math.max(az, bz) < b.z - 40 || Math.min(az, bz) > b.z + b.d + 40) continue; segs.push([ax, az, bx, bz, hw]); } }
       const clearOf = (x, z, half) => segs.every(([ax, az, bx, bz, hw]) => { const vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz || 1, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)); return Math.hypot(ax + vx * t - x, az + vz * t - z) > hw + half + 1; });
-      let S = Math.max(PLOT[b.type], ...list.map(h => (FOOT[h.type] || 10) + 1)), free = null;
-      for (; S >= 9; S -= 0.5) { const cols = Math.floor((b.w - EDGE * 2) / S), rows = Math.floor((b.d - EDGE * 2) / S); if (cols < 1 || rows < 1 || cols * rows < list.length) continue;
-        const gx = b.x + (b.w - cols * S) / 2 + S / 2, gz = b.z + (b.d - rows * S) / 2 + S / 2, f = [];
-        for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const x = gx + c * S, z = gz + r * S; if (clearOf(x, z, (S - 0.8) / 2)) f.push([x, z]); }
-        if (f.length >= list.length) { free = f; break; } }
+      // every building is built to fit its plot (h.plot), so a crowded block uses smaller plots, down to the
+      // smallest that still reads as that kind of building
+      const DOWN = { township: 9, suburb: 9, flats: 9, market: 10, cbd: 14, services: 11, industrial: 12 };
+      const HUGE = ["mall", "trainstation"];
+      const want = Math.max(PLOT[b.type], ...list.map(h => (FOOT[h.type] || 10) + 1));
+      let S = want, free = null, take = list;
+      for (; S >= DOWN[b.type]; S -= 0.5) {
+        // a mall or a station is too big to stand in a row: it stays where it was drawn, and no plot is laid over it
+        const huge = list.filter(h => HUGE.includes(h.type)), fits = list.filter(h => !huge.includes(h));
+        const clearBig = (x, z, half) => huge.every(g => { const gf = (FOOT[g.type] || 10) / 2 + half + 1; return Math.abs(g.x - x) > gf || Math.abs(g.z - z) > gf; });
+        const f = places(LAY[b.type], b, S, fits.length).filter(([x, z]) => clearOf(x, z, (S - 0.8) / 2) && clearBig(x, z, (S - 0.8) / 2));
+        if (f.length >= fits.length) { free = f; take = fits; break; } }
+      // a block drawn with more homes than rows and alleys can hold falls back to the old even grid, so it is at
+      // least tidy
+      if (!free) for (let s2 = Math.max(...list.map(h => (FOOT[h.type] || 10) + 1)); s2 >= 7.5; s2 -= 0.5) {
+        // even rows, but still cut through every sixth home and every fourth row
+        const line = (span, every) => { const v = []; for (let p = EDGE + s2 / 2, k = 0; p <= span - EDGE - s2 / 2 + 0.01; p += s2, k++) { v.push(p); if ((k + 1) % every === 0) p += ALLEY; } return v; };
+        const cols = line(b.w, 6), rows = line(b.d, 4);
+        if (!cols.length || !rows.length || cols.length * rows.length < list.length) continue;
+        const ox = (b.w - EDGE * 2 - (cols[cols.length - 1] - cols[0])) / 2, oz = (b.d - EDGE * 2 - (rows[rows.length - 1] - rows[0])) / 2, f = [];
+        for (const r of rows) for (const c of cols) { const x = b.x + c + ox, z = b.z + r + oz; if (clearOf(x, z, (s2 - 0.8) / 2)) f.push([x, z]); }
+        // the plot is a touch smaller than the pitch, so there is always a gap to walk down between two homes
+        if (f.length >= list.length) { free = f; take = list; S = s2 - 1.2; break; } }
+      // and a block too full even for that keeps the old even grid rather than the muddle it was drawn as
+      if (!free) for (let s2 = Math.max(...list.map(h => (FOOT[h.type] || 10) + 1)); s2 >= 9; s2 -= 0.5) {
+        const cols = Math.floor((b.w - EDGE * 2) / s2), rows = Math.floor((b.d - EDGE * 2) / s2);
+        if (cols < 1 || rows < 1 || cols * rows < list.length) continue;
+        const gx = b.x + (b.w - cols * s2) / 2 + s2 / 2, gz = b.z + (b.d - rows * s2) / 2 + s2 / 2, f = [];
+        for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const x = gx + c * s2, z = gz + r * s2; if (clearOf(x, z, (s2 - 0.8) / 2)) f.push([x, z]); }
+        // the plot is a touch smaller than the pitch, so there is always a gap to walk down between two homes
+        if (f.length >= list.length) { free = f; take = list; S = s2 - 1.2; break; } }
       if (!free) continue;
-      // each house takes the free plot nearest where it was drawn (the outer plots, on the streets, first)
+      // each building takes the free plot nearest where it was drawn (the outer plots, on the streets, first)
       const edge = ([x, z]) => Math.min(x - b.x, b.x + b.w - x, z - b.z, b.z + b.d - z);
-      list.sort((p, q) => edge([p.x, p.z]) - edge([q.x, q.z]));
-      for (const h of list) { let bi = 0, bd = Infinity; free.forEach(([x, z], i) => { const d = Math.hypot(x - h.x, z - h.z) + edge([x, z]) * 0.15; if (d < bd) { bd = d; bi = i; } }); const [x, z] = free.splice(bi, 1)[0]; h.x = +x.toFixed(1); h.z = +z.toFixed(1); h.gridded = true; h.plot = S; }
+      take.sort((p, q) => edge([p.x, p.z]) - edge([q.x, q.z]));
+      for (const h of take) { let bi = 0, bd = Infinity; free.forEach(([x, z], i) => { const d = Math.hypot(x - h.x, z - h.z) + edge([x, z]) * 0.15; if (d < bd) { bd = d; bi = i; } }); const [x, z] = free.splice(bi, 1)[0]; h.x = +x.toFixed(1); h.z = +z.toFixed(1); h.gridded = true; h.plot = S; }
     }
   }
   // SERVICES: every neighbourhood gets what a well-run town gives it, within a walk or a short drive of every home.
