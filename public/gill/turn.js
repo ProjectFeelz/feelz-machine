@@ -24,7 +24,12 @@
   };
   const apply = () => {
     T.on = portrait.matches;
-    document.documentElement.classList.toggle("turned", T.on);
+    const d = document.documentElement;
+    d.classList.toggle("turned", T.on);
+    // the size the turned page is drawn at, handed to the stylesheet so the picture on screen and the sizes
+    // reported above are the same thing: turned, the page is as wide as the phone is tall and the other way round
+    if (T.on) { d.style.setProperty("--rot-w", rh() + "px"); d.style.setProperty("--rot-h", rw() + "px"); }
+    else { d.style.removeProperty("--rot-w"); d.style.removeProperty("--rot-h"); }
     dispatchEvent(new Event("resize"));
   };
   portrait.addEventListener ? portrait.addEventListener("change", apply) : portrait.addListener(apply);

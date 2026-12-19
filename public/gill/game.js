@@ -1298,6 +1298,10 @@ function chMerge(root) {
     let b = plain.get(key); if (!b) plain.set(key, b = { rough: mat.roughness ?? 1, metal: mat.metalness ?? 0, parts: [] });
     b.parts.push([mat, list]); groups.delete(mat);
   }
+  // a note of what this house turned into, so the inspector can show why a house is as many drawings as it is
+  const MG = (window.GILL_MERGE = window.GILL_MERGE || { calls: 0, matsIn: 0, plainTaken: 0, buckets: 0, merged: 0, out: 0, why: {} });
+  MG.calls++; MG.matsIn += groups.size + plain.size; MG.plainTaken += plain.size;
+  for (const [, b] of plain) { MG.buckets++; let n = 0; for (const [, l] of b.parts) n += l.length; (MG.why[b.parts.length + ":" + n] = (MG.why[b.parts.length + ":" + n] || 0) + 1); }
   const CV = new THREE.Color();
   for (const [key, b] of plain) {
     const all = [];
@@ -1315,7 +1319,7 @@ function chMerge(root) {
     geo.setAttribute("uv", new THREE.BufferAttribute(U, 2)); geo.setAttribute("color", new THREE.BufferAttribute(C, 3));
     geo.computeBoundingSphere();
     const mat = chMat("plainlit" + key, () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: b.rough, metalness: b.metal }));
-    const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true; m.userData.codeNoPaint = true; out.add(m);
+    const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true; m.userData.codeNoPaint = true; out.add(m); MG.merged++;
   }
   for (const [mat, list] of groups) {
     let n = 0; for (const g of list) n += g.attributes.position.count;
@@ -1324,6 +1328,7 @@ function chMerge(root) {
     const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(P, 3)); geo.setAttribute("normal", new THREE.BufferAttribute(Nn, 3)); geo.setAttribute("uv", new THREE.BufferAttribute(U, 2)); geo.computeBoundingSphere();
     const m = new THREE.Mesh(geo, mat); m.castShadow = !mat.transparent; m.receiveShadow = true; if (!(mat.userData && mat.userData.paintWall)) m.userData.codeNoPaint = true; out.add(m);
   }
+  MG.out += out.children.length;
   return out;
 }
 // four looks of each kind, made once and shared: a house picks one by where it stands
@@ -23794,6 +23799,16 @@ try { if (new URLSearchParams(location.search).get("dev") === "1") window.GILL_D
         ["things to bump into", typeof blockers !== "undefined" ? blockers.length : "-"],
       ]],
     ];
+    const MG = window.GILL_MERGE;
+    if (MG) rows.push(["HOW HOUSES WERE SEWN UP", [
+      ["kinds of house built", MG.calls],
+      ["materials they came with", MG.matsIn],
+      ["plain colours taken", MG.plainTaken],
+      ["groups of plain colour", MG.buckets],
+      ["sewn into one", MG.merged],
+      ["drawings after", MG.out],
+      ["group sizes (mats:shapes)", Object.entries(MG.why).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([k, v]) => k + "\u00d7" + v).join(" ")],
+    ]]);
     const P = window.GILL_PERF, f = Math.max(1, P.frames || 1);
     const jobs = Object.entries(P.tot || {}).map(([n, ms]) => [n, ms / f]).sort((a, b) => b[1] - a[1]).slice(0, 6);
     if (jobs.length) rows.push(["WHAT THE FRAME COSTS", jobs.map(([n, ms]) => [n, ms.toFixed(2) + " ms"])]);
@@ -23820,4 +23835,49 @@ try { if (new URLSearchParams(location.search).get("dev") === "1") window.GILL_D
   // frames a second, counted whether or not the profiler is on
   (function count() { fr++; const n = performance.now(); if (n - lastFps >= 1000) { fps = Math.round(fr * 1000 / (n - lastFps)); fr = 0; lastFps = n; } requestAnimationFrame(count); })();
   window.GILL_INSPECT = toggle;
+}
+
+/* ---------- a newer version, and the way in for admins ----------
+   The game's files are asked for with a version in their address (game.js?v=107), so a browser that already
+   has one keeps it until that number changes. That is right for speed and wrong for a player sitting on an old
+   build without knowing. This asks the page itself, every few minutes and whenever the tab comes back, whether
+   a newer number has gone up. When one has, a button appears and breathes until it is pressed. Pressing it
+   throws away what has been kept and loads the game again, which is all it takes. */
+{
+  const here = (() => { try { return new URL(import.meta.url).searchParams.get("v") || ""; } catch (e) { return ""; } })();
+  const btns = [$("updateBtn"), $("updateBtnTitle")].filter(Boolean);
+  let found = false;
+  const show = () => { if (found) return; found = true; for (const b of btns) b.classList.remove("hidden"); };
+  const reload = async () => {
+    for (const b of btns) { b.disabled = true; b.textContent = "Loading…"; }
+    try { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } catch (e) { }
+    try { const rs = await navigator.serviceWorker.getRegistrations(); for (const r of rs) await r.update(); } catch (e) { }
+    location.reload();
+  };
+  for (const b of btns) b.addEventListener("click", reload);
+  const look = async () => {
+    if (found || !here || !navigator.onLine) return;
+    try {
+      const html = await fetch(location.pathname, { cache: "no-store" }).then(r => r.ok ? r.text() : null);
+      if (!html) return;
+      const m = html.match(/game\.js\?v=(\d+)/);
+      if (m && m[1] !== here) show();
+    } catch (e) { /* offline, or the page could not be asked: try again later */ }
+  };
+  setTimeout(look, 20000);
+  setInterval(look, 300000);
+  addEventListener("visibilitychange", () => { if (!document.hidden) look(); });
+  window.GILL_UPDATE = { version: here, check: look };
+}
+// The way into the admin pages, on the start menu, for the accounts that have them. canBuild is settled a moment
+// after the game opens (it asks Feelz Machine), so this waits for the answer rather than asking too early.
+{
+  const link = $("adminLink");
+  if (link) {
+    let n = 0;
+    const t = setInterval(() => {
+      if (++n > 40) return clearInterval(t);
+      if (typeof adminNow === "function" && adminNow()) { link.classList.remove("hidden"); clearInterval(t); }
+    }, 500);
+  }
 }

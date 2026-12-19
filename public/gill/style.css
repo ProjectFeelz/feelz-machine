@@ -291,6 +291,24 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .turn-phone { width: 46px; height: 80px; border: 3px solid #a98ae0; border-radius: 10px; animation: turnphone 2.2s ease-in-out infinite; }
 @keyframes turnphone { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
 @media (pointer: coarse) and (orientation: portrait) { .turn { display: flex; } }
+/* Phones held upright: the game is turned on screen instead of asking anyone to turn their phone, the same way
+   Feelz Run does it. turn.js reports the swapped sizes, the touches and the boxes as if the phone itself had
+   been turned, and sets --rot-w and --rot-h, so the two always agree. With the game turned there is nothing to
+   ask for, so the card that asks stays out of the way. */
+html.turned { overflow: hidden; }
+html.turned body {
+  position: fixed; top: 0; left: 0; overflow: hidden;
+  width: var(--rot-w); height: var(--rot-h);
+  transform-origin: top left; transform: translateX(var(--rot-h)) rotate(90deg);
+}
+html.turned .turn { display: none !important; }
+
+/* A new version is ready. It only shows when there is one, and it breathes so it is noticed without shouting. */
+.update-btn { font: 700 11px/1 Inter, system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; color: #0f0a1c; background: #7fe39a; border: 0; border-radius: 999px; padding: 8px 12px; cursor: pointer; animation: updatePulse 2.4s ease-in-out infinite; }
+.update-btn:hover { background: #9bf0b2; }
+.update-ghost { border-color: #7fe39a !important; color: #7fe39a !important; animation: updatePulse 2.4s ease-in-out infinite; }
+@keyframes updatePulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(127, 227, 154, .55); } 50% { box-shadow: 0 0 0 7px rgba(127, 227, 154, 0); } }
+@media (prefers-reduced-motion: reduce) { .update-btn, .update-ghost { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .turn-phone { animation: none; transform: rotate(-90deg); } }
 
 /* Camera view switch, beside pause. */
