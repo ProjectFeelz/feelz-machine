@@ -1283,6 +1283,40 @@ function chMerge(root) {
     if (o.isMesh && o.geometry && o.material && !Array.isArray(o.material)) take(o.geometry, o.matrixWorld, o.material);
   });
   const out = new THREE.Group();
+  // ONE DRAWING FOR ALL THE PLAIN COLOURS. Most of a house is pieces with no picture on them at all: the walls,
+  // the roof, the fascia, the gutter, the path, the fence. They differ only in shade. Three quarters of a house's
+  // drawings were those. The colour is written into the corners of the shape instead of sitting on a material of
+  // its own, so every plain piece that catches the light the same way becomes one drawing. The house looks the
+  // same. Left out, because their material is changed later and a written-in colour could not be: a window that
+  // lights up at night, a wall that can be repainted, anything that glows, and anything see-through.
+  const plain = new Map(), lit = new Set(CH_NIGHT.mats);
+  for (const [mat, list] of [...groups]) {
+    if (!mat.isMeshStandardMaterial || mat.map || mat.transparent || mat.vertexColors) continue;
+    if (lit.has(mat) || (mat.userData && mat.userData.paintWall)) continue;
+    if (mat.emissive && mat.emissive.getHex() !== 0 && mat.emissiveIntensity > 0) continue;
+    const key = Math.round((mat.roughness ?? 1) * 10) + "|" + Math.round((mat.metalness ?? 0) * 10);
+    let b = plain.get(key); if (!b) plain.set(key, b = { rough: mat.roughness ?? 1, metal: mat.metalness ?? 0, parts: [] });
+    b.parts.push([mat, list]); groups.delete(mat);
+  }
+  const CV = new THREE.Color();
+  for (const [key, b] of plain) {
+    const all = [];
+    for (const [mat, list] of b.parts) for (const g of list) all.push([g, mat.color]);
+    if (all.length < 2) { for (const [mat, list] of b.parts) groups.set(mat, list); continue; }
+    let n = 0; for (const [g] of all) n += g.attributes.position.count;
+    const P = new Float32Array(n * 3), Nn = new Float32Array(n * 3), U = new Float32Array(n * 2), C = new Float32Array(n * 3); let k = 0;
+    for (const [g, col] of all) { const c = g.attributes.position.count;
+      P.set(g.attributes.position.array, k * 3); Nn.set(g.attributes.normal.array, k * 3);
+      if (g.attributes.uv) U.set(g.attributes.uv.array, k * 2);
+      CV.copy(col); for (let i = 0; i < c; i++) { C[(k + i) * 3] = CV.r; C[(k + i) * 3 + 1] = CV.g; C[(k + i) * 3 + 2] = CV.b; }
+      k += c; g.dispose(); }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(P, 3)); geo.setAttribute("normal", new THREE.BufferAttribute(Nn, 3));
+    geo.setAttribute("uv", new THREE.BufferAttribute(U, 2)); geo.setAttribute("color", new THREE.BufferAttribute(C, 3));
+    geo.computeBoundingSphere();
+    const mat = chMat("plainlit" + key, () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: b.rough, metalness: b.metal }));
+    const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true; m.userData.codeNoPaint = true; out.add(m);
+  }
   for (const [mat, list] of groups) {
     let n = 0; for (const g of list) n += g.attributes.position.count;
     const P = new Float32Array(n * 3), Nn = new Float32Array(n * 3), U = new Float32Array(n * 2); let k = 0;
@@ -2700,7 +2734,7 @@ if (GG) for (const h of GG_HOUSES.filter(h => h.type === "filling")) {
   if (!best || best.d > 60 || best.d < 4) continue;
   WD.roads.push({ id: "drive-" + h.id, name: "", cls: "driveway", width: 9, level: "ground", points: [[best.px, best.pz], [h.x, h.z]], tunnels: [], town: h.town, widened: true });
 }
-const GG_R = phone ? 120 : 190;   // how far away the real houses stand
+let GG_R = phone ? 120 : 190;   // how far away the real houses stand (the inspector can move this while you play)
 const GG_BOOT_R = phone ? 55 : 75;   // built before the title opens: just what's round the start (the rest comes in while you play)
 const CK_HI = 95;                 // closer than this, on a computer, a house is its full-detail copy
 const CK_HI_SET = new Set(["rdp", "rdp2", "matchbox", "wendy", "townhouse", "apartments", "hostelblock", "office", "shopstrip", "tuckshop", "shebeen", "church", "clinic", "school", "library", "studio", "gym", "taxirank", "filling", "trainstation"]);
@@ -15709,7 +15743,7 @@ function forestFades() {
 // million triangles a frame in open country and cost ten milliseconds of every frame. The pictures beyond this
 // line cost almost nothing, so pulling the line in is the single biggest thing the card gets back. Raise it if
 // the change of a tree into its picture becomes noticeable on the move.
-const FOREST_NEAR = phone ? 52 : 80, FOREST_FAR = phone ? 330 : 760, FOREST_CELL = 16;
+let FOREST_NEAR = phone ? 52 : 80; const FOREST_FAR = phone ? 330 : 760, FOREST_CELL = 16;
 const forestHash = (i, j, s) => { let h = (i * 73856093) ^ (j * 19349663) ^ (s * 83492791); h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 // how many trees a 16 m patch holds, by the ground under it
 function forestSpots(i, j) {
@@ -23676,3 +23710,114 @@ try { if (new URLSearchParams(location.search).get("dev") === "1") window.GILL_D
       S.x += (nx - S.x) * k; S.y += (ny - S.y) * k; S.z += (nz - S.z) * k;
       p.set(S.x, S.y, S.z); camera.lookAt(koda.pos.x, koda.pos.y + 1.25, koda.pos.z); } } catch (e) { }
     return r; }; }
+
+/* ---------- the world inspector (admins, F9) ----------
+   Everything the world is made of, counted where it stands, with the numbers that decide how much of it there is
+   on sliders that take effect as you drive. It only opens for a Feelz Machine admin, it reads what is already
+   there, and nothing it shows is saved: reload and every slider is back where it started. The idea is to be able
+   to see what a change does before anyone is asked to live with it. */
+{
+  const num = n => n == null ? "-" : (n >= 1e6 ? (n / 1e6).toFixed(1) + "m" : n >= 1000 ? (n / 1000).toFixed(n >= 1e5 ? 0 : 1) + "k" : Math.round(n));
+  const SL = [
+    { k: "Buildings real out to", get: () => GG_R, set: v => { GG_R = v; }, min: 60, max: 320, step: 10, unit: "m" },
+    { k: "Trees real out to", get: () => FOREST_NEAR, set: v => { FOREST_NEAR = v; if (typeof FOREST !== "undefined") FOREST.at = null; }, min: 30, max: 200, step: 5, unit: "m" },
+    { k: "Pictures out to", get: () => CK.far, set: v => { CK.far = v; CK.dirty = true; }, min: 200, max: 2000, step: 50, unit: "m" },
+    { k: "You can see out to", get: () => (scene.fog ? Math.round(scene.fog.far) : 0), set: v => { if (scene.fog) scene.fog.far = v; }, min: 200, max: 2000, step: 50, unit: "m" },
+    { k: "Houses in a street batch", get: () => CITY2.BATCH, set: v => { CITY2.BATCH = v; }, min: 4, max: 80, step: 2, unit: "" },
+    { k: "A street fades in over", get: () => CITY2.FADE, set: v => { CITY2.FADE = v; }, min: 0, max: 4, step: 0.1, unit: "s" },
+    { k: "Grass", get: () => (typeof GRASS !== "undefined" ? GRASS.thin : 1), set: v => { if (typeof grassThin === "function") grassThin(v); }, min: 0, max: 1, step: 0.05, unit: "" },
+  ];
+  let el = null, sliders = [], timer = 0, fr = 0, fps = 0, lastFps = performance.now();
+  const css = `position:fixed;top:8px;right:8px;z-index:60;width:300px;max-height:calc(100vh - 16px);overflow-y:auto;
+    background:rgba(8,6,18,.93);border:1px solid #2a2340;border-radius:10px;padding:10px 12px;
+    font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;color:#dfe2ef;pointer-events:auto;
+    scrollbar-width:none;-ms-overflow-style:none`;
+  function build() {
+    el = document.createElement("div"); el.style.cssText = css; el.id = "gillInspect";
+    el.innerHTML = `<style>#gillInspect::-webkit-scrollbar{display:none}
+      #gillInspect h4{margin:10px 0 4px;font:700 10px/1.4 ui-monospace,monospace;letter-spacing:.14em;color:#8d84b8;text-transform:uppercase}
+      #gillInspect .row{display:flex;justify-content:space-between;gap:8px}
+      #gillInspect .row span:last-child{color:#fff;font-variant-numeric:tabular-nums}
+      #gillInspect .sl{margin:7px 0 2px}
+      #gillInspect .sl input{width:100%;accent-color:#7b6cf6;height:14px}
+      #gillInspect .hd{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #2a2340;padding-bottom:6px}
+      #gillInspect .hd b{font:700 11px/1.4 ui-monospace,monospace;letter-spacing:.12em;color:#fff}
+      #gillInspect .x{cursor:pointer;color:#8d84b8;padding:0 4px}</style>
+      <div class="hd"><b>WORLD INSPECTOR</b><span class="x" id="giX">close</span></div>
+      <div id="giBody"></div><div id="giSl"></div>
+      <div style="margin-top:9px;color:#6b6590">F9 opens and closes this. Nothing here is saved.</div>`;
+    document.body.appendChild(el);
+    el.querySelector("#giX").onclick = () => toggle(false);
+    const box = el.querySelector("#giSl");
+    box.innerHTML = `<h4>Turn these while you drive</h4>`;
+    sliders = SL.map(s => {
+      const d = document.createElement("div"); d.className = "sl";
+      d.innerHTML = `<div class="row"><span>${s.k}</span><span class="v"></span></div>
+        <input type="range" min="${s.min}" max="${s.max}" step="${s.step}">`;
+      const inp = d.querySelector("input"), v = d.querySelector(".v");
+      inp.value = s.get(); v.textContent = s.get() + s.unit;
+      inp.oninput = () => { const n = +inp.value; s.set(n); v.textContent = n + s.unit; };
+      inp.onkeydown = e => e.stopPropagation();
+      box.appendChild(d); return { s, inp, v };
+    });
+  }
+  const near = (x, z, r) => Math.hypot(x - koda.pos.x, z - koda.pos.z) < r;
+  function body() {
+    const ri = renderer.info, R = 200;
+    let made = 0, pics = 0, nearMade = 0;
+    if (typeof GG_HOUSES !== "undefined") for (const h of GG_HOUSES) { if (h.made) { made++; if (near(h.x, h.z, R)) nearMade++; } else if (!h.gone) pics++; }
+    let trees = 0; if (typeof FOREST !== "undefined") for (const t of FOREST.near || []) trees += (t && t.im ? t.im.count : 0);
+    const rows = [
+      ["THE FRAME", [
+        ["frames a second", fps],
+        ["draws", num(ri.render.calls)],
+        ["triangles", num(ri.render.triangles)],
+        ["shapes held", num(ri.memory.geometries)],
+        ["pictures held", num(ri.memory.textures)],
+        ["memory", performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) + " MB" : "-"],
+      ]],
+      ["THE WHOLE WORLD", [
+        ["roads", (GG.roads || []).length],
+        ["buildings", (GG.towns || []).reduce((s, t) => s + (t.houses || []).length, 0)],
+        ["plots", (GG.plots || []).length],
+        ["towns", (GG.towns || []).length],
+        ["places", (window.GILL.zones || []).length],
+        ["landmarks", (GG.marks || []).length],
+      ]],
+      ["STANDING NOW", [
+        ["buildings built", made],
+        ["buildings as pictures", pics],
+        ["built within 200 m", nearMade],
+        ["trees, real", num(trees)],
+        ["patches of grass", typeof GRASS !== "undefined" ? GRASS.chunks.size : "-"],
+        ["street pieces", typeof STREET_PROPS !== "undefined" ? STREET_PROPS.length : "-"],
+        ["things to bump into", typeof blockers !== "undefined" ? blockers.length : "-"],
+      ]],
+    ];
+    const P = window.GILL_PERF, f = Math.max(1, P.frames || 1);
+    const jobs = Object.entries(P.tot || {}).map(([n, ms]) => [n, ms / f]).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    if (jobs.length) rows.push(["WHAT THE FRAME COSTS", jobs.map(([n, ms]) => [n, ms.toFixed(2) + " ms"])]);
+    else rows.push(["WHAT THE FRAME COSTS", [["open with ?perf=1 to see this", ""]]]);
+    return rows.map(([h, list]) => `<h4>${h}</h4>` + list.map(([a, b]) => `<div class="row"><span>${a}</span><span>${b}</span></div>`).join("")).join("");
+  }
+  function toggle(on) {
+    if (on === undefined) on = !el || el.hidden;
+    if (!el) build();
+    el.hidden = !on;
+    if (on) tick();
+  }
+  function tick() {
+    if (!el || el.hidden) return;
+    try { el.querySelector("#giBody").innerHTML = body(); } catch (e) { }
+    for (const { s, inp, v } of sliders) { const now = s.get(); if (+inp.value !== +now) { inp.value = now; v.textContent = now + s.unit; } }
+    clearTimeout(timer); timer = setTimeout(tick, 400);
+  }
+  addEventListener("keydown", e => {
+    if (e.key !== "F9" && e.code !== "F9") return;
+    if (!(typeof adminNow === "function" && adminNow())) return;
+    e.preventDefault(); toggle();
+  });
+  // frames a second, counted whether or not the profiler is on
+  (function count() { fr++; const n = performance.now(); if (n - lastFps >= 1000) { fps = Math.round(fr * 1000 / (n - lastFps)); fr = 0; lastFps = n; } requestAnimationFrame(count); })();
+  window.GILL_INSPECT = toggle;
+}
