@@ -70,7 +70,15 @@ function clipHtml(tr, c, ci, highlight) {
     const lo = ns.length ? Math.min(...ns.map(n => n.p)) : 48, hi = ns.length ? Math.max(...ns.map(n => n.p)) : 72, span = Math.max(12, hi - lo + 1);
     inner = '<div class="notes-mini">' + ns.map(n => '<i style="left:' + (n.s / ps * 100) + '%;width:' + Math.max(1, n.l / ps * 100) + '%;top:' + ((1 - (n.p - lo + 0.5) / span) * 100) + '%"></i>').join('') + '</div>';
   } else {
-    inner = '<div class="pl-clip-bars">' + tr.steps.slice(0, patSteps()).map(on => '<div class="pl-step-pip' + (on ? ' on' : '') + '"></div>').join('') + '</div>';
+    // The pattern drawn across the whole clip, repeating the way it plays, so every hit shows at any zoom.
+    const ps = patSteps(), spb = stepsPerBar(), total = Math.max(1, Math.round(c.len * spb)), off = Math.round((c.offset || 0) * spb);
+    let hits = '', beats = '';
+    for (let k = 0; k < total; k++) {
+      const st = (k + off) % ps;
+      if (tr.steps[st]) hits += '<rect x="' + (k + 0.12) + '" y="2" width="0.76" height="16" rx="0.3"/>';
+      if (k % 4 === 0) beats += '<rect x="' + k + '" y="0" width="0.06" height="20"/>';
+    }
+    inner = '<svg class="pl-pat" viewBox="0 0 ' + total + ' 20" preserveAspectRatio="none" aria-hidden="true"><g class="pl-pat-beats">' + beats + '</g><g class="pl-pat-hits">' + hits + '</g></svg>';
   }
   return '<div class="pl-clip' + (sel ? ' selected' : '') + (highlight ? ' pulse-new' : '') + (missing ? ' missing' : '') + '" data-ti="' + tr.id + '" data-ci="' + ci + '" style="left:' + (c.start * BAR_W) + 'px;width:' + (c.len * BAR_W - 2) + 'px;">' +
     '<div class="pl-clip-head"><span style="overflow:hidden;text-overflow:ellipsis;" title="Double-click to edit, right-click to remove">' + esc(label) + ' \u2022 ' + fmtClock(clipLenSecs(c)).replace(/\.\d+$/, '') + (missing ? ' \u2022 audio not loaded' : '') + '</span>' +
@@ -500,7 +508,10 @@ function updateRackFooter() {
   const spb = stepsPerBar(), p = state.barPage;
   $('pageLabel').textContent = 'Bar ' + (p + 1) + '/' + project.patBars;
   const tabs = $('pageTabs');
-  if (tabs) tabs.innerHTML = project.patBars > 1 ? Array.from({ length: project.patBars }, (_, i) => '<button class="' + (i === p ? 'on' : '') + '" data-page="' + i + '" title="Edit bar ' + (i + 1) + ' of the pattern">Bar ' + (i + 1) + '</button>').join('') : '<span class="fx-note">Bar 1</span>';
+  // Each bar's tab shows a mini map of its hits (all channels), so you can see which bar holds what.
+  const stepTracks = project.tracks.filter(t => t.type !== 'synth' && t.type !== 'audio');
+  const mini = i => '<span class="pt-mini">' + Array.from({ length: spb }, (_, k) => '<i class="' + (stepTracks.some(t => t.steps[i * spb + k]) ? 'on' : '') + '"></i>').join('') + '</span>';
+  if (tabs) tabs.innerHTML = project.patBars > 1 ? Array.from({ length: project.patBars }, (_, i) => '<button class="' + (i === p ? 'on' : '') + '" data-page="' + i + '" title="The steps above show bar ' + (i + 1) + ' of this ' + project.patBars + '-bar pattern. Click to see and edit that bar.">Bar ' + (i + 1) + mini(i) + '</button>').join('') : '<span class="fx-note">1-bar pattern</span>';
   const sel = trackById(state.selected);
   $('cursorLabel').textContent = 'Place ' + (sel && sel.type !== 'audio' ? sel.name : 'pattern') + ' at bar ' + (state.cursorBar + 1);
   $('wideBtn').classList.toggle('active', state.wideRack);
