@@ -1800,9 +1800,10 @@ export default function ArtistProfilePage() {
 
       {/* 📅 SCHEDULED STREAM BANNER */}
       {!liveSession && scheduledSession?.scheduled_at && (
-        // a tap opens the stream's page (the waiting room until it starts); Sessions streams open the live show
+        // a tap opens the stream's page (the waiting room until it starts); a Sessions final (its title starts
+        // with "Sessions") opens the live show. A stream that only mentions Sessions, like a winner's studio day, is a normal stream.
         <button type="button"
-          onClick={() => navigate(/sessions/i.test(scheduledSession.title || '') ? '/sessions/live' : `/session/${scheduledSession.id}`)}
+          onClick={() => navigate(/^\s*sessions\b/i.test(scheduledSession.title || '') ? '/sessions/live' : `/session/${scheduledSession.id}`)}
           className="mx-6 mt-5 mb-4 w-[calc(100%-3rem)] lg:basis-full flex items-center justify-between px-4 py-3 rounded-2xl border border-purple-500/25 bg-purple-500/8 hover:bg-purple-500/15 active:scale-[0.99] transition text-left">
           <div className="flex items-center space-x-2.5">
             <Calendar className="w-4 h-4 text-purple-400 flex-shrink-0" />

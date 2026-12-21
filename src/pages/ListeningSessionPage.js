@@ -2114,7 +2114,7 @@ export default function ListeningSessionPage() {
           </div>
 
           {/* A Sessions stream carries the live final under the video: the show, the judges' votes, the host's cues */}
-          {/sessions/i.test(session.title || '') && <SessionsStreamPanel />}
+          {/^\s*sessions\b/i.test(session.title || '') && <SessionsStreamPanel />}
 
           {/* Who's watching */}
           {showListeners && listeners.length > 0 && (
