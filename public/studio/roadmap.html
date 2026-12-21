@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#0E1115" />
   <link rel="icon" href="/favicon.ico" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="studio.css?v=3" />
+  <link rel="stylesheet" href="studio.css?v=4" />
   <style>
     html, body { overflow: auto; height: auto; user-select: auto; }
     .rm-head { max-width: 1180px; margin: 0 auto; padding: 22px 14px 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -33,7 +33,7 @@
     const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     function showToast(m) { const t = document.getElementById('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(window._tt); window._tt = setTimeout(() => t.classList.remove('show'), 2400); }
   </script>
-  <script src="js/tracker.js?v=3"></script>
+  <script src="js/tracker.js?v=4"></script>
   <script>
     (async () => {
       const db = window.supabase.createClient('https://bycdnwenbjusxpowojdb.supabase.co', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ5Y2Rud2VuYmp1c3hwb3dvamRiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk1MjIzOTYsImV4cCI6MjA4NTA5ODM5Nn0.ixUISqTydgNOKJn9w_p7po15mG9kE25yL0HbHprRHj4', { auth: { persistSession: true } });

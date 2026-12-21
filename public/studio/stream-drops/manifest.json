@@ -1,5 +1,3 @@
 {
-  "drops": [
-    { "id": "chat-chorus", "name": "Chat Chorus", "module": "chat-chorus.js" }
-  ]
+  "drops": []
 }

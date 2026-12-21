@@ -12,14 +12,6 @@ const PAD_DEFS = [
   { name: 'Riser', key: 'Z', color: '#FF9F0A', sound: 'riser' }, { name: 'Stab', key: 'X', color: '#3B82F6', sound: 'stab' },
   { name: 'Sub Drop', key: 'C', color: '#00E5FF', sound: 'sub' }, { name: 'Crash', key: 'V', color: '#8AA82C', sound: 'crash' }
 ];
-const SOUND_LIBRARY = [
-  { name: 'FM 808 Kick', meta: 'Drum one-shot', sound: 'kick' }, { name: 'Crisp Clap', meta: 'Drum one-shot', sound: 'clap' },
-  { name: 'Trap Hat', meta: 'Drum one-shot', sound: 'hat' }, { name: 'Tight Snare', meta: 'Drum one-shot', sound: 'snare' },
-  { name: 'Wood Perc', meta: 'Percussion', sound: 'perc' }, { name: 'Bright Perc', meta: 'Percussion', sound: 'perc2' },
-  { name: 'Crash', meta: 'Cymbal', sound: 'crash' }, { name: 'Sub Drop', meta: 'FX', sound: 'sub' }, { name: 'Riser', meta: 'FX', sound: 'riser' },
-  { name: 'Vocal Chop Air', meta: 'Voice', sound: 'vox' }, { name: 'Vocal Chop High', meta: 'Voice', sound: 'vox2' },
-  { name: 'Rhodes Chord', meta: 'Keys', sound: 'chord' }, { name: 'Stab', meta: 'Synth', sound: 'stab' }, { name: 'Sub Bass', meta: 'Bass', sound: 'bass' }
-];
 const ADD_CHANNEL_TYPES = [
   { label: 'Kick', sound: 'kick', group: 'Drums' }, { label: 'Clap', sound: 'clap', group: 'Drums' },
   { label: 'Hi-Hat', sound: 'hat', group: 'Drums' }, { label: 'Snare', sound: 'snare', group: 'Drums' },
@@ -48,46 +40,10 @@ function setCursor(bar) {
 }
 
 /* ============================================================
-   EXPLORER
-============================================================ */
-function renderSamples() {
-  const list = $('sampleList'), q = $('sampleSearch').value.toLowerCase(), cat = state.activeCat;
-  const items = [];
-  if (cat === 'ALL' || cat === 'SOUNDS') SOUND_LIBRARY.forEach(s => { if (s.name.toLowerCase().includes(q)) items.push({ kind: 'sound', s }); });
-  if (cat === 'ALL' || cat === 'SOUNDS') Object.keys(project.samples).forEach(id => { const s = project.samples[id]; if (s.name.toLowerCase().includes(q)) items.push({ kind: 'audio', id, s }); });
-  FMStudio.listPlugins().forEach(p => {
-    const inCat = cat === 'ALL' || (cat === 'STREAM' && p.category === 'Stream Drops') || (cat === 'FX' && p.category !== 'Stream Drops');
-    if (inCat && p.name.toLowerCase().includes(q)) items.push({ kind: 'plugin', p });
-  });
-  FMStudio.listChains().forEach(c => { if ((cat === 'ALL' || cat === 'CHAINS') && c.name.toLowerCase().includes(q)) items.push({ kind: 'chain', c }); });
-  $('sampleCount').textContent = items.length;
-  if (!items.length) { list.innerHTML = '<div class="list-empty">Nothing here yet. New Stream Drops and Community Chains appear after each stream.</div>'; return; }
-  list.innerHTML = '';
-  items.forEach(it => {
-    const div = document.createElement('div');
-    div.className = 'sample-item';
-    let name, meta, act;
-    if (it.kind === 'sound') { name = it.s.name; meta = it.s.meta; act = '&#9654;'; }
-    else if (it.kind === 'audio') { name = it.s.name; meta = 'AUDIO ' + fmtTime(it.s.dur || 0) + (runtime.buffers[it.id] ? '' : ' (not loaded)'); act = '+TRK'; }
-    else if (it.kind === 'plugin') { name = it.p.name; meta = 'PLUGIN - ' + it.p.category; act = '+FX'; }
-    else { name = it.c.name; meta = 'CHAIN - ' + it.c.steps.length + ' steps' + (it.c.author ? ' - ' + it.c.author : ''); act = '+FX'; }
-    div.innerHTML = '<div style="min-width:0"><div class="sample-name">' + esc(name) + '</div><div class="sample-meta">' + esc(meta) + '</div></div><span class="sample-act">' + act + '</span>';
-    div.addEventListener('click', () => {
-      if (it.kind === 'sound') { firePad(it.s.sound); div.classList.add('flash'); setTimeout(() => div.classList.remove('flash'), 240); return; }
-      if (it.kind === 'audio') { addAudioToTimeline(it.id); return; }
-      const tr = trackById(state.selected) || project.tracks[0];
-      if (!tr) { showToast('Add a track first'); return; }
-      if (it.kind === 'plugin') addPluginToTrack(tr, it.p.id); else addChainToTrack(tr, it.c.id);
-    });
-    list.appendChild(div);
-  });
-}
-
-/* ============================================================
    PLAYLIST
 ============================================================ */
 function clipHtml(tr, c, ci, highlight) {
-  const sel = state.selClip && state.selClip.trackId === tr.id && state.selClip.index === ci;
+  const sel = (state.selClip && state.selClip.trackId === tr.id && state.selClip.index === ci) || (state.sel && state.sel.keys.includes(tr.id + '@' + c.start));
   const missing = c.kind === 'audio' && !runtime.buffers[c.sample];
   let label = c.kind === 'audio' ? ((project.samples[c.sample] || {}).name || 'Audio') : tr.name;
   let inner = '';
@@ -149,7 +105,9 @@ function renderPlaylist(highlightId) {
         '<div class="th-controls"><span>Vol</span><input type="range" min="0" max="1.2" step="0.01" value="' + tr.vol + '" data-act="vol" data-vol-for="' + tr.id + '" aria-label="Volume" />' +
           '<span style="font-family:var(--font-mono);min-width:26px;" data-vol-lbl="' + tr.id + '">' + Math.round(tr.vol * 100) + '%</span></div>' +
       '</div>' +
-      '<div class="track-lane' + (ae ? ' auto-edit' : '') + '" data-ti="' + tr.id + '">' + tr.clips.map((c, ci) => clipHtml(tr, c, ci, highlightId === tr.id)).join('') + autoSvg(tr) + '</div>';
+      '<div class="track-lane' + (ae ? ' auto-edit' : '') + '" data-ti="' + tr.id + '">' +
+        (state.sel && state.sel.trackIds.includes(tr.id) ? '<div class="range-hl" style="left:' + (state.sel.from * BAR_W) + 'px;width:' + ((state.sel.to - state.sel.from) * BAR_W) + 'px"></div>' : '') +
+        tr.clips.map((c, ci) => clipHtml(tr, c, ci, highlightId === tr.id)).join('') + autoSvg(tr) + '</div>';
     wireTrackRow(row, tr);
     container.appendChild(row);
   });
@@ -204,6 +162,11 @@ function wireTrackRow(row, tr) {
   });
 
   const lane = row.querySelector('.track-lane');
+  lane.addEventListener('pointerdown', ev => {
+    if ((ev.target !== lane && !ev.target.classList.contains('range-hl')) || ev.button !== 0) return;
+    if (state.autoEdit && state.autoEdit.id === tr.id) return;
+    startMarquee(ev);
+  });
   // Clips: select, drag, resize, split, delete
   lane.querySelectorAll('.pl-clip').forEach(el => wireClip(el, tr));
   // Automation editing
@@ -257,9 +220,16 @@ function wireClip(el, tr) {
     if (ev.target.closest('[data-act]')) return;
     ev.preventDefault();
     const c = tr.clips[ci];
+    const key = tr.id + '@' + c.start;
+    const multi = state.sel && state.sel.keys.length > 1 && state.sel.keys.includes(key);
+    if (ev.shiftKey && state.sel) { if (!state.sel.keys.includes(key)) { state.sel.keys.push(key); if (!state.sel.trackIds.includes(tr.id)) state.sel.trackIds.push(tr.id); state.sel.from = Math.min(state.sel.from, c.start); state.sel.to = Math.max(state.sel.to, c.start + c.len); } el.classList.add('selected'); return; }
     state.selClip = { trackId: tr.id, index: ci }; state.selected = tr.id;
-    document.querySelectorAll('.pl-clip.selected').forEach(x => x.classList.remove('selected'));
-    el.classList.add('selected');
+    if (!multi) {
+      state.sel = { from: c.start, to: c.start + c.len, trackIds: [tr.id], keys: [key] };
+      document.querySelectorAll('.pl-clip.selected').forEach(x => x.classList.remove('selected'));
+      document.querySelectorAll('.range-hl').forEach(x => x.remove());
+      el.classList.add('selected');
+    }
     const mode = ev.target.classList.contains('r') ? 'r' : ev.target.classList.contains('l') ? 'l' : 'move';
     const sx = ev.clientX, orig = { start: c.start, len: c.len, offset: c.offset || 0 };
     let moved = false, dBars = 0, targetTrack = tr;
@@ -268,7 +238,9 @@ function wireClip(el, tr) {
     const onMove = e2 => {
       dBars = Math.round((e2.clientX - sx) / BAR_W);
       if (dBars !== 0) moved = true;
-      if (mode === 'move') {
+      if (mode === 'move' && multi) {
+        document.querySelectorAll('.pl-clip.selected').forEach(x => { x.style.transform = 'translateX(' + (dBars * BAR_W) + 'px)'; });
+      } else if (mode === 'move') {
         el.style.left = (clamp(orig.start + dBars, 0, TOTAL_BARS - orig.len) * BAR_W) + 'px';
         if (c.kind === 'audio') {
           const hit = document.elementFromPoint(e2.clientX, e2.clientY);
@@ -287,6 +259,7 @@ function wireClip(el, tr) {
       el.removeEventListener('pointermove', onMove); el.removeEventListener('pointerup', onUp); el.removeEventListener('pointercancel', onUp);
       el.classList.remove('dragging');
       if (!moved) return;
+      if (multi && mode === 'move') { moveSelection(dBars); return; }
       const next = Object.assign({}, c);
       if (mode === 'move') next.start = clamp(orig.start + dBars, 0, TOTAL_BARS - orig.len);
       else if (mode === 'r') next.len = clamp(orig.len + dBars, 1, TOTAL_BARS - orig.start);
@@ -587,7 +560,7 @@ function updatePlayheadUI(follow) {
   $('playhead').style.left = 'calc(var(--head-w) + ' + x + 'px)';
   $('barReadout').textContent = 'Bar ' + (state.bar + 1) + ':' + (Math.floor(state.step / 4) + 1);
   if (follow && state.mode === 'song') {
-    const sc = $('timelineScroll'), hw = isMobile() ? 150 : 215, px = hw + x;
+    const sc = $('timelineScroll'), hw = isMobile() ? 150 : 240, px = hw + x;
     if (px > sc.scrollLeft + sc.clientWidth - 60 || px < sc.scrollLeft + hw) sc.scrollLeft = Math.max(0, px - 300);
   }
   document.querySelectorAll('.step-pad.playhead-col').forEach(p => p.classList.remove('playhead-col'));
@@ -633,7 +606,7 @@ function renderAll() {
   syncUndoButtons();
 }
 function afterProjectSwap() {
-  state.selClip = null; state.autoEdit = null;
+  state.selClip = null; state.sel = null; state.autoEdit = null;
   if (!trackById(state.selected)) state.selected = project.tracks[0] ? project.tracks[0].id : null;
   rebuildAllStrips(); syncHeaderFromProject(); renderAll(); renderSamples(); updatePlayheadUI();
 }
@@ -784,11 +757,14 @@ function onKeyDown(ev) {
   if (ctrl && k === 'z' && !ev.shiftKey) { ev.preventDefault(); undo(); return; }
   if (ctrl && (k === 'y' || (k === 'z' && ev.shiftKey))) { ev.preventDefault(); redo(); return; }
   if (ctrl && k === 'r') { ev.preventDefault(); exportWav(); return; }
-  if (ctrl && k === 'c') { if (state.selClip) { ev.preventDefault(); copyClip(); } return; }
-  if (ctrl && k === 'v') { if (state.clipboard) { ev.preventDefault(); pasteClip(); } return; }
-  if (ctrl && k === 'b') { if (state.selClip) { ev.preventDefault(); duplicateClip(); } return; }
+  if (ctrl && k === 'a') { ev.preventDefault(); selectAllClips(); return; }
+  if (ctrl && k === 'c') { if (state.sel && state.sel.keys.length) { ev.preventDefault(); copySelection(); } else if (state.selClip) { ev.preventDefault(); copyClip(); } return; }
+  if (ctrl && k === 'v') { if (state.clipboard) { ev.preventDefault(); if (state.clipboard.multi) pasteMulti(state.cursorBar); else pasteClip(); } return; }
+  if (ctrl && k === 'b') { if (state.sel && state.sel.keys.length > 1) { ev.preventDefault(); if (copySelection()) pasteMulti(state.sel.to); } else if (state.selClip) { ev.preventDefault(); duplicateClip(); } return; }
   if (ctrl || ev.altKey || ev.repeat) return;
   if (ev.code === 'Space') { ev.preventDefault(); togglePlay(isPanelOpen('rollPanel') || (!$('channelRackPanel').classList.contains('hidden') && state.mode === 'pattern') ? state.mode : 'song'); return; }
+  if ((ev.key === 'Delete' || ev.key === 'Backspace') && state.sel && state.sel.keys.length > 1) { ev.preventDefault(); deleteSelection(); return; }
+  if (ev.key === 'Escape' && state.sel) { state.sel = null; state.selClip = null; renderPlaylist(); return; }
   if ((ev.key === 'Delete' || ev.key === 'Backspace') && state.selClip) {
     ev.preventDefault();
     const tr = trackById(state.selClip.trackId); if (tr) { commit(); tr.clips.splice(state.selClip.index, 1); state.selClip = null; renderAll(); } return;
@@ -828,4 +804,86 @@ function duplicateClip() {
   if (d.start + d.len > TOTAL_BARS || tr.clips.some(o => d.start < o.start + o.len && o.start < d.start + d.len)) { showToast('No room to duplicate here'); return; }
   commit(); tr.clips.push(d); tr.clips.sort((a, b) => a.start - b.start);
   state.selClip = { trackId: tr.id, index: tr.clips.indexOf(d) }; renderAll();
+}
+
+
+/* ============================================================
+   SELECTION: drag a box across the playlist to highlight bars and clips
+============================================================ */
+function selectedClipRefs() {
+  if (!state.sel) return [];
+  const out = [];
+  project.tracks.forEach(tr => tr.clips.forEach(c => { if (state.sel.keys.includes(tr.id + '@' + c.start)) out.push({ tr, c }); }));
+  return out;
+}
+function startMarquee(ev) {
+  const cont = $('tracksContainer'), cr = cont.getBoundingClientRect();
+  const hw = cont.querySelector('.track-header') ? cont.querySelector('.track-header').getBoundingClientRect().width : 215;
+  const x0 = ev.clientX - cr.left, y0 = ev.clientY - cr.top;
+  const box = document.createElement('div'); box.className = 'marquee'; cont.appendChild(box);
+  let moved = false;
+  const bar = x => clamp((x - hw) / BAR_W, 0, TOTAL_BARS);
+  const mv = e2 => {
+    const x1 = e2.clientX - cr.left, y1 = e2.clientY - cr.top;
+    if (Math.abs(x1 - x0) + Math.abs(y1 - y0) > 4) moved = true;
+    box.style.left = Math.min(x0, x1) + 'px'; box.style.top = Math.min(y0, y1) + 'px';
+    box.style.width = Math.abs(x1 - x0) + 'px'; box.style.height = Math.abs(y1 - y0) + 'px';
+  };
+  const up = e2 => {
+    window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
+    box.remove();
+    const x1 = e2.clientX - cr.left, y1 = e2.clientY - cr.top;
+    if (!moved) {
+      state.sel = null; state.selClip = null;
+      setCursor(Math.floor(bar(x0))); renderPlaylist(); return;
+    }
+    const from = Math.floor(bar(Math.min(x0, x1))), to = Math.max(from + 1, Math.ceil(bar(Math.max(x0, x1))));
+    const top = Math.min(y0, y1) + cr.top, bottom = Math.max(y0, y1) + cr.top;
+    const trackIds = [];
+    cont.querySelectorAll('.track-row').forEach(r => { const rr = r.getBoundingClientRect(); if (rr.bottom > top && rr.top < bottom) trackIds.push(r.dataset.id); });
+    const keys = [];
+    project.tracks.forEach(tr => { if (trackIds.includes(tr.id)) tr.clips.forEach(c => { if (c.start < to && c.start + c.len > from) keys.push(tr.id + '@' + c.start); }); });
+    state.sel = { from, to, trackIds, keys }; state.selClip = null;
+    if (trackIds.length) state.selected = trackIds[0];
+    setCursor(from); renderPlaylist();
+    showToast(keys.length ? keys.length + ' clip' + (keys.length > 1 ? 's' : '') + ' selected, bars ' + (from + 1) + ' to ' + to : 'Bars ' + (from + 1) + ' to ' + to + ' highlighted');
+  };
+  window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+}
+function moveSelection(d) {
+  const refs = selectedClipRefs(); if (!refs.length || !d) { renderPlaylist(); return; }
+  const ok = refs.every(({ tr, c }) => {
+    const ns = c.start + d; if (ns < 0 || ns + c.len > TOTAL_BARS) return false;
+    return !tr.clips.some(o => !refs.some(r => r.c === o) && ns < o.start + o.len && o.start < ns + c.len);
+  });
+  if (!ok) { showToast('That move would overlap other clips'); renderPlaylist(); return; }
+  commit();
+  refs.forEach(({ tr, c }) => { c.start += d; tr.clips.sort((a, b) => a.start - b.start); });
+  state.sel.from += d; state.sel.to += d; state.sel.keys = refs.map(({ tr, c }) => tr.id + '@' + c.start);
+  state.selClip = null; renderAll();
+}
+function deleteSelection() {
+  const refs = selectedClipRefs(); if (!refs.length) return false;
+  commit(); refs.forEach(({ tr, c }) => { tr.clips = tr.clips.filter(x => x !== c); });
+  state.sel.keys = []; state.selClip = null; renderAll(); showToast(refs.length + ' clip' + (refs.length > 1 ? 's' : '') + ' removed');
+  return true;
+}
+function copySelection() {
+  const refs = selectedClipRefs(); if (!refs.length) return false;
+  const from = Math.min(...refs.map(r => r.c.start));
+  state.clipboard = { multi: refs.map(({ tr, c }) => ({ trackId: tr.id, clip: Object.assign({}, c, { start: c.start - from }) })), span: Math.max(...refs.map(r => r.c.start + r.c.len)) - from };
+  showToast(refs.length + ' clip' + (refs.length > 1 ? 's' : '') + ' copied'); return true;
+}
+function pasteMulti(at) {
+  const cb = state.clipboard;
+  const placed = cb.multi.map(m => ({ tr: trackById(m.trackId), c: Object.assign({}, m.clip, { start: m.clip.start + at }) })).filter(x => x.tr);
+  if (placed.some(({ tr, c }) => c.start + c.len > TOTAL_BARS || tr.clips.some(o => c.start < o.start + o.len && o.start < c.start + c.len))) { showToast('No room at bar ' + (at + 1)); return; }
+  commit(); placed.forEach(({ tr, c }) => { tr.clips.push(c); tr.clips.sort((a, b) => a.start - b.start); });
+  state.sel = { from: at, to: at + cb.span, trackIds: [...new Set(placed.map(p => p.tr.id))], keys: placed.map(({ tr, c }) => tr.id + '@' + c.start) };
+  setCursor(at + cb.span); renderAll();
+}
+function selectAllClips() {
+  const keys = [], ids = [];
+  project.tracks.forEach(tr => tr.clips.forEach(c => { keys.push(tr.id + '@' + c.start); if (!ids.includes(tr.id)) ids.push(tr.id); }));
+  state.sel = { from: 0, to: songBars(), trackIds: ids, keys }; renderPlaylist();
 }

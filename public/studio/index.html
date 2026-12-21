@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="studio.css?v=3" />
+  <link rel="stylesheet" href="studio.css?v=4" />
 </head>
 <body>
   <div class="fm-gate" id="fmGate">
@@ -97,6 +97,7 @@
             <hr />
             <button data-f="install" class="install-btn" id="installMenuBtn" hidden>Install FM Studio</button>
             <button data-f="bug">Report a bug or idea</button>
+            <button data-f="side">Move the Track Explorer</button>
             <button data-f="theme">Light / dark theme</button>
           </div>
         </div>
@@ -107,7 +108,7 @@
 
     <div class="signin-banner" id="signinBanner">
       <span>Sign in to Feelz Machine to save your projects to the cloud and publish your music.</span>
-      <a class="action-btn primary" id="signinLink" href="/login" style="text-decoration:none;">Sign in</a>
+      <button class="action-btn primary" id="signinLink">Sign in</button>
     </div>
 
     <!-- ==================== WORKSPACE ==================== -->
@@ -117,19 +118,22 @@
         <div class="cat-pills" id="catPills">
           <button class="cat-pill active" data-cat="ALL">ALL</button>
           <button class="cat-pill" data-cat="SOUNDS">SOUNDS</button>
-          <button class="cat-pill" data-cat="FX">PLUGINS</button>
-          <button class="cat-pill" data-cat="STREAM">Stream Drops</button>
-          <button class="cat-pill" data-cat="CHAINS">Community Chains</button>
+          <button class="cat-pill" data-cat="LOOPS">LOOPS</button>
+          <button class="cat-pill" data-cat="MINE">MY SOUNDS</button>
+          <button class="cat-pill" data-cat="PLUGINS">PLUGINS</button>
+          <button class="cat-pill" data-cat="STREAM">DROPS</button>
+          <button class="cat-pill" data-cat="CHAINS">CHAINS</button>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
           <button class="add-track-btn" id="sidebarAddTrack">+ Add Track</button>
           <button class="add-track-btn" id="importAudioBtn">+ Import Audio</button>
         </div>
         <input type="file" id="audioFileInput" accept="audio/*" multiple hidden />
+        <input type="file" id="soundFileInput" accept="audio/*" multiple hidden />
         <input type="file" id="projFileInput" accept=".fmstudio,application/json" hidden />
         <div class="search-box">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-          <input type="text" id="sampleSearch" placeholder="Search sounds and plugins..." />
+          <input type="text" id="sampleSearch" placeholder="Search sounds, loops and plugins..." />
         </div>
         <div class="sample-list" id="sampleList"></div>
       </aside>
@@ -195,22 +199,25 @@
     <!-- ==================== PIANO ROLL ==================== -->
     <section class="float-panel" id="rollPanel" aria-label="Piano roll">
       <div class="fp-head" data-drag="rollPanel">
-        <div class="ttl">Piano Roll <select class="cr-select" id="rollTrackSel"></select></div>
+        <div class="ttl">Piano Roll <select class="cr-select" id="rollTrackSel" title="Track"></select> <select class="cr-select" id="rollInst" title="Instrument" hidden></select></div>
         <div class="ctl">
-          <select class="cr-select" id="rollPreset" title="Synth preset"></select>
-          <select class="cr-select" id="rollWave" title="Wave"><option>sine</option><option>triangle</option><option>sawtooth</option><option>square</option></select>
+          <button class="mini-btn" id="rollFaceBtn" title="Open the instrument face">Face</button>
+          <select class="cr-select" id="rollPreset" title="Synth preset" hidden></select>
+          <select class="cr-select" id="rollWave" title="Wave" hidden><option>sine</option><option>triangle</option><option>sawtooth</option><option>square</option></select>
+          <span id="rollSynthCtl" style="display:contents">
           <label class="slider-sm">Cut<input type="range" id="rollCutoff" min="0" max="1" step="0.01" /></label>
           <label class="slider-sm">Res<input type="range" id="rollReso" min="0" max="1" step="0.01" /></label>
           <label class="slider-sm">Att<input type="range" id="rollAttack" min="0.001" max="1" step="0.001" /></label>
           <label class="slider-sm">Rel<input type="range" id="rollRelease" min="0.02" max="2" step="0.01" /></label>
+          </span>
           <select class="cr-select" id="rollSnap" title="Note length"><option value="1">1/16</option><option value="2" selected>1/8</option><option value="4">1/4</option><option value="8">1/2</option><option value="16">1 bar</option></select>
-          <button class="mini-btn" id="midiBtn" title="Connect a MIDI keyboard">MIDI</button>
+          <select class="cr-select" id="midiSel" title="MIDI keyboard"></select>
           <button class="mini-btn" id="rollClear" title="Clear notes">Clear</button>
           <button class="mini-btn" data-close-panel="rollPanel" aria-label="Close">&#10005;</button>
         </div>
       </div>
       <div class="fp-body" style="display:flex;flex-direction:column;">
-        <div id="rollWrap"><canvas id="rollCanvas"></canvas></div>
+        <div class="roll-split"><div id="rollWrap"><canvas id="rollCanvas"></canvas></div><aside class="inst-cards" id="instCards" aria-label="Instrument sounds"></aside></div>
         <div class="roll-hint">Click to add a note, drag to move, drag the end to resize, click a note without dragging to remove it. Play with your keyboard: A W S E D F T G Y H U J K, Z and X change octave.</div>
       </div>
     </section>
@@ -222,6 +229,28 @@
         <div class="ctl"><button class="mini-btn" data-close-panel="mixerPanel" aria-label="Close">&#10005;</button></div>
       </div>
       <div class="fp-body"><div class="mixer-strips" id="mixerStrips"></div></div>
+    </section>
+
+    <!-- ==================== PLUGIN FACE ==================== -->
+    <section class="float-panel" id="facePanel" aria-label="Plugin face" style="width:min(760px,96vw);">
+      <div class="fp-head" data-drag="facePanel">
+        <div class="ttl" id="faceTitle">Plugin</div>
+        <div class="ctl">
+          <button class="mini-btn" id="faceEditBtn" title="Edit this face layout" hidden>Edit face</button>
+          <button class="mini-btn" data-close-panel="facePanel" aria-label="Close">&#10005;</button>
+        </div>
+      </div>
+      <div class="face-tools" id="faceEditTools" hidden>
+        <button class="mini-btn" id="faceWallBtn">Upload wallpaper (1440 x 840)</button>
+        <input type="file" id="faceWallInput" accept="image/png,image/jpeg,image/webp" hidden />
+        <select class="cr-select" id="faceCtlKind" disabled><option value="knob">Knob</option><option value="slider">Slider</option><option value="toggle">Toggle</option></select>
+        <input id="faceCtlLabel" placeholder="Label" maxlength="16" disabled />
+        <button class="mini-btn" id="faceGuideBtn">Guides</button>
+        <button class="mini-btn" id="faceResetBtn">Auto layout</button>
+        <button class="action-btn primary" id="faceCopyBtn">Copy face code</button>
+        <span class="fx-note">Drag controls to move them. Scroll on a control to resize it.</span>
+      </div>
+      <div class="fp-body" id="faceHost" style="padding:12px;display:flex;justify-content:center;"></div>
     </section>
 
     <!-- ==================== BUILD TRACKER ==================== -->
@@ -292,7 +321,7 @@
     <div class="modal">
       <div class="modal-head"><h3 style="font-size:15px;" id="upgradeTitle">Part of Pro and Premium</h3><button class="mini-btn" data-close="upgradeModal" aria-label="Close">&#10005;</button></div>
       <div class="upgrade-card" id="upgradeBody"></div>
-      <a class="action-btn go-pro" id="upgradeCta" href="/upgrade" style="justify-content:center;padding:10px;text-decoration:none;">See Pro and Premium</a>
+      <button class="action-btn go-pro" id="upgradeCta" data-go="upgrade" style="justify-content:center;padding:10px;">See Pro and Premium</button>
       <button class="action-btn" data-close="upgradeModal" style="justify-content:center;padding:8px;">Keep making music</button>
     </div>
   </div>
@@ -347,14 +376,43 @@
     </div>
   </div>
 
+  <div class="drop-banner" id="dropBanner" hidden>
+    <span class="live-dot" style="background:var(--fm-lime);box-shadow:0 0 8px var(--fm-lime)"></span>
+    <span id="dropBannerText">A new drop is out</span>
+    <button class="action-btn primary" id="dropBannerBtn">Load it now</button>
+    <button class="mini-btn" id="dropBannerClose" aria-label="Dismiss">&#10005;</button>
+  </div>
+
+  <div class="modal-backdrop" id="promptsModal">
+    <div class="modal wide">
+      <div class="modal-head"><h3 style="font-size:15px;" id="promptsTitle">Stream prompts</h3><button class="mini-btn" data-close="promptsModal" aria-label="Close">&#10005;</button></div>
+      <div id="promptsBody" class="help-body"></div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop pro-page" id="proPage">
+    <div class="pp-wrap"><button class="pp-close" data-close-pro="1" aria-label="Close">&#10005;</button><div id="proBody"></div></div>
+  </div>
+
+  <div class="modal-backdrop inapp" id="inappModal">
+    <div class="inapp-frame">
+      <div class="inapp-head"><b id="inappTitle">Feelz Machine</b><span class="fx-note">Your project stays open behind this</span><button class="action-btn" id="inappClose">Back to FM Studio</button></div>
+      <iframe id="inappIframe" title="Feelz Machine" allow="clipboard-write; payment"></iframe>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script src="/run/vendor/supabase-2.45.4/supabase.js"></script>
-  <script src="js/core.js?v=3"></script>
-  <script src="js/engine.js?v=3"></script>
-  <script src="js/ui.js?v=3"></script>
-  <script src="js/panels.js?v=3"></script>
-  <script src="js/tracker.js?v=3"></script>
-  <script src="js/cloud.js?v=3"></script>
+  <script src="js/core.js?v=4"></script>
+  <script src="js/engine.js?v=4"></script>
+  <script src="js/ui.js?v=4"></script>
+  <script src="js/panels.js?v=4"></script>
+  <script src="js/dock.js?v=4"></script>
+  <script src="js/faces.js?v=4"></script>
+  <script src="js/library.js?v=4"></script>
+  <script src="js/tracker.js?v=4"></script>
+  <script src="js/pro.js?v=4"></script>
+  <script src="js/cloud.js?v=4"></script>
 </body>
 </html>

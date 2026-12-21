@@ -41,7 +41,7 @@ function buildEngine(ctx) {
 function applyMaster(e, immediate) {
   const ctx = e.ctx, t = ctx.currentTime, m = project.master;
   const put = (p, v) => { if (immediate || isOffline(ctx)) p.value = v; else p.setTargetAtTime(v, t, 0.03); };
-  put(e.feel.frequency, 250 + Math.pow(m.feel, 2) * 16000);
+  put(e.feel.frequency, 200 + Math.pow(1 - m.feel, 2.2) * 16000);
   put(e.feel.Q, 0.8 + m.resonance * 14);
   put(e.eq.gain, (m.eq - 0.5) * 12);
   put(e.pan.pan, (m.stereo - 0.5) * 2);
@@ -51,8 +51,30 @@ function applyMaster(e, immediate) {
   e.delay.delayTime.value = Math.min(0.99, 60 / project.bpm * 0.75);
 }
 
+/* Plugins and instruments with an async load() (AudioWorklet modules) are loaded
+   once per audio context. Until then the strip passes audio straight through,
+   and rebuilds itself the moment the load finishes. */
+const readyCtx = new WeakMap();
+function markReady(def, ctx) { let set = readyCtx.get(def); if (!set) { set = new WeakSet(); readyCtx.set(def, set); } set.add(ctx); }
+function defReady(def, ctx, onReady) {
+  if (typeof def.load !== 'function') return true;
+  const set = readyCtx.get(def);
+  if (set && set.has(ctx)) return true;
+  def.__pending = def.__pending || new WeakMap();
+  if (!def.__pending.has(ctx)) {
+    def.__pending.set(ctx, Promise.resolve(def.load(ctx)).then(() => { markReady(def, ctx); if (onReady) onReady(); })
+      .catch(err => { console.warn('[FM Studio] load failed', def.id, err); if (typeof showToast === 'function') showToast(def.name + ' could not start in this browser'); }));
+  } else if (onReady) def.__pending.get(ctx).then(onReady);
+  return false;
+}
+async function loadAllFor(ctx) {
+  const defs = FMStudio.listPlugins().concat(FMStudio.listInstruments()).filter(d => typeof d.load === 'function');
+  await Promise.all(defs.map(d => Promise.resolve(d.load(ctx)).then(() => markReady(d, ctx)).catch(() => {})));
+}
+
 function disposeStrip(s) {
   disposeAll([s.input, s.pan, s.post, s.sendRev, s.sendDel]);
+  if (s.instr) { try { s.instr.dispose(); } catch (e) {} }
   s.insts.forEach(x => { try { x.inst.dispose(); } catch (e) {} });
 }
 
@@ -62,6 +84,14 @@ function buildStrip(e, tr) {
   const ctx = e.ctx;
   const s = { input: ctx.createGain(), pan: ctx.createStereoPanner(), post: ctx.createGain(), sendRev: ctx.createGain(), sendDel: ctx.createGain(), meter: ctx.createAnalyser(), insts: [] };
   s.meter.fftSize = 512;
+  if (tr.type === 'synth') {
+    const def = FMStudio.getInstrument(tr.instrument) || FMStudio.getInstrument('fm-synth');
+    const params = def.id === 'fm-synth' ? tr.synth : (tr.instParams = Object.assign(FMStudio.defaults(def), tr.instParams));
+    if (defReady(def, ctx, () => { if (e.strips[tr.id] === s) buildStrip(e, tr); })) {
+      try { s.instr = def.create(ctx, params); s.instr.output.connect(s.input); }
+      catch (err) { console.warn('[FM Studio] instrument failed:', def.id, err); }
+    }
+  }
   s.input.connect(s.pan);
   let last = s.pan;
   if (tr.fx) {
@@ -69,6 +99,7 @@ function buildStrip(e, tr) {
       if (item.enabled === false) return;
       const def = FMStudio.getPlugin(item.plugin);
       if (!def) return;
+      if (!defReady(def, ctx, () => { if (e.strips[tr.id] === s) buildStrip(e, tr); })) return;
       try {
         const inst = def.create(ctx, Object.assign(FMStudio.defaults(def), item.params));
         last.connect(inst.input); last = inst.output;
@@ -109,8 +140,6 @@ function ensureAudio() {
   const e = buildEngine(ctx);
   live = { ctx, e };
   project.tracks.forEach(tr => buildStrip(e, tr));
-  const loaders = FMStudio.listPlugins().filter(p => typeof p.load === 'function').map(p => Promise.resolve(p.load(ctx)).catch(err => console.warn('[FM Studio] load failed', p.id, err)));
-  if (loaders.length) Promise.all(loaders).then(() => project.tracks.forEach(tr => buildStrip(e, tr)));
   // Samples decoded before audio started are re-attached here.
   return e;
 }
@@ -172,27 +201,55 @@ function voice(e, type, vel, t, dest, pm) {
   }
 }
 
-/* ---- Built-in synth ---- */
+/* ---- Built-in synth: morphing shape, unison, sub, noise, moving filter, wobble ---- */
 const midiHz = m => 440 * Math.pow(2, (m - 69) / 12);
+const waveCache = new WeakMap();
+function shapeWave(ctx, shape) {
+  let m = waveCache.get(ctx); if (!m) { m = new Map(); waveCache.set(ctx, m); }
+  const q = Math.round(clamp(shape, 0, 1) * 24);
+  if (m.has(q)) return m.get(q);
+  const N = 48, real = new Float32Array(N), imag = new Float32Array(N);
+  const amp = (kind, n) => kind === 0 ? (n === 1 ? 1 : 0)
+    : kind === 1 ? (n % 2 ? (8 / (Math.PI * Math.PI * n * n)) * (((n - 1) / 2) % 2 ? -1 : 1) : 0)
+    : kind === 2 ? 2 / (Math.PI * n) * (n % 2 ? 1 : -1)
+    : (n % 2 ? 4 / (Math.PI * n) : 0);
+  const pos = (q / 24) * 3, k0 = Math.min(2, Math.floor(pos)), f = pos - k0;
+  for (let n = 1; n < N; n++) imag[n] = amp(k0, n) * (1 - f) + amp(k0 + 1, n) * f;
+  const w = ctx.createPeriodicWave(real, imag);
+  m.set(q, w); return w;
+}
 function synthVoice(e, sy, midi, t, vel, dest) {
-  const ctx = e.ctx, pm = pitchMult();
-  const f = midiHz(midi) * pm;
-  const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), mix = ctx.createGain(), filt = ctx.createBiquadFilter(), amp = ctx.createGain();
-  o1.type = sy.wave; o2.type = sy.wave2; o2.detune.value = sy.detune;
-  [o1, o2].forEach(o => {
+  const ctx = e.ctx, pm = pitchMult(), f = midiHz(midi) * pm;
+  upgradeSynth(sy);
+  const voices = 1 + Math.round(sy.thick * 4), spread = sy.thick * 24;
+  const mix = ctx.createGain(), filt = ctx.createBiquadFilter(), amp = ctx.createGain(), oscs = [];
+  mix.gain.value = 0.34 / Math.sqrt(voices);
+  const wave = shapeWave(ctx, sy.shape);
+  for (let i = 0; i < voices; i++) {
+    const o = ctx.createOscillator(); o.setPeriodicWave(wave);
+    o.detune.value = voices === 1 ? 0 : (i / (voices - 1) - 0.5) * 2 * spread;
     if (sy.drop > 0) { o.frequency.setValueAtTime(f * (1 + sy.drop * 1.5), t); o.frequency.exponentialRampToValueAtTime(f, t + 0.06 + sy.drop * 0.08); }
     else o.frequency.setValueAtTime(f, t);
-  });
-  mix.gain.value = 0.32;
-  filt.type = 'lowpass'; filt.Q.value = 0.7 + sy.reso * 12;
-  const cut = 120 + Math.pow(sy.cutoff, 2) * 14000;
-  filt.frequency.setValueAtTime(Math.min(18000, cut * 1.8), t);
-  filt.frequency.setTargetAtTime(cut, t + sy.attack, Math.max(0.02, sy.decay / 3));
-  const peak = vel;
+    if (voices > 1 && ctx.createStereoPanner) { const pn = ctx.createStereoPanner(); pn.pan.value = (i / (voices - 1) - 0.5) * 1.4 * sy.thick; o.connect(pn).connect(mix); } else o.connect(mix);
+    oscs.push(o);
+  }
+  if (sy.sub > 0) { const s = ctx.createOscillator(), g = ctx.createGain(); s.type = 'sine'; s.frequency.setValueAtTime(f / 2, t); g.gain.value = sy.sub * 0.45; s.connect(g).connect(mix); oscs.push(s); }
+  if (sy.noise > 0 && e.noise !== undefined) {
+    const n = ctx.createBufferSource(), g = ctx.createGain();
+    n.buffer = e.noise || (e.noise = makeNoise(ctx)); n.loop = true; g.gain.value = sy.noise * 0.3; n.connect(g).connect(mix); oscs.push(n);
+  }
+  filt.type = 'lowpass'; filt.Q.value = 0.7 + sy.reso * 14;
+  const base = 120 + Math.pow(sy.cutoff, 2) * 14000, peak = Math.min(18000, base * (1 + sy.move * 6));
+  filt.frequency.setValueAtTime(peak, t);
+  filt.frequency.setTargetAtTime(base, t + sy.attack, Math.max(0.02, sy.decay / 3));
+  if (sy.wobble > 0) {
+    const lfo = ctx.createOscillator(), lg = ctx.createGain();
+    lfo.frequency.value = 0.2 + sy.wobbleRate * sy.wobbleRate * 14; lg.gain.value = base * 0.9 * sy.wobble;
+    lfo.connect(lg).connect(filt.frequency); oscs.push(lfo);
+  }
   amp.gain.setValueAtTime(0.0001, t);
-  amp.gain.linearRampToValueAtTime(peak, t + Math.max(0.002, sy.attack));
-  amp.gain.setTargetAtTime(Math.max(0.0001, peak * sy.sustain), t + sy.attack, Math.max(0.01, sy.decay / 3));
-  o1.connect(mix); o2.connect(mix);
+  amp.gain.linearRampToValueAtTime(vel, t + Math.max(0.002, sy.attack));
+  amp.gain.setTargetAtTime(Math.max(0.0001, vel * sy.sustain), t + sy.attack, Math.max(0.01, sy.decay / 3));
   let last = mix;
   if (sy.drive > 0) {
     const sh = ctx.createWaveShaper(), n = 256, c = new Float32Array(n), k = 1 + sy.drive * 10;
@@ -200,18 +257,61 @@ function synthVoice(e, sy, midi, t, vel, dest) {
     sh.curve = c; last.connect(sh); last = sh;
   }
   last.connect(filt).connect(amp).connect(dest);
-  o1.start(t); o2.start(t);
+  oscs.forEach(o => o.start(t));
   return {
     stop(at) {
       const when = Math.max(at, t + 0.003);
       amp.gain.cancelScheduledValues(when);
       amp.gain.setTargetAtTime(0.0001, when, Math.max(0.01, sy.release / 4));
-      const end = when + sy.release + 0.1;
-      try { o1.stop(end); o2.stop(end); } catch (err) {}
+      const end = when + sy.release + 0.15;
+      oscs.forEach(o => { try { o.stop(end); } catch (err) {} });
     }
   };
 }
-function synthNote(e, tr, midi, t, dur, vel, dest) { synthVoice(e, tr.synth, midi, t, vel, dest).stop(t + dur); }
+function synthNote(e, tr, midi, t, dur, vel) {
+  let s = e.strips[tr.id];
+  if (!s) s = buildStrip(e, tr);
+  if (!s.instr) return;
+  const v = s.instr.noteOn(midi, vel, t);
+  if (v && v.stop) v.stop(t + dur);
+}
+
+/* The in-house synth goes through the same instrument slot a drop uses. */
+const SHAPE_NAME = v => v < 0.17 ? 'Smooth' : v < 0.5 ? 'Soft' : v < 0.83 ? 'Buzzy' : 'Hollow';
+FMStudio.registerInstrument({
+  id: 'fm-synth', name: 'FM Synth', category: 'Instruments',
+  params: [
+    { key: 'shape', label: 'Shape', min: 0, max: 1, def: 0.3, fmt: SHAPE_NAME },
+    { key: 'thick', label: 'Thick', min: 0, max: 1, def: 0.15 },
+    { key: 'sub', label: 'Sub', min: 0, max: 1, def: 0.1 },
+    { key: 'noise', label: 'Air', min: 0, max: 1, def: 0 },
+    { key: 'cutoff', label: 'Bright', min: 0, max: 1, def: 0.62 },
+    { key: 'reso', label: 'Bite', min: 0, max: 1, def: 0.1 },
+    { key: 'move', label: 'Pluck', min: 0, max: 1, def: 0.35 },
+    { key: 'drive', label: 'Dirt', min: 0, max: 1, def: 0 },
+    { key: 'attack', label: 'Fade In', min: 0.001, max: 2, def: 0.005, fmt: v => v < 0.02 ? 'Instant' : v.toFixed(2) + ' s' },
+    { key: 'decay', label: 'Punch', min: 0.02, max: 2, def: 0.35, fmt: v => v.toFixed(2) + ' s' },
+    { key: 'sustain', label: 'Hold', min: 0, max: 1, def: 0.4 },
+    { key: 'release', label: 'Fade Out', min: 0.02, max: 3, def: 0.35, fmt: v => v.toFixed(2) + ' s' },
+    { key: 'wobble', label: 'Wobble', min: 0, max: 1, def: 0 },
+    { key: 'wobbleRate', label: 'Wobble Speed', min: 0, max: 1, def: 0.3, fmt: v => (0.2 + v * v * 14).toFixed(1) + ' Hz' }
+  ],
+  presets: Object.keys(SYNTH_PRESETS).map(n => ({ name: n, params: SYNTH_PRESETS[n] })),
+  // Four rows a child can read: what it sounds like, how bright, how it moves in time, how it wobbles.
+  face: { accent: '#8AA82C', controls: [
+    { param: 'shape', kind: 'knob', x: 32, y: 72, size: 84, label: 'SHAPE' }, { param: 'thick', kind: 'knob', x: 144, y: 72, size: 84, label: 'THICK' },
+    { param: 'sub', kind: 'knob', x: 256, y: 72, size: 84, label: 'SUB' }, { param: 'noise', kind: 'knob', x: 368, y: 72, size: 84, label: 'AIR' },
+    { param: 'cutoff', kind: 'knob', x: 488, y: 64, size: 100, label: 'BRIGHT' }, { param: 'reso', kind: 'knob', x: 608, y: 72, size: 84, label: 'BITE' },
+    { param: 'attack', kind: 'knob', x: 32, y: 232, size: 72, label: 'FADE IN' }, { param: 'decay', kind: 'knob', x: 128, y: 232, size: 72, label: 'PUNCH' },
+    { param: 'sustain', kind: 'knob', x: 224, y: 232, size: 72, label: 'HOLD' }, { param: 'release', kind: 'knob', x: 320, y: 232, size: 72, label: 'FADE OUT' },
+    { param: 'move', kind: 'knob', x: 424, y: 232, size: 72, label: 'PLUCK' }, { param: 'drive', kind: 'knob', x: 520, y: 232, size: 72, label: 'DIRT' },
+    { param: 'wobble', kind: 'knob', x: 616, y: 224, size: 80, label: 'WOBBLE' }, { param: 'wobbleRate', kind: 'slider', x: 448, y: 352, size: 120, label: 'WOBBLE SPEED' }
+  ] },
+  create(ctx, params) {
+    const out = ctx.createGain(), e = { ctx, noise: null };
+    return { output: out, noteOn: (m, v, t) => synthVoice(e, params, m, t, v, out), set(k, v) { params[k] = v; }, dispose() { disposeAll([out]); } };
+  }
+});
 
 /* ---- Pads and live playing ---- */
 function firePad(sound) { const e = ensureAudio(); voice(e, sound, 0.85, e.ctx.currentTime, e.master, pitchMult()); }
@@ -220,9 +320,10 @@ function liveNoteOn(tr, midi, vel) {
   if (!tr || tr.type !== 'synth') return;
   const e = ensureAudio();
   liveNoteOff(midi);
-  heldNotes.set(midi, synthVoice(e, tr.synth, midi, e.ctx.currentTime, vel || 0.8, stripDest(e, tr)));
+  const s = e.strips[tr.id] || buildStrip(e, tr);
+  if (s.instr) heldNotes.set(midi, s.instr.noteOn(midi, vel || 0.8, e.ctx.currentTime));
 }
-function liveNoteOff(midi) { const v = heldNotes.get(midi); if (v && live) { v.stop(live.ctx.currentTime); heldNotes.delete(midi); } }
+function liveNoteOff(midi) { const v = heldNotes.get(midi); if (v && live) { if (v.stop) v.stop(live.ctx.currentTime); heldNotes.delete(midi); } }
 
 /* ---- Audio samples ---- */
 function computePeaks(buf, n) {
@@ -439,8 +540,7 @@ async function renderSong(onProgress) {
   const dur = secondsBetween(0, bars);
   const ctx = new OfflineAudioContext(2, Math.ceil((dur + 2.5) * sr), sr);
   const e = buildEngine(ctx);
-  const loaders = FMStudio.listPlugins().filter(p => typeof p.load === 'function').map(p => Promise.resolve(p.load(ctx)).catch(() => {}));
-  if (loaders.length) await Promise.all(loaders);
+  await loadAllFor(ctx);
   project.tracks.forEach(tr => buildStrip(e, tr));
   const run = { first: true, started: new Set() };
   let t = 0;

@@ -22,6 +22,37 @@ async function loadAccess() {
   if (error) throw error;
   return Object.assign({}, data, { user_id: session ? session.user.id : null });
 }
+/* ============================================================
+   STAY IN THE STUDIO: Feelz Machine pages open inside the app
+============================================================ */
+let inappOnClose = null;
+function openInApp(url, title, onClose) {
+  stashRecovery();
+  $('inappTitle').textContent = title || 'Feelz Machine';
+  $('inappIframe').src = url + (url.includes('?') ? '&' : '?') + 'embed=studio';
+  inappOnClose = onClose || refreshAccess;
+  $('inappModal').classList.add('open');
+}
+function closeInApp() {
+  $('inappModal').classList.remove('open');
+  $('inappIframe').src = 'about:blank';
+  const f = inappOnClose; inappOnClose = null; if (f) f();
+}
+async function refreshAccess() {
+  try { state.access = await loadAccess(); applyAccessUI(); loadMySounds(); } catch (e) {}
+}
+/* Sign-in uses a small window, because Google sign-in cannot run inside a frame. */
+function signInPopup(after) {
+  stashRecovery();
+  const w = window.open(FM_CONFIG.loginUrl + '?return=studio', 'fmlogin', 'width=480,height=760');
+  if (!w) { openInApp(FM_CONFIG.loginUrl, 'Sign in to Feelz Machine', after); return; }
+  const t = setInterval(async () => {
+    let done = w.closed;
+    if (!done && fmDb) { const { data } = await fmDb.auth.getSession(); if (data && data.session) { done = true; try { w.close(); } catch (e) {} } }
+    if (done) { clearInterval(t); (after || refreshAccess)(); }
+  }, 1200);
+}
+
 function applyAccessUI() {
   const a = state.access;
   $('signinBanner').classList.toggle('show', !a.signed_in);
@@ -29,29 +60,12 @@ function applyAccessUI() {
   document.querySelectorAll('.pro-tag').forEach(t => { t.style.display = a.pro ? 'none' : ''; });
   updateSaveState();
 }
-const PRO_COPY = {
-  wav: { title: 'WAV export is part of Pro', lead: 'Exporting a WAV to your device comes with Pro and Premium on Feelz Machine.' },
-  file: { title: 'Project files are part of Pro', lead: 'Saving and opening project files on your device comes with Pro and Premium on Feelz Machine.' },
-  release: { title: 'Release unlimited music with Pro', lead: '' },
-  general: { title: 'Pro and Premium', lead: 'Get more from FM Studio and Feelz Machine.' }
-};
-function openUpgrade(kind, extra) {
-  const c = PRO_COPY[kind] || PRO_COPY.general;
-  $('upgradeTitle').textContent = c.title;
-  const free = '<p><b>Free for everyone:</b> every instrument and plugin, cloud saves for your projects, and publishing to Feelz Machine.</p>';
-  const pro = '<p><b>Pro and Premium add:</b></p><ul><li>WAV exports to your device</li><li>Project files you can keep offline</li><li>Unlimited releases on Feelz Machine</li></ul>';
-  $('upgradeBody').innerHTML = (extra ? '<p>' + extra + '</p>' : c.lead ? '<p>' + c.lead + '</p>' : '') + pro + free;
-  const cta = $('upgradeCta');
-  if (!state.access.signed_in) { cta.textContent = 'Sign in to Feelz Machine'; cta.href = FM_CONFIG.loginUrl; }
-  else { cta.textContent = 'See Pro and Premium'; cta.href = FM_CONFIG.upgradeUrl; }
-  $('upgradeModal').classList.add('open');
-}
 function requirePro(kind) { if (state.access.pro) return true; openUpgrade(kind); return false; }
 function requireSignIn(what) {
   if (state.access.signed_in) return true;
   $('upgradeTitle').textContent = 'Sign in to ' + what;
   $('upgradeBody').innerHTML = '<p>Sign in to Feelz Machine to ' + what + '. It is free: cloud saves, publishing and every instrument in FM Studio.</p>';
-  $('upgradeCta').textContent = 'Sign in to Feelz Machine'; $('upgradeCta').href = FM_CONFIG.loginUrl;
+  $('upgradeCta').textContent = 'Sign in to Feelz Machine'; $('upgradeCta').dataset.go = 'login';
   $('upgradeModal').classList.add('open');
   return false;
 }
@@ -100,6 +114,7 @@ async function saveToCloud(silent) {
     const { error } = await fmDb.from('fm_studio_projects').update({ title: project.title, data: JSON.parse(snapshot()), bpm: project.bpm, updated_at: new Date().toISOString() }).eq('id', state.cloudId);
     if (error) throw error;
     state.dirty = false; state.lastSaved = new Date();
+    try { sessionStorage.removeItem('fm-recover'); } catch (e) {}
     if (!silent) showToast('Saved to your cloud projects');
     return true;
   } catch (err) {
@@ -167,7 +182,7 @@ async function openProjects(tab) {
     body.querySelectorAll('[data-tpl]').forEach(b => b.addEventListener('click', () => { if (!confirmDiscard()) return; setProject(TEMPLATES[b.dataset.tpl].build()); $('projectsModal').classList.remove('open'); showToast(TEMPLATES[b.dataset.tpl].name + ' template loaded'); }));
     return;
   }
-  if (!state.access.signed_in) { body.innerHTML = '<div class="upgrade-card"><p>Sign in to Feelz Machine to keep your projects in the cloud and open them on any device. It is free.</p><a class="action-btn primary" href="' + FM_CONFIG.loginUrl + '" style="justify-content:center;text-decoration:none;">Sign in</a></div>'; return; }
+  if (!state.access.signed_in) { body.innerHTML = '<div class="upgrade-card"><p>Sign in to Feelz Machine to keep your projects in the cloud and open them on any device. It is free.</p><button class="action-btn primary" data-signin="1" style="justify-content:center;">Sign in</button></div>'; return; }
   body.innerHTML = '<div class="fx-note">Loading your projects...</div>';
   const { data, error } = await fmDb.from('fm_studio_projects').select('id,title,bpm,updated_at,is_public').order('updated_at', { ascending: false }).limit(60);
   if (error) { body.innerHTML = '<div class="fx-note">Your projects could not be loaded right now.</div>'; return; }
@@ -247,7 +262,7 @@ async function exportWav() {
 function setPublishBusy(b) { ['pubRelease', 'pubShare', 'pubWav', 'pubFile'].forEach(id => { const el = $(id); if (el) el.disabled = b; }); }
 function tierCardHtml() {
   const a = state.access;
-  if (!a.signed_in) return '<div class="tier-card"><span>Sign in to Feelz Machine to release this. It is free.</span><a class="action-btn primary" href="' + FM_CONFIG.loginUrl + '" style="text-decoration:none;">Sign in</a></div>';
+  if (!a.signed_in) return '<div class="tier-card"><span>Sign in to Feelz Machine to release this. It is free.</span><button class="action-btn primary" data-signin="1">Sign in</button></div>';
   if (a.pro) return '<div class="tier-card"><span><b style="color:var(--text-primary)">' + (a.tier === 'premium' ? 'Premium' : 'Pro') + '</b>: unlimited releases and WAV exports.</span></div>';
   if (!a.artist_id) return '<div class="tier-card"><span>Releasing needs an artist profile on Feelz Machine. You will set one up on the next screen.</span></div>';
   const used = a.singles_used || 0, lim = a.singles_limit || 2;
@@ -284,7 +299,8 @@ async function releaseOnFeelzMachine() {
     $('bounceStatus').textContent = 'Taking you to the Feelz Machine upload...';
     await idbPut({ blob, title, bpm: project.bpm, at: Date.now(), name: safeName(title) + '.wav' });
     if (state.dirty && a.signed_in) await saveToCloud(true);
-    location.href = '/dashboard?tab=upload&from=studio';
+    $('publishModal').classList.remove('open'); setPublishBusy(false); resetPublishUI();
+    openInApp('/dashboard?tab=upload&from=studio', 'Release on Feelz Machine', refreshAccess);
   } catch (err) {
     console.error(err);
     $('bounceStatus').textContent = 'The bounce did not finish. Please try again.';
@@ -346,6 +362,65 @@ async function fetchSuggestedChains() {
   if (!fmDb) return [];
   const { data, error } = await fmDb.rpc('fm_studio_suggested_chains');
   return error ? [] : (data || []);
+}
+
+/* ============================================================
+   PRESETS (your own, saved to the cloud for free)
+============================================================ */
+async function fetchUserPresets(pluginId) {
+  if (!fmDb || !state.access.signed_in) return [];
+  const { data, error } = await fmDb.from('fm_studio_presets').select('id,name,params,is_public').eq('plugin_id', pluginId).eq('user_id', session.user.id).order('created_at');
+  return error ? [] : (data || []);
+}
+async function fetchCommunityPresets(pluginId) {
+  if (!fmDb) return [];
+  let q = fmDb.from('fm_studio_presets').select('id,name,params,author_name,uses').eq('plugin_id', pluginId).eq('is_public', true).order('uses', { ascending: false }).limit(40);
+  if (session) q = q.neq('user_id', session.user.id);
+  const { data, error } = await q;
+  return error ? [] : (data || []);
+}
+async function saveUserPreset(pluginId, name, params, share) {
+  if (!requireSignIn(share ? 'share your presets' : 'save your presets')) return false;
+  const clean = {}; Object.keys(params).forEach(k => { if (typeof params[k] === 'number' || typeof params[k] === 'string') clean[k] = params[k]; });
+  if (share && !authorName) { const { data } = await fmDb.from('artists').select('artist_name').eq('user_id', session.user.id).maybeSingle(); authorName = (data && data.artist_name) || 'FM Studio producer'; }
+  const { error } = await fmDb.from('fm_studio_presets').insert({ plugin_id: pluginId, name, params: clean, is_public: !!share, author_name: share ? authorName : null });
+  showToast(error ? 'The preset did not save' : share ? 'Shared: ' + name + '. The community can use it now.' : 'Preset saved: ' + name);
+  return !error;
+}
+function presetUsed(id) { if (fmDb && state.access.signed_in) fmDb.rpc('fm_studio_preset_used', { p_id: id }).then(() => {}, () => {}); }
+
+/* ============================================================
+   NEW DROPS, LIVE (no reload, nothing lost)
+============================================================ */
+let pendingDrops = [];
+async function pollDrops() {
+  const list = await FMStudio.readManifest(FM_CONFIG.drops.manifest);
+  pendingDrops = list.filter(d => !FMStudio.isDropLoaded(d.id));
+  if (!pendingDrops.length) { $('dropBanner').hidden = true; return; }
+  $('dropBannerText').textContent = pendingDrops.length === 1 ? 'New drop: ' + (pendingDrops[0].name || pendingDrops[0].id) + ' is out' : pendingDrops.length + ' new drops are out';
+  $('dropBanner').hidden = false;
+}
+async function loadPendingDrops() {
+  const names = [];
+  for (const d of pendingDrops) if (await FMStudio.loadDrop(d, FM_CONFIG.drops.manifest)) names.push(d.name || d.id);
+  pendingDrops = []; $('dropBanner').hidden = true;
+  if (names.length) {
+    document.querySelectorAll('.cat-pill').forEach(x => x.classList.toggle('active', x.dataset.cat === 'STREAM'));
+    state.activeCat = 'STREAM'; renderSamples();
+    if (isMobile()) setMobileTab('explorer');
+    showToast(names.join(', ') + ' added. Your project is untouched.');
+  }
+}
+
+/* ============================================================
+   RECOVERY: a refresh or crash in this tab picks up where you left off
+============================================================ */
+function stashRecovery() {
+  if (!state.dirty || !project) return;
+  try { sessionStorage.setItem('fm-recover', JSON.stringify({ at: Date.now(), cloudId: state.cloudId, project: JSON.parse(snapshot()) })); } catch (e) {}
+}
+function takeRecovery() {
+  try { const r = JSON.parse(sessionStorage.getItem('fm-recover') || 'null'); return r && r.project && Date.now() - r.at < 6 * 3600 * 1000 ? r : null; } catch (e) { return null; }
 }
 
 /* ============================================================
@@ -418,6 +493,7 @@ function wireCloudUI() {
     else if (f === 'openfile') { if (requirePro('file')) $('projFileInput').click(); }
     else if (f === 'install' && installEvt) { installEvt.prompt(); installEvt = null; $('installMenuBtn').hidden = true; }
     else if (f === 'bug') $('bugModal').classList.add('open');
+    else if (f === 'side') { const ws = $('workspace'); ws.classList.toggle('explorer-left'); try { localStorage.setItem('fm-explorer-side', ws.classList.contains('explorer-left') ? 'left' : 'right'); } catch (e) {} drawWaves(); }
     else if (f === 'theme') { state.theme = state.theme === 'dark' ? 'light' : 'dark'; document.documentElement.setAttribute('data-theme', state.theme); if (isPanelOpen('rollPanel')) renderPianoRoll(); }
   });
   $('projFileInput').addEventListener('change', ev => { if (ev.target.files[0]) openProjectFile(ev.target.files[0]); ev.target.value = ''; });
@@ -434,7 +510,7 @@ function wireCloudUI() {
   $('submitBugBtn').addEventListener('click', submitFeedback);
 
   $('liveBtn').addEventListener('click', () => $('liveModal').classList.add('open'));
-  $('joinLiveBtn').addEventListener('click', () => { window.open(FM_CONFIG.live.url, '_blank', 'noopener'); $('liveModal').classList.remove('open'); });
+  $('joinLiveBtn').addEventListener('click', () => { $('liveModal').classList.remove('open'); openInApp(FM_CONFIG.live.url, 'Music Dev: Live'); });
   $('hideLiveBtn').addEventListener('click', () => { liveHidden = true; $('liveBtn').hidden = true; $('liveModal').classList.remove('open'); });
 
   $('buildsBtn').addEventListener('click', () => {
@@ -443,20 +519,30 @@ function wireCloudUI() {
     if (fmDb) renderTracker($('trackerBody'), { db: fmDb, access: state.access, toast: showToast, onSignIn: () => requireSignIn('vote on the next drop') });
   });
 
-  const login = FM_CONFIG.loginUrl;
-  $('signinLink').href = login;
+  $('upgradeCta').addEventListener('click', ev => {
+    ev.preventDefault(); $('upgradeModal').classList.remove('open');
+    if (ev.currentTarget.dataset.go === 'login') signInPopup(); else openInApp(FM_CONFIG.upgradeUrl, 'Pro and Premium');
+  });
+  $('signinLink').addEventListener('click', ev => { ev.preventDefault(); signInPopup(); });
+  document.addEventListener('click', ev => { const b = ev.target.closest('[data-signin]'); if (b) { ev.preventDefault(); signInPopup(); } });
+  $('inappClose').addEventListener('click', closeInApp);
   window.addEventListener('beforeunload', ev => { if (state.dirty && project && project.tracks.length) { ev.preventDefault(); ev.returnValue = ''; } });
-  setInterval(() => { if (state.access.signed_in && state.dirty && !saving.busy && project.tracks.length && state.cloudId) saveToCloud(true); }, 60000);
+  setInterval(() => { if (state.access.signed_in && state.dirty && !saving.busy && project.tracks.length) saveToCloud(true); }, 45000);
+  setInterval(stashRecovery, 8000);
+  window.addEventListener('pagehide', stashRecovery);
+  $('dropBannerBtn').addEventListener('click', loadPendingDrops);
+  $('dropBannerClose').addEventListener('click', () => { $('dropBanner').hidden = true; });
 }
 
 /* ============================================================
    START-UP
 ============================================================ */
 (async function boot() {
-  wireUI(); wirePianoRoll(); wireFxPanel(); wireTempo(); wireHelp(); wireCloudUI();
+  wireUI(); wirePianoRoll(); wireFxPanel(); wireTempo(); wireHelp(); wireFaces(); wireExplorer(); wireMidi(); wirePro(); wireDock(); wireCloudUI();
   setProject(TEMPLATES.starter.build());
   renderPads(); renderKnobs(); syncHeaderFromProject(); renderSamples();
   setRackOpen(!isMobile());
+  try { if (localStorage.getItem('fm-explorer-side') === 'left') $('workspace').classList.add('explorer-left'); } catch (e) {}
   meterLoop();
   registerServiceWorker();
   const topbar = document.querySelector('.topbar');
@@ -477,16 +563,33 @@ function wireCloudUI() {
       ? 'FM Studio is in private preview and opens to everyone at launch.'
       : 'FM Studio is in private preview. Sign in to Feelz Machine in this browser, then reload this page.';
     link.hidden = false; link.textContent = state.access.signed_in ? 'Back to Feelz Machine' : 'Sign in to Feelz Machine'; link.href = state.access.signed_in ? '/' : FM_CONFIG.loginUrl;
+    if (!state.access.signed_in) link.addEventListener('click', ev => { ev.preventDefault(); signInPopup(() => location.reload()); });
     return;
   }
   document.documentElement.classList.remove('fm-locked');
   applyAccessUI();
-  FMStudio.loadDrops(FM_CONFIG.drops.manifest);
+  loadMySounds();
+  await FMStudio.loadDrops(FM_CONFIG.drops.manifest);
+  setInterval(pollDrops, 45000);
+  if (state.access.stream_live && !state.access.launched && !state.access.is_admin) showToast('FM Studio is open while the Music Dev stream is live');
   loadCommunityChains();
   checkLive(); setInterval(checkLive, 60000);
 
   const qs = new URLSearchParams(location.search);
+  // Admins can load a drop that is still being built: /studio/?drop=pitch-fix
+  if (qs.get('drop') && state.access.is_admin) {
+    const id = qs.get('drop').replace(/[^a-z0-9-]/g, '');
+    const ok = await FMStudio.loadDrop({ id, module: id + '/drop.js', version: Date.now() });
+    showToast(ok ? 'Loaded the ' + id + ' build' : 'The ' + id + ' build did not load. Check the console.');
+  }
+  const rec = takeRecovery();
   if (qs.get('share')) await openShared(qs.get('share'));
+  else if (rec && (!qs.get('p') || qs.get('p') === rec.cloudId)) {
+    setProject(rec.project, { cloudId: rec.cloudId });
+    state.dirty = true; updateSaveState();
+    showToast('Picked up where you left off');
+    loadSampleAudio();
+  }
   else if (qs.get('p') && state.access.signed_in) await openCloudProject(qs.get('p'));
   if (qs.get('builds') === '1') $('buildsBtn').click();
 })();

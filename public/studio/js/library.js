@@ -1,0 +1,250 @@
+/* FM Studio sound library: the Track Explorer tree.
+   Sounds and loops sit in folders. Loops are generated in the browser at your
+   project's BPM, so they always fit the song and cost no storage. My Sounds are
+   your own uploads, kept in your Feelz Machine cloud storage. */
+'use strict';
+
+const SOUND_LIBRARY = [
+  { folder: 'Kicks', name: 'FM 808 Kick', meta: 'One-shot', sound: 'kick' },
+  { folder: 'Snares and Claps', name: 'Crisp Clap', meta: 'One-shot', sound: 'clap' },
+  { folder: 'Snares and Claps', name: 'Tight Snare', meta: 'One-shot', sound: 'snare' },
+  { folder: 'Hats and Cymbals', name: 'Trap Hat', meta: 'One-shot', sound: 'hat' },
+  { folder: 'Hats and Cymbals', name: 'Crash', meta: 'One-shot', sound: 'crash' },
+  { folder: 'Percussion', name: 'Wood Perc', meta: 'One-shot', sound: 'perc' },
+  { folder: 'Percussion', name: 'Bright Perc', meta: 'One-shot', sound: 'perc2' },
+  { folder: '808 and Bass', name: 'Sub Bass', meta: 'One-shot', sound: 'bass' },
+  { folder: 'Keys and Stabs', name: 'Rhodes Chord C', meta: 'One-shot', sound: 'chord' },
+  { folder: 'Keys and Stabs', name: 'Rhodes Chord F', meta: 'One-shot', sound: 'chordF' },
+  { folder: 'Keys and Stabs', name: 'Rhodes Chord G', meta: 'One-shot', sound: 'chordG' },
+  { folder: 'Keys and Stabs', name: 'Saw Stab', meta: 'One-shot', sound: 'stab' },
+  { folder: 'Vocal Chops', name: 'Vocal Chop Air', meta: 'One-shot', sound: 'vox' },
+  { folder: 'Vocal Chops', name: 'Vocal Chop High', meta: 'One-shot', sound: 'vox2' },
+  { folder: 'FX and Risers', name: 'Riser', meta: 'FX', sound: 'riser' },
+  { folder: 'FX and Risers', name: 'Sub Drop', meta: 'FX', sound: 'sub' }
+];
+const SOUND_GROUP = { Kicks: 'Drums', 'Snares and Claps': 'Drums', 'Hats and Cymbals': 'Drums', Percussion: 'Drums', '808 and Bass': 'Instruments', 'Keys and Stabs': 'Instruments', 'Vocal Chops': 'Voice', 'FX and Risers': 'Drums' };
+
+/* ---- Loops: tiny recipes rendered on demand ---- */
+const chordAt = (root, iv, s, l, v) => iv.map(i => ({ s, l, p: root + i, v: v || 0.65 }));
+const MAJ7 = [0, 4, 7, 11], MIN7 = [0, 3, 7, 10], DOM7 = [0, 4, 7, 10], MAJ = [0, 4, 7], MIN = [0, 3, 7];
+const LOOP_LIBRARY = [
+  { folder: 'Piano Loops', name: 'Neo Soul Chords', bars: 4, preset: 'Feelz Keys', notes: [].concat(chordAt(60, MAJ7, 0, 14), chordAt(57, MIN7, 16, 14), chordAt(62, MIN7, 32, 14), chordAt(55, DOM7, 48, 14)) },
+  { folder: 'Piano Loops', name: 'Late Night Keys', bars: 4, preset: 'Feelz Keys', notes: [].concat(chordAt(57, MIN7, 0, 6), chordAt(57, MIN7, 10, 4), chordAt(53, MAJ7, 16, 14), chordAt(60, MAJ7, 32, 6), chordAt(60, MAJ7, 42, 4), chordAt(55, MAJ, 48, 14)) },
+  { folder: 'Piano Loops', name: 'Gospel Lift', bars: 4, preset: 'Feelz Keys', notes: [].concat(chordAt(53, MAJ, 0, 3), chordAt(53, MAJ, 6, 3), chordAt(55, MAJ, 16, 3), chordAt(55, MAJ, 22, 3), chordAt(52, MIN, 32, 3), chordAt(52, MIN, 38, 3), chordAt(57, MIN, 48, 12)) },
+  { folder: 'Drum Loops', name: 'Trap Groove', bars: 2, drums: { kick: [0, 10, 16, 23, 26], snare: [8, 24], hat: [0, 2, 4, 6, 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 27, 28, 29, 30, 31] } },
+  { folder: 'Drum Loops', name: 'Amapiano Shaker Groove', bars: 2, drums: { kick: [0, 4, 8, 12, 16, 20, 24, 28], hat: [1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15, 17, 18, 19, 21, 22, 23, 25, 26, 27, 29, 30, 31], perc: [3, 6, 11, 13, 19, 22, 27] } },
+  { folder: 'Drum Loops', name: 'Boom Bap Break', bars: 1, drums: { kick: [0, 7, 10], snare: [4, 12], hat: [0, 2, 4, 6, 8, 10, 12, 14] } },
+  { folder: 'Drum Loops', name: 'House Four', bars: 1, drums: { kick: [0, 4, 8, 12], clap: [4, 12], hat: [2, 6, 10, 14] } },
+  { folder: 'Bass Loops', name: '808 Bounce', bars: 2, preset: '808 Sub', notes: [{ s: 0, l: 8, p: 36 }, { s: 10, l: 4, p: 36 }, { s: 16, l: 6, p: 39 }, { s: 23, l: 3, p: 34 }, { s: 26, l: 6, p: 36 }] },
+  { folder: 'Bass Loops', name: 'Log Drum Walk', bars: 2, preset: 'Log Drum', notes: [{ s: 0, l: 2, p: 41 }, { s: 3, l: 2, p: 41 }, { s: 6, l: 2, p: 44 }, { s: 10, l: 2, p: 39 }, { s: 16, l: 2, p: 41 }, { s: 19, l: 2, p: 41 }, { s: 22, l: 3, p: 46 }, { s: 27, l: 2, p: 44 }] },
+  { folder: 'Synth Loops', name: 'Pluck Arp', bars: 2, preset: 'Pluck', notes: [60, 64, 67, 72, 67, 64, 60, 64, 57, 60, 64, 69, 64, 60, 57, 60].map((p, i) => ({ s: i * 2, l: 2, p, v: 0.7 })) },
+  { folder: 'Synth Loops', name: 'Pad Wash', bars: 4, preset: 'Soft Pad', notes: [].concat(chordAt(57, MIN7, 0, 30, 0.5), chordAt(53, MAJ7, 32, 30, 0.5)) }
+];
+const loopCache = new Map();
+async function renderLoop(def) {
+  const key = def.name + '@' + project.bpm;
+  if (loopCache.has(key)) return loopCache.get(key);
+  const sr = 44100, sd = 60 / project.bpm / 4, len = def.bars * 16 * sd;
+  const ctx = new OfflineAudioContext(2, Math.ceil(len * sr), sr);
+  const e = { ctx, noise: makeNoise(ctx) }, out = ctx.createGain();
+  out.gain.value = 0.85; out.connect(ctx.destination);
+  if (def.drums) Object.keys(def.drums).forEach(snd => def.drums[snd].forEach(s => voice(e, snd, 0.9, s * sd, out, 1)));
+  if (def.notes) { const sy = SYNTH_PRESETS[def.preset] || SYNTH_PRESETS['Feelz Keys']; def.notes.forEach(n => synthVoice(e, sy, n.p, n.s * sd, n.v || 0.7, out).stop(n.s * sd + n.l * sd)); }
+  const buf = await ctx.startRendering();
+  loopCache.set(key, buf);
+  return buf;
+}
+let previewSrc = null;
+function stopPreview() { if (previewSrc) { try { previewSrc.stop(); } catch (e) {} previewSrc = null; } }
+function previewBuffer(buf) {
+  const e = ensureAudio(); stopPreview();
+  const src = e.ctx.createBufferSource(); src.buffer = buf; src.connect(e.master); src.start(); previewSrc = src;
+}
+async function addLoopToTimeline(def) {
+  ensureAudio();
+  const buf = await renderLoop(def);
+  const blob = encodeWav24(buf);
+  const id = await addSampleFromBlob(blob, def.name + ' ' + project.bpm);
+  commit();
+  const tr = newTrack({ name: def.name.slice(0, 24), type: 'audio', group: def.drums ? 'Drums' : 'Instruments', sound: null });
+  project.tracks.push(tr); renumber(); if (live) buildStrip(live.e, tr);
+  placeAudioClip(tr, state.cursorBar, id, def.bars, 0);
+  state.selected = tr.id; renderAll(); renderSamples();
+  showToast(def.name + ' added at bar ' + (state.cursorBar + 1) + ' (' + project.bpm + ' BPM)');
+}
+
+/* ---- My Sounds: your own uploads ---- */
+const mySounds = { list: [], status: null, blobs: {} };
+const mb = b => (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + ' MB';
+async function loadMySounds() {
+  if (typeof fmDb === 'undefined' || !fmDb || !state.access.signed_in) { mySounds.list = []; mySounds.status = null; renderSamples(); return; }
+  const [{ data }, { data: st }] = await Promise.all([
+    fmDb.from('fm_studio_sounds').select('id,name,folder,path,bytes,duration').order('created_at', { ascending: false }),
+    fmDb.rpc('fm_studio_storage_status')
+  ]);
+  mySounds.list = data || []; mySounds.status = st || null;
+  renderSamples();
+}
+async function uploadMySounds(files) {
+  if (!requireSignIn('upload your own sounds')) return;
+  await loadMySounds();
+  const st = mySounds.status || { used: 0, total: 100 * 1048576, file: 20 * 1048576 };
+  let used = st.used || 0, added = 0;
+  for (const f of Array.from(files || [])) {
+    if (!/^audio\//.test(f.type) && !/\.(wav|mp3|ogg|flac|m4a|aac)$/i.test(f.name)) { showToast(f.name + ' is not an audio file'); continue; }
+    if (f.size > st.file) { openUpgrade('storage', f.name + ' is ' + mb(f.size) + '. Your plan takes files up to ' + mb(st.file) + '.'); break; }
+    if (used + f.size > st.total) { openUpgrade('storage', 'Your sound storage is full: ' + mb(used) + ' of ' + mb(st.total) + ' used.'); break; }
+    try {
+      showToast('Uploading ' + f.name + '...');
+      const buf = await decodeToBuffer(await f.arrayBuffer());
+      const ext = extFor(f.type || '') || 'wav';
+      const path = session.user.id + '/sounds/' + uid('snd') + '.' + ext;
+      const { error: upErr } = await fmDb.storage.from('fm-studio').upload(path, f, { contentType: f.type || 'audio/wav' });
+      if (upErr) throw upErr;
+      const name = f.name.replace(/\.[^.]+$/, '').slice(0, 60);
+      const { error } = await fmDb.from('fm_studio_sounds').insert({ name, folder: buf.duration > 1.5 ? 'My Loops' : 'My One-Shots', path, bytes: f.size, duration: buf.duration });
+      if (error) { await fmDb.storage.from('fm-studio').remove([path]); throw error; }
+      mySounds.blobs[path] = f; used += f.size; added++;
+    } catch (err) {
+      console.warn(err);
+      const full = String(err && (err.message || err.error || '')).match(/row-level security|policy/i);
+      if (full) { openUpgrade('storage', 'Your sound storage is full.'); break; }
+      showToast(f.name + ' did not upload');
+    }
+  }
+  if (added) showToast(added + ' sound' + (added > 1 ? 's' : '') + ' added to My Sounds');
+  loadMySounds();
+}
+async function mySoundBlob(s) {
+  if (mySounds.blobs[s.path]) return mySounds.blobs[s.path];
+  const { data, error } = await fmDb.storage.from('fm-studio').download(s.path);
+  if (error) throw error;
+  return (mySounds.blobs[s.path] = data);
+}
+async function previewMySound(s) { try { previewBuffer(await decodeToBuffer(await (await mySoundBlob(s)).arrayBuffer())); } catch (e) { showToast('That sound could not play'); } }
+async function addMySound(s) {
+  try {
+    const id = await addSampleFromBlob(await mySoundBlob(s), s.name);
+    project.samples[id].path = s.path;   // already in your storage, so it is not uploaded twice
+    commit();
+    const tr = newTrack({ name: s.name.slice(0, 24), type: 'audio', group: 'Voice', sound: null });
+    project.tracks.push(tr); renumber(); if (live) buildStrip(live.e, tr);
+    placeAudioClip(tr, state.cursorBar, id, Math.max(1, Math.ceil(project.samples[id].dur / secondsBetween(state.cursorBar, state.cursorBar + 1) - 0.02)), 0);
+    state.selected = tr.id; renderAll();
+  } catch (e) { showToast('That sound could not be added'); }
+}
+async function deleteMySound(s) {
+  if (!confirm('Delete ' + s.name + ' from My Sounds? Projects that use it will lose this audio.')) return;
+  await fmDb.storage.from('fm-studio').remove([s.path]);
+  await fmDb.from('fm_studio_sounds').delete().eq('id', s.id);
+  loadMySounds();
+}
+
+/* ============================================================
+   EXPLORER TREE
+============================================================ */
+const openFolders = new Set(['Sounds', 'Kicks']);
+function explorerTree() {
+  const byFolder = (list, key) => { const m = {}; list.forEach(x => { (m[x[key]] = m[x[key]] || []).push(x); }); return m; };
+  const sf = byFolder(SOUND_LIBRARY, 'folder'), lf = byFolder(LOOP_LIBRARY, 'folder'), mf = byFolder(mySounds.list, 'folder');
+  const drops = FMStudio.listPlugins().filter(p => p.category === 'Stream Drops').map(p => ({ kind: 'plugin', p })).concat(FMStudio.listInstruments().filter(i => i.category === 'Stream Drops').map(i => ({ kind: 'inst', i })));
+  return [
+    { id: 'Sounds', pill: 'SOUNDS', children: Object.keys(sf).map(f => ({ id: f, items: sf[f].map(s => ({ kind: 'sound', s })) })) },
+    { id: 'Loops', pill: 'LOOPS', note: 'Loops play at your BPM', children: Object.keys(lf).map(f => ({ id: f, items: lf[f].map(l => ({ kind: 'loop', l })) })) },
+    { id: 'My Sounds', pill: 'MINE', mine: true, children: ['My One-Shots', 'My Loops'].filter(f => mf[f]).map(f => ({ id: f, items: mf[f].map(s => ({ kind: 'mine', s })) })) },
+    { id: 'Project Audio', pill: 'SOUNDS', items: Object.keys(project.samples).map(id => ({ kind: 'audio', id, s: project.samples[id] })) },
+    { id: 'Instruments', pill: 'PLUGINS', items: FMStudio.listInstruments().filter(i => i.category !== 'Stream Drops').map(i => ({ kind: 'inst', i })) },
+    { id: 'Plugins', pill: 'PLUGINS', items: FMStudio.listPlugins().filter(p => p.category !== 'Stream Drops').map(p => ({ kind: 'plugin', p })) },
+    { id: 'Stream Drops', pill: 'STREAM', items: drops, empty: 'The first drop lands on the next Music Dev stream.' },
+    { id: 'Community Chains', pill: 'CHAINS', items: FMStudio.listChains().map(c => ({ kind: 'chain', c })) }
+  ];
+}
+function itemText(it) {
+  if (it.kind === 'sound') return [it.s.name, it.s.meta];
+  if (it.kind === 'loop') return [it.l.name, it.l.bars + ' bars'];
+  if (it.kind === 'mine') return [it.s.name, fmtTime(it.s.duration || 0) + ' \u2022 ' + mb(it.s.bytes || 0)];
+  if (it.kind === 'audio') return [it.s.name, 'Audio ' + fmtTime(it.s.dur || 0) + (runtime.buffers[it.id] ? '' : ' (not loaded)')];
+  if (it.kind === 'inst') return [it.i.name, it.i.alternativeTo ? 'Free alternative to ' + it.i.alternativeTo : 'Instrument'];
+  if (it.kind === 'plugin') return [it.p.name, it.p.alternativeTo ? 'Free alternative to ' + it.p.alternativeTo : 'Effect'];
+  return [it.c.name, it.c.steps.length + ' steps' + (it.c.author ? ' \u2022 ' + it.c.author : '')];
+}
+function itemActions(it) {
+  if (it.kind === 'sound') return '<button class="xa" data-x="chan" title="Add as a channel">+CH</button>';
+  if (it.kind === 'loop' || it.kind === 'audio') return '<button class="xa" data-x="trk" title="Add to the playlist at the cursor">+TRK</button>';
+  if (it.kind === 'mine') return '<button class="xa" data-x="trk" title="Add to the playlist at the cursor">+TRK</button><button class="xa" data-x="del" title="Delete">&#10005;</button>';
+  if (it.kind === 'inst') return '<button class="xa" data-x="inst" title="Add a track with this instrument">+TRK</button>';
+  return '<button class="xa" data-x="fx" title="Add to the selected track">+FX</button>';
+}
+async function itemPrimary(it, row) {
+  row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 240);
+  if (it.kind === 'sound') firePad(it.s.sound);
+  else if (it.kind === 'loop') { showToast('Previewing ' + it.l.name); previewBuffer(await renderLoop(it.l)); }
+  else if (it.kind === 'mine') previewMySound(it.s);
+  else if (it.kind === 'audio' && runtime.buffers[it.id]) previewBuffer(runtime.buffers[it.id]);
+  else if (it.kind === 'plugin' || it.kind === 'chain' || it.kind === 'inst') itemAction(it, it.kind === 'inst' ? 'inst' : 'fx');
+}
+function itemAction(it, x) {
+  if (x === 'chan') addLinkedTrack({ label: it.s.name, sound: it.s.sound, group: SOUND_GROUP[it.s.folder] || 'Drums' });
+  else if (x === 'trk' && it.kind === 'loop') addLoopToTimeline(it.l);
+  else if (x === 'trk' && it.kind === 'mine') addMySound(it.s);
+  else if (x === 'trk' && it.kind === 'audio') addAudioToTimeline(it.id);
+  else if (x === 'del') deleteMySound(it.s);
+  else if (x === 'inst') {
+    commit();
+    const n = project.tracks.length + 1;
+    const tr = newTrack({ num: String(n).padStart(2, '0'), name: it.i.name.slice(0, 20), group: 'Instruments', type: 'synth', sound: null, instrument: it.i.id, synth: Object.assign({ preset: 'Feelz Keys' }, SYNTH_PRESETS['Feelz Keys']), bars: 4 });
+    project.tracks.push(tr); state.selected = tr.id; if (live) buildStrip(live.e, tr); renderAll(); openPianoRoll(tr.id);
+  }
+  else if (x === 'fx') {
+    const tr = trackById(state.selected) || project.tracks[0];
+    if (!tr) { showToast('Add a track first'); return; }
+    if (it.kind === 'plugin') addPluginToTrack(tr, it.p.id); else addChainToTrack(tr, it.c.id);
+  }
+}
+
+function renderSamples() {
+  const list = $('sampleList'); if (!list || !project) return;
+  const q = $('sampleSearch').value.trim().toLowerCase(), pill = state.activeCat;
+  const tree = explorerTree().filter(n => pill === 'ALL' || n.pill === pill);
+  let html = '', count = 0;
+  const match = it => !q || itemText(it).join(' ').toLowerCase().includes(q);
+  const itemsHtml = (items, depth) => items.filter(match).map(it => { count++; const [a, b] = itemText(it); const k = 'i' + (window.__xi = (window.__xi || 0) + 1); itemRefs[k] = it;
+    return '<div class="sample-item xi" data-k="' + k + '" style="margin-left:' + (depth * 10) + 'px"><div style="min-width:0"><div class="sample-name">' + esc(a) + '</div><div class="sample-meta">' + esc(b) + '</div></div><span class="xacts">' + itemActions(it) + '</span></div>'; }).join('');
+  itemRefs = {};
+  tree.forEach(node => {
+    const open = q || openFolders.has(node.id) || pill !== 'ALL';
+    let inner = '';
+    if (node.mine) {
+      const st = mySounds.status;
+      inner += '<div class="mine-bar" style="margin-left:10px"><button class="add-track-btn" data-upload="1">+ Upload sounds</button>' +
+        (st ? '<div class="sample-meta">' + mb(st.used || 0) + ' of ' + mb(st.total) + ' used \u2022 files up to ' + mb(st.file) + (state.access.pro ? '' : ' \u2022 <a href="#" data-more="1">More with Pro</a>') + '</div><div class="tier-bar"><div style="width:' + Math.min(100, (st.used || 0) / st.total * 100) + '%"></div></div>' : '<div class="sample-meta">' + (state.access.signed_in ? 'Loading...' : 'Sign in to keep your own sounds') + '</div>') + '</div>';
+    }
+    if (node.children) node.children.forEach(ch => {
+      const sub = itemsHtml(ch.items, 2); if (q && !sub) return;
+      const o = q || openFolders.has(ch.id);
+      inner += '<button class="folder sub" data-f="' + esc(ch.id) + '"><span>' + (o ? '&#9662;' : '&#9656;') + ' ' + esc(ch.id) + '</span><span>' + ch.items.length + '</span></button>' + (o ? sub : '');
+    });
+    if (node.items) { const sub = itemsHtml(node.items, 1); inner += sub || (!q && node.empty ? '<div class="list-empty" style="margin-left:10px">' + esc(node.empty) + '</div>' : ''); }
+    if (q && !inner) return;
+    if (node.id === 'Project Audio' && !node.items.length) return;
+    const total = node.children ? node.children.reduce((a, c) => a + c.items.length, 0) : node.items.length;
+    html += '<button class="folder" data-f="' + esc(node.id) + '"><span>' + (open ? '&#9662;' : '&#9656;') + ' ' + esc(node.id) + (node.note && open ? ' <em>' + esc(node.note) + '</em>' : '') + '</span><span>' + total + '</span></button>' + (open ? inner : '');
+  });
+  $('sampleCount').textContent = count;
+  list.innerHTML = html || '<div class="list-empty">Nothing matches that search.</div>';
+}
+let itemRefs = {};
+function wireExplorer() {
+  const list = $('sampleList');
+  list.addEventListener('click', ev => {
+    const f = ev.target.closest('.folder');
+    if (f) { const id = f.dataset.f; if (openFolders.has(id)) openFolders.delete(id); else openFolders.add(id); renderSamples(); return; }
+    if (ev.target.closest('[data-upload]')) { $('soundFileInput').click(); return; }
+    if (ev.target.closest('[data-more]')) { ev.preventDefault(); openUpgrade('storage'); return; }
+    const row = ev.target.closest('.xi'); if (!row) return;
+    const it = itemRefs[row.dataset.k]; if (!it) return;
+    const a = ev.target.closest('[data-x]');
+    if (a) itemAction(it, a.dataset.x); else itemPrimary(it, row);
+  });
+  $('soundFileInput').addEventListener('change', ev => { uploadMySounds(ev.target.files); ev.target.value = ''; });
+}

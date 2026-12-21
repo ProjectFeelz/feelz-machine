@@ -32,7 +32,11 @@ function openPianoRoll(id) {
 function syncRollControls(tr) {
   $('rollTrackSel').innerHTML = synthTracks().map(t => '<option value="' + t.id + '"' + (t.id === tr.id ? ' selected' : '') + '>TRK ' + t.num + ' ' + esc(t.name) + '</option>').join('');
   $('rollPreset').innerHTML = Object.keys(SYNTH_PRESETS).map(n => '<option' + (tr.synth.preset === n ? ' selected' : '') + '>' + n + '</option>').join('');
-  $('rollWave').value = tr.synth.wave;
+  $('rollInst').innerHTML = FMStudio.listInstruments().map(d => '<option value="' + esc(d.id) + '"' + (d.id === tr.instrument ? ' selected' : '') + '>' + esc(d.name) + (d.category === 'Stream Drops' ? ' (drop)' : '') + '</option>').join('');
+  const fm = tr.instrument === 'fm-synth';
+  $('rollSynthCtl').style.display = fm ? 'contents' : 'none';
+  if (typeof renderInstCards === 'function') renderInstCards(tr);
+  upgradeSynth(tr.synth); $('rollWave').value = tr.synth.shape < 0.17 ? 'sine' : tr.synth.shape < 0.5 ? 'triangle' : tr.synth.shape < 0.83 ? 'sawtooth' : 'square';
   $('rollCutoff').value = tr.synth.cutoff; $('rollReso').value = tr.synth.reso; $('rollAttack').value = tr.synth.attack; $('rollRelease').value = tr.synth.release;
 }
 function renderPianoRoll(scrollToNotes) {
@@ -127,8 +131,10 @@ function wirePianoRoll() {
   cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
 
   $('rollTrackSel').addEventListener('change', ev => openPianoRoll(ev.target.value));
-  $('rollPreset').addEventListener('change', ev => { const tr = trackById(state.pianoTrack); commit(); tr.synth = Object.assign({ preset: ev.target.value }, SYNTH_PRESETS[ev.target.value]); syncRollControls(tr); });
-  $('rollWave').addEventListener('change', ev => { const tr = trackById(state.pianoTrack); commit(); tr.synth.wave = ev.target.value; });
+  $('rollPreset').addEventListener('change', ev => { const tr = trackById(state.pianoTrack); commit(); tr.synth = Object.assign({ preset: ev.target.value }, SYNTH_PRESETS[ev.target.value]); refreshStrip(tr); syncRollControls(tr); });
+  $('rollInst').addEventListener('change', ev => { const tr = trackById(state.pianoTrack); if (!tr) return; commit(); tr.instrument = ev.target.value; tr.instParams = {}; refreshStrip(tr); syncRollControls(tr); showToast(tr.name + ' now plays ' + (FMStudio.getInstrument(tr.instrument) || {}).name); });
+  $('rollFaceBtn').addEventListener('click', () => { const tr = trackById(state.pianoTrack); if (tr) openFace({ kind: 'inst', trackId: tr.id }); });
+  $('rollWave').addEventListener('change', ev => { const tr = trackById(state.pianoTrack); commit(); tr.synth.shape = WAVE_SHAPE[ev.target.value]; });
   [['rollCutoff', 'cutoff'], ['rollReso', 'reso'], ['rollAttack', 'attack'], ['rollRelease', 'release']].forEach(([id, key]) => {
     $(id).addEventListener('pointerdown', () => commit());
     $(id).addEventListener('input', ev => { const tr = trackById(state.pianoTrack); tr.synth[key] = parseFloat(ev.target.value); markDirty(); });
@@ -136,7 +142,6 @@ function wirePianoRoll() {
   $('rollSnap').addEventListener('change', ev => { ROLL.lastLen = parseInt(ev.target.value, 10); });
   $('rollClear').addEventListener('click', () => { const tr = trackById(state.pianoTrack); if (!tr || !tr.notes.length) return; commit(); tr.notes = []; renderPianoRoll(); renderPlaylist(); renderChannelRack(); });
   $('rollToggleBtn').addEventListener('click', togglePianoRoll);
-  $('midiBtn').addEventListener('click', connectMidi);
   new MutationObserver(() => $('rollToggleBtn').classList.toggle('active', isPanelOpen('rollPanel'))).observe($('rollPanel'), { attributes: true, attributeFilter: ['class'] });
 }
 
@@ -151,24 +156,76 @@ function recordLiveNote(midi) {
   renderPianoRoll();
 }
 
-let midiAccess = null;
-async function connectMidi() {
-  if (!navigator.requestMIDIAccess) { showToast('This browser does not support MIDI keyboards. Try Chrome or Edge.'); return; }
+/* ============================================================
+   MIDI KEYBOARDS (picked by name, remembered on this device)
+   Keys play the selected instrument. Channel 10 pads play the FEEL pads.
+   Knobs and faders map onto the open plugin face, in the order you move them.
+============================================================ */
+let midiAccess = null, midiIn = null;
+const ccMap = new Map();
+function midiInputs() { const l = []; if (midiAccess) midiAccess.inputs.forEach(i => l.push(i)); return l; }
+// Keyboards like the Novation FLkey show two ports: the keys, and a second port for DAW control.
+function preferredInput(list) {
+  let saved = null; try { saved = localStorage.getItem('fm-midi-in'); } catch (e) {}
+  return list.find(i => i.name === saved) || list.find(i => !/MIDIIN2|DAW/i.test(i.name)) || list[0] || null;
+}
+function fillMidiSelect() {
+  const sel = $('midiSel'); if (!sel) return;
+  const list = midiInputs();
+  sel.innerHTML = '<option value="">MIDI: off</option>' + list.map(i => '<option value="' + esc(i.id) + '"' + (midiIn && midiIn.id === i.id ? ' selected' : '') + '>' + esc(i.name) + '</option>').join('') + (midiAccess ? '' : '<option value="__ask">Connect a keyboard...</option>');
+}
+function useMidiInput(input) {
+  midiInputs().forEach(i => { i.onmidimessage = null; });
+  midiIn = input || null; ccMap.clear();
+  if (midiIn) { midiIn.onmidimessage = onMidi; try { localStorage.setItem('fm-midi-in', midiIn.name); } catch (e) {} }
+  fillMidiSelect();
+}
+async function connectMidi(auto) {
+  if (!navigator.requestMIDIAccess) { if (!auto) showToast('This browser cannot use MIDI keyboards. Try Chrome or Edge.'); return; }
   try {
     midiAccess = midiAccess || await navigator.requestMIDIAccess();
-    let n = 0;
-    midiAccess.inputs.forEach(input => {
-      n++;
-      input.onmidimessage = msg => {
-        const [st, note, vel] = msg.data, cmd = st & 0xf0;
-        const tr = trackById(state.pianoTrack) || synthTracks()[0];
-        if (cmd === 0x90 && vel > 0) { liveNoteOn(tr, note, vel / 127); recordLiveNote(note); }
-        else if (cmd === 0x80 || (cmd === 0x90 && vel === 0)) liveNoteOff(note);
-      };
-    });
-    $('midiBtn').classList.toggle('active', n > 0);
-    showToast(n ? 'MIDI keyboard connected (' + n + ')' : 'No MIDI keyboard found. Plug one in and press MIDI again.');
-  } catch (err) { showToast('MIDI access was not allowed'); }
+    midiAccess.onstatechange = () => { if (!midiIn || midiIn.state === 'disconnected') useMidiInput(preferredInput(midiInputs())); else fillMidiSelect(); };
+    const pick = preferredInput(midiInputs());
+    useMidiInput(pick);
+    if (!auto) showToast(pick ? 'Playing from ' + pick.name : 'No MIDI keyboard found. Plug it in, then pick it here.');
+  } catch (err) { if (!auto) showToast('MIDI access was not allowed'); }
+}
+function onMidi(msg) {
+  const [st, d1, d2] = msg.data, cmd = st & 0xf0, ch = st & 0x0f;
+  if (ch === 9 && (cmd === 0x90 || cmd === 0x80)) {
+    if (cmd === 0x90 && d2 > 0) { const pad = PAD_DEFS[d1 - 36]; if (pad) { firePad(pad.sound); const b = document.querySelector('.pad[data-key="' + pad.key.toLowerCase() + '"]'); if (b) { b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 130); } } }
+    return;
+  }
+  const tr = trackById(state.pianoTrack) || (trackById(state.selected) && trackById(state.selected).type === 'synth' ? trackById(state.selected) : synthTracks()[0]);
+  if (cmd === 0x90 && d2 > 0) { liveNoteOn(tr, d1, d2 / 127); recordLiveNote(d1); }
+  else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) liveNoteOff(d1);
+  else if (cmd === 0xb0 && isPanelOpen('facePanel') && !faceState.editing) {
+    const info = faceTargetInfo(faceState.target); if (!info) return;
+    const key = (info.def.id) + ':' + d1;
+    if (!ccMap.has(key)) {
+      const used = new Set(Array.from(ccMap.entries()).filter(([k]) => k.startsWith(info.def.id + ':')).map(([, v]) => v));
+      const next = faceState.layout.findIndex((c, i) => !used.has(i));
+      if (next < 0) return;
+      ccMap.set(key, next);
+      const c = faceState.layout[next];
+      showToast('Knob ' + d1 + ' now controls ' + (c.label || c.param));
+    }
+    const c = faceState.layout[ccMap.get(key)], p = info.def.params.find(x => x.key === c.param); if (!p) return;
+    info.set(p.key, p.min + (d2 / 127) * (p.max - p.min));
+    cancelAnimationFrame(onMidi.raf); onMidi.raf = requestAnimationFrame(() => renderFace());
+  }
+}
+function wireMidi() {
+  const sel = $('midiSel');
+  sel.addEventListener('focus', () => { if (!midiAccess) connectMidi(true).then(fillMidiSelect); });
+  sel.addEventListener('change', () => {
+    if (sel.value === '__ask') { connectMidi(false); return; }
+    useMidiInput(midiInputs().find(i => i.id === sel.value) || null);
+    showToast(midiIn ? 'Playing from ' + midiIn.name : 'MIDI off');
+  });
+  fillMidiSelect();
+  // Reconnect without asking when this browser already allowed MIDI before.
+  if (navigator.permissions && navigator.permissions.query) navigator.permissions.query({ name: 'midi' }).then(r => { if (r.state === 'granted') connectMidi(true); }, () => {});
 }
 
 /* ============================================================
@@ -262,13 +319,14 @@ function renderFxPanel() {
       const vals = Object.assign(FMStudio.defaults(def), item.params);
       box.innerHTML = '<div class="fx-item-head"><label><input type="checkbox" data-a="en" ' + (item.enabled === false ? '' : 'checked') + ' /><span>' + esc(def.name) + '</span></label>' +
         '<span style="display:flex;gap:3px;align-items:center;">' + (def.category === 'Stream Drops' ? '<span class="fx-tag">DROP</span>' : '') +
-        '<button class="mini-btn" data-a="up" aria-label="Move up">&#9650;</button><button class="mini-btn" data-a="down" aria-label="Move down">&#9660;</button><button class="mini-btn" data-a="rm" aria-label="Remove">&#10005;</button></span></div>' +
+        '<button class="mini-btn" data-a="face" title="Open the plugin face">Face</button><button class="mini-btn" data-a="up" aria-label="Move up">&#9650;</button><button class="mini-btn" data-a="down" aria-label="Move down">&#9660;</button><button class="mini-btn" data-a="rm" aria-label="Remove">&#10005;</button></span></div>' +
         (item.hint ? '<div class="fx-note">' + esc(item.hint) + '</div>' : '') +
         def.params.map(p => { const f = p.fmt || (v => Math.round(v * 100) + '%'); return '<div class="fx-param"><label><span>' + esc(p.label) + '</span><span data-val="' + p.key + '">' + f(vals[p.key]) + '</span></label><input type="range" min="' + p.min + '" max="' + p.max + '" step="' + ((p.max - p.min) / 200) + '" value="' + vals[p.key] + '" data-p="' + p.key + '" /></div>'; }).join('');
     }
     box.addEventListener('click', ev => {
       const a = ev.target.closest('[data-a]'); if (!a) return;
       const act = a.dataset.a;
+      if (act === 'face') { openFace({ kind: 'fx', trackId: tr.id, index: idx }); return; }
       if (act === 'up' && idx === 0) return; if (act === 'down' && idx === tr.chain.length - 1) return;
       commit();
       if (act === 'rm') tr.chain.splice(idx, 1);
@@ -276,6 +334,7 @@ function renderFxPanel() {
       else if (act === 'down') [tr.chain[idx + 1], tr.chain[idx]] = [tr.chain[idx], tr.chain[idx + 1]];
       else if (act === 'en') item.enabled = a.checked;
       refreshStrip(tr); renderFxPanel();
+      if (act !== 'en' && faceState.target && faceState.target.kind === 'fx' && faceState.target.trackId === tr.id) closePanel('facePanel');
     });
     box.querySelectorAll('input[data-p]').forEach(inp => {
       inp.addEventListener('pointerdown', () => commit());

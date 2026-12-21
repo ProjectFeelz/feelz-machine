@@ -1,9 +1,10 @@
 /* FM Studio app shell. Network first so every deploy shows up straight away,
    with the last good copy kept for when the connection drops. Scoped to /studio/. */
-const CACHE = 'fm-studio-v3';
+const CACHE = 'fm-studio-v4';
 const SHELL = [
-  './', 'index.html', 'studio.css?v=3', 'manifest.webmanifest',
-  'js/core.js?v=3', 'js/engine.js?v=3', 'js/ui.js?v=3', 'js/panels.js?v=3', 'js/tracker.js?v=3', 'js/cloud.js?v=3',
+  './', 'index.html', 'studio.css?v=4', 'manifest.webmanifest',
+  'js/core.js?v=4', 'js/engine.js?v=4', 'js/ui.js?v=4', 'js/panels.js?v=4', 'js/dock.js?v=4', 'js/faces.js?v=4', 'js/library.js?v=4',
+  'js/tracker.js?v=4', 'js/pro.js?v=4', 'js/cloud.js?v=4',
   '/run/vendor/supabase-2.45.4/supabase.js'
 ];
 self.addEventListener('install', ev => {

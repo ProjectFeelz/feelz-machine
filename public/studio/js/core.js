@@ -3,7 +3,7 @@
 'use strict';
 
 const FM_CONFIG = {
-  version: '0.3.0',
+  version: '0.4.0',
   site: 'https://www.feelzmachine.com',
   upgradeUrl: '/upgrade',
   loginUrl: '/login',
@@ -17,6 +17,9 @@ const FM_CONFIG = {
   }
 };
 
+/* Plugin faces: every plugin and instrument face is 720 x 420. Design wallpapers at
+   1440 x 840 (2x) in Canva. The top 56 px (112 at 2x) is the name and preset bar. */
+const FACE_W = 720, FACE_H = 420, FACE_TOP = 56;
 const TOTAL_BARS = 64;
 const BAR_W = 40;
 const MAX_STEPS = 256;
@@ -32,6 +35,8 @@ const TRACK_COLORS = ['#00E5FF', '#A855F7', '#8AA82C', '#FF9F0A', '#3B82F6'];
 const FMStudio = (() => {
   const plugins = new Map();
   const chains = new Map();
+  const instruments = new Map();
+  const loadedDrops = new Set();
   const listeners = [];
   const notify = () => listeners.forEach(fn => { try { fn(); } catch (e) { console.warn(e); } });
   return {
@@ -46,6 +51,16 @@ const FMStudio = (() => {
       def.category = def.category || 'Community Chains';
       chains.set(def.id, def); notify(); return true;
     },
+    /* Instrument: { id, name, category, params, presets, face,
+         create(ctx, params) -> { output, noteOn(midi, vel, time) -> { stop(time) }, set(key,v), dispose() }, load(ctx)? } */
+    registerInstrument(def) {
+      if (!def || !def.id || typeof def.create !== 'function') { console.warn('[FM Studio] invalid instrument', def); return false; }
+      def.params = def.params || [];
+      def.category = def.category || 'Instruments';
+      instruments.set(def.id, def); notify(); return true;
+    },
+    getInstrument: id => instruments.get(id),
+    listInstruments: () => Array.from(instruments.values()),
     removeChainsWhere(fn) { for (const [k, v] of chains) if (fn(v)) chains.delete(k); notify(); },
     getPlugin: id => plugins.get(id),
     getChain: id => chains.get(id),
@@ -53,23 +68,28 @@ const FMStudio = (() => {
     listChains: () => Array.from(chains.values()),
     defaults(def) { const o = {}; def.params.forEach(p => { o[p.key] = p.def; }); return o; },
     onChange(fn) { listeners.push(fn); },
-    async loadDrops(manifestUrl) {
-      if (location.protocol === 'file:') return 0;
+    /* Stream Drops live in stream-drops/<id>/drop.js and are listed in stream-drops/manifest.json. */
+    async readManifest(manifestUrl) {
+      if (location.protocol === 'file:') return [];
+      try { const res = await fetch(manifestUrl + '?t=' + Date.now(), { cache: 'no-store' }); if (!res.ok) return []; const m = await res.json(); return Array.isArray(m.drops) ? m.drops : []; }
+      catch (err) { return []; }
+    },
+    isDropLoaded: id => loadedDrops.has(id),
+    async loadDrop(entry, manifestUrl) {
+      if (loadedDrops.has(entry.id)) return true;
       try {
-        const res = await fetch(manifestUrl, { cache: 'no-cache' });
-        if (!res.ok) return 0;
-        const manifest = await res.json();
-        const base = new URL(manifestUrl, location.href);
-        let count = 0;
-        for (const d of (manifest.drops || [])) {
-          try {
-            const mod = await import(new URL(d.module, base).href);
-            const fn = mod.default || mod.register;
-            if (typeof fn === 'function') { fn(FMStudio); count++; }
-          } catch (err) { console.warn('[FM Studio] drop failed to load:', d.id, err); }
-        }
-        return count;
-      } catch (err) { return 0; }
+        const base = new URL(manifestUrl || 'stream-drops/manifest.json', location.href);
+        const mod = await import(new URL(entry.module, base).href + '?v=' + (entry.version || '1'));
+        const fn = mod.default || mod.register;
+        if (typeof fn !== 'function') return false;
+        fn(FMStudio); loadedDrops.add(entry.id); notify(); return true;
+      } catch (err) { console.warn('[FM Studio] drop failed to load:', entry.id, err); return false; }
+    },
+    async loadDrops(manifestUrl) {
+      const list = await FMStudio.readManifest(manifestUrl);
+      let n = 0;
+      for (const d of list) if (await FMStudio.loadDrop(d, manifestUrl)) n++;
+      return n;
     }
   };
 })();
@@ -90,15 +110,48 @@ FMStudio.registerPlugin({
   }
 });
 
+/* Bit Crusher runs on the audio thread so it can drop the sample rate as well as the bits. */
+const CRUSH_WORKLET = `
+class FMCrush extends AudioWorkletProcessor {
+  static get parameterDescriptors() { return [
+    { name: 'bits', defaultValue: 6, minValue: 1, maxValue: 16 },
+    { name: 'rate', defaultValue: 0.5, minValue: 0, maxValue: 1 },
+    { name: 'mix', defaultValue: 1, minValue: 0, maxValue: 1 } ]; }
+  constructor() { super(); this.hold = [0, 0]; this.count = [0, 0]; }
+  process(inputs, outputs, p) {
+    const inp = inputs[0], out = outputs[0];
+    const bits = p.bits[0], steps = Math.pow(2, bits - 1);
+    const every = Math.max(1, Math.round(1 + Math.pow(p.rate[0], 2) * 39));
+    const mix = p.mix[0];
+    for (let ch = 0; ch < out.length; ch++) {
+      const src = inp[ch] || inp[0], dst = out[ch];
+      if (!src) { dst.fill(0); continue; }
+      for (let i = 0; i < dst.length; i++) {
+        if (this.count[ch]++ % every === 0) this.hold[ch] = Math.round(src[i] * steps) / steps;
+        dst[i] = src[i] * (1 - mix) + this.hold[ch] * mix;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('fm-crush', FMCrush);`;
+let crushUrl = null;
 FMStudio.registerPlugin({
   id: 'bitcrush', name: 'Bit Crusher', category: 'Plugins',
-  params: [{ key: 'bits', label: 'Bits', min: 3, max: 12, def: 8, fmt: v => Math.round(v) + ' bit' }],
+  params: [
+    { key: 'bits', label: 'Bits', min: 1, max: 16, def: 6, fmt: v => Math.round(v) + ' bit' },
+    { key: 'rate', label: 'Crush', min: 0, max: 1, def: 0.4, fmt: v => Math.round(44100 / Math.max(1, Math.round(1 + v * v * 39))) + ' Hz' },
+    { key: 'mix', label: 'Mix', min: 0, max: 1, def: 1 }
+  ],
+  async load(ctx) {
+    crushUrl = crushUrl || URL.createObjectURL(new Blob([CRUSH_WORKLET], { type: 'text/javascript' }));
+    await ctx.audioWorklet.addModule(crushUrl);
+  },
   create(ctx, p) {
-    const input = ctx.createGain(), shaper = ctx.createWaveShaper(), output = ctx.createGain();
-    const curve = bits => { const n = 1024, c = new Float32Array(n), s = Math.pow(2, Math.round(bits) - 1); for (let i = 0; i < n; i++) { const x = i * 2 / n - 1; c[i] = Math.round(x * s) / s; } return c; };
-    shaper.curve = curve(p.bits);
-    input.connect(shaper).connect(output);
-    return { input, output, set(k, v) { if (k === 'bits') shaper.curve = curve(v); }, dispose() { disposeAll([input, shaper, output]); } };
+    const node = new AudioWorkletNode(ctx, 'fm-crush', { outputChannelCount: [2] });
+    const set = (k, v) => { const prm = node.parameters.get(k); if (prm) prm.value = k === 'bits' ? Math.round(v) : v; };
+    set('bits', p.bits); set('rate', p.rate == null ? 0.4 : p.rate); set('mix', p.mix == null ? 1 : p.mix);
+    return { input: node, output: node, set, dispose() { try { node.disconnect(); } catch (e) {} } };
   }
 });
 
@@ -234,7 +287,7 @@ FMStudio.registerPlugin({
 });
 
 FMStudio.registerPlugin({
-  id: 'wobble', name: 'Week 1 Wobble', category: 'Stream Drops',
+  id: 'wobble', name: 'FM Wobble Filter', category: 'Plugins',
   params: [
     { key: 'rate', label: 'Rate', min: 0.2, max: 12, def: 3, fmt: v => v.toFixed(1) + ' Hz' },
     { key: 'depth', label: 'Depth', min: 0, max: 1, def: 0.6 },
@@ -256,7 +309,7 @@ FMStudio.registerPlugin({
 });
 
 FMStudio.registerPlugin({
-  id: 'bit-vox', name: 'Chat Built Bit Vox', category: 'Stream Drops',
+  id: 'bit-vox', name: 'FM Bit Vox', category: 'Plugins',
   params: [{ key: 'bits', label: 'Bits', min: 3, max: 10, def: 6, fmt: v => Math.round(v) + ' bit' }, { key: 'focus', label: 'Focus', min: 0, max: 1, def: 0.5 }],
   create(ctx, p) {
     const input = ctx.createGain(), output = ctx.createGain(), shaper = ctx.createWaveShaper(), bp = ctx.createBiquadFilter();
@@ -277,14 +330,30 @@ FMStudio.registerChain({ id: 'clean-vocal', name: 'Clean Vocal Starter', categor
 /* ============================================================
    SYNTH PRESETS
 ============================================================ */
+/* FM Synth presets. shape morphs Smooth > Soft > Buzzy > Hollow; thick is unison;
+   bright and bite are the filter; move is how far the filter opens on each note;
+   wobble moves the filter in time. */
 const SYNTH_PRESETS = {
-  'Feelz Keys': { wave: 'triangle', wave2: 'sine', detune: 4, attack: 0.005, decay: 0.3, sustain: 0.4, release: 0.35, cutoff: 0.7, reso: 0.1, drive: 0, drop: 0 },
-  'Lead Saw': { wave: 'sawtooth', wave2: 'square', detune: 9, attack: 0.01, decay: 0.2, sustain: 0.6, release: 0.2, cutoff: 0.65, reso: 0.25, drive: 0.1, drop: 0 },
-  '808 Sub': { wave: 'sine', wave2: 'sine', detune: 0, attack: 0.003, decay: 0.8, sustain: 0.5, release: 0.4, cutoff: 0.35, reso: 0, drive: 0.45, drop: 0.15 },
-  'Pluck': { wave: 'square', wave2: 'triangle', detune: 6, attack: 0.002, decay: 0.15, sustain: 0, release: 0.15, cutoff: 0.55, reso: 0.3, drive: 0, drop: 0 },
-  'Soft Pad': { wave: 'sawtooth', wave2: 'triangle', detune: 12, attack: 0.4, decay: 0.5, sustain: 0.7, release: 1.0, cutoff: 0.4, reso: 0.1, drive: 0, drop: 0 },
-  'Log Drum': { wave: 'sine', wave2: 'triangle', detune: 0, attack: 0.002, decay: 0.35, sustain: 0, release: 0.2, cutoff: 0.5, reso: 0.4, drive: 0.3, drop: 0.5 }
+  'Feelz Keys': { shape: 0.3, thick: 0.15, sub: 0.1, noise: 0, cutoff: 0.62, reso: 0.1, move: 0.35, attack: 0.005, decay: 0.35, sustain: 0.4, release: 0.35, wobble: 0, wobbleRate: 0.3, drive: 0, drop: 0 },
+  'Lead Saw': { shape: 0.66, thick: 0.45, sub: 0.15, noise: 0, cutoff: 0.66, reso: 0.25, move: 0.3, attack: 0.01, decay: 0.25, sustain: 0.6, release: 0.2, wobble: 0, wobbleRate: 0.3, drive: 0.15, drop: 0 },
+  '808 Sub': { shape: 0, thick: 0, sub: 0, noise: 0, cutoff: 0.35, reso: 0, move: 0.1, attack: 0.003, decay: 0.8, sustain: 0.5, release: 0.4, wobble: 0, wobbleRate: 0.3, drive: 0.45, drop: 0.15 },
+  'Pluck': { shape: 0.9, thick: 0.25, sub: 0, noise: 0.03, cutoff: 0.5, reso: 0.3, move: 0.6, attack: 0.002, decay: 0.16, sustain: 0, release: 0.15, wobble: 0, wobbleRate: 0.3, drive: 0, drop: 0 },
+  'Soft Pad': { shape: 0.55, thick: 0.8, sub: 0.15, noise: 0.04, cutoff: 0.42, reso: 0.1, move: 0.15, attack: 0.45, decay: 0.5, sustain: 0.75, release: 1.2, wobble: 0.15, wobbleRate: 0.15, drive: 0, drop: 0 },
+  'Log Drum': { shape: 0.15, thick: 0, sub: 0.2, noise: 0, cutoff: 0.5, reso: 0.4, move: 0.5, attack: 0.002, decay: 0.35, sustain: 0, release: 0.2, wobble: 0, wobbleRate: 0.3, drive: 0.3, drop: 0.5 },
+  'Wobble Bass': { shape: 0.7, thick: 0.35, sub: 0.6, noise: 0, cutoff: 0.32, reso: 0.45, move: 0.1, attack: 0.005, decay: 0.3, sustain: 0.9, release: 0.15, wobble: 0.75, wobbleRate: 0.45, drive: 0.35, drop: 0 },
+  'Bright Bell': { shape: 0.45, thick: 0.2, sub: 0, noise: 0, cutoff: 0.85, reso: 0.15, move: 0.2, attack: 0.002, decay: 0.9, sustain: 0.1, release: 0.8, wobble: 0, wobbleRate: 0.3, drive: 0, drop: 0 },
+  'Air Lead': { shape: 0.95, thick: 0.6, sub: 0, noise: 0.12, cutoff: 0.6, reso: 0.2, move: 0.25, attack: 0.05, decay: 0.3, sustain: 0.7, release: 0.4, wobble: 0.1, wobbleRate: 0.6, drive: 0.1, drop: 0 }
 };
+/* Older projects stored wave names; they map onto the shape dial. */
+const WAVE_SHAPE = { sine: 0, triangle: 0.33, sawtooth: 0.66, square: 1 };
+function upgradeSynth(sy) {
+  if (!sy) return sy;
+  if (sy.shape == null) sy.shape = WAVE_SHAPE[sy.wave] != null ? WAVE_SHAPE[sy.wave] : 0.3;
+  if (sy.thick == null) sy.thick = Math.min(1, (sy.detune || 0) / 20);
+  const d = SYNTH_PRESETS['Feelz Keys'];
+  Object.keys(d).forEach(k => { if (sy[k] == null) sy[k] = d[k]; });
+  return sy;
+}
 
 /* ============================================================
    PROJECT MODEL
@@ -302,7 +371,7 @@ function newTrack(o) {
   const n = (project ? project.tracks.length : 0) + 1;
   return Object.assign({
     id: uid('t'), num: String(n).padStart(2, '0'), name: 'Track ' + n, group: 'Drums', type: 'drum',
-    color: TRACK_COLORS[(n - 1) % TRACK_COLORS.length], sound: 'kick', synth: null,
+    color: TRACK_COLORS[(n - 1) % TRACK_COLORS.length], sound: 'kick', synth: null, instrument: 'fm-synth', instParams: {}, wallpapers: {},
     vol: 0.8, pan: 0, muted: false, solo: false, fx: false, chain: [], sendRev: 0.3, sendDel: 0.2,
     bars: 4, view: 'normal', steps: mkSteps([]), notes: [], clips: [], auto: { vol: [], pan: [] }
   }, o);
@@ -310,7 +379,7 @@ function newTrack(o) {
 
 function blankProject(title) {
   return { v: 2, title: title || 'Untitled project', bpm: 124, beats: 4, swing: 0.12, patBars: 2, tempoMap: [],
-    master: { feel: 0.72, resonance: 0.2, pitch: 0.5, eq: 0.65, delayMix: 0.5, reverbMix: 0.5, stereo: 0.5, vol: 0.85 },
+    master: { feel: 0, feelV: 2, resonance: 0.2, pitch: 0.5, eq: 0.65, delayMix: 0.5, reverbMix: 0.5, stereo: 0.5, vol: 0.85 },
     tracks: [], samples: {} };
 }
 
@@ -378,6 +447,8 @@ function normalizeProject(p) {
   const d = blankProject(p.title);
   const out = Object.assign(d, p);
   out.master = Object.assign(blankProject().master, p.master || {});
+  // FEEL turns the sound down into the muffle as it goes up. Older projects stored the opposite.
+  if (p.master && p.master.feelV !== 2 && typeof p.master.feel === 'number') { out.master.feel = clamp(1 - p.master.feel, 0, 1); out.master.feelV = 2; }
   out.tempoMap = Array.isArray(p.tempoMap) ? p.tempoMap : [];
   out.samples = p.samples || {};
   out.tracks = (p.tracks || []).map(t => {
@@ -387,6 +458,9 @@ function normalizeProject(p) {
     tr.clips = (t.clips || []).map(c => Object.assign({ kind: tr.type === 'audio' ? 'audio' : 'pattern', offset: 0 }, c));
     tr.auto = Object.assign({ vol: [], pan: [] }, t.auto || {});
     if (tr.type === 'synth' && !tr.synth) tr.synth = Object.assign({ preset: 'Feelz Keys' }, SYNTH_PRESETS['Feelz Keys']);
+    if (tr.synth) upgradeSynth(tr.synth);
+    tr.instrument = tr.instrument || 'fm-synth';
+    tr.instParams = tr.instParams || {};
     return tr;
   });
   return out;
