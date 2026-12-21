@@ -189,9 +189,15 @@ function wireTrackRow(row, tr) {
   // Clips: select, drag, resize, split, delete
   lane.querySelectorAll('.pl-clip').forEach(el => wireClip(el, tr));
   // Audio drops onto this lane
-  lane.addEventListener('dragover', ev => { if (hasFiles(ev)) { ev.preventDefault(); lane.classList.add('lane-drop'); } });
+  lane.addEventListener('dragover', ev => { if (hasFiles(ev) || isItemDrag(ev)) { ev.preventDefault(); lane.classList.add('lane-drop'); } });
   lane.addEventListener('dragleave', () => lane.classList.remove('lane-drop'));
   lane.addEventListener('drop', ev => {
+    if (isItemDrag(ev)) {
+      ev.preventDefault(); ev.stopPropagation(); lane.classList.remove('lane-drop');
+      const r = lane.getBoundingClientRect(), it = itemRefs[ev.dataTransfer.getData('text/fm-item')];
+      if (it) dropExplorerItem(it, tr, clamp(snapBar((ev.clientX - r.left) / BAR_W, ev.altKey), 0, TOTAL_BARS - 1));
+      return;
+    }
     if (!hasFiles(ev)) return;
     ev.preventDefault(); ev.stopPropagation(); lane.classList.remove('lane-drop');
     const r = lane.getBoundingClientRect();
@@ -742,8 +748,10 @@ function wireUI() {
   $('importAudioBtn').addEventListener('click', () => $('audioFileInput').click());
   $('audioFileInput').addEventListener('change', ev => { importFiles(ev.target.files, null, state.cursorBar); ev.target.value = ''; });
   const tl = $('timelineScroll');
-  tl.addEventListener('dragover', ev => { if (hasFiles(ev)) ev.preventDefault(); });
-  tl.addEventListener('drop', ev => { if (!hasFiles(ev)) return; ev.preventDefault(); importFiles(ev.dataTransfer.files, null, state.cursorBar); });
+  tl.addEventListener('dragover', ev => { if (hasFiles(ev) || isItemDrag(ev)) ev.preventDefault(); });
+  tl.addEventListener('drop', ev => {
+    if (isItemDrag(ev)) { ev.preventDefault(); const it = itemRefs[ev.dataTransfer.getData('text/fm-item')]; const r = $('rulerBars').getBoundingClientRect(); if (it) dropExplorerItem(it, null, clamp(Math.floor((ev.clientX - r.left) / BAR_W), 0, TOTAL_BARS - 1)); return; }
+    if (!hasFiles(ev)) return; ev.preventDefault(); importFiles(ev.dataTransfer.files, null, state.cursorBar); });
 
   document.querySelectorAll('.cat-pill').forEach(p => p.addEventListener('click', () => {
     document.querySelectorAll('.cat-pill').forEach(x => x.classList.remove('active'));
@@ -802,7 +810,7 @@ function onKeyDown(ev) {
   if (ctrl && k === 's') { ev.preventDefault(); if (ev.shiftKey) saveCopy(); else saveToCloud(); return; }
   if (ctrl && k === 'z' && !ev.shiftKey) { ev.preventDefault(); undo(); return; }
   if (ctrl && (k === 'y' || (k === 'z' && ev.shiftKey))) { ev.preventDefault(); redo(); return; }
-  if (ctrl && k === 'r') { ev.preventDefault(); exportWav(); return; }
+  if (ctrl && k === 'r' && !ev.shiftKey) { ev.preventDefault(); exportWav(); return; } // Ctrl+Shift+R stays the browser's hard refresh
   if (ctrl && k === 'a') { ev.preventDefault(); selectAllClips(); return; }
   if (ctrl && k === 'c') { if (state.sel && state.sel.keys.length) { ev.preventDefault(); copySelection(); } else if (state.selClip) { ev.preventDefault(); copyClip(); } return; }
   if (ctrl && k === 'v') { if (state.clipboard) { ev.preventDefault(); if (state.clipboard.multi) pasteMulti(state.cursorBar); else pasteClip(); } return; }
