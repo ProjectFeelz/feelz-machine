@@ -193,6 +193,9 @@ FMStudio.registerPlugin({
 
 FMStudio.registerPlugin({
   id: 'eq3', type: 'EQ', name: 'Basic EQ', category: 'Plugins',
+  // The face draws this curve and lets you drag the points.
+  graph: { bands: p => [{ type: 'highpass', f: p.hpf, q: 0.707 }, { type: 'lowshelf', f: 120, g: p.low }, { type: 'peaking', f: p.midf, g: p.mid, q: 0.9 }, { type: 'highshelf', f: 8000, g: p.high }],
+    nodes: [{ f: 'hpf', label: 'CUT' }, { f: 120, g: 'low', label: 'LOW' }, { f: 'midf', g: 'mid', label: 'MID' }, { f: 8000, g: 'high', label: 'HIGH' }] },
   params: [
     { key: 'low', label: 'Low (120 Hz)', min: -12, max: 12, def: 0, fmt: v => v.toFixed(1) + ' dB' },
     { key: 'mid', label: 'Mid', min: -12, max: 12, def: 0, fmt: v => v.toFixed(1) + ' dB' },
@@ -415,7 +418,7 @@ function newTrack(o) {
   return Object.assign({
     id: uid('t'), num: String(n).padStart(2, '0'), name: 'Track ' + n, group: 'Drums', type: 'drum',
     color: TRACK_COLORS[(n - 1) % TRACK_COLORS.length], sound: 'kick', synth: null, instrument: 'fm-synth', instParams: {}, wallpapers: {},
-    vol: 0.8, pan: 0, muted: false, solo: false, fx: false, chain: [], sendRev: 0.3, sendDel: 0.2,
+    vol: 0.8, pan: 0, muted: false, solo: false, fx: false, chain: [], sendRev: 0.15, sendDel: 0,
     bars: 4, view: 'normal', steps: mkSteps([]), notes: [], clips: [], auto: { vol: [], pan: [] }, lanes: [], lanesOpen: true, arm: false
   }, o);
 }

@@ -82,31 +82,38 @@
         <div class="menu-wrap">
           <button class="action-btn hide-sm" id="jamBtn" title="Make a beat with up to 3 other producers at the same time, with voice">Jam</button>
           <button class="action-btn" id="fileBtn">Project &#9662;</button>
-          <div class="drop-menu" id="fileMenu">
+          <div class="drop-menu file-menu" id="fileMenu">
             <button data-f="new">New project</button>
+            <button data-f="templates">New from a template</button>
             <button data-f="open">Open from cloud</button>
             <button data-f="save">Save to cloud <span class="kbd">Ctrl+S</span></button>
             <button data-f="saveas">Save a copy</button>
             <button data-f="share">Share link</button>
             <hr />
-            <button data-f="templates">Templates</button>
-            <button data-f="tempo">Tempo changes</button>
-            <button data-f="import">Import audio</button>
-            <button data-f="folder">Import or link a sample folder</button>
-            <hr />
-            <button data-f="export">Export WAV <span class="pro-tag">PRO</span></button>
-            <button data-f="stems">Export stems <span class="pro-tag">PRO</span></button>
-            <button data-f="savefile">Save project file <span class="pro-tag">PRO</span></button>
-            <button data-f="openfile">Open project file <span class="pro-tag">PRO</span></button>
-            <hr />
-            <button data-f="install" class="install-btn" id="installMenuBtn" hidden>Install FM Studio</button>
-            <button data-f="stats" title="Your plays, listeners and releases on Feelz Machine">My stats on Feelz Machine</button>
-            <button data-f="audio" title="Sample rate, bit depth, your audio interface and MIDI keyboard">Audio settings</button>
-            <button data-f="submit" class="pop" title="Share your sound packs with every producer in FM Studio">Submit your sounds <span class="pro-tag">PRO</span></button>
-            <button data-f="gallery" class="pg-item" title="Search Plugin Gallery without leaving FM Studio"><img class="pg-ico" src="https://www.projectfeelz.com/logo.png" alt="" width="16" height="16">Find plugins on Plugin Gallery</button>
-            <button data-f="bug">Report a bug or idea</button>
-            <button data-f="side">Move the Track Explorer</button>
-            <button data-f="theme">Light / dark theme</button>
+            <div class="sub-wrap"><button class="sub-trig" type="button">Import <span class="sub-arr">&#9656;</span></button><div class="sub-menu">
+              <button data-f="import">Import audio</button>
+              <button data-f="folder">Import or link a sample folder</button>
+              <button data-f="openfile">Open project file <span class="pro-tag">PRO</span></button>
+            </div></div>
+            <div class="sub-wrap"><button class="sub-trig" type="button">Export <span class="sub-arr">&#9656;</span></button><div class="sub-menu">
+              <button data-f="export">Export WAV <span class="pro-tag">PRO</span></button>
+              <button data-f="stems">Export stems <span class="pro-tag">PRO</span></button>
+              <button data-f="savefile">Save project file <span class="pro-tag">PRO</span></button>
+            </div></div>
+            <div class="sub-wrap"><button class="sub-trig" type="button">Studio settings <span class="sub-arr">&#9656;</span></button><div class="sub-menu">
+              <button data-f="tempo">Tempo changes</button>
+              <button data-f="audio" title="Sample rate, bit depth, your audio interface">Audio settings</button>
+              <button data-f="midi" title="Map your controller's pads and buttons">MIDI controller and pads</button>
+              <button data-f="side">Move the Track Explorer</button>
+              <button data-f="theme">Light / dark theme</button>
+              <button data-f="install" class="install-btn" id="installMenuBtn" hidden>Install FM Studio</button>
+            </div></div>
+            <div class="sub-wrap"><button class="sub-trig" type="button">Feelz Machine <span class="sub-arr">&#9656;</span></button><div class="sub-menu">
+              <button data-f="stats" title="Your plays, listeners and releases on Feelz Machine">My stats</button>
+              <button data-f="submit" class="pop" title="Share your sound packs with every producer in FM Studio">Submit your sounds <span class="pro-tag">PRO</span></button>
+              <button data-f="gallery" class="pg-item" title="Search Plugin Gallery without leaving FM Studio"><img class="pg-ico" src="https://www.projectfeelz.com/logo.png" alt="" width="16" height="16">Find plugins on Plugin Gallery</button>
+              <button data-f="bug">Report a bug or idea</button>
+            </div></div>
           </div>
         </div>
         <button class="action-btn go-pro" id="goProBtn" hidden>Go&nbsp;Pro</button>
@@ -144,6 +151,7 @@
           <input type="text" id="sampleSearch" placeholder="Search sounds, loops and plugins..." />
         </div>
         <div class="sample-list" id="sampleList"></div>
+        <div class="ex-preview" id="exPreview"></div>
       </aside>
 
       <section class="timeline-area">

@@ -42,7 +42,7 @@ function showDock(id, trackId) {
     dockBase.openPianoRoll(s.id);
   } else if (id === 'mixer') { openPanel('mixerPanel'); renderMixer(); }
   else if (id === 'pads') { openPanel('padsPanel'); renderPadsPanel(); }
-  else if (id === 'chop') { openPanel('chopPanel'); }
+  else if (id === 'chop') { openPanel('chopPanel'); if (typeof renderChopEmpty === 'function') renderChopEmpty(); }
   syncDockButtons();
 }
 function closeDock() { DOCK_TABS.forEach(hideDockEl); syncDockButtons(); }

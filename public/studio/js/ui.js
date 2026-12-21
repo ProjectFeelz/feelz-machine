@@ -445,7 +445,7 @@ function renderChannelRack() {
       const pads = [];
       for (let i = 0; i < count; i++) {
         const idx = first * spb + i;
-        pads.push('<button class="step-pad' + (tr.steps[idx] ? ' active' : '') + (i > 0 && i % 4 === 0 ? ' beat-start' : '') + '" data-step="' + i + '" aria-label="' + esc(tr.name) + ' step ' + (idx + 1) + '"></button>');
+        pads.push('<button class="step-pad g' + (Math.floor(i / 4) % 2) + (tr.steps[idx] ? ' active' : '') + (i > 0 && i % 4 === 0 ? ' beat-start' : '') + '" data-step="' + i + '" aria-label="' + esc(tr.name) + ' step ' + (idx + 1) + '"></button>');
       }
       grid = '<div class="steps-grid' + (wide ? ' wide' : '') + '" style="grid-template-columns:repeat(' + count + ',1fr)">' + pads.join('') + '</div>';
     }
@@ -753,6 +753,9 @@ function wireUI() {
   $('crAddChannelBtn').addEventListener('click', ev => { ev.stopPropagation(); openAddTrack(); });
   menu.addEventListener('click', ev => { const b = ev.target.closest('button'); if (!b) return; menu.classList.remove('open'); addByKind(b.dataset.k, b); });
   $('sidebarAddTrack').addEventListener('click', ev => { ev.stopPropagation(); openAddTrack(); });
+  // Double-click empty space in the playlist or the Channel Rack: add a track.
+  $('tracksContainer').addEventListener('dblclick', ev => { if (ev.target === $('tracksContainer')) openAddTrack(); });
+  $('crBody').addEventListener('dblclick', ev => { if (ev.target === $('crBody') || ev.target.classList.contains('list-empty')) openAddTrack(); });
   document.addEventListener('click', ev => { if (!ev.target.closest('.menu-wrap') && !ev.target.closest('.add-menu-wrap') && !ev.target.closest('#sidebarAddTrack')) document.querySelectorAll('.drop-menu.open:not(.ctx-menu), .pop-menu.open').forEach(m => m.classList.remove('open')); });
 
   $('importAudioBtn').addEventListener('click', () => $('audioFileInput').click());
@@ -816,6 +819,14 @@ function onKeyDown(ev) {
   if (ev.key === 'F9') { ev.preventDefault(); toggleMixer(); return; }
   if (ev.key === 'F10') { ev.preventDefault(); const c = currentDock(); if (c && c.id === 'pads') closeDock(); else showDock('pads'); return; }
   if (ev.key === 'F11') { ev.preventDefault(); const c = currentDock(); if (c && c.id === 'chop') closeDock(); else showDock('chop'); return; }
+  // Escape closes whatever is on top: a window, then a menu, then a plugin face.
+  if (ev.key === 'Escape') {
+    const modal = Array.from(document.querySelectorAll('.modal-backdrop.open')).pop();
+    if (modal) { modal.classList.remove('open'); if (typeof midiLearn !== 'undefined') midiLearn.on = false; ev.preventDefault(); return; }
+    const menu = document.querySelector('.drop-menu.open, .ctx-menu');
+    if (menu) { document.querySelectorAll('.drop-menu.open').forEach(m => m.classList.remove('open')); document.querySelectorAll('.ctx-menu').forEach(m => m.remove()); ev.preventDefault(); return; }
+    if (isPanelOpen('facePanel') && !state.sel) { closePanel('facePanel'); ev.preventDefault(); return; }
+  }
   if (typingTarget(ev.target)) return;
   if (ctrl && k === 's') { ev.preventDefault(); if (ev.shiftKey) saveCopy(); else saveToCloud(); return; }
   if (ctrl && k === 'z' && !ev.shiftKey) { ev.preventDefault(); undo(); return; }
@@ -845,7 +856,7 @@ function onKeyDown(ev) {
     return;
   }
   const pad = PAD_DEFS.find(p => p.key.toLowerCase() === k);
-  if (pad) hitPad(PAD_DEFS.indexOf(pad), 0.85);
+  if (pad) hitPad(PAD_DEFS.indexOf(pad) + (typeof padUi !== 'undefined' ? padUi.page * 16 : 0), 0.85);
 }
 function onKeyUp(ev) {
   const k = ev.key.toLowerCase();

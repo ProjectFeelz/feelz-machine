@@ -58,7 +58,7 @@ function mixStrip(tr) {
     '<div class="mx2-db" data-db="' + id + '">' + dbOf(vol) + ' dB</div>';
   if (!isM) {
     const kn = d.querySelector('.mx2-knobs');
-    [['Pan', 'pan', -1, 1, 0, 'pan'], ['Space', 'sendRev', 0, 1, 0.3, ''], ['Delay', 'sendDel', 0, 1, 0.2, '']].forEach(([lbl, key, mn, mx, df, cls]) => {
+    [['Pan', 'pan', -1, 1, 0, 'pan'], ['Space', 'sendRev', 0, 1, 0.15, ''], ['Delay', 'sendDel', 0, 1, 0, '']].forEach(([lbl, key, mn, mx, df, cls]) => {
       const w = document.createElement('div'); w.className = 'mx2-k';
       w.appendChild(miniKnob({ value: tr[key], min: mn, max: mx, def: df, cls, auto: autoAttr(id, 'mix', key), title: lbl === 'Space' ? 'How much of this channel goes into the master Space (reverb)' : lbl === 'Delay' ? 'How much of this channel goes into the master Delay' : 'Pan: left or right', onStart: commit, onInput: v => { tr[key] = key === 'pan' && Math.abs(v) < 0.04 ? 0 : v; if (live) applyStripMix(live.e, tr); markDirty(); } }));
       w.insertAdjacentHTML('beforeend', '<span>' + lbl + '</span>'); kn.appendChild(w);
@@ -86,7 +86,7 @@ function masterSlotClick(b) {
   const mc = project.masterChain = project.masterChain || [];
   const rebuild = () => { if (live) buildMasterChain(live.e); renderMixer(); };
   if (b.dataset.add) {
-    const items = FMStudio.listPlugins().map(p => ({ label: (p.type || 'Effect') + ': ' + p.name, run: () => { commit(); mc.push({ uid: uid('f'), plugin: p.id, params: {}, enabled: true }); rebuild(); } }));
+    const items = FMStudio.listPlugins().map(p => ({ label: (p.type || 'Effect') + ': ' + p.name, run: () => { commit(); mc.push({ uid: uid('f'), plugin: p.id, params: {}, enabled: true }); rebuild(); openFace({ kind: 'mfx', index: mc.length - 1 }); } }));
     items.push({ sep: true }, { label: 'Find plugins on Plugin Gallery', icon: pgIcon(), run: () => openGallery() });
     const r = b.getBoundingClientRect(); openCtxMenu(r.left, r.bottom + 4, items).classList.add('scroll'); return;
   }

@@ -9,8 +9,8 @@
 const MIX_TARGETS = {
   vol: { label: 'Volume', min: 0, max: 1.2, def: 0.8 },
   pan: { label: 'Pan', min: -1, max: 1, def: 0 },
-  sendRev: { label: 'Reverb send', min: 0, max: 1, def: 0.3 },
-  sendDel: { label: 'Delay send', min: 0, max: 1, def: 0.2 },
+  sendRev: { label: 'Space send', min: 0, max: 1, def: 0.15 },
+  sendDel: { label: 'Delay send', min: 0, max: 1, def: 0 },
   feel: { label: 'FEEL', min: 0, max: 1, def: 0 },
   crush: { label: 'Bitcrush', min: 0, max: 1, def: 0 },
   sat: { label: 'Saturation', min: 0, max: 1, def: 0 }

@@ -57,6 +57,7 @@ async function renderLoop(def) {
 let previewSrc = null;
 function stopPreview() { if (previewSrc) { try { previewSrc.stop(); } catch (e) {} previewSrc = null; } }
 function previewBuffer(buf) {
+  if (typeof exPrev !== 'undefined' && exPrev.it) { exPrev.buf = buf; drawExWave(); }
   const e = ensureAudio(); stopPreview();
   const src = e.ctx.createBufferSource(); src.buffer = buf; src.connect(e.master); src.start(); previewSrc = src;
 }
@@ -189,6 +190,7 @@ function itemActions(it) {
 }
 async function itemPrimary(it, row) {
   row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 240);
+  exPrev.it = it; exPrev.buf = null; renderExPreview();
   if (it.kind === 'sound') firePad(it.s.sound);
   else if (it.kind === 'preset') previewPackPreset(it.pk, it.pr);
   else if (it.kind === 'local') previewLocal(it);
@@ -309,6 +311,7 @@ function wireExplorer() {
     if (a) itemAction(it, a.dataset.x); else itemPrimary(it, row);
   });
   $('soundFileInput').addEventListener('change', ev => { uploadMySounds(ev.target.files); ev.target.value = ''; });
+  wireExPreview();
   // Drag anything from the explorer into the playlist or the Channel Rack.
   list.addEventListener('dragstart', ev => {
     const row = ev.target.closest && ev.target.closest('.xi'); if (!row) return;
@@ -405,4 +408,44 @@ async function dropExplorerItem(it, tr, bar) {
     const t = project.tracks[project.tracks.length - 1]; if (t) state.selected = t.id;
     showToast(project.samples[id].name + ' added at bar ' + (bar + 1));
   } catch (e) { console.warn(e); showToast('That sound could not be added'); }
+}
+
+/* The preview card pinned to the bottom of the Track Explorer. The list scrolls behind it. */
+const exPrev = { it: null, buf: null };
+function exThumb(it) {
+  let url = '', color = '#8AA82C', label = '';
+  if (it.kind === 'preset' && it.pk) { url = it.pk.cover ? 'library/' + it.pk.dir + '/' + it.pk.cover : ''; color = it.pk.color || color; }
+  else if (it.kind === 'comm' && it.pk) url = COMMUNITY.urls[it.pk.cover_path] || '';
+  const ic = { sound: '<path d="M8 34V14M16 38V10M24 30V18M32 36V12M40 28V20"/>', loop: '<path d="M10 24a14 14 0 0 1 24-10l4-4v12H26l5-5a9 9 0 1 0 2 9"/>', local: '<path d="M8 12h12l4 5h16v21H8z"/>', inst: '<rect x="6" y="12" width="36" height="24" rx="3"/><path d="M15 12v14M24 12v14M33 12v14"/>', plugin: '<circle cx="24" cy="24" r="12"/><path d="M24 12v8"/>', chain: '<path d="M18 30l12-12M14 22l-4 4a6 6 0 0 0 8 8l4-4M34 26l4-4a6 6 0 0 0-8-8l-4 4"/>' };
+  const cols = { sound: '#00E5FF', loop: '#8AA82C', local: '#FF9F0A', mine: '#A855F7', comm: '#14B8A6', audio: '#3B82F6', inst: '#A855F7', plugin: '#3B82F6', chain: '#14B8A6', preset: '#A855F7' };
+  color = url ? color : (cols[it.kind] || color);
+  const icon = ic[it.kind] || ic.sound;
+  return '<div class="exp-thumb" style="--c:' + color + (url ? ';background-image:url(\'' + url.replace(/'/g, '%27') + '\')' : '') + '">' + (url ? '' : '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">' + icon + '</svg>') + '</div>';
+}
+function renderExPreview() {
+  const box = $('exPreview'); if (!box) return;
+  const it = exPrev.it;
+  if (!it) { box.innerHTML = '<div class="exp-empty"><svg viewBox="0 0 48 48" width="28" height="28" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M8 26h5l3-9 4 18 4-24 4 28 4-16 3 7h5"/></svg><span>Click a sound to hear it here. Drag it into the playlist, a channel, the Chopper or a pad.</span></div>'; return; }
+  const [name, meta] = itemText(it);
+  box.innerHTML = exThumb(it) + '<div class="exp-info"><b title="' + esc(name) + '">' + esc(name) + '</b><small>' + esc(meta || '') + '</small><canvas id="exWave" class="exp-wave"></canvas><div class="exp-acts"><button class="exp-play" id="exPlay" title="Play">&#9654;</button><button class="exp-play stop" id="exStop" title="Stop">&#9632;</button><span class="xacts">' + itemActions(it) + '</span></div></div>';
+  box.draggable = true;
+  $('exPlay').onclick = () => { const k = 'i' + (window.__xi = (window.__xi || 0) + 1); itemRefs[k] = it; itemPrimary(it, box); };
+  $('exStop').onclick = () => { stopAllPreviews(); };
+  box.querySelectorAll('[data-x]').forEach(a => a.onclick = () => itemAction(it, a.dataset.x));
+  drawExWave();
+}
+function drawExWave() {
+  const cv = $('exWave'); if (!cv) return;
+  const buf = exPrev.buf, w = cv.clientWidth || 160, h = cv.clientHeight || 26;
+  cv.width = w * devicePixelRatio; cv.height = h * devicePixelRatio;
+  const g = cv.getContext('2d'); g.scale(devicePixelRatio, devicePixelRatio); g.clearRect(0, 0, w, h);
+  if (!buf) { g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(0, h / 2, w, 1); return; }
+  const d = buf.getChannelData(0), per = Math.max(1, Math.floor(d.length / w));
+  g.fillStyle = getComputedStyle($('exPreview')).getPropertyValue('--fm-lime') || '#8AA82C';
+  for (let x = 0; x < w; x++) { let mx = 0; for (let j = x * per, e = Math.min(d.length, j + per); j < e; j += 8) { const a = Math.abs(d[j]); if (a > mx) mx = a; } g.fillRect(x, h / 2 - mx * h / 2, 1, Math.max(1, mx * h)); }
+}
+function wireExPreview() {
+  const box = $('exPreview'); if (!box) return;
+  box.addEventListener('dragstart', ev => { if (!exPrev.it) { ev.preventDefault(); return; } const k = 'i' + (window.__xi = (window.__xi || 0) + 1); itemRefs[k] = exPrev.it; ev.dataTransfer.setData('text/fm-item', k); ev.dataTransfer.effectAllowed = 'copy'; });
+  renderExPreview();
 }

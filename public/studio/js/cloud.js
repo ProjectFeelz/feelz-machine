@@ -31,6 +31,8 @@ function openInApp(url, title, onClose) {
   $('inappTitle').textContent = title || 'Feelz Machine';
   $('inappIframe').src = url + (url.includes('?') ? '&' : '?') + 'embed=studio';
   inappOnClose = onClose || refreshAccess;
+  // Always on top of whatever opened it (Plugin Gallery, Pro page): closing it goes back there.
+  document.body.appendChild($('inappModal'));
   $('inappModal').classList.add('open');
 }
 function closeInApp() {
@@ -489,16 +491,19 @@ function registerServiceWorker() {
 ============================================================ */
 function wireCloudUI() {
   $('fileBtn').addEventListener('click', ev => { ev.stopPropagation(); $('fileMenu').classList.toggle('open'); });
+  // Second layer: tap or hover a group to open it.
+  $('fileMenu').querySelectorAll('.sub-trig').forEach(t => t.addEventListener('click', ev => { ev.stopPropagation(); const w = t.parentElement, was = w.classList.contains('open'); $('fileMenu').querySelectorAll('.sub-wrap.open').forEach(x => x.classList.remove('open')); w.classList.toggle('open', !was); }));
   $('fileMenu').addEventListener('click', ev => {
     const b = ev.target.closest('[data-f]'); if (!b) return;
-    $('fileMenu').classList.remove('open');
+    $('fileMenu').classList.remove('open'); $('fileMenu').querySelectorAll('.sub-wrap.open').forEach(x => x.classList.remove('open'));
     const f = b.dataset.f;
     if (f === 'new') newProject();
     else if (f === 'open') openProjects('cloud');
     else if (f === 'save') saveToCloud();
     else if (f === 'saveas') saveCopy();
     else if (f === 'share') shareProject();
-    else if (f === 'templates') openProjects('templates');
+    else if (f === 'templates') openTemplateCards();
+    else if (f === 'midi') openMidiSettings();
     else if (f === 'tempo') { renderTempoList(); $('tempoModal').classList.add('open'); }
     else if (f === 'import') $('audioFileInput').click();
     else if (f === 'export') exportWav();
@@ -624,3 +629,16 @@ async function tryBuild(id) {
   else if (qs.get('p') && state.access.signed_in) await openCloudProject(qs.get('p'));
   if (qs.get('builds') === '1') $('buildsBtn').click();
 })();
+
+/* New from a template: the templates as big cards, like Add a track. */
+function openTemplateCards() {
+  let m = $('tplModal');
+  if (!m) { m = document.createElement('div'); m.id = 'tplModal'; m.className = 'modal-backdrop'; document.body.appendChild(m); m.addEventListener('click', ev => { if (ev.target === m) m.classList.remove('open'); }); }
+  const look = { starter: ['#8AA82C', '124'], trap: ['#A855F7', '140'], amapiano: ['#14B8A6', '113'], boombap: ['#FF9F0A', '90'], house: ['#3B82F6', '124'] };
+  m.innerHTML = '<div class="modal at-modal" role="dialog" aria-label="New from a template"><div class="modal-head"><h3>New from a template</h3><button class="mini-btn" data-x aria-label="Close">&#10005;</button></div><div class="at-grid">' +
+    Object.keys(TEMPLATES).map(k => { const [c, bpm] = look[k] || ['#00E5FF', '']; return '<button class="at-card tpl" style="--c:' + c + '" data-tpl="' + k + '"><span class="tpl-bpm">' + bpm + '<small>BPM</small></span><b>' + esc(TEMPLATES[k].name) + '</b><small>' + esc(TEMPLATES[k].sub) + '</small></button>'; }).join('') +
+    '</div><p class="fx-note">Your current project stays saved in the cloud if you saved it. Unsaved changes will ask first.</p></div>';
+  m.querySelector('[data-x]').onclick = () => m.classList.remove('open');
+  m.querySelectorAll('[data-tpl]').forEach(b => b.onclick = () => { if (!confirmDiscard()) return; setProject(TEMPLATES[b.dataset.tpl].build()); m.classList.remove('open'); showToast(TEMPLATES[b.dataset.tpl].name + ' is ready'); });
+  m.classList.add('open');
+}

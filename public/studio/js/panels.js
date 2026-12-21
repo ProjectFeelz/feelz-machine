@@ -164,28 +164,59 @@ function fillMidiSelect() {
   const list = midiInputs();
   sel.innerHTML = '<option value="">MIDI: off</option>' + list.map(i => '<option value="' + esc(i.id) + '"' + (midiIn && midiIn.id === i.id ? ' selected' : '') + '>' + esc(i.name) + '</option>').join('') + (midiAccess ? '' : '<option value="__ask">Connect a keyboard...</option>');
 }
-function useMidiInput(input) {
-  midiInputs().forEach(i => { i.onmidimessage = null; });
-  midiIn = input || null; ccMap.clear();
-  if (midiIn) { midiIn.onmidimessage = onMidi; try { localStorage.setItem('fm-midi-in', midiIn.name); } catch (e) {} }
+/* Every connected controller is heard at once (an FLkey's two ports, an FL Studio Fire, a pad
+   controller beside your keys). The dropdown only picks which one plays the instrument keys. */
+let midiOff = false;
+function useMidiInput(input, off) {
+  midiIn = input || null; ccMap.clear(); midiOff = !!off;
+  midiInputs().forEach(i => { i.onmidimessage = off ? null : ev => onMidi(ev, i); });
+  if (midiIn) { try { localStorage.setItem('fm-midi-in', midiIn.name); } catch (e) {} }
   fillMidiSelect();
+}
+/* Pad maps, saved per controller on this device: which note or button is which pad, and
+   which buttons flip the pad page. Learned by hitting them, so any controller works. */
+const MIDI_MAPS = (() => { try { return JSON.parse(localStorage.getItem('fm-padmaps') || '{}'); } catch (e) { return {}; } })();
+const midiLearn = { on: false, step: 0, device: '' };
+function saveMidiMaps() { try { localStorage.setItem('fm-padmaps', JSON.stringify(MIDI_MAPS)); } catch (e) {} }
+function devKey(input) { return (input && input.name || 'MIDI').replace(/\s*(MIDIIN\d|MIDI|DAW|\d+)\s*$/i, '').trim() || 'MIDI'; }
+function midiEventKey(cmd, ch, d1) { return (cmd === 0xb0 ? 'cc' : 'n') + ':' + ch + ':' + d1; }
+function learnMidi(cmd, ch, d1, input) {
+  const dk = devKey(input), map = MIDI_MAPS[dk] = MIDI_MAPS[dk] || { pads: {} }, key = midiEventKey(cmd, ch, d1);
+  if (midiLearn.step < 16) { Object.keys(map.pads).forEach(k => { if (map.pads[k] === midiLearn.step) delete map.pads[k]; }); map.pads[key] = midiLearn.step; hitPad(padUi.page * 16 + midiLearn.step, 0.8); midiLearn.step++; }
+  else if (midiLearn.step === 16) { map.next = key; midiLearn.step++; }
+  else if (midiLearn.step === 17) { map.prev = key; midiLearn.step++; }
+  midiLearn.device = dk; saveMidiMaps();
+  if (midiLearn.step > 17) { midiLearn.on = false; showToast('Pads mapped for ' + dk); }
+  renderMidiLearn();
 }
 async function connectMidi(auto) {
   if (!navigator.requestMIDIAccess) { if (!auto) showToast('This browser cannot use MIDI keyboards. Try Chrome or Edge.'); return; }
   try {
     midiAccess = midiAccess || await navigator.requestMIDIAccess();
-    midiAccess.onstatechange = () => { if (!midiIn || midiIn.state === 'disconnected') useMidiInput(preferredInput(midiInputs())); else fillMidiSelect(); };
+    midiAccess.onstatechange = () => { if (midiOff) { fillMidiSelect(); return; } useMidiInput(!midiIn || midiIn.state === 'disconnected' ? preferredInput(midiInputs()) : midiIn); renderMidiLearn(); };
     const pick = preferredInput(midiInputs());
     useMidiInput(pick);
     if (!auto) showToast(pick ? 'Playing from ' + pick.name : 'No MIDI keyboard found. Plug it in, then pick it here.');
   } catch (err) { if (!auto) showToast('MIDI access was not allowed'); }
 }
-function onMidi(msg) {
+function onMidi(msg, input) {
   const [st, d1, d2] = msg.data, cmd = st & 0xf0, ch = st & 0x0f;
+  if (cmd !== 0x80 && cmd !== 0x90 && cmd !== 0xb0) return;
+  const press = (cmd === 0x90 && d2 > 0) || (cmd === 0xb0 && d2 > 0);
+  if (midiLearn.on) { if (press) learnMidi(cmd, ch, d1, input); return; }
+  const map = MIDI_MAPS[devKey(input)], key = midiEventKey(cmd, ch, d1);
+  if (map) {
+    if (map.next === key) { if (press) setPadPage(padUi.page + 1); return; }
+    if (map.prev === key) { if (press) setPadPage(padUi.page - 1); return; }
+    if (map.pads && key in map.pads) { if (press && cmd === 0x90) hitPad(padUi.page * 16 + map.pads[key], d2 / 127); return; }
+    if (cmd !== 0xb0 && map.pads && ('n:' + ch + ':' + d1) in map.pads) return;
+  }
+  // No map yet: the General MIDI drum channel (10) plays the pads from note 36 (C1), page by page.
   if (ch === 9 && (cmd === 0x90 || cmd === 0x80)) {
-    if (cmd === 0x90 && d2 > 0 && PAD_DEFS[d1 - 36]) hitPad(d1 - 36, d2 / 127);
+    if (cmd === 0x90 && d2 > 0 && d1 >= 36 && d1 < 36 + PAD_TOTAL) hitPad(d1 - 36 < 16 ? padUi.page * 16 + (d1 - 36) : d1 - 36, d2 / 127);
     return;
   }
+  if (input && midiIn && input !== midiIn && (cmd === 0x90 || cmd === 0x80)) { /* keys come from the picked keyboard; other devices still play their own notes */ }
   const tr = armedSynth() || trackById(state.pianoTrack) || (trackById(state.selected) && trackById(state.selected).type === 'synth' ? trackById(state.selected) : synthTracks()[0]);
   if (cmd === 0x90 && d2 > 0) { liveNoteOn(tr, d1, d2 / 127); recordLiveNote(d1, d2 / 127); }
   else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) { liveNoteOff(d1); recordLiveNoteOff(d1); }
@@ -210,7 +241,7 @@ function wireMidi() {
   sel.addEventListener('focus', () => { if (!midiAccess) connectMidi(true).then(fillMidiSelect); });
   sel.addEventListener('change', () => {
     if (sel.value === '__ask') { connectMidi(false); return; }
-    useMidiInput(midiInputs().find(i => i.id === sel.value) || null);
+    useMidiInput(midiInputs().find(i => i.id === sel.value) || null, !sel.value);
     showToast(midiIn ? 'Playing from ' + midiIn.name : 'MIDI off');
   });
   fillMidiSelect();
@@ -230,14 +261,16 @@ function openFxPanel(id) { state.fxTrack = id; $('fxPanel').classList.add('open'
 function closeFxPanel() { $('fxPanel').classList.remove('open'); state.fxTrack = null; }
 function addPluginToTrack(tr, pluginId, quiet) {
   commit(); tr.chain.push({ uid: uid('f'), plugin: pluginId, params: {}, enabled: true }); tr.fx = true;
-  refreshStrip(tr); renderPlaylist(); if (!quiet && !isPanelOpen('mixerPanel')) openFxPanel(tr.id);
+  refreshStrip(tr); renderPlaylist();
+  // The plugin opens straight away. The only extra step is closing it.
+  if (!quiet) setTimeout(() => openFace({ kind: 'fx', trackId: tr.id, index: tr.chain.length - 1 }), 0);
   showToast('Added ' + FMStudio.getPlugin(pluginId).name + ' to TRK ' + tr.num);
 }
 function addChainToTrack(tr, chainId) {
   const ch = FMStudio.getChain(chainId); if (!ch) return;
-  commit();
+  commit(); const n0 = tr.chain.length;
   ch.steps.forEach(s => { if (FMStudio.getPlugin(s.plugin)) tr.chain.push({ uid: uid('f'), plugin: s.plugin, params: Object.assign({}, s.params), enabled: true }); });
-  tr.fx = true; refreshStrip(tr); renderPlaylist(); openFxPanel(tr.id);
+  tr.fx = true; refreshStrip(tr); renderPlaylist(); if (tr.chain.length > n0) setTimeout(() => openFace({ kind: 'fx', trackId: tr.id, index: n0 }), 0);
   if (ch.remoteId && typeof chainUsed === 'function') chainUsed(ch.remoteId);
   showToast('Added "' + ch.name + '" to TRK ' + tr.num);
 }
@@ -401,4 +434,32 @@ function wireHelp() {
   document.querySelectorAll('#helpTabs .tab').forEach(t => t.addEventListener('click', () => openHelp(t.dataset.htab)));
   $('mixerToggleBtn').addEventListener('click', toggleMixer);
   new MutationObserver(() => $('mixerToggleBtn').classList.toggle('active', isPanelOpen('mixerPanel'))).observe($('mixerPanel'), { attributes: true, attributeFilter: ['class'] });
+}
+
+/* MIDI controller and pads: what is connected, and the pad map wizard. */
+function openMidiSettings() {
+  let m = $('midiModal');
+  if (!m) { m = document.createElement('div'); m.id = 'midiModal'; m.className = 'modal-backdrop'; document.body.appendChild(m); m.addEventListener('click', ev => { if (ev.target === m) { midiLearn.on = false; m.classList.remove('open'); } }); }
+  m.classList.add('open');
+  if (!midiAccess) connectMidi(true).then(() => renderMidiLearn());
+  renderMidiLearn();
+}
+function renderMidiLearn() {
+  const m = $('midiModal'); if (!m || !m.classList.contains('open')) return;
+  const ins = midiInputs(), names = [...new Set(ins.map(devKey))];
+  const L = midiLearn, base = padUi.page * 16;
+  const step = !L.on ? '' : L.step < 16 ? 'Hit the pad on your controller for <b>pad ' + (L.step + 1) + '</b> (it lights up below).' : L.step === 16 ? 'Press the button you want for <b>next pad page</b> (or Skip).' : 'Press the button you want for <b>previous pad page</b> (or Skip).';
+  m.innerHTML = '<div class="modal midi-modal" role="dialog" aria-label="MIDI controller"><div class="modal-head"><h3>MIDI controller and pads</h3><button class="mini-btn" data-x aria-label="Close">&#10005;</button></div>' +
+    '<div class="midi-devs">' + (ins.length ? ins.map(i => '<span class="midi-dev' + (i.state === 'connected' ? ' on' : '') + '"><i></i>' + esc(i.name) + (MIDI_MAPS[devKey(i)] ? ' <em>mapped</em>' : '') + '</span>').join('') : '<span class="fx-note">' + (midiAccess ? 'No controller found. Plug it in and it shows up here.' : 'Allow MIDI to see your controllers.') + '</span>') + '</div>' +
+    '<p class="fx-note">FM Studio hears every controller at once: Novation FLkey (Mini, 37, 49, 61, 88 and FLkey 2), Akai FL Studio Fire, and any class-compliant keyboard or pad controller. Keys play the selected instrument. Pads play the FEEL pads, page A to D.</p>' +
+    '<ul class="midi-tips"><li><b>FLkey:</b> put the pads in Drum mode (Shift, then the Drum pad). It sends on channel 10.</li><li><b>FL Studio Fire:</b> press Drum mode, then map the pads below.</li><li><b>Anything else:</b> map the pads below. It takes 20 seconds.</li></ul>' +
+    '<div class="midi-learn' + (L.on ? ' on' : '') + '"><div class="ml-step">' + (L.on ? step : 'Map your pads: press Start, then hit each pad on your controller in order, left to right, bottom row first. Then the two page buttons.') + '</div>' +
+    '<div class="ml-grid">' + Array.from({ length: 16 }, (_, k) => '<span class="ml-pad' + (L.on && L.step === k ? ' now' : L.on && L.step > k ? ' done' : '') + '" style="--pad-color:' + padDef(base + k).color + '">' + (k + 1) + '</span>').join('') + '</div>' +
+    '<div class="ml-acts">' + (L.on ? '<button class="action-btn" data-skip>Skip</button><button class="action-btn ghost" data-stop>Stop</button>' : '<button class="action-btn primary" data-start>Start mapping</button>' + (names.some(n => MIDI_MAPS[n]) ? '<button class="action-btn ghost" data-reset>Forget my maps</button>' : '')) + '</div></div></div>';
+  m.querySelector('[data-x]').onclick = () => { midiLearn.on = false; m.classList.remove('open'); };
+  const q = s => m.querySelector(s);
+  if (q('[data-start]')) q('[data-start]').onclick = () => { if (!midiAccess) { connectMidi(false).then(renderMidiLearn); } Object.assign(midiLearn, { on: true, step: 0 }); if (!isPanelOpen('padsPanel')) showDock('pads'); renderMidiLearn(); };
+  if (q('[data-skip]')) q('[data-skip]').onclick = () => { midiLearn.step++; if (midiLearn.step > 17) { midiLearn.on = false; showToast('Pads mapped'); } renderMidiLearn(); };
+  if (q('[data-stop]')) q('[data-stop]').onclick = () => { midiLearn.on = false; renderMidiLearn(); };
+  if (q('[data-reset]')) q('[data-reset]').onclick = () => { Object.keys(MIDI_MAPS).forEach(k => delete MIDI_MAPS[k]); saveMidiMaps(); renderMidiLearn(); showToast('Back to the standard drum notes'); };
 }

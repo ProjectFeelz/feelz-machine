@@ -17,7 +17,8 @@ const FACE_KINDS = {
   toggle: { label: 'Toggle',           mode: 'wh', minW: 56, maxW: 240, minH: 32, maxH: 120, defW: 96, defH: 40 },
   meter:  { label: 'Level meter',      mode: 'wh', minW: 12, maxW: 80, minH: 48, maxH: 340, defW: 24, defH: 160, visual: true },
   hmeter: { label: 'Wide level meter', mode: 'wh', minW: 80, maxW: 480, minH: 10, maxH: 40, defW: 200, defH: 14, visual: true },
-  vu:     { label: 'VU needle',        mode: 'size', min: 80, max: 240, def: 128, visual: true }
+  vu:     { label: 'VU needle',        mode: 'size', min: 80, max: 240, def: 128, visual: true },
+  graph:  { label: 'Visual display',   mode: 'wh', minW: 200, maxW: 720, minH: 96, maxH: 320, defW: 672, defH: 168, visual: true }
 };
 const isVisualKind = k => !!(FACE_KINDS[k] && FACE_KINDS[k].visual);
 function faceGrid() { return faceState.grid > 1 ? faceState.grid : 1; }
@@ -29,7 +30,7 @@ function ctlBox(c) {
   if (c.kind === 'knob') return { w: c.size, h: c.size + 28 };
   if (c.kind === 'vu') return { w: c.size, h: Math.round(c.size * 0.62) + 18 };
   if (c.kind === 'slider') return { w: c.w || Math.max(K.defW, (c.size || 60) * 2), h: K.h };
-  const lab = c.kind === 'fader' || c.kind === 'meter' ? 18 : c.kind === 'hmeter' ? 16 : 0;
+  const lab = c.kind === 'fader' || c.kind === 'meter' ? 18 : c.kind === 'hmeter' ? 16 : c.kind === 'graph' ? 0 : 0;
   return { w: c.w || K.defW, h: (c.h || K.defH) + lab };
 }
 function fitCtl(c) {
@@ -87,15 +88,19 @@ function faceTargetInfo(t) {
 }
 
 /* A face nobody drew still looks like FM Studio: knobs in neat rows under the bar. */
+/* Every face opens with a live display on top (the EQ curve with grab points for an EQ, the
+   sound itself for everything else) and the knobs underneath. */
 function autoLayout(def) {
-  const ps = def.params || [], n = ps.length, per = Math.min(6, Math.max(1, n)), rows = Math.ceil(n / per);
-  const size = n <= 4 ? 96 : n <= 8 ? 80 : 68;
-  const areaH = FACE_H - FACE_TOP, rowH = areaH / Math.max(1, rows);
-  return ps.map((p, i) => {
+  const ps = def.params || [], n = ps.length, per = Math.min(n > 8 ? 7 : 6, Math.max(1, n)), rows = Math.ceil(n / per);
+  const gH = rows > 1 ? 136 : 168, top = FACE_TOP + gH + 16;
+  const size = rows > 1 ? 56 : n <= 4 ? 80 : 68;
+  const areaH = FACE_H - top, rowH = areaH / Math.max(1, rows);
+  const graph = { kind: 'graph', src: 'out', x: 24, y: FACE_TOP + 8, w: 672, h: gH, label: def.graph ? 'DRAG THE POINTS' : 'LIVE' };
+  return [graph].concat(ps.map((p, i) => {
     const r = Math.floor(i / per), inRow = Math.min(per, n - r * per), c = i - r * per;
     const colW = FACE_W / inRow;
-    return { param: p.key, kind: 'knob', size, x: Math.round(colW * (c + 0.5) - size / 2), y: Math.round(FACE_TOP + rowH * (r + 0.5) - size / 2 - 10), label: p.label.toUpperCase() };
-  });
+    return { param: p.key, kind: 'knob', size, x: Math.round(colW * (c + 0.5) - size / 2), y: Math.round(top + rowH * (r + 0.5) - size / 2 - 12), label: p.label.toUpperCase() };
+  }));
 }
 function faceLayout(def) { return (def.face && Array.isArray(def.face.controls) && def.face.controls.length) ? def.face.controls.map(c => fitCtl(Object.assign({}, c))) : autoLayout(def); }
 
@@ -178,6 +183,7 @@ function meterInner(c) {
       '<line class="pf-needle" x1="' + cx + '" y1="' + cy + '" x2="' + cx + '" y2="' + (cy - r * 0.92) + '" stroke="var(--pf-accent)" stroke-width="3" stroke-linecap="round" style="transform-origin:' + cx + 'px ' + cy + 'px;transform:rotate(-50deg)"/>' +
       '<circle cx="' + cx + '" cy="' + cy + '" r="5" fill="#F1F5F9"/></svg></div>' + lab;
   }
+  if (c.kind === 'graph') return '<canvas class="pf-graph-cv"></canvas><span class="pf-graph-lbl">' + esc(c.label || 'LIVE') + '</span>';
   if (c.kind === 'hmeter') return '<div class="pf-mbar h"><div class="pf-mfill"></div><div class="pf-mpeak"></div></div>' + lab;
   return '<div class="pf-mbar"><div class="pf-mfill"></div><div class="pf-mpeak"></div></div>' + lab;
 }
@@ -208,6 +214,7 @@ function tickFaceMeters() {
   const info = faceTargetInfo(faceState.target), now = performance.now();
   face.querySelectorAll('.pf-vis').forEach(el => {
     const c = faceState.layout[+el.dataset.i]; if (!c) return;
+    if (c.kind === 'graph') { drawFaceGraph(el, c, info); return; }
     const raw = state.playing || heldAnyNote() ? meterLevel(faceMeterSource(info, c.src || 'out')) : 0;
     const prev = +(el.dataset.lv || 0), lv = raw > prev ? raw : prev * 0.9 + raw * 0.1;
     el.dataset.lv = lv;
@@ -298,6 +305,7 @@ function wireFaceControls(info) {
         el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up);
         return;
       }
+      if (c.kind === 'graph') { graphPointer(ev, el, c, info); return; }
       if (!p) return;
       commit();
       const v0 = info.values()[p.key];
@@ -481,3 +489,94 @@ function openArtPrompt() {
   m.classList.add('open');
 }
 document.addEventListener('click', ev => { if (ev.target.closest('#faceArtBtn')) openArtPrompt(); });
+
+/* ---------- Visual display: spectrum, EQ curve and grab points ---------- */
+const GF = { lo: 20, hi: 20000, db: 15 };
+const gx = (f, w) => Math.log(f / GF.lo) / Math.log(GF.hi / GF.lo) * w;
+const gfreq = (x, w) => GF.lo * Math.pow(GF.hi / GF.lo, clamp(x / w, 0, 1));
+const gy = (db, h) => h / 2 - db / GF.db * (h / 2 - 8);
+const gdb = (y, h) => (h / 2 - y) / (h / 2 - 8) * GF.db;
+let graphFilters = null;
+function graphCurve(def, vals, w) {
+  if (!def.graph || !live) return null;
+  const bands = def.graph.bands(vals), ctx = live.ctx;
+  graphFilters = graphFilters || [];
+  while (graphFilters.length < bands.length) graphFilters.push(ctx.createBiquadFilter());
+  const N = Math.max(64, Math.floor(w / 2)), fr = new Float32Array(N), mag = new Float32Array(N), ph = new Float32Array(N), total = new Float32Array(N).fill(1);
+  for (let i = 0; i < N; i++) fr[i] = gfreq(i / (N - 1) * w, w);
+  bands.forEach((b, i) => { const f = graphFilters[i]; f.type = b.type; f.frequency.value = b.f; f.Q.value = b.q || 0.707; f.gain.value = b.g || 0; f.getFrequencyResponse(fr, mag, ph); for (let k = 0; k < N; k++) total[k] *= mag[k]; });
+  return { fr, db: Array.from(total, m => 20 * Math.log10(Math.max(m, 1e-5))) };
+}
+function graphNodes(def, vals, w, h) {
+  if (!def.graph) return [];
+  return def.graph.nodes.map(n => { const f = typeof n.f === 'string' ? vals[n.f] : n.f, g = n.g ? vals[n.g] : 0; return Object.assign({ x: gx(f, w), y: gy(g, h), fv: f, gv: g }, n); });
+}
+function drawFaceGraph(el, c, info) {
+  const cv = el.querySelector('canvas'); if (!cv) return;
+  const w = c.w || 672, h = c.h || 168, dpr = Math.min(2, devicePixelRatio || 1);
+  if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = h * dpr; cv.style.width = w + 'px'; cv.style.height = h + 'px'; }
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const acc = accentOf(info) || '#8AA82C', def = info.def, vals = info.values();
+  // grid
+  g.strokeStyle = 'rgba(255,255,255,0.06)'; g.lineWidth = 1; g.font = '600 9px Inter, sans-serif'; g.fillStyle = 'rgba(255,255,255,0.32)';
+  [50, 100, 200, 500, 1000, 2000, 5000, 10000].forEach(f => { const x = gx(f, w); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.fillText(f >= 1000 ? f / 1000 + 'k' : String(f), x + 3, h - 4); });
+  [-12, -6, 0, 6, 12].forEach(d => { const y = gy(d, h); g.strokeStyle = d === 0 ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.05)'; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); if (def.graph) g.fillText((d > 0 ? '+' : '') + d, 4, y - 3); });
+  // live spectrum, glowing like a hologram
+  const an = faceMeterSource(info, c.src || 'out');
+  if (an) {
+    if (an.fftSize < 2048) an.fftSize = 2048;
+    const bins = new Float32Array(an.frequencyBinCount); an.getFloatFrequencyData(bins);
+    const ny = live.ctx.sampleRate / 2, sm = el._sm || (el._sm = new Float32Array(160));
+    g.beginPath(); g.moveTo(0, h);
+    for (let i = 0; i < sm.length; i++) {
+      const f = gfreq(i / (sm.length - 1) * w, w), f2 = gfreq((i + 1) / (sm.length - 1) * w, w);
+      const fb = Math.min(bins.length - 1.001, f / ny * bins.length), b0 = Math.floor(fb), b1 = Math.min(bins.length - 1, Math.max(b0 + 1, Math.floor(f2 / ny * bins.length)));
+      let pk = bins[b0] + (bins[b0 + 1] - bins[b0]) * (fb - b0); for (let k = b0 + 1; k < b1; k++) pk = Math.max(pk, bins[k]);
+      if (!isFinite(pk)) pk = -140; if (!isFinite(sm[i])) sm[i] = 0;
+      const v = clamp((pk + 100) / 80, 0, 1); sm[i] = v > sm[i] ? v : sm[i] * 0.9 + v * 0.1;
+      g.lineTo(i / (sm.length - 1) * w, h - sm[i] * (h - 6));
+    }
+    g.lineTo(w, h); g.closePath();
+    const grd = g.createLinearGradient(0, 0, 0, h); grd.addColorStop(0, '#00E5FF55'); grd.addColorStop(0.6, '#A855F733'); grd.addColorStop(1, '#A855F705');
+    g.fillStyle = grd; g.fill();
+    g.save(); g.shadowColor = '#00E5FF'; g.shadowBlur = 10; g.strokeStyle = '#00E5FFAA'; g.lineWidth = 1.2; g.stroke(); g.restore();
+  }
+  // EQ curve and points
+  const cur = graphCurve(def, vals, w);
+  if (cur) {
+    g.beginPath(); cur.db.forEach((d, i) => { const x = i / (cur.db.length - 1) * w, y = gy(clamp(d, -GF.db - 4, GF.db + 4), h); if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+    g.save(); g.shadowColor = acc; g.shadowBlur = 14; g.strokeStyle = acc; g.lineWidth = 2.5; g.stroke(); g.restore();
+    g.lineTo(w, gy(0, h)); g.lineTo(0, gy(0, h)); g.closePath(); g.fillStyle = acc + '22'; g.fill();
+    graphNodes(def, vals, w, h).forEach((n, k) => {
+      const hot = el._drag === k;
+      g.save(); g.shadowColor = acc; g.shadowBlur = hot ? 22 : 12;
+      g.fillStyle = hot ? '#fff' : acc; g.beginPath(); g.arc(n.x, n.y, hot ? 9 : 7, 0, Math.PI * 2); g.fill(); g.restore();
+      g.strokeStyle = 'rgba(0,0,0,0.6)'; g.lineWidth = 2; g.beginPath(); g.arc(n.x, n.y, hot ? 9 : 7, 0, Math.PI * 2); g.stroke();
+      g.fillStyle = '#F1F5F9'; g.font = '800 9px Inter, sans-serif'; g.fillText(n.label, n.x - g.measureText(n.label).width / 2, n.y - 13);
+      if (hot) { const t = Math.round(n.fv) + ' Hz' + (n.g ? ' \u2022 ' + n.gv.toFixed(1) + ' dB' : ''); g.fillText(t, Math.min(w - 90, n.x + 12), n.y + 4); }
+    });
+  }
+}
+function graphPointer(ev, el, c, info) {
+  const def = info.def; if (!def.graph) return;
+  const face = $('pfFace'), scale = face.getBoundingClientRect().width / FACE_W || 1;
+  const w = c.w || 672, h = c.h || 168, r = el.getBoundingClientRect();
+  const pos = e => ({ x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale });
+  const p0 = pos(ev), nodes = graphNodes(def, info.values(), w, h);
+  let best = -1, bd = 26; nodes.forEach((n, k) => { const d = Math.hypot(n.x - p0.x, n.y - p0.y); if (d < bd) { bd = d; best = k; } });
+  if (best < 0) return;
+  commit(); el._drag = best;
+  const n = nodes[best], pf = typeof n.f === 'string' ? def.params.find(x => x.key === n.f) : null, pg = n.g ? def.params.find(x => x.key === n.g) : null;
+  const mv = e2 => { const q = pos(e2);
+    if (pf) info.set(pf.key, clamp(gfreq(q.x, w), pf.min, pf.max));
+    if (pg) info.set(pg.key, clamp(gdb(q.y, h), pg.min, pg.max));
+    syncFaceKnobs(info); };
+  const up = () => { el._drag = null; el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); if (isOpenFx()) renderFxPanel(); };
+  el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up);
+}
+/* Knobs follow the points you drag. */
+function syncFaceKnobs(info) {
+  const face = $('pfFace'); if (!face) return;
+  const vals = info.values();
+  face.querySelectorAll('.pf-ctl:not(.pf-vis)').forEach(el => { const c = faceState.layout[+el.dataset.i], p = c && info.def.params.find(x => x.key === c.param); if (p) el.innerHTML = controlInner(c, p, vals[p.key], accentOf(info)); });
+}
