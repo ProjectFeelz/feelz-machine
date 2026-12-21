@@ -208,9 +208,21 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
   const [liveSlow, setLiveSlow] = useState(0);
   const [titleTouched, setTitleTouched] = useState(false);
   const [liveThumb, setLiveThumb] = useState(null);
-  const kindTitle = (k) => k === 'review' ? `${artist?.artist_name || 'Live'} Live Reviews`
-    : k === 'party' ? `${artist?.artist_name || 'Live'} Listening Party` : `${artist?.artist_name || 'Live'} Live`;
-  useEffect(() => { if (artist && !titleTouched) setLiveTitle(kindTitle(liveKind)); }, [artist?.id, liveKind]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Artists who let this account schedule streams for them (table live_schedulers). Scheduling for
+  // someone else books the show on their profile; only they can take it live.
+  const [hosts, setHosts] = useState([]);
+  const [hostId, setHostId] = useState('');
+  useEffect(() => {
+    if (!user?.id) return;
+    supabase.from('live_schedulers').select('artist_id, artists(id, artist_name, profile_image_url)').eq('user_id', user.id)
+      .then(({ data }) => setHosts((data || []).map(r => r.artists).filter(a => a && a.id !== artist?.id)));
+  }, [user?.id, artist?.id]);
+  const host = hosts.find(h => h.id === hostId) || artist;
+  const forOther = !!hostId && host?.id !== artist?.id;
+  const pickHost = (id) => { setHostId(id); if (id) setScheduleMode(true); if (id && liveMode === 'direct') setLiveMode('youtube'); };
+  const kindTitle = (k) => k === 'review' ? `${host?.artist_name || 'Live'} Live Reviews`
+    : k === 'party' ? `${host?.artist_name || 'Live'} Listening Party` : `${host?.artist_name || 'Live'} Live`;
+  useEffect(() => { if (artist && !titleTouched) setLiveTitle(kindTitle(liveKind)); }, [artist?.id, liveKind, hostId]); // eslint-disable-line react-hooks/exhaustive-deps
   const pickKind = (k) => {
     setLiveKind(k);
     setLiveReviews(k === 'review');
@@ -245,14 +257,17 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
     if (!hasFeature('live_streaming')) { close(); navigate('/upgrade'); return; }
     setStartingSession(true);
     try {
-      const { data: existing } = await supabase.from('listening_sessions').select('id')
-        .eq('artist_id', artist.id).eq('status', 'live').maybeSingle();
-      if (existing) { setCreateTab('menu'); navigate(`/session/${existing.id}`); setStartingSession(false); return; }
-      const title = liveTitle.trim() || `${artist.artist_name}'s Live Session`;
-      const isScheduled = scheduleMode && scheduledAt;
+      if (forOther && !scheduledAt) { setLiveError('Pick a date and time for the stream.'); setStartingSession(false); return; }
+      if (!forOther) {
+        const { data: existing } = await supabase.from('listening_sessions').select('id')
+          .eq('artist_id', artist.id).eq('status', 'live').maybeSingle();
+        if (existing) { setCreateTab('menu'); navigate(`/session/${existing.id}`); setStartingSession(false); return; }
+      }
+      const title = liveTitle.trim() || `${host.artist_name}'s Live Session`;
+      const isScheduled = (scheduleMode || forOther) && scheduledAt;
       // Direct from OBS: the artist's Cloudflare live input, made on first use.
       let cfLiveUid = null;
-      if (liveMode === 'direct') {
+      if (liveMode === 'direct' && !forOther) {
         const { data: { session: auth } } = await supabase.auth.getSession();
         const r = await fetch('/.netlify/functions/cf-live', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -262,7 +277,7 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
         cfLiveUid = r.uid;
       }
       const { data: session, error } = await supabase.from('listening_sessions').insert({
-        artist_id: artist.id, title, mode: liveMode,
+        artist_id: host.id, title, mode: forOther && liveMode === 'direct' ? 'youtube' : liveMode,
         status: isScheduled ? 'scheduled' : 'live',
         ...(isScheduled ? { scheduled_at: new Date(scheduledAt).toISOString() } : {}),
         ...(liveMode === 'youtube' && liveYoutubeUrl ? { youtube_url: liveYoutubeUrl } : {}),
@@ -273,14 +288,14 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
       }).select().single();
       if (error) throw error;
       // Every Sessions entry straight into the review queue (platform hosts).
-      if (liveReviews && liveSessions && isAdmin) {
+      if (liveReviews && liveSessions && isAdmin && !forOther) {
         const { error: sErr } = await supabase.rpc('session_add_sessions_entries', { p_session: session.id });
         if (sErr) console.warn('Sessions entries not added:', sErr.message);
       }
       const { data: { session: authSession } } = await supabase.auth.getSession();
       fetch('/.netlify/functions/notify-session-live', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ session_id: session.id, artist_id: artist.id, token: authSession?.access_token }),
+        body: JSON.stringify({ session_id: session.id, artist_id: host.id, token: authSession?.access_token }),
       }).catch(() => {});
       if (liveMode === 'audio' && queueTracks.length > 0) {
         await supabase.from('listening_session_queue').insert(
@@ -288,7 +303,8 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
         );
       }
       close();
-      if (!scheduleMode || !scheduledAt) navigate(`/session/${session.id}`);
+      if (forOther) navigate(`/session/${session.id}`);
+      else if (!scheduleMode || !scheduledAt) navigate(`/session/${session.id}`);
     } catch (err) { console.error('Start session error:', err); setLiveError(err.message || 'Could not start the stream. Try again.'); }
     setStartingSession(false);
   };
@@ -779,6 +795,24 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
           {/* ── Go Live ── */}
           {createTab === 'live' && (
             <div className="space-y-5">
+              {/* Who it's for: your own show, or one you schedule for an artist who lets you */}
+              {hosts.length > 0 && (
+                <div className="space-y-2">
+                  <label className="text-xs text-white/50 font-black uppercase tracking-[0.15em]">Whose show is it?</label>
+                  <div className="flex flex-wrap gap-2">
+                    {[artist, ...hosts].filter(Boolean).map(h => {
+                      const on = (h.id === artist?.id && !forOther) || (forOther && h.id === hostId);
+                      return (
+                        <button key={h.id} onClick={() => pickHost(h.id === artist?.id ? '' : h.id)}
+                          className={`px-4 py-2.5 rounded-2xl border-2 text-sm font-black transition ${on ? 'border-white bg-white/[0.08] text-white' : 'border-white/[0.08] bg-white/[0.03] text-white/60 hover:border-white/20'}`}>
+                          {h.id === artist?.id ? `Me (${h.artist_name})` : h.artist_name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {forOther && <p className="text-xs text-white/40">It goes on {host.artist_name}'s profile and their fans get the heads-up. {host.artist_name} takes it live on the day.</p>}
+                </div>
+              )}
               {/* What the show is */}
               <div className="space-y-2">
                 <label className="text-xs text-white/50 font-black uppercase tracking-[0.15em]">What is the show?</label>
@@ -930,8 +964,8 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
               <div className="space-y-2">
                 <label className="text-xs text-white/50 font-black uppercase tracking-[0.15em]">When</label>
                 <div className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-white/[0.05] border border-white/[0.06]">
-                  <button onClick={() => setScheduleMode(false)}
-                    className={`py-3 rounded-xl text-sm font-black transition ${!scheduleMode ? 'bg-white text-black' : 'text-white/60'}`}>Right now</button>
+                  <button onClick={() => setScheduleMode(false)} disabled={forOther}
+                    className={`py-3 rounded-xl text-sm font-black transition disabled:opacity-30 ${!scheduleMode ? 'bg-white text-black' : 'text-white/60'}`}>Right now</button>
                   <button onClick={() => setScheduleMode(true)}
                     className={`py-3 rounded-xl text-sm font-black transition ${scheduleMode ? 'bg-white text-black' : 'text-white/60'}`}>Schedule it</button>
                 </div>

@@ -6,6 +6,8 @@
  * on a platform admin's account, followers for anyone else, plus anyone who
  * asked to be reminded. In the bell and by push.
  *
+ * A scheduler (table live_schedulers) can announce a scheduled stream for the artist, never a live one.
+ *
  * POST body: { session_id: string, artist_id: string, token: string }
  *
  * Sends each alert once per stream: scheduling twice or tapping Go live twice
@@ -29,19 +31,27 @@ exports.handler = async (event) => {
   const { session_id, artist_id, token } = body;
   if (!session_id || !artist_id || !token) return { statusCode: 400, body: 'Missing fields' };
 
-  // Only the artist who owns the stream can announce it.
+  // Only the artist who owns the stream, or someone they let schedule for them, can announce it.
   const { data: { user } = {} } = await supabase.auth.getUser(token);
   if (!user) return { statusCode: 401, body: 'Unauthorized' };
 
   const { data: artist } = await supabase
     .from('artists').select('id, user_id, artist_name, slug')
-    .eq('id', artist_id).eq('user_id', user.id).maybeSingle();
+    .eq('id', artist_id).maybeSingle();
   if (!artist) return { statusCode: 403, body: 'Forbidden' };
+  let scheduler = false;
+  if (artist.user_id !== user.id) {
+    const { data: grant } = await supabase.from('live_schedulers').select('user_id')
+      .eq('artist_id', artist.id).eq('user_id', user.id).maybeSingle();
+    if (!grant) return { statusCode: 403, body: 'Forbidden' };
+    scheduler = true;
+  }
 
   const { data: session } = await supabase
     .from('listening_sessions').select('*')
     .eq('id', session_id).eq('artist_id', artist.id).maybeSingle();
   if (!session) return { statusCode: 404, body: 'Session not found' };
+  if (scheduler && session.status !== 'scheduled') return { statusCode: 403, body: 'Forbidden' };
   if (session.status !== 'live' && session.status !== 'scheduled') {
     return { statusCode: 200, body: JSON.stringify({ notified: 0, reason: 'not live or scheduled' }) };
   }
