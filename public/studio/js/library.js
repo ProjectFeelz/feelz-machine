@@ -168,7 +168,7 @@ function explorerTree() {
 function itemText(it) {
   if (it.kind === 'preset') return [it.pr.name, it.pk.kind === 'synth' ? 'FM Synth sound' : 'FM Sampler instrument'];
   if (it.kind === 'local') { const t = pathTags(it.f.path); return [it.f.name, [(it.f.path.match(/\.([^.]+)$/) || ['', ''])[1].toUpperCase(), t.bpm ? t.bpm + ' BPM' : '', t.key || ''].filter(Boolean).join(' \u2022 '), it.f.folder]; }
-  if (it.kind === 'comm') return [it.s.name, (it.pk.author_name || 'Producer') + ' \u2022 ' + it.s.folder];
+  if (it.kind === 'comm') return [it.s.name, [it.pk.author_name || 'Producer', it.s.kind === 'one-shot' ? 'One-shot' : it.s.kind === 'stem' ? 'Stem' : it.s.kind === 'loop' ? 'Loop' : '', it.s.bpm ? it.s.bpm + ' BPM' : '', it.s.music_key || ''].filter(Boolean).join(' \u2022 '), it.s.folder];
   if (it.kind === 'sound') return [it.s.name, it.s.meta];
   if (it.kind === 'loop') return [it.l.name, it.l.bars + ' bars'];
   if (it.kind === 'mine') return [it.s.name, fmtTime(it.s.duration || 0) + ' \u2022 ' + mb(it.s.bytes || 0)];
@@ -222,8 +222,8 @@ async function itemAction(it, x) {
     } catch (e) { showToast('That sound could not be loaded'); }
     return;
   }
-  if (x === 'trk' && it.kind === 'comm') { try { addAudioToTimeline(await addSampleFromBlob(await communityBlob(it.s), it.s.name)); } catch (e) { showToast('That sound could not be added'); } return; }
-  if (x === 'trk' && it.kind === 'local') { try { const id = await localSampleId(it); addAudioToTimeline(id); } catch (e) { showToast('That file could not be read'); } return; }
+  if (x === 'trk' && it.kind === 'comm') { try { addAudioToTimeline(await itemSampleId(it)); } catch (e) { showToast('That sound could not be added'); } return; }
+  if (x === 'trk' && it.kind === 'local') { try { const id = await itemSampleId(it); addAudioToTimeline(id); } catch (e) { showToast('That file could not be read'); } return; }
   else if (x === 'trk' && it.kind === 'loop') addLoopToTimeline(it.l);
   else if (x === 'trk' && it.kind === 'mine') addMySound(it.s);
   else if (x === 'trk' && it.kind === 'audio') addAudioToTimeline(it.id);
@@ -318,16 +318,22 @@ function wireExplorer() {
   list.addEventListener('dragend', () => { document.body.classList.remove('dragging-item'); document.querySelectorAll('.lane-drop').forEach(l => l.classList.remove('lane-drop')); });
   const rack = $('channelRackPanel');
   if (rack) {
-    rack.addEventListener('dragover', ev => { if (isItemDrag(ev)) ev.preventDefault(); });
-    rack.addEventListener('drop', ev => { if (!isItemDrag(ev)) return; ev.preventDefault(); const it = itemRefs[ev.dataTransfer.getData('text/fm-item')]; if (!it) return;
-      if (['sound', 'local', 'comm', 'mine'].includes(it.kind)) itemAction(it, 'chan'); else dropExplorerItem(it, null, state.cursorBar); });
+    // Drop on a channel: that channel's sound is swapped. Drop on empty space: a new channel.
+    const rowAt = ev => { const r = ev.target.closest && ev.target.closest('.cr-row[data-id]'); const t = r && trackById(r.dataset.id); return t && t.type !== 'synth' && t.type !== 'audio' ? r : null; };
+    rack.addEventListener('dragover', ev => { if (!isItemDrag(ev)) return; ev.preventDefault(); rack.querySelectorAll('.cr-row.drop-target').forEach(x => x.classList.remove('drop-target')); const r = rowAt(ev); if (r) r.classList.add('drop-target'); });
+    rack.addEventListener('dragleave', ev => { if (!rack.contains(ev.relatedTarget)) rack.querySelectorAll('.cr-row.drop-target').forEach(x => x.classList.remove('drop-target')); });
+    rack.addEventListener('drop', ev => { if (!isItemDrag(ev)) return; ev.preventDefault(); rack.querySelectorAll('.cr-row.drop-target').forEach(x => x.classList.remove('drop-target'));
+      const it = itemRefs[ev.dataTransfer.getData('text/fm-item')]; if (!it) return;
+      const r = rowAt(ev);
+      if (['sound', 'local', 'comm', 'mine', 'audio'].includes(it.kind)) { state.loadInto = r ? r.dataset.id : null; if (it.kind === 'audio') { const t = r ? trackById(r.dataset.id) : null; if (t) loadIntoChannel(t, it.id, it.s.name); else { addLinkedTrack({ label: 'Sample', sound: null, group: 'Drums' }); const n = trackById(state.selected); n.steps = mkSteps([1]); loadIntoChannel(n, it.id, it.s.name); } return; } itemAction(it, 'chan'); }
+      else dropExplorerItem(it, null, state.cursorBar); });
   }
 }
 function isItemDrag(ev) { return ev.dataTransfer && Array.from(ev.dataTransfer.types || []).includes('text/fm-item'); }
 async function itemSampleId(it) {
   if (it.kind === 'audio') return it.id;
-  if (it.kind === 'local') return localSampleId(it);
-  if (it.kind === 'comm') return addSampleFromBlob(await communityBlob(it.s), it.s.name);
+  if (it.kind === 'local') { const id = await localSampleId(it); const b = pathTags(it.f.path).bpm; if (b) project.samples[id].bpm = b; return id; }
+  if (it.kind === 'comm') { const id = await addSampleFromBlob(await communityBlob(it.s), it.s.name); if (it.s.bpm && it.s.kind !== 'one-shot') project.samples[id].bpm = it.s.bpm; return id; }
   const id = await addSampleFromBlob(await mySoundBlob(it.s), it.s.name); project.samples[id].path = it.s.path; return id;
 }
 /* What a sound is, read from its folders and name the way the library is laid out
@@ -339,12 +345,21 @@ function pathTags(path) {
   return { bpm: bpm ? +bpm : 0, key: k ? k[1][0].toUpperCase() + k[1].slice(1).toLowerCase() + (/^maj/i.test(k[2]) ? ' Major' : ' Minor') : '' };
 }
 const KIND_MEMO = (() => { try { return JSON.parse(localStorage.getItem('fm-kind') || '{}'); } catch (e) { return {}; } })();
+/* Same rules as the pack upload form: names first, then length. Returns 'one-shot', 'loop', 'stem' or null (not sure). */
+function guessKind(path, dur) {
+  path = (path || '').toLowerCase();
+  if (/stem/.test(path)) return 'stem';
+  if (/loop|melod|construction|bpm|break|groove|phrase|acapella/.test(path)) return 'loop';
+  if (/kick|snare|clap|hat|hihat|cymbal|crash|ride|perc|rim|tom|shot|stab|hit|808|snap|shaker|impact/.test(path)) return dur > 4 ? 'loop' : 'one-shot';
+  if (dur && dur < 1.5) return 'one-shot';
+  if (dur && dur > 4) return 'loop';
+  return null;
+}
 async function soundKind(it, dur) {
-  const path = (it.f ? it.f.path : (it.s && (it.s.folder || '') + '/' + it.s.name) || '').toLowerCase();
-  if (/loop|stem|melod|construction|bpm|break|groove|phrase|vocal take|acapella/.test(path)) return 'loop';
-  if (/kick|snare|clap|hat|hihat|cymbal|crash|ride|perc|rim|tom|shot|one.?shot|stab|hit|808|snap|shaker|impact/.test(path)) return dur > 4 ? 'loop' : 'shot';
-  if (dur <= 1.5) return 'shot';
-  if (dur >= 4) return 'loop';
+  if (it.s && it.s.kind) return it.s.kind === 'one-shot' ? 'shot' : 'loop';   // set by the producer on upload
+  const path = it.f ? it.f.path : (it.s && (it.s.folder || '') + '/' + it.s.name) || '';
+  const g = guessKind(path, dur);
+  if (g) return g === 'one-shot' ? 'shot' : 'loop';
   const memoKey = it.f ? it.r.id + ':' + it.f.folder : '';
   if (memoKey && KIND_MEMO[memoKey]) return KIND_MEMO[memoKey];
   const ans = await askSoundKind(itemText(it)[0], dur);
@@ -377,6 +392,7 @@ async function dropExplorerItem(it, tr, bar) {
       commit();
       const clip = placeAudioClip(tr, bar, id, Math.max(1, Math.ceil(dur / secondsBetween(bar, bar + 1) - 0.02)), 0);
       if (!clip) { undoStack.undo.pop(); showToast('No room on TRK ' + tr.num + ' there'); return; }
+      tempoMatchClip(tr, clip, sampleBpm(id));
       state.selected = tr.id; renderAll(); return;
     }
     if ((await soundKind(it, dur)) === 'shot') {

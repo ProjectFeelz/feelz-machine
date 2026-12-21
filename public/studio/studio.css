@@ -1613,3 +1613,40 @@
     .kind-btns button { background: rgba(255,255,255,0.05); border: 1px solid var(--border); border-radius: 10px; padding: 12px; color: inherit; font-weight: 700; cursor: pointer; text-align: left; }
     .kind-btns button:hover { border-color: var(--fm-lime); }
     .kind-btns small { display: block; font-weight: 400; color: var(--text-muted); font-size: 11px; margin-top: 4px; }
+
+    .sub-guide { background: rgba(138,168,44,0.07); border: 1px solid rgba(138,168,44,0.3); border-radius: 10px; padding: 10px 12px; font-size: 12px; color: var(--text-secondary); }
+    .sub-guide ol { margin: 6px 0 0 18px; padding: 0; display: grid; gap: 4px; }
+    .sub-guide em { color: var(--text-primary); font-style: normal; font-weight: 600; }
+    .sub-unsure-tag { background: #FF9F0A; color: #111; border-radius: 99px; padding: 1px 8px; font-size: 10px; font-weight: 800; }
+    .sub-ok-tag { background: var(--fm-lime); color: #111; border-radius: 99px; padding: 1px 8px; font-size: 10px; font-weight: 800; }
+    .sub-table { max-height: 300px; overflow-y: auto; display: grid; gap: 3px; scrollbar-width: none; }
+    .sub-table:empty { display: none; }
+    .sub-t-head { display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; background: var(--bg-panel, #15151c); padding: 4px 0; z-index: 1; }
+    .sub-t-folder { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 11px; font-weight: 700; color: var(--text-secondary); }
+    .sub-t-folder span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sub-t-row { display: grid; grid-template-columns: 1fr 110px 62px 96px; gap: 6px; align-items: center; padding: 4px 6px; border-radius: 8px; background: rgba(255,255,255,0.03); border: 1px solid transparent; }
+    .sub-t-row.unsure { border-color: #FF9F0A; background: rgba(255,159,10,0.07); }
+    .sub-t-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sub-t-name small { margin-left: 6px; color: var(--text-muted); font-size: 10px; }
+    .sub-t-row select, .sub-t-row input, .sub-t-folder select { background: rgba(0,0,0,0.35); border: 1px solid var(--border); border-radius: 6px; color: inherit; font-size: 11px; padding: 4px; min-width: 0; }
+    .sub-t-row input:disabled { opacity: 0.3; }
+
+    .zb-btn.zb-wide { width: auto; padding: 0 10px; font-size: 11px; font-weight: 700; }
+    .zb-btn.active { background: var(--fm-lime); color: #0a0a0a; border-color: var(--fm-lime); }
+    .pl-clip.stretching { outline: 2px dashed var(--fm-lime); outline-offset: -2px; }
+    .pl-clip.stretching::after { content: 'STRETCH'; position: absolute; right: 6px; bottom: 4px; font-size: 9px; font-weight: 800; color: var(--fm-lime); }
+
+    .sub-modal { max-width: 720px; }
+    .rv-sum { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+    .rv-chip { border-radius: 99px; padding: 2px 10px; font-size: 11px; font-weight: 700; background: rgba(255,255,255,0.06); }
+    .rv-chip.one-shot { color: #00E5FF; } .rv-chip.loop { color: var(--fm-lime); } .rv-chip.stem { color: #A855F7; } .rv-chip.none { background: #FF9F0A; color: #111; }
+    .rv-sounds { max-height: 340px; overflow-y: auto; display: grid; gap: 3px; scrollbar-width: none; }
+    .rv-row { grid-template-columns: 1fr 100px 62px 90px; }
+    .rv-play { background: var(--fm-lime); color: #0a0a0a; border: 0; border-radius: 50%; width: 20px; height: 20px; font-size: 9px; margin-right: 8px; cursor: pointer; vertical-align: middle; }
+
+    .cr-row.drop-target { outline: 2px dashed var(--fm-lime); outline-offset: 1px; }
+    .track-row.lane-drop .track-lane, .track-lane.lane-drop { background-color: rgba(138,168,44,0.12); }
+
+    /* Muted tracks are obvious: faded clips with MUTED on them */
+    .track-row.is-muted .pl-clip { opacity: 0.35; filter: grayscale(0.7); }
+    .track-row.is-muted .track-lane::after { content: 'MUTED'; position: absolute; left: 8px; bottom: 4px; z-index: 5; font-size: 10px; font-weight: 800; letter-spacing: 1px; color: #EF4444; pointer-events: none; }

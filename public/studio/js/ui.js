@@ -91,7 +91,7 @@ function renderPlaylist(highlightId) {
   project.tracks.forEach(tr => {
     if (tr.hidden) return;
     const row = document.createElement('div');
-    row.className = 'track-row ' + (tr.view === 'collapsed' ? 'collapsed' : tr.view === 'expanded' ? 'expanded' : '') + (tr.id === state.selected ? ' selected' : '');
+    row.className = 'track-row ' + (tr.view === 'collapsed' ? 'collapsed' : tr.view === 'expanded' ? 'expanded' : '') + (tr.id === state.selected ? ' selected' : '') + (tr.muted ? ' is-muted' : '');
     row.style.setProperty('--trk-color', tr.color);
     row.dataset.id = tr.id;
     const ae = null;
@@ -240,12 +240,13 @@ function wireClip(el, tr) {
     }
     const mode = ev.target.classList.contains('r') ? 'r' : ev.target.classList.contains('l') ? 'l' : 'move';
     const sx = ev.clientX, orig = { start: c.start, len: c.len, offset: c.offset || 0 };
-    let moved = false, dBars = 0, targetTrack = tr;
+    let moved = false, dBars = 0, targetTrack = tr, shiftHeld = ev.shiftKey;
     const minLen = c.kind === 'audio' ? 1 / 16 : 1 / project.beats;
     el.setPointerCapture(ev.pointerId);
     el.classList.add('dragging');
     const onMove = e2 => {
-      dBars = snapDelta((e2.clientX - sx) / BAR_W, e2.altKey, c.kind !== 'audio');
+      dBars = snapDelta((e2.clientX - sx) / BAR_W, e2.altKey, c.kind !== 'audio'); shiftHeld = e2.shiftKey;
+      if (mode === 'r' && c.kind === 'audio') el.classList.toggle('stretching', !!state.stretch !== shiftHeld);
       if (Math.abs(e2.clientX - sx) > 3) moved = true;
       if (mode === 'move' && multi) {
         document.querySelectorAll('.pl-clip.selected').forEach(x => { x.style.transform = 'translateX(' + (dBars * BAR_W) + 'px)'; });
@@ -267,8 +268,13 @@ function wireClip(el, tr) {
     };
     const onUp = () => {
       el.removeEventListener('pointermove', onMove); el.removeEventListener('pointerup', onUp); el.removeEventListener('pointercancel', onUp);
-      el.classList.remove('dragging');
+      el.classList.remove('dragging'); el.classList.remove('stretching');
       if (!moved) return;
+      if (mode === 'r' && c.kind === 'audio' && !!state.stretch !== shiftHeld) {
+        const nl = clamp(orig.len + dBars, 1 / 16, TOTAL_BARS - orig.start);
+        if (tr.clips.some((o, i) => i !== ci && o.start > orig.start && o.start < orig.start + nl - 1e-6)) { showToast('Clips cannot overlap on one track'); renderPlaylist(); return; }
+        stretchClip(tr, ci, nl); return;
+      }
       document.querySelectorAll('.track-row.drop-target').forEach(x => x.classList.remove('drop-target'));
       if (multi && mode === 'move') { moveSelection(dBars); return; }
       if (mode === 'move' && c.kind !== 'audio' && targetTrack !== tr && targetTrack.type === 'audio') { renderClipToAudio(tr, c, targetTrack, clamp(orig.start + dBars, 0, TOTAL_BARS - orig.len)); return; }
@@ -377,7 +383,8 @@ function addAudioToTimeline(sampleId) {
   commit();
   const tr = newTrack({ name: project.samples[sampleId].name.slice(0, 24), type: 'audio', group: 'Voice', sound: null });
   project.tracks.push(tr); renumber(); if (live) buildStrip(live.e, tr);
-  placeAudioClip(tr, state.cursorBar, sampleId, Math.max(1, Math.ceil(project.samples[sampleId].dur / secondsBetween(state.cursorBar, state.cursorBar + 1))), 0);
+  const clip = placeAudioClip(tr, state.cursorBar, sampleId, Math.max(1, Math.ceil(project.samples[sampleId].dur / secondsBetween(state.cursorBar, state.cursorBar + 1))), 0);
+  if (clip && typeof tempoMatchClip === 'function') tempoMatchClip(tr, clip, sampleBpm(sampleId));
   renderAll();
 }
 
@@ -446,7 +453,7 @@ function renderChannelRack() {
       '<div class="cr-leds"><button class="cr-led' + (tr.muted ? ' muted' : '') + '" data-act="mute" title="Mute" aria-label="Mute"></button><button class="cr-solo-dot' + (tr.solo ? ' on' : '') + '" data-act="solo" title="Solo" aria-label="Solo"></button></div>' +
       '<div class="cr-knobs"></div>' +
       '<div class="cr-badge" data-act="select" title="Linked to Playlist Track ' + tr.num + '">TRK ' + tr.num + ' &bull; ' + esc(tr.name) + '</div>' +
-      '<div class="bars-stepper"><button class="bars-step-btn" data-act="bar-dec" aria-label="Fewer bars">&minus;</button><span class="bars-readout">' + tr.bars + ' BARS</span><button class="bars-step-btn" data-act="bar-inc" aria-label="More bars">+</button></div>' +
+      '<div class="bars-stepper" title="How many bars this channel fills in the playlist when you send or place it. The pattern repeats to fill it. Changing Pattern length sets every channel to match."><button class="bars-step-btn" data-act="bar-dec" aria-label="Fewer bars">&minus;</button><span class="bars-readout">' + tr.bars + ' BARS</span><button class="bars-step-btn" data-act="bar-inc" aria-label="More bars">+</button></div>' +
       '<button class="send-trk-btn" data-act="send" title="Place ' + tr.bars + ' bars on the linked playlist track"><span>SEND TO TRK</span><span>&#10140;</span></button>' + grid;
     const knobs = row.querySelector('.cr-knobs');
     knobs.appendChild(miniKnob({ value: tr.vol, min: 0, max: 1.2, def: 0.8, auto: autoAttr(tr.id, 'mix', 'vol'), title: 'Volume (double-click to reset, right-click to automate)', onStart: commit, onInput: v => {
@@ -512,7 +519,7 @@ function sendToTrack(tr) {
   renderPlaylist(tr.id); renderChannelRack();
   const btn = document.querySelector('.cr-row[data-id="' + tr.id + '"] [data-act="send"]');
   if (btn) { btn.classList.add('sent'); setTimeout(() => btn.classList.remove('sent'), 600); }
-  showToast('Sent ' + len + ' bars to TRK ' + tr.num + ' at bar ' + (at + 1) + (len < tr.bars ? ' (trimmed to fit)' : ''));
+  showToast('Sent ' + len + ' bars to TRK ' + tr.num + ' at bar ' + (at + 1) + (len < tr.bars ? ' (trimmed to fit)' : '') + (tr.muted ? '. TRK ' + tr.num + ' is muted: press its M to hear it.' : tr.type !== 'synth' && tr.type !== 'audio' && !tr.steps.slice(0, patSteps()).some(v => v) ? '. This channel has no steps yet.' : ''));
   const lane = $('timelineScroll'), x = at * BAR_W;
   if (x < lane.scrollLeft || x > lane.scrollLeft + lane.clientWidth - 200) lane.scrollLeft = Math.max(0, x - 40);
 }
@@ -699,7 +706,10 @@ function wireUI() {
   $('swingSlider').addEventListener('pointerdown', () => commit());
   $('swingSlider').addEventListener('input', ev => { const v = parseInt(ev.target.value, 10); project.swing = v / 100; $('swingVal').textContent = v + '%'; markDirty(); });
   $('crFilter').addEventListener('change', renderChannelRack);
-  $('patLenSelect').addEventListener('change', ev => { commit(); project.patBars = parseInt(ev.target.value, 10); state.barPage = Math.min(state.barPage, project.patBars - 1); renderAll(); });
+  $('patLenSelect').addEventListener('change', ev => { commit(); project.patBars = parseInt(ev.target.value, 10);
+    // Every step channel places clips the same length as the pattern, so the playlist lines up.
+    project.tracks.forEach(t => { if (t.type !== 'synth' && t.type !== 'audio') t.bars = project.patBars; });
+    showToast('Pattern is ' + project.patBars + ' bar' + (project.patBars > 1 ? 's' : '') + '. Every channel now places ' + project.patBars + '-bar clips.'); state.barPage = Math.min(state.barPage, project.patBars - 1); renderAll(); });
   $('wideBtn').addEventListener('click', () => { state.wideRack = !state.wideRack; renderChannelRack(); });
   $('prevPageBtn').addEventListener('click', () => { state.barPage = Math.max(0, state.barPage - 1); renderChannelRack(); });
   $('nextPageBtn').addEventListener('click', () => { state.barPage = Math.min(project.patBars - 1, state.barPage + 1); renderChannelRack(); });

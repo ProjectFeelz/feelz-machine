@@ -25,7 +25,7 @@ const FACE_W = 720, FACE_H = 420, FACE_TOP = 56;
 const TOTAL_BARS = 64;
 let BAR_W = 40; // pixels per bar, changed by the zoom bar
 const MAX_STEPS = 256;
-const BAR_OPTIONS = [4, 8, 16, 32];
+const BAR_OPTIONS = [1, 2, 4, 8, 16, 32];
 const TRACK_COLORS = ['#00E5FF', '#A855F7', '#8AA82C', '#FF9F0A', '#3B82F6'];
 
 /* ============================================================
@@ -432,7 +432,7 @@ const TEMPLATES = {
   starter: { name: 'FM Starter', sub: 'Drums, bass and keys at 124', build() {
     const p = blankProject('FM Studio Session'); project = p;
     p.tracks = [
-      newTrack({ num: '01', name: '808 Kick', color: '#00E5FF', sound: 'kick', vol: 0.9, bars: 8, clips: [{ start: 0, len: 8, kind: 'pattern', offset: 0 }], steps: mkSteps([1,0,0,0,1,0,0,0,1,0,1,0,1,0,0,0, 1,0,0,0,1,0,0,0,1,0,0,1,1,0,0,0]) }),
+      newTrack({ num: '01', name: '808 Kick', color: '#00E5FF', sound: 'kick', vol: 0.9, bars: 4, clips: [{ start: 0, len: 4, kind: 'pattern', offset: 0 }, { start: 4, len: 4, kind: 'pattern', offset: 0 }], steps: mkSteps([1,0,0,0,1,0,0,0,1,0,1,0,1,0,0,0, 1,0,0,0,1,0,0,0,1,0,0,1,1,0,0,0]) }),
       newTrack({ num: '02', name: '808 Clap', color: '#A855F7', sound: 'clap', vol: 0.78, bars: 4, clips: [{ start: 0, len: 4, kind: 'pattern', offset: 0 }], steps: mkSteps([0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0, 0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,1]) }),
       newTrack({ num: '03', name: '808 HiHat', color: '#8AA82C', sound: 'hat', vol: 0.62, pan: 0.15, bars: 16, clips: [{ start: 0, len: 16, kind: 'pattern', offset: 0 }], steps: mkSteps([1,0,1,0,1,0,1,1,1,0,1,0,1,1,1,0, 1,0,1,0,1,0,1,0,1,0,1,1,1,1,1,1]) }),
       newTrack({ num: '04', name: '808 Snare', color: '#FF9F0A', sound: 'snare', vol: 0.72, pan: -0.1, bars: 4, clips: [{ start: 4, len: 4, kind: 'pattern', offset: 0 }], steps: mkSteps([0,0,0,0,0,0,1,0,0,0,0,0,1,0,0,1, 0,0,0,0,0,0,1,0,0,0,0,0,1,0,1,0]) }),
