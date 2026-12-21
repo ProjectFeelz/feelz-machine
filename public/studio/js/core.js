@@ -425,7 +425,7 @@ function newTrack(o) {
 
 function blankProject(title) {
   return { v: 2, title: title || 'Untitled project', bpm: 124, beats: 4, swing: 0.12, patBars: 2, tempoMap: [],
-    master: { feel: 0, feelV: 2, resonance: 0.2, pitch: 0.5, eq: 0.65, delayMix: 0.5, reverbMix: 0.5, stereo: 0.5, vol: 0.85 },
+    sendsV2: true, master: { feel: 0, feelV: 2, resonance: 0.2, pitch: 0.5, eq: 0.65, delayMix: 0.5, reverbMix: 0.5, stereo: 0.5, vol: 0.85 },
     tracks: [], samples: {}, masterLanes: [], masterFx: {}, buses: [], pads: [], masterChain: [] };
 }
 
@@ -495,6 +495,9 @@ function normalizeProject(p) {
   out.master = Object.assign(blankProject().master, p.master || {});
   // FEEL turns the sound down into the muffle as it goes up. Older projects stored the opposite.
   if (p.master && p.master.feelV !== 2 && typeof p.master.feel === 'number') { out.master.feel = clamp(1 - p.master.feel, 0, 1); out.master.feelV = 2; }
+  // Channels used to start with a delay send on, so a single hit echoed two or three times.
+  // Sends nobody touched (still exactly the old starting values) start dry now; any you set stay as they are.
+  if (!p.sendsV2) { (out.tracks || []).forEach(t => { if (t.sendDel === 0.2) t.sendDel = 0; if (t.sendRev === 0.3) t.sendRev = 0.15; }); out.sendsV2 = true; }
   out.tempoMap = Array.isArray(p.tempoMap) ? p.tempoMap : [];
   out.samples = p.samples || {};
   out.masterLanes = Array.isArray(p.masterLanes) ? p.masterLanes : [];
