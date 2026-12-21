@@ -10,7 +10,10 @@ const MIX_TARGETS = {
   vol: { label: 'Volume', min: 0, max: 1.2, def: 0.8 },
   pan: { label: 'Pan', min: -1, max: 1, def: 0 },
   sendRev: { label: 'Reverb send', min: 0, max: 1, def: 0.3 },
-  sendDel: { label: 'Delay send', min: 0, max: 1, def: 0.2 }
+  sendDel: { label: 'Delay send', min: 0, max: 1, def: 0.2 },
+  feel: { label: 'FEEL', min: 0, max: 1, def: 0 },
+  crush: { label: 'Bitcrush', min: 0, max: 1, def: 0 },
+  sat: { label: 'Saturation', min: 0, max: 1, def: 0 }
 };
 const MASTER_TARGETS = {
   vol: { label: 'Master volume', min: 0, max: 1.2, def: 0.85 },
@@ -108,7 +111,10 @@ function applyLanes(e, pos, time) {
       e.laneLast[key] = n;
       const info = targetInfo(tr, l.target); if (!info) return;
       const v = denorm(info, n), tg = l.target;
-      if (tg.t === 'mix') {
+      if (tg.t === 'mix' && (tg.k === 'feel' || tg.k === 'crush' || tg.k === 'sat')) {
+        if (tg.k === 'feel') { if (s.tone) s.tone.frequency.setTargetAtTime(feelFreq(v), time, 0.01); }
+        else later(() => { const s2 = e.strips[tr.id]; if (s2) setStripColour(s2, tg.k, v); });
+      } else if (tg.t === 'mix') {
         const p = tg.k === 'vol' ? s.input.gain : tg.k === 'pan' ? s.pan.pan : tg.k === 'sendRev' ? s.sendRev.gain : s.sendDel.gain;
         p.setTargetAtTime(tg.k === 'vol' && !audible(tr) ? 0 : v, time, 0.01);
       } else if (tg.t === 'inst') {

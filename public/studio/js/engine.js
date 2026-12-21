@@ -121,8 +121,11 @@ function buildStrip(e, tr) {
       catch (err) { console.warn('[FM Studio] instrument failed:', def.id, err); }
     }
   }
-  s.input.connect(s.pan);
-  let last = s.pan;
+  // Channel colour: bitcrush, saturation, then the FEEL filter (all off at zero).
+  s.crush = ctx.createWaveShaper(); s.sat = ctx.createWaveShaper(); s.sat.oversample = '4x'; s.satGain = ctx.createGain(); s.tone = ctx.createBiquadFilter(); s.tone.type = 'lowpass';
+  s.input.connect(s.pan).connect(s.crush).connect(s.sat).connect(s.satGain).connect(s.tone);
+  setStripColour(s, 'crush', tr.crush || 0); setStripColour(s, 'sat', tr.sat || 0); setStripColour(s, 'feel', tr.feel || 0);
+  let last = s.tone;
   if (tr.fx) {
     tr.chain.forEach(item => {
       if (item.enabled === false) return;
@@ -152,6 +155,24 @@ function buildStrip(e, tr) {
   return s;
 }
 
+/* FEEL closes a warm low-pass with a little resonance; zero leaves the sound untouched. */
+const feelFreq = v => 200 + Math.pow(1 - v, 2.2) * 19800;
+function setStripColour(s, k, v) {
+  if (k === 'feel') { s.tone.frequency.value = feelFreq(v); s.tone.Q.value = 0.7 + v * 5; return; }
+  const n = 4096, c = new Float32Array(n);
+  if (k === 'crush') {
+    if (v < 0.01) { s.crush.curve = null; return; }
+    const levels = Math.pow(2, 16 - v * 13) / 2;
+    for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; c[i] = Math.round(x * levels) / levels; }
+    s.crush.curve = c; return;
+  }
+  if (k === 'sat') {
+    if (v < 0.01) { s.sat.curve = null; s.satGain.gain.value = 1; return; }
+    const d = 1 + v * 24, t = Math.tanh(d);
+    for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; c[i] = Math.tanh(d * x) / t; }
+    s.sat.curve = c; s.satGain.gain.value = 1 - v * 0.35;
+  }
+}
 function applyStripMix(e, tr, immediate) {
   const s = e.strips[tr.id];
   if (!s) return;

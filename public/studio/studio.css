@@ -1650,3 +1650,14 @@
     /* Muted tracks are obvious: faded clips with MUTED on them */
     .track-row.is-muted .pl-clip { opacity: 0.35; filter: grayscale(0.7); }
     .track-row.is-muted .track-lane::after { content: 'MUTED'; position: absolute; left: 8px; bottom: 4px; z-index: 5; font-size: 10px; font-weight: 800; letter-spacing: 1px; color: #EF4444; pointer-events: none; }
+
+    /* FEEL, CRUSH and SAT on every channel */
+    .cr-tone { display: flex; gap: 4px; flex-shrink: 0; align-items: center; }
+    .cr-tk { display: flex; flex-direction: column; align-items: center; gap: 1px; }
+    .cr-tk span { font-size: 7px; font-weight: 800; letter-spacing: 0.5px; color: var(--text-muted); line-height: 1; }
+    .cr-tk .mk { width: 22px; height: 22px; }
+    .cr-tk .mk-ind { height: 6px; transform-origin: center 7px; }
+    .cr-tk .mk.feel { box-shadow: 0 0 0 2px rgba(138,168,44,0.55), inset 0 -3px 6px rgba(0,0,0,0.6); }
+    .cr-tk .mk.crush { box-shadow: 0 0 0 2px rgba(0,229,255,0.45), inset 0 -3px 6px rgba(0,0,0,0.6); }
+    .cr-tk .mk.sat { box-shadow: 0 0 0 2px rgba(255,159,10,0.5), inset 0 -3px 6px rgba(0,0,0,0.6); }
+    .cr-row .cr-badge { min-width: 0; }

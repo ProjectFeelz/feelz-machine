@@ -451,7 +451,7 @@ function renderChannelRack() {
     }
     row.innerHTML =
       '<div class="cr-leds"><button class="cr-led' + (tr.muted ? ' muted' : '') + '" data-act="mute" title="Mute" aria-label="Mute"></button><button class="cr-solo-dot' + (tr.solo ? ' on' : '') + '" data-act="solo" title="Solo" aria-label="Solo"></button></div>' +
-      '<div class="cr-knobs"></div>' +
+      '<div class="cr-knobs"></div><div class="cr-tone"></div>' +
       '<div class="cr-badge" data-act="select" title="Linked to Playlist Track ' + tr.num + '">TRK ' + tr.num + ' &bull; ' + esc(tr.name) + '</div>' +
       '<div class="bars-stepper" title="How many bars this channel fills in the playlist when you send or place it. The pattern repeats to fill it. Changing Pattern length sets every channel to match."><button class="bars-step-btn" data-act="bar-dec" aria-label="Fewer bars">&minus;</button><span class="bars-readout">' + tr.bars + ' BARS</span><button class="bars-step-btn" data-act="bar-inc" aria-label="More bars">+</button></div>' +
       '<button class="send-trk-btn" data-act="send" title="Place ' + tr.bars + ' bars on the linked playlist track"><span>SEND TO TRK</span><span>&#10140;</span></button>' + grid;
@@ -462,6 +462,12 @@ function renderChannelRack() {
       const l = document.querySelector('[data-vol-lbl="' + tr.id + '"]'); if (l) l.textContent = Math.round(v * 100) + '%';
     } }));
     knobs.appendChild(miniKnob({ value: tr.pan, min: -1, max: 1, def: 0, cls: 'pan', auto: autoAttr(tr.id, 'mix', 'pan'), title: 'Pan (double-click to centre, right-click to automate)', onStart: commit, onInput: v => { tr.pan = Math.abs(v) < 0.05 ? 0 : v; if (live) applyStripMix(live.e, tr); } }));
+    const tone = row.querySelector('.cr-tone');
+    [['feel', 'FEEL', 'FEEL: a warm filter that closes as you turn it up'], ['crush', 'CRUSH', 'Bitcrush: fewer bits, more grit'], ['sat', 'SAT', 'Saturation: drive and warmth']].forEach(([k, lbl, tip]) => {
+      const w = document.createElement('div'); w.className = 'cr-tk';
+      w.appendChild(miniKnob({ value: tr[k] || 0, min: 0, max: 1, def: 0, cls: 'tone ' + k, auto: autoAttr(tr.id, 'mix', k), title: tip + ' (double-click to reset, right-click to automate)', onStart: commit, onInput: v => { tr[k] = v; if (live && live.e.strips[tr.id]) setStripColour(live.e.strips[tr.id], k, v); } }));
+      const l = document.createElement('span'); l.textContent = lbl; w.appendChild(l); tone.appendChild(w);
+    });
     row.addEventListener('click', ev => {
       const el = ev.target.closest('[data-act], .step-pad');
       if (!el) return;
