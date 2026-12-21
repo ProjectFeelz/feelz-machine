@@ -3,17 +3,26 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <!-- LAUNCH: delete the next line and set LAUNCHED to true in the script below. -->
-  <meta name="robots" content="noindex, nofollow">
+  <!-- Private until the Make public switch in FM Studio (Admin) is on. This tag is removed as soon as it is. -->
+  <meta name="robots" content="noindex, nofollow" id="robotsMeta">
+  <style id="gateHide">body { visibility: hidden; }</style>
   <script>
     (function () {
-      var LAUNCHED = false;
-      if (LAUNCHED) return;
+      var show = function () { var g = document.getElementById('gateHide'); if (g) g.remove(); };
+      var preview = false;
       try {
         if (/[?&]studiopreview=1/.test(location.search)) localStorage.setItem('fm-studio-preview', '1');
-        if (localStorage.getItem('fm-studio-preview') === '1') return;
+        preview = localStorage.getItem('fm-studio-preview') === '1';
       } catch (e) {}
-      location.replace('/');
+      var key = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ5Y2Rud2VuYmp1c3hwb3dvamRiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk1MjIzOTYsImV4cCI6MjA4NTA5ODM5Nn0.ixUISqTydgNOKJn9w_p7po15mG9kE25yL0HbHprRHj4';
+      fetch('https://bycdnwenbjusxpowojdb.supabase.co/rest/v1/rpc/fm_studio_launched', { method: 'POST', headers: { apikey: key, Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: '{}' })
+        .then(function (r) { return r.json(); })
+        .then(function (launched) {
+          if (launched === true) { var m = document.getElementById('robotsMeta'); if (m) m.remove(); show(); }
+          else if (preview) show();
+          else location.replace('/');
+        })
+        .catch(function () { if (preview) show(); else location.replace('/'); });
     })();
   </script>
   <title>FM Studio: a free DAW in your browser | Feelz Machine</title>

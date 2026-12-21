@@ -224,7 +224,7 @@ export default function FeedPage() {
         <div className="relative space-y-4">
           {posts
             .filter(post => {
-              if (feedFilter === 'following') return followedArtistIds.includes(post.artist_id);
+              if (feedFilter === 'following') return followedArtistIds.includes(post.artist_id) || (post.tagged_artist_ids || []).some(id => followedArtistIds.includes(id));
               if (feedFilter === 'trending') return (post.like_count || 0) + (post.comment_count || 0) > 0;
               return true;
             })

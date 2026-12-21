@@ -27,17 +27,21 @@ Read this at the start of every Music Dev stream chat. It holds everything neede
 2. Get a sandbox copy for testing: `add_repo` for `ProjectFeelz/feelz-machine` (read), then a shallow `git clone`. Copy the drop files you write into that clone before testing.
 3. Supabase: the Feelz Machine project is `bycdnwenbjusxpowojdb`. Read the tracker with `select * from fm_studio_builds where kind = 'drop' order by sort;` and set today's drop to `building`.
 4. Read the scaffold in `public/studio/stream-drops/<drop-id>/` and the templates in `public/studio/stream-drops/_template/`.
-5. Tell Steve you are ready for prompt 1. Build nothing before it.
+5. The prompt Steve pastes already holds the spec and every step, so carry on straight into the build.
 
-## The three prompts
+## The one prompt
 
-| Prompt | What to do |
-|---|---|
-| 1: sound engine | Build the full DSP from the spec. Every knob becomes a param with a musical range, default and `fmt`. Test with the harness, then write the files and give the deploy block. |
-| 2: face, presets, tweaks | Paste in the face code from the face editor, add the presets, apply every tweak in one pass. Test, files, deploy block. |
-| 3: bug sweep | Fix every listed bug in one pass. Test each fix, verify on the live site in Steve's Chrome on desktop and phone size, show screenshots. Then ship. |
+Steve copies one prompt from Builds, Stream prompts. It holds the spec and every step, and the chat works through all of them without stopping:
 
-Extra bug sweeps are allowed when bugs remain, always batched.
+1. Set up (repo, sandbox clone, this doc, the scaffold, tracker to Building).
+2. Sound engine from the spec: every knob a param with a musical range, default and `fmt`.
+3. Face: place every control on `face.png` (or use the face code Steve pastes).
+4. Presets from the spec.
+5. Harness, fix everything in one pass, repeat until clean, count the bugs.
+6. Write the files, deploy block, then check the live site in Steve's Chrome on desktop and phone size, with screenshots.
+7. Ship: manifest entry, deploy block, mark it Dropped with bugs fixed and prompts used.
+
+A bug sweep prompt is used only when bugs remain after the stream tests, always batched.
 
 ## The drop API
 

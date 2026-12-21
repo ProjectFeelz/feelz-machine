@@ -130,7 +130,7 @@ exports.handler = async (event) => {
         id, artist_id, genre, mood, engagement_score, stream_count,
         like_count, created_at, duration, download_price, is_downloadable,
         bpm, beat_key, beat_scale, is_beat,
-        collaborations(artist_id)
+        collaborations(artist_id, status)
       `)
       .eq('is_published', true)
       // Podcast episodes are not recommendation candidates. The engine scores
@@ -191,7 +191,7 @@ exports.handler = async (event) => {
     const collabIndex = {};
     allTracks.forEach(t => {
       if (t.collaborations?.length) {
-        collabIndex[t.id] = new Set((t.collaborations).map(c => c.artist_id).filter(Boolean));
+        collabIndex[t.id] = new Set((t.collaborations).filter(c => c.status === 'accepted').map(c => c.artist_id).filter(Boolean));
       }
     });
 
@@ -416,8 +416,14 @@ exports.handler = async (event) => {
             if (track.created_at >= hotRelCutoff) { score += 30; reason = 'new_release'; }
           } else {
             // ── AFFINITY SIGNALS ─────────────────────────────────────────
-            const isFollowed = following.has(track.artist_id);
-            if (isFollowed)                                          { score += 100; reason = 'from_following'; }
+            // A collab is a release for every artist on it, so following any
+            // accepted collaborator counts the same as following the owner.
+            const collabs = collabIndex[track.id];
+            const followsOwner = following.has(track.artist_id);
+            const followsCollab = !followsOwner && !!collabs && [...collabs].some(a => following.has(a));
+            const isFollowed = followsOwner || followsCollab;
+            if (followsOwner)                                        { score += 100; reason = 'from_following'; }
+            else if (followsCollab)                                  { score += 100; reason = 'feat_following'; }
             if (track.artist_id === topArtistId)                     { score += 35;  if (reason === 'recommended') reason = 'top_artist'; }
 
             // Genre match
@@ -473,18 +479,11 @@ exports.handler = async (event) => {
               score += 35; if (reason === 'recommended') reason = 'downloaded_artist';
             }
 
-            // Collab featuring a followed artist
-            const collabs = collabIndex[track.id];
-            if (collabs) {
-              for (const cArtist of collabs) {
-                if (following.has(cArtist)) { score += 30; if (reason === 'recommended') reason = 'feat_following'; break; }
-              }
-            }
 
             // ── DISCOVERY SIGNALS ─────────────────────────────────────────
             if (track.created_at >= newRelCutoff) {
               score += isFollowed ? 45 : 35;
-              if (reason === 'from_following') reason = 'new_release';
+              if (reason === 'from_following' || reason === 'feat_following') reason = 'new_release';
               else if (reason === 'recommended') reason = 'new_release';
             } else if (track.created_at >= hotRelCutoff) {
               score += isFollowed ? 30 : 20;

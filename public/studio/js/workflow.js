@@ -115,8 +115,13 @@ function renderPatList() {
 }
 function wirePatList() {
   const sel = $('patLenSelect'); if (!sel || $('patListBtn')) return;
-  const b = document.createElement('button'); b.id = 'patListBtn'; b.className = 'mini-btn pat-list-btn'; b.title = 'Pattern list';
-  sel.parentElement.insertBefore(b, sel);
+  const b = document.createElement('button'); b.id = 'patListBtn'; b.className = 'mini-btn pat-list-btn'; b.title = 'Pattern list: pick, rename or delete a pattern';
+  const add = document.createElement('button'); add.id = 'patAddBtn'; add.className = 'mini-btn pat-add-btn'; add.innerHTML = '+'; add.title = 'Add a pattern (Shift-click to copy this one)'; add.setAttribute('aria-label', 'Add a pattern');
+  add.onclick = ev => { ev.stopPropagation(); newPattern(ev.shiftKey); };
+  const sub = document.querySelector('#crDragHandle .dock-sub');
+  if (sub) { sub.textContent = ''; sub.classList.add('pat-sub'); sub.append(b, add); }
+  else { sel.parentElement.insertBefore(b, sel); b.after(add); }
+  ['pointerdown', 'mousedown'].forEach(t => [b, add].forEach(x => x.addEventListener(t, ev => ev.stopPropagation())));
   const pop = document.createElement('div'); pop.id = 'patPop'; pop.className = 'pat-pop'; document.body.appendChild(pop);
   b.onclick = ev => { ev.stopPropagation(); const r = b.getBoundingClientRect(); pop.style.left = Math.min(r.left, innerWidth - 300) + 'px'; pop.style.bottom = (innerHeight - r.top + 6) + 'px'; pop.classList.toggle('open'); renderPatList(); };
   document.addEventListener('pointerdown', ev => { if (pop.classList.contains('open') && !pop.contains(ev.target) && ev.target !== b) pop.classList.remove('open'); });

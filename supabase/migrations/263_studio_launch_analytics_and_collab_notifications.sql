@@ -1,0 +1,16 @@
+-- 263: applied on 2026-12-22 through the Supabase connector, kept here as the record.
+--
+-- 1. Collab releases notify every artist's followers:
+--      notify_collab_followers(track, artist), called from notify_new_track on
+--      publish and from trg_notify_collab_accepted_release on collaborations
+--      when a collab is accepted after the track is already out.
+--      notifications_unique_new_track keeps people who follow both artists to one.
+-- 2. FM Studio launch switch: fm_studio_set_launched(bool) (admins only) and
+--    fm_studio_launched() (public), read by the FM Studio landing page and
+--    Plugin Gallery.
+-- 3. FM Studio usage analytics: fm_studio_sessions, fm_studio_events (RLS on,
+--    no policies), written through fm_studio_log(session, meta, active, events)
+--    and read through fm_studio_analytics(days, include_admin) (admins only).
+--
+-- The live definitions are the source of truth: select pg_get_functiondef(...)
+-- for any of the functions above.

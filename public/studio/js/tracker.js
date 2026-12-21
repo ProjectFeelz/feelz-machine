@@ -4,20 +4,19 @@
 
 const RUNSHEET = [
   { from: 0, to: 15, title: 'Open', color: '#64748B', ai: false, text: 'Recap last week, read the vote, name today\'s drop. Built with AI, debugged by a human.' },
-  { from: 15, to: 40, title: 'Spec with chat', color: '#00E5FF', ai: false, text: 'Knobs, ranges, the sound it should make and the presets, written on screen with chat.' },
-  { from: 40, to: 55, title: 'Prompt 1: sound engine', color: '#8AA82C', ai: true, text: 'One complete request with the full spec. The AI builds and tests the engine before anything ships.' },
-  { from: 55, to: 100, title: 'Tune and debug by ear', color: '#3B82F6', ai: false, text: 'Hands on: listen, push it to breaking point, log every bug and every tweak.' },
-  { from: 100, to: 115, title: 'Break', color: '#334155', ai: false, text: 'Beat challenge for chat with the drop in progress.' },
-  { from: 115, to: 160, title: 'Design the face', color: '#A855F7', ai: false, text: 'Wallpaper in Canva at 1440 x 840, then place the knobs in the face editor and copy the face code.' },
-  { from: 160, to: 175, title: 'Prompt 2: face, presets, tweaks', color: '#8AA82C', ai: true, text: 'The face code, the presets and every tweak from tuning, in one request.' },
-  { from: 175, to: 220, title: 'Chat tests it live', color: '#00E5FF', ai: false, text: 'FM Studio opens to everyone while the stream is live. Chat makes beats and reports bugs.' },
-  { from: 220, to: 235, title: 'Prompt 3: bug sweep', color: '#8AA82C', ai: true, text: 'Every bug in one list, fixed in one pass. More sweeps only if bugs remain, always batched.' },
-  { from: 235, to: 265, title: 'Verify on the live site', color: '#FF9F0A', ai: false, text: 'Check every fix on feelzmachine.com, on PC and phone. Nothing ships on trust.' },
+  { from: 15, to: 45, title: 'Spec with chat', color: '#00E5FF', ai: false, text: 'Knobs, ranges, the sound it should make and the presets, written on screen with chat.' },
+  { from: 45, to: 85, title: 'Design the wallpaper', color: '#A855F7', ai: false, text: 'Face wallpaper in Canva at 1440 x 840, saved as face.png in the drop folder.' },
+  { from: 85, to: 100, title: 'The prompt', color: '#8AA82C', ai: true, text: 'One complete request: engine, face, presets, tests, live check and deploy, all from the spec.' },
+  { from: 100, to: 130, title: 'Beat challenge while it builds', color: '#334155', ai: false, text: 'Chat makes beats while the AI builds and tests the whole drop.' },
+  { from: 130, to: 190, title: 'Tune and debug by ear', color: '#3B82F6', ai: false, text: 'Hands on: listen, push it to breaking point, move knobs in the face editor, log every bug and tweak.' },
+  { from: 190, to: 230, title: 'Chat tests it live', color: '#00E5FF', ai: false, text: 'FM Studio opens to everyone while the stream is live. Chat makes beats and reports bugs.' },
+  { from: 230, to: 245, title: 'Bug sweep (if needed)', color: '#8AA82C', ai: true, text: 'Every bug in one list, fixed in one pass. Only when bugs remain.' },
+  { from: 245, to: 265, title: 'Verify on the live site', color: '#FF9F0A', ai: false, text: 'Check every fix on feelzmachine.com, on PC and phone. Nothing ships on trust.' },
   { from: 265, to: 285, title: 'Drop it', color: '#EF4444', ai: false, text: 'Push. Chat taps Load it now as soon as Netlify publishes. Nobody loses their beat.' },
   { from: 285, to: 300, title: 'Wrap', color: '#64748B', ai: false, text: 'Mark it Dropped: hours and cost fill in, the next drop is picked from the vote.' }
 ];
 const RUNSHEET_RULES = [
-  'Three build prompts per stream, each one batched. Extra bug sweeps are allowed, also batched.',
+  'One build prompt per stream that covers the whole drop. A bug sweep only when bugs remain, always batched.',
   'Spec before prompting, tune and debug by hand after. The thinking happens on stream.',
   'A drop is one folder in stream-drops. The FM Studio core never changes during a stream.',
   'Every bug found gets logged. The bug count is the proof that AI builds can be solid.'
@@ -76,13 +75,13 @@ async function renderTracker(container, opts) {
           '<input data-f="cost_zar" type="number" step="1" placeholder="Cost R" value="' + (b.cost_zar == null ? '' : b.cost_zar) + '" />' +
           '<input data-f="ai_prompts" type="number" step="1" placeholder="AI prompts" value="' + (b.ai_prompts == null ? '' : b.ai_prompts) + '" />' +
           '<input data-f="bugs_fixed" type="number" step="1" placeholder="Bugs fixed" value="' + (b.bugs_fixed == null ? '' : b.bugs_fixed) + '" />' +
-          (b.kind === 'drop' ? '<button class="mini-btn" data-prompts="' + esc(b.id) + '" title="Draft the new-chat opener and the three build prompts for this drop">Stream prompts</button>' + (opts.onLoadBuild ? '<button class="mini-btn" data-loadbuild="' + esc(b.id) + '" title="Try the work-in-progress build of this drop in FM Studio. Your project stays as it is.">Try build</button>' : '') : '') +
+          (b.kind === 'drop' ? '<button class="mini-btn" data-prompts="' + esc(b.id) + '" title="Draft the one prompt that builds this drop from start to finish">Stream prompts</button>' + (opts.onLoadBuild ? '<button class="mini-btn" data-loadbuild="' + esc(b.id) + '" title="Try the work-in-progress build of this drop in FM Studio. Your project stays as it is.">Try build</button>' : '') : '') +
           '</div>' : '') +
       '</div></div>';
   };
 
   const hm = m => Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0');
-  const runsheet = '<p class="rs-intro">Every drop is built in one 5-hour live stream. This is the order it runs in. Steps marked <span class="rs-ai">AI</span> are the only three times the AI is asked to build; everything else is done by hand, on screen.</p>' +
+  const runsheet = '<p class="rs-intro">Every drop is built in one 5-hour live stream. This is the order it runs in. Steps marked <span class="rs-ai">AI</span> are the only times the AI is asked to build: one prompt for the whole drop, and a bug sweep only if bugs remain. Everything else is done by hand, on screen.</p>' +
     '<div class="rs-time">' + RUNSHEET.map(s => '<div class="rs-step' + (s.ai ? ' ai' : '') + '" style="--c:' + s.color + '"><span class="rs-clock">' + hm(s.from) + '</span><span class="rs-bar" style="height:' + Math.max(28, (s.to - s.from) * 1.1) + 'px"></span><div class="rs-txt"><b>' + esc(s.title) + (s.ai ? ' <span class="rs-ai">AI</span>' : '') + '</b><span>' + esc(s.text) + '</span></div></div>').join('') + '<div class="rs-step end"><span class="rs-clock">5:00</span></div></div>' +
     '<div class="rs-rules">' + RUNSHEET_RULES.map(r => '<div><span class="rs-dot" style="background:var(--fm-lime)"></span>' + esc(r) + '</div>').join('') + '</div>';
 
@@ -149,25 +148,28 @@ async function renderTracker(container, opts) {
 
 
 /* ============================================================
-   STREAM PROMPTS: draft the chat opener and the three build prompts for a drop
+   STREAM PROMPT: one prompt that builds the whole drop, plus an optional bug sweep
 ============================================================ */
 const SPEC_EXAMPLE = 'Free Air Exciter: adds sparkle and breath to vocals without harshness.\nKnobs: AIR (0 to 100%), PRESENCE (0 to 100%), FREQUENCY (2 kHz to 16 kHz), MIX (0 to 100%).\nSound: smooth top end at low settings, bright and airy at high, never hissy.\nPresets: Subtle Air, Bright Vocal, Whisper Lift, Full Sparkle.';
 function draftPrompts(b) {
   const spec = (b.spec || 'Write the spec here: knobs, ranges, the sound it should make, presets.').trim();
   const alt = b.alternative_to ? ', a free alternative to ' + b.alternative_to : '';
   const folder = 'public/studio/stream-drops/' + b.id + '/';
+  const files = folder + 'drop.js' + (b.id === 'pitch-fix' ? ' and ' + folder + 'worklet.js' : '');
   return [
-    { title: 'New chat opener', text:
-'Use the fm-studio-drop skill. Today is Music Dev stream ' + (b.session_no || '?') + ': we are building the ' + b.title + ' drop (id: ' + b.id + ')' + alt + '.\n\nSpec:\n' + spec +
-'\n\nGet set up now: connect to C:\\dev\\feelz-machine, check Supabase, read the scaffold in ' + folder + ' and the drop rules in docs/FM_STUDIO_DROPS.md, set the tracker to Building, then tell me you are ready for prompt 1. Do not build anything yet.' },
-    { title: 'Prompt 1: sound engine', text:
-'Prompt 1 of 3, the sound engine. Build the full DSP for ' + b.title + ' in ' + folder + 'drop.js' + (b.id === 'pitch-fix' ? ' and ' + folder + 'worklet.js' : '') + ' from the spec. Every knob becomes a param with a musical range, a default and a display format. ' +
-'Test it in your sandbox with the drop harness first: real audio through it, no clicks, no NaN, no silence, no runaway CPU. Then write the files to my machine and give me the PowerShell deploy block. Do not change the FM Studio core.' },
-    { title: 'Prompt 2: face, presets and tweaks', text:
-'Prompt 2 of 3, face, presets and tweaks.\n\nFace code from the layout editor:\n[paste here]\n\nThe wallpaper is at ' + folder + 'face.png (1440 x 840).\n\nPresets:\n- [name: settings]\n\nTweaks from tuning:\n- [tweak]\n\nApply all of it in one pass, test in the sandbox, then files and the deploy block.' },
-    { title: 'Prompt 3: bug sweep', text:
-'Prompt 3 of 3, bug sweep. Every bug chat and I found:\n- [bug]\n\nFix all of them in one pass and test each fix in the sandbox. Then verify on the live site at www.feelzmachine.com/studio/?drop=' + b.id + ' in my Chrome, on desktop and phone size, and show me the screenshots. ' +
-'When it is clean: add it to public/studio/stream-drops/manifest.json, give me the deploy block, and once Netlify has published, mark it Dropped on the tracker with the number of bugs fixed and prompts used.' }
+    { title: 'The prompt (paste into a new chat)', text:
+'Use the fm-studio-drop skill. Today is Music Dev stream ' + (b.session_no || '?') + ': build the whole ' + b.title + ' drop (id: ' + b.id + ')' + alt + ' in one go, start to finish, without stopping to ask me anything you can check yourself.\n\n' +
+'SPEC\n' + spec + '\n\n' +
+'1. SET UP. Connect to C:\\dev\\feelz-machine, get a sandbox clone, read docs/FM_STUDIO_DROPS.md, the scaffold in ' + folder + ' and the templates in public/studio/stream-drops/_template/. Set the tracker to Building.\n\n' +
+'2. SOUND ENGINE. Build the full DSP in ' + files + ' from the spec. Every knob becomes a param with a musical range, a default and a display format. Peak stays under 1.0 at every preset and every knob extreme. Do not change the FM Studio core.\n\n' +
+'3. FACE. The wallpaper is ' + folder + 'face.png (1440 x 840; the top 112 px is the name and preset bar). Place every control on it yourself so nothing covers the artwork\'s text, the main knob is the biggest, and related knobs sit together. If I paste face code below, use mine instead.\n\n' +
+'4. PRESETS. Make the presets named in the spec (at least four if it names none), each one a real musical starting point.\n\n' +
+'5. TEST AND SWEEP. Run the drop harness on real audio: no clicks, NaN, silence, clipping or runaway CPU, and screenshot the face. Fix everything you find in one pass and run it again until it is clean. Count every bug you fixed.\n\n' +
+'6. DEPLOY AND CHECK LIVE. Write the files to my machine and give me the PowerShell deploy block. Once Netlify has published, open www.feelzmachine.com/studio/?drop=' + b.id + ' in my Chrome, test it on desktop and phone size with the console clean, and show me the screenshots.\n\n' +
+'7. SHIP. When the live check is clean, add it to public/studio/stream-drops/manifest.json, give me that deploy block, then mark it Dropped on the tracker with the bugs fixed and prompts used.\n\n' +
+'Extras from me (leave blank if none):\nFace code from the layout editor:\n\nTweaks from tuning:\n- \n\nBugs chat and I found:\n- ' },
+    { title: 'Bug sweep (only if bugs remain after the stream tests)', text:
+'Bug sweep for ' + b.title + '. Every bug chat and I found:\n- [bug]\n\nFix all of them in one pass, test each fix in the sandbox, deploy, check them on www.feelzmachine.com/studio/?drop=' + b.id + ' in my Chrome on desktop and phone size, show me the screenshots, and update the bug count on the tracker.' }
   ];
 }
 function openStreamPrompts(b, db, opts) {
@@ -175,11 +177,11 @@ function openStreamPrompts(b, db, opts) {
   if (!body) { alert(draftPrompts(b).map(p => p.title + '\n\n' + p.text).join('\n\n----\n\n')); return; }
   document.getElementById('promptsTitle').textContent = 'Stream prompts: ' + b.title;
   const ps = draftPrompts(b);
-  body.innerHTML = '<div class="fx-note">Edit the spec, save it, and the prompts redraw. Tweak each prompt, then copy it into the new chat.</div>' +
+  body.innerHTML = '<div class="fx-note">Edit the spec, save it, and the prompt redraws. Copy it into a new chat: it builds, tests, deploys and ships the whole drop.</div>' +
     '<div class="field"><label>Drop spec: what this plugin is, in plain words</label><textarea id="promptSpec" rows="7" placeholder="' + esc(SPEC_EXAMPLE) + '">' + esc(b.spec || '') + '</textarea></div>' +
-    '<div class="spec-help"><span>Write four things: what it does, the knobs and their ranges, how it should sound, and the presets. The prompts below fill themselves in from it.</span><button class="action-btn ghost" id="promptSpecEx">Start from an example</button></div>' +
+    '<div class="spec-help"><span>Write four things: what it does, the knobs and their ranges, how it should sound, and the presets. The prompt below fills itself in from it.</span><button class="action-btn ghost" id="promptSpecEx">Start from an example</button></div>' +
     '<button class="action-btn" id="promptSpecSave" style="align-self:flex-start;">Save spec and redraw</button>' +
-    ps.map((p, i) => '<div class="field"><label>' + esc(p.title) + '</label><textarea rows="' + (i === 0 ? 9 : 7) + '" data-prompt="' + i + '">' + esc(p.text) + '</textarea><button class="action-btn primary" data-copy="' + i + '" style="align-self:flex-start;margin-top:4px;">Copy</button></div>').join('');
+    ps.map((p, i) => '<div class="field"><label>' + esc(p.title) + '</label><textarea rows="' + (i === 0 ? 22 : 6) + '" data-prompt="' + i + '">' + esc(p.text) + '</textarea><button class="action-btn primary" data-copy="' + i + '" style="align-self:flex-start;margin-top:4px;">Copy</button></div>').join('');
   body.querySelectorAll('[data-copy]').forEach(btn => btn.addEventListener('click', async () => {
     const t = body.querySelector('[data-prompt="' + btn.dataset.copy + '"]').value;
     try { await navigator.clipboard.writeText(t); (opts.toast || (() => {}))('Copied'); } catch (e) { prompt('Copy this', t); }
