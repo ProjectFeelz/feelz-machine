@@ -1661,3 +1661,14 @@
     .cr-tk .mk.crush { box-shadow: 0 0 0 2px rgba(0,229,255,0.45), inset 0 -3px 6px rgba(0,0,0,0.6); }
     .cr-tk .mk.sat { box-shadow: 0 0 0 2px rgba(255,159,10,0.5), inset 0 -3px 6px rgba(0,0,0,0.6); }
     .cr-row .cr-badge { min-width: 0; }
+
+    /* Add a track: cards in the middle of the screen */
+    .modal.at-modal { width: min(820px, 94vw); max-width: 820px; }
+    .at-modal .modal-head { gap: 10px; }
+    .at-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin: 6px 0 10px; max-height: 64vh; overflow-y: auto; scrollbar-width: none; }
+    .at-card { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; text-align: left; padding: 16px; border-radius: 14px; cursor: pointer; color: var(--text-primary);
+      background: linear-gradient(160deg, color-mix(in srgb, var(--c) 18%, #15151c), #101015); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); transition: transform .12s, box-shadow .12s; }
+    .at-card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px color-mix(in srgb, var(--c) 30%, transparent); border-color: var(--c); }
+    .at-card svg { width: 44px; height: 44px; color: var(--c); }
+    .at-card b { font-size: 17px; }
+    .at-card small { font-size: 12px; line-height: 1.35; color: var(--text-secondary); }

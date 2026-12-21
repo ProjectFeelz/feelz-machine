@@ -750,15 +750,9 @@ function wireUI() {
 
   const menu = $('addMenu');
   menu.innerHTML = ADD_KINDS.map((t, i) => '<button data-k="' + t.id + '"><b>' + t.label + '</b><small>' + t.sub + '</small></button>').join('');
-  $('crAddChannelBtn').addEventListener('click', ev => { ev.stopPropagation(); menu.classList.toggle('open'); });
+  $('crAddChannelBtn').addEventListener('click', ev => { ev.stopPropagation(); openAddTrack(); });
   menu.addEventListener('click', ev => { const b = ev.target.closest('button'); if (!b) return; menu.classList.remove('open'); addByKind(b.dataset.k, b); });
-  $('sidebarAddTrack').addEventListener('click', ev => {
-    ev.stopPropagation();
-    const r = ev.currentTarget.getBoundingClientRect();
-    menu.classList.add('open');
-    menu.style.position = 'fixed'; menu.style.left = r.left + 'px'; menu.style.top = (r.bottom + 4) + 'px'; menu.style.bottom = 'auto';
-    setTimeout(() => document.addEventListener('click', function off() { menu.style.position = ''; menu.style.left = ''; menu.style.top = ''; menu.style.bottom = ''; document.removeEventListener('click', off); }), 0);
-  });
+  $('sidebarAddTrack').addEventListener('click', ev => { ev.stopPropagation(); openAddTrack(); });
   document.addEventListener('click', ev => { if (!ev.target.closest('.menu-wrap') && !ev.target.closest('.add-menu-wrap') && !ev.target.closest('#sidebarAddTrack')) document.querySelectorAll('.drop-menu.open:not(.ctx-menu), .pop-menu.open').forEach(m => m.classList.remove('open')); });
 
   $('importAudioBtn').addEventListener('click', () => $('audioFileInput').click());

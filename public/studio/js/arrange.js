@@ -194,11 +194,31 @@ function recordLiveNoteOff(midi) {
 
 /* ---------- Add Channel: what kind, not the whole library ---------- */
 const ADD_KINDS = [
-  { id: 'sample', label: 'Sample', sub: 'A channel you load any sound into' },
-  { id: 'instrument', label: 'Instrument', sub: 'Synth or sampler, played in the piano roll' },
-  { id: 'midi', label: 'MIDI', sub: 'An instrument armed to record your keyboard' },
-  { id: 'audio', label: 'Audio', sub: 'Record a mic, or drop in audio' }
+  { id: 'sample', label: 'Sample', sub: 'A channel you load any sound into. Program it on the steps.', color: '#00E5FF', icon: '<path d="M8 34V14M16 38V10M24 30V18M32 36V12M40 28V20" stroke-width="4" stroke-linecap="round"/>' },
+  { id: 'instrument', label: 'Instrument', sub: 'A synth or sampler you play in the piano roll.', color: '#A855F7', icon: '<rect x="6" y="10" width="36" height="28" rx="4" stroke-width="3"/><path d="M15 10v18M24 10v18M33 10v18" stroke-width="3"/><rect x="12" y="10" width="6" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="30" y="10" width="6" height="14" rx="1" fill="currentColor" stroke="none"/>' },
+  { id: 'midi', label: 'MIDI', sub: 'An instrument ready to record your keyboard (FLkey and others).', color: '#8AA82C', icon: '<circle cx="24" cy="24" r="16" stroke-width="3"/><circle cx="16" cy="22" r="2.5" fill="currentColor" stroke="none"/><circle cx="24" cy="17" r="2.5" fill="currentColor" stroke="none"/><circle cx="32" cy="22" r="2.5" fill="currentColor" stroke="none"/><circle cx="19" cy="30" r="2.5" fill="currentColor" stroke="none"/><circle cx="29" cy="30" r="2.5" fill="currentColor" stroke="none"/>' },
+  { id: 'audio', label: 'Audio', sub: 'Record a mic or interface, or drop in audio files.', color: '#FF9F0A', icon: '<rect x="18" y="6" width="12" height="22" rx="6" stroke-width="3"/><path d="M11 22a13 13 0 0 0 26 0M24 35v7M17 42h14" stroke-width="3" stroke-linecap="round"/>' }
 ];
+/* Add Track: big cards in the middle of the screen. Instrument and MIDI then show the instruments as cards. */
+function openAddTrack() {
+  let m = $('addTrackModal');
+  if (!m) { m = document.createElement('div'); m.id = 'addTrackModal'; m.className = 'modal-backdrop'; document.body.appendChild(m); m.addEventListener('click', ev => { if (ev.target === m) m.classList.remove('open'); }); }
+  const card = (k, extra) => '<button class="at-card" style="--c:' + k.color + '" ' + extra + '><svg viewBox="0 0 48 48" fill="none" stroke="currentColor">' + k.icon + '</svg><b>' + esc(k.label) + '</b><small>' + esc(k.sub) + '</small></button>';
+  const home = () => {
+    m.innerHTML = '<div class="modal at-modal" role="dialog" aria-label="Add a track"><div class="modal-head"><h3>Add a track</h3><button class="mini-btn" data-x aria-label="Close">&#10005;</button></div><div class="at-grid">' + ADD_KINDS.map(k => card(k, 'data-k="' + k.id + '"')).join('') + '</div><p class="fx-note">Tip: you can also drag any sound from the Track Explorer straight into the playlist or onto a channel.</p></div>';
+    m.querySelector('[data-x]').onclick = () => m.classList.remove('open');
+    m.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { const k = b.dataset.k; if (k === 'instrument' || k === 'midi') pick(k); else { m.classList.remove('open'); addByKind(k); } });
+  };
+  const pick = kind => {
+    const insts = FMStudio.listInstruments(), cols = ['#A855F7', '#3B82F6', '#14B8A6', '#8AA82C', '#FF9F0A', '#00E5FF'];
+    m.innerHTML = '<div class="modal at-modal" role="dialog"><div class="modal-head"><button class="mini-btn" data-back>&#8592; Back</button><h3>' + (kind === 'midi' ? 'Pick an instrument to record' : 'Pick an instrument') + '</h3><button class="mini-btn" data-x aria-label="Close">&#10005;</button></div><div class="at-grid">' +
+      insts.map((i, n) => card({ label: i.name, sub: i.alternativeTo ? 'Free alternative to ' + i.alternativeTo : (i.category || 'Instrument'), color: cols[n % cols.length], icon: ADD_KINDS[1].icon }, 'data-i="' + esc(i.id) + '"')).join('') + '</div></div>';
+    m.querySelector('[data-x]').onclick = () => m.classList.remove('open');
+    m.querySelector('[data-back]').onclick = home;
+    m.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { m.classList.remove('open'); addInstrumentTrack(b.dataset.i, kind === 'midi'); });
+  };
+  home(); m.classList.add('open');
+}
 function addByKind(kind, anchor) {
   if (kind === 'sample') {
     addLinkedTrack({ label: 'Sample', sound: 'kick', group: 'Drums' });

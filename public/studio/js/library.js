@@ -381,7 +381,7 @@ function askSoundKind(name, dur) {
 async function dropExplorerItem(it, tr, bar) {
   setCursor(bar);
   try {
-    if (it.kind === 'sound') { addLinkedTrack({ label: it.s.name, sound: it.s.sound, group: SOUND_GROUP[it.s.folder] || 'Drums' }); const t = trackById(state.selected); if (t) { t.name = it.s.name.slice(0, 24); sendToTrack(t); renderAll(); } return; }
+    if (it.kind === 'sound') { addLinkedTrack({ label: it.s.name, sound: it.s.sound, group: SOUND_GROUP[it.s.folder] || 'Drums' }); const t = trackById(state.selected); if (t) { t.name = it.s.name.slice(0, 24); t.bars = 1; sendToTrack(t); renderAll(); } return; }
     if (it.kind === 'loop') { await addLoopToTimeline(it.l); return; }
     if (it.kind === 'preset') { addPackPresetTrack(it.pk, it.pr); return; }
     if (it.kind === 'inst') { itemAction(it, 'inst'); return; }
@@ -397,7 +397,7 @@ async function dropExplorerItem(it, tr, bar) {
     }
     if ((await soundKind(it, dur)) === 'shot') {
       addLinkedTrack({ label: 'Sample', sound: null, group: 'Drums' });
-      const t = trackById(state.selected); t.steps = mkSteps([1]);
+      const t = trackById(state.selected); t.steps = mkSteps([1]); t.bars = 1;   // one sound dropped = one hit; stretch the clip or add steps for more
       await loadIntoChannel(t, id, project.samples[id].name);
       sendToTrack(t); renderAll(); return;
     }
