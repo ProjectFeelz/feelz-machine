@@ -1,9 +1,19 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="dark" class="fm-locked">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>FM Studio - Cross-Platform PWA DAW</title>
+  <meta name="robots" content="noindex, nofollow" />
+  <style>
+    /* Private preview gate: the app stays hidden until the owner check passes. */
+    html.fm-locked .app-shell, html.fm-locked .modal-backdrop, html.fm-locked .toast { display: none !important; }
+    .fm-gate { display: none; position: fixed; inset: 0; z-index: 1000; align-items: center; justify-content: center; flex-direction: column; gap: 14px; padding: 24px; text-align: center; background: #0E1115; color: #F1F5F9; font-family: Inter, -apple-system, sans-serif; }
+    html.fm-locked .fm-gate { display: flex; }
+    .fm-gate h1 { font-size: 20px; font-weight: 800; letter-spacing: 0.04em; }
+    .fm-gate p { font-size: 13px; color: #94A3B8; max-width: 360px; line-height: 1.6; }
+    .fm-gate a { color: #0E1115; background: #8AA82C; font-weight: 800; font-size: 12px; padding: 9px 16px; border-radius: 8px; text-decoration: none; }
+  </style>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
@@ -637,6 +647,12 @@
   </style>
 </head>
 <body>
+  <div class="fm-gate" id="fmGate">
+    <h1>FM STUDIO</h1>
+    <p id="fmGateMsg">Checking access...</p>
+    <a id="fmGateLink" href="/" hidden>Go to Feelz Machine</a>
+  </div>
+  <script src="/run/vendor/supabase-2.45.4/supabase.js"></script>
   <div class="app-shell">
     <!-- ==================== HEADER ==================== -->
     <header class="topbar">
@@ -953,10 +969,17 @@
       // or set fetchStatus to an async function returning { isLive, title, url }.
       live: {
         enabled: true,
-        isLive: true,
+        isLive: false,
         label: 'Live on Feelz Machine',
-        url: 'https://www.feelzmachine.com',
-        fetchStatus: null
+        url: 'https://www.feelzmachine.com/live',
+        fetchStatus: null   // set below: reads the live stream you paste into feelzmachine.com/live
+      },
+      // Private preview: only a signed-in Feelz Machine platform admin sees the app.
+      // Set privatePreview to false on launch day.
+      privatePreview: true,
+      supabase: {
+        url: 'https://bycdnwenbjusxpowojdb.supabase.co',
+        anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ5Y2Rud2VuYmp1c3hwb3dvamRiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk1MjIzOTYsImV4cCI6MjA4NTA5ODM5Nn0.ixUISqTydgNOKJn9w_p7po15mG9kE25yL0HbHprRHj4'
       },
       // Publish funnel. When the Supabase upload is ready, set handler to an
       // async function receiving { blob, title, bpm, genre, bars } and return true on success.
@@ -2414,9 +2437,51 @@
     updateRackFooter();
     FMStudio.loadDrops(FM_CONFIG.drops.manifest);
 
-    if (FM_CONFIG.live.fetchStatus) {
-      FM_CONFIG.live.fetchStatus().then(info => applyLiveState(info)).catch(() => {});
+    /* ---- Feelz Machine connection: access gate and live status ---- */
+    const fmDb = (window.supabase && window.supabase.createClient)
+      ? window.supabase.createClient(FM_CONFIG.supabase.url, FM_CONFIG.supabase.anonKey, { auth: { persistSession: true, autoRefreshToken: true } })
+      : null;
+
+    FM_CONFIG.live.fetchStatus = async () => {
+      if (!fmDb) return { isLive: false };
+      const { data: hosts } = await fmDb.rpc('platform_host_artist_ids');
+      const ids = (hosts || []).map(h => h.artist_id).filter(Boolean);
+      if (!ids.length) return { isLive: false };
+      const { data } = await fmDb.from('listening_sessions').select('title, youtube_url, status')
+        .eq('status', 'live').in('artist_id', ids).order('started_at', { ascending: false }).limit(1);
+      const row = data && data[0];
+      return row ? { isLive: true, title: 'Live on Feelz Machine', url: FM_CONFIG.live.url } : { isLive: false };
+    };
+    const pollLive = () => FM_CONFIG.live.fetchStatus().then(applyLiveState).catch(() => {});
+
+    async function unlockStudio() {
+      document.documentElement.classList.remove('fm-locked');
+      pollLive();
+      setInterval(pollLive, 60000);
     }
+
+    (async function gate() {
+      const msg = $('fmGateMsg'), link = $('fmGateLink');
+      if (!FM_CONFIG.privatePreview) { unlockStudio(); return; }
+      try {
+        if (!fmDb) throw new Error('no client');
+        const { data: sess } = await fmDb.auth.getSession();
+        if (!sess || !sess.session) {
+          msg.textContent = 'FM Studio is in private preview. Sign in to Feelz Machine in this browser, then reload this page.';
+          link.hidden = false; link.textContent = 'Sign in at Feelz Machine'; link.href = '/';
+          return;
+        }
+        const { data: ok, error } = await fmDb.rpc('is_platform_admin');
+        if (error) throw error;
+        if (ok === true) { unlockStudio(); return; }
+        msg.textContent = 'FM Studio is in private preview and will open to everyone at launch.';
+        link.hidden = false; link.textContent = 'Back to Feelz Machine'; link.href = '/';
+      } catch (err) {
+        console.warn('[FM Studio] access check failed', err);
+        msg.textContent = 'FM Studio is in private preview. The access check could not finish, so please reload.';
+        link.hidden = false; link.textContent = 'Back to Feelz Machine'; link.href = '/';
+      }
+    })();
   </script>
 </body>
 </html>
