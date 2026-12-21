@@ -55,14 +55,28 @@ export default function ArtistCollectionPage({ kind = 'albums' }) {
       } else {
         // Singles are published tracks with no album. Same definition the
         // profile uses, so the count on the profile and the count here agree.
-        const { data } = await supabase
-          .from('tracks')
-          .select('id, title, slug, cover_artwork_url, file_url, duration, stream_count, artist_id')
-          .eq('artist_id', a.id)
-          .eq('is_published', true)
-          .is('album_id', null)
-          .order('created_at', { ascending: false });
-        if (!cancelled) setItems(data || []);
+        // Plus the tracks this artist features on, released by someone else:
+        // a collaboration is a release for every artist on it.
+        const [{ data }, { data: guest }] = await Promise.all([
+          supabase
+            .from('tracks')
+            .select('id, title, slug, cover_artwork_url, file_url, duration, stream_count, artist_id, created_at, release_date')
+            .eq('artist_id', a.id)
+            .eq('is_published', true)
+            .is('album_id', null)
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('collaborations')
+            .select('id, tracks(id, title, slug, cover_artwork_url, file_url, duration, stream_count, artist_id, created_at, release_date, is_published, artists(artist_name, slug))')
+            .eq('artist_id', a.id)
+            .eq('status', 'accepted'),
+        ]);
+        const own = data || [], seen = new Set(own.map(t => t.id));
+        const featured = (guest || []).map(c => c.tracks)
+          .filter(t => t && t.is_published && !seen.has(t.id) && (seen.add(t.id), true))
+          .map(t => ({ ...t, _guestOf: t.artists || null }));
+        const when = t => Date.parse(t.release_date || t.created_at || 0) || 0;
+        if (!cancelled) setItems(featured.length ? [...own, ...featured].sort((x, y) => when(y) - when(x)) : own);
       }
       if (!cancelled) setLoading(false);
     })();
@@ -120,7 +134,7 @@ export default function ArtistCollectionPage({ kind = 'albums' }) {
                  the visitor to For You. */
               onClick={() => isAlbums
                 ? navigate(`/album/${item.slug || item.id}`)
-                : playTrack({ ...item, artist_name: artist.artist_name, artist_slug: artist.slug }, items)}>
+                : playTrack({ ...item, artist_name: item._guestOf ? item._guestOf.artist_name : artist.artist_name, artist_slug: item._guestOf ? item._guestOf.slug : artist.slug }, items)}>
               <div className="aspect-square rounded-xl overflow-hidden mb-2 bg-white/[0.05]">
                 {item.cover_artwork_url
                   ? <img src={item.cover_artwork_url} alt={item.title}
@@ -133,7 +147,7 @@ export default function ArtistCollectionPage({ kind = 'albums' }) {
               <p className="text-xs text-white/40 truncate">
                 {isAlbums
                   ? `${item.release_type?.toUpperCase() || 'ALBUM'}${item.release_date ? ` · ${new Date(item.release_date).getFullYear()}` : ''}`
-                  : `${item.stream_count || 0} plays`}
+                  : item._guestOf ? `with ${item._guestOf.artist_name}` : `${item.stream_count || 0} plays`}
               </p>
             </div>
           ))}

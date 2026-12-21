@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- LAUNCH: delete the next line and set LAUNCHED to true in the script below. -->
+  <meta name="robots" content="noindex, nofollow">
+  <script>
+    (function () {
+      var LAUNCHED = false;
+      if (LAUNCHED) return;
+      try {
+        if (/[?&]studiopreview=1/.test(location.search)) localStorage.setItem('fm-studio-preview', '1');
+        if (localStorage.getItem('fm-studio-preview') === '1') return;
+      } catch (e) {}
+      location.replace('/');
+    })();
+  </script>
+  <title>FM Studio: a free DAW in your browser | Feelz Machine</title>
+  <meta name="description" content="FM Studio is a free music production app that runs in your browser on PC and Android. Channel rack, piano roll, sample chopper, pads, mixer, vocal recording and cloud saves. A free alternative to FL Studio from Feelz Machine.">
+  <link rel="canonical" href="https://www.feelzmachine.com/fm-studio/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="FM Studio: a free DAW in your browser">
+  <meta property="og:description" content="Make beats, record vocals and release your music from one free app. Runs on PC and Android, no install needed.">
+  <meta property="og:url" content="https://www.feelzmachine.com/fm-studio/">
+  <meta property="og:image" content="https://www.feelzmachine.com/og-default.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/favicon.ico">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "FM Studio",
+    "applicationCategory": "MultimediaApplication",
+    "applicationSubCategory": "Digital audio workstation",
+    "operatingSystem": "Windows, macOS, Linux, Android (web browser)",
+    "url": "https://www.feelzmachine.com/fm-studio/",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "publisher": { "@type": "Organization", "name": "Project Feelz", "url": "https://www.projectfeelz.com" },
+    "description": "A free browser DAW with a channel rack, piano roll, sample chopper, drum pads, mixer, vocal recording and cloud project saves."
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      { "@type": "Question", "name": "Is FM Studio free?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Making music, saving projects to the cloud and releasing on Feelz Machine are free. Pro adds WAV and stem exports, project files and sharing your own sound packs." } },
+      { "@type": "Question", "name": "Do I need to install anything?", "acceptedAnswer": { "@type": "Answer", "text": "No. FM Studio runs in Chrome or Edge on a PC, and in Chrome on Android. You can also install it as an app from the browser so it opens in its own window." } },
+      { "@type": "Question", "name": "Can I use my MIDI keyboard and audio interface?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. MIDI keyboards and pad controllers connect over USB, with pads you can map page by page. Pick your interface input and the channel your mic is on in Audio settings." } },
+      { "@type": "Question", "name": "Is it like FL Studio?", "acceptedAnswer": { "@type": "Answer", "text": "If you know FL Studio you will feel at home: a channel rack with step patterns, a playlist, a piano roll and a mixer, laid out the way pattern-based producers work." } }
+    ]
+  }
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <style>
+    :root { --bg: #0b0b0f; --panel: #13131a; --line: #23232e; --text: #f3f4f6; --muted: #9ca3af; --lime: #8AA82C; --cyan: #06b6d4; --violet: #7c3aed; }
+    * { box-sizing: border-box; }
+    html { scrollbar-width: none; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 Inter, system-ui, sans-serif; }
+    a { color: inherit; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 0 22px; }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 18px 0; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: .02em; text-decoration: none; }
+    .brand i { width: 34px; height: 34px; border-radius: 9px; background: var(--lime); color: #0b0b0f; display: grid; place-items: center; font-style: normal; font-size: 13px; }
+    .btn { display: inline-flex; align-items: center; gap: 8px; padding: 13px 22px; border-radius: 999px; font-weight: 700; text-decoration: none; border: 1px solid transparent; }
+    .btn.go { background: var(--lime); color: #0b0b0f; box-shadow: 0 0 28px rgba(138,168,44,.35); }
+    .btn.ghost { border-color: var(--line); color: var(--text); }
+    .hero { padding: 56px 0 40px; display: grid; grid-template-columns: 1.1fr .9fr; gap: 40px; align-items: center; }
+    .tag { display: inline-block; font: 500 12px 'JetBrains Mono', monospace; color: var(--lime); border: 1px solid rgba(138,168,44,.4); padding: 4px 10px; border-radius: 999px; }
+    h1 { font-size: clamp(36px, 5.4vw, 60px); line-height: 1.05; margin: 16px 0; letter-spacing: -.02em; }
+    h1 span { background: linear-gradient(90deg, var(--lime), var(--cyan)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .lead { color: var(--muted); font-size: 18px; max-width: 34em; }
+    .ctas { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 26px; }
+    .small { color: var(--muted); font-size: 13px; margin-top: 12px; }
+    .rack { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 16px; box-shadow: 0 30px 80px rgba(0,0,0,.5); }
+    .row { display: grid; grid-template-columns: 74px repeat(16, 1fr); gap: 4px; margin: 6px 0; align-items: center; }
+    .row b { font: 500 10px 'JetBrains Mono', monospace; color: var(--muted); }
+    .row i { height: 22px; border-radius: 4px; background: #1d1d26; }
+    .row i.on { background: var(--c); box-shadow: 0 0 10px var(--c); }
+    section { padding: 48px 0; border-top: 1px solid var(--line); }
+    h2 { font-size: 30px; margin: 0 0 8px; letter-spacing: -.01em; }
+    .sub { color: var(--muted); margin: 0 0 28px; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+    .card h3 { margin: 0 0 6px; font-size: 17px; }
+    .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
+    .card .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c, var(--lime)); box-shadow: 0 0 10px var(--c, var(--lime)); margin-bottom: 12px; }
+    .flow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; counter-reset: s; }
+    .flow .card::before { counter-increment: s; content: counter(s); font: 500 12px 'JetBrains Mono', monospace; color: var(--lime); display: block; margin-bottom: 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 15px; }
+    td, th { padding: 12px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+    th { color: var(--muted); font-weight: 600; font-size: 13px; }
+    td.y { color: var(--lime); font-weight: 700; }
+    details { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin-bottom: 10px; }
+    summary { cursor: pointer; font-weight: 600; }
+    details p { color: var(--muted); margin: 10px 0 0; }
+    .final { text-align: center; padding: 64px 0; }
+    footer { color: var(--muted); font-size: 13px; padding: 28px 0 40px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+    @media (max-width: 860px) { .hero { grid-template-columns: 1fr; padding-top: 28px; } .grid, .flow { grid-template-columns: 1fr; } .row { grid-template-columns: 56px repeat(16, 1fr); gap: 3px; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="/"><i>FM</i> FM STUDIO</a>
+      <a class="btn ghost" href="/studio/?ref=fm-studio-page">Open FM Studio</a>
+    </header>
+
+    <div class="hero">
+      <div>
+        <span class="tag">FREE DAW · PC AND ANDROID</span>
+        <h1>Make the whole song in your browser, <span>free</span>.</h1>
+        <p class="lead">FM Studio is a full music production app that opens in a tab. Program drums in the channel rack, write melodies in the piano roll, chop samples, record your vocals and mix, then release straight to Feelz Machine.</p>
+        <div class="ctas">
+          <a class="btn go" href="/studio/?ref=fm-studio-page">Start making music</a>
+          <a class="btn ghost" href="#features">See what's inside</a>
+        </div>
+        <p class="small">No download. Your projects save to the cloud for free.</p>
+      </div>
+      <div class="rack" aria-hidden="true">
+        <div class="row" style="--c:#06b6d4"><b>KICK</b><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i></i><i></i></div>
+        <div class="row" style="--c:#7c3aed"><b>CLAP</b><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></div>
+        <div class="row" style="--c:#8AA82C"><b>HATS</b><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></div>
+        <div class="row" style="--c:#f59e0b"><b>SNARE</b><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i class="on"></i></div>
+        <div class="row" style="--c:#3b82f6"><b>LOG DRUM</b><i class="on"></i><i></i><i></i><i class="on"></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i class="on"></i><i></i><i></i></div>
+      </div>
+    </div>
+
+    <section id="features">
+      <h2>Everything a beat needs, in one window</h2>
+      <p class="sub">Laid out the way pattern producers already work. If you have used FL Studio, you will know where things are.</p>
+      <div class="grid">
+        <div class="card" style="--c:#06b6d4"><div class="dot"></div><h3>Channel rack and playlist</h3><p>Click steps to build a pattern, switch between patterns, and paint them across the playlist to arrange the song.</p></div>
+        <div class="card" style="--c:#8AA82C"><div class="dot"></div><h3>Piano roll with scales</h3><p>Pick a key and scale and the roll shades the right notes. Stamp whole chords in one click, set velocity, quantize and humanise.</p></div>
+        <div class="card" style="--c:#7c3aed"><div class="dot"></div><h3>Chopper and pads</h3><p>Drop a sample in and it reads the tempo and key, slices on the hits and lays the slices on 64 pads you can play from your controller.</p></div>
+        <div class="card" style="--c:#3b82f6"><div class="dot"></div><h3>Visual mixer</h3><p>EQ curves over a live spectrum, and the EQ shows where two channels fight. Drag the clash down to clear it.</p></div>
+        <div class="card" style="--c:#f59e0b"><div class="dot"></div><h3>Record your vocals</h3><p>Choose your interface input and mic channel, hear yourself with no delay, and stack takes to comp the best one for each line.</p></div>
+        <div class="card" style="--c:#14b8a6"><div class="dot"></div><h3>Sounds and loops</h3><p>Built-in kits plus community sound packs. Link your own sample folders and they show up arranged the way they are on your drive.</p></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>From idea to release</h2>
+      <p class="sub">FM Studio is part of Feelz Machine, so finishing a song and putting it out happen in the same place.</p>
+      <div class="flow">
+        <div class="card"><h3>Make it</h3><p>Start blank or from a template: Trap, Amapiano, Boom Bap, House and more.</p></div>
+        <div class="card"><h3>Compare it</h3><p>Load a song you love as a reference and switch between it and your mix, matched in loudness.</p></div>
+        <div class="card"><h3>Release it</h3><p>Publish to Feelz Machine where listeners stream it and you can see your plays.</p></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Free, with Pro when you need it</h2>
+      <p class="sub">Making music is free. Pro is for exporting files out of FM Studio.</p>
+      <table>
+        <tr><th></th><th>Free</th><th>Pro</th></tr>
+        <tr><td>Channel rack, piano roll, chopper, pads, mixer</td><td class="y">Yes</td><td class="y">Yes</td></tr>
+        <tr><td>Cloud project saves</td><td class="y">Yes</td><td class="y">Yes</td></tr>
+        <tr><td>Release on Feelz Machine</td><td class="y">Yes</td><td class="y">Yes</td></tr>
+        <tr><td>WAV and stem exports, project files</td><td>No</td><td class="y">Yes</td></tr>
+        <tr><td>Share your own sound packs</td><td>No</td><td class="y">Yes</td></tr>
+        <tr><td>Ads inside the app</td><td>Plugin Gallery only</td><td class="y">None</td></tr>
+      </table>
+    </section>
+
+    <section>
+      <h2>Questions</h2>
+      <details><summary>Is FM Studio free?</summary><p>Yes. Making music, saving projects to the cloud and releasing on Feelz Machine are free. Pro adds WAV and stem exports, project files and sharing your own sound packs.</p></details>
+      <details><summary>Do I need to install anything?</summary><p>No. FM Studio runs in Chrome or Edge on a PC, and in Chrome on Android. You can also install it from the browser so it opens in its own window.</p></details>
+      <details><summary>Can I use my MIDI keyboard and audio interface?</summary><p>Yes. MIDI keyboards and pad controllers connect over USB, with pads you can map page by page. Pick your interface input and the channel your mic is on in Audio settings.</p></details>
+      <details><summary>Is it like FL Studio?</summary><p>If you know FL Studio you will feel at home: a channel rack with step patterns, a playlist, a piano roll and a mixer, laid out the way pattern-based producers work.</p></details>
+    </section>
+
+    <div class="final">
+      <h2>Your next beat starts here</h2>
+      <p class="sub">Open FM Studio and make something tonight.</p>
+      <a class="btn go" href="/studio/?ref=fm-studio-page">Open FM Studio, free</a>
+    </div>
+
+    <footer>
+      <span>FM Studio by Feelz Machine, a Project Feelz product.</span>
+      <span><a href="/">Feelz Machine</a> · <a href="https://www.projectfeelz.com">Plugin Gallery</a> · <a href="/terms-of-use">Terms</a> · <a href="/privacy-policy">Privacy</a></span>
+    </footer>
+  </div>
+</body>
+</html>

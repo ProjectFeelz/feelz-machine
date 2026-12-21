@@ -88,30 +88,32 @@
             <button data-f="open">Open from cloud</button>
             <button data-f="save">Save to cloud <span class="kbd">Ctrl+S</span></button>
             <button data-f="saveas">Save a copy</button>
+            <button data-f="versions" title="Copies kept every two minutes on this device">Autosaved versions</button>
             <button data-f="share">Share link</button>
             <hr />
-            <div class="sub-wrap"><button class="sub-trig" type="button">Import <span class="sub-arr">&#9656;</span></button><div class="sub-menu">
+            <div class="sub-wrap"><button class="sub-trig" type="button" title="">Import <span class="sub-arr">&#9656;</span></button><div class="sub-menu">
               <button data-f="import">Import audio</button>
               <button data-f="folder">Import or link a sample folder</button>
               <button data-f="openfile">Open project file <span class="pro-tag">PRO</span></button>
             </div></div>
-            <div class="sub-wrap"><button class="sub-trig" type="button">Export <span class="sub-arr">&#9656;</span></button><div class="sub-menu">
+            <div class="sub-wrap"><button class="sub-trig" type="button" title="">Export <span class="sub-arr">&#9656;</span></button><div class="sub-menu">
               <button data-f="export">Export WAV <span class="pro-tag">PRO</span></button>
               <button data-f="stems">Export stems <span class="pro-tag">PRO</span></button>
               <button data-f="savefile">Save project file <span class="pro-tag">PRO</span></button>
             </div></div>
-            <div class="sub-wrap"><button class="sub-trig" type="button">Studio settings <span class="sub-arr">&#9656;</span></button><div class="sub-menu">
+            <div class="sub-wrap"><button class="sub-trig" type="button" title="">Studio settings <span class="sub-arr">&#9656;</span></button><div class="sub-menu">
               <button data-f="tempo">Tempo changes</button>
               <button data-f="audio" title="Sample rate, bit depth, your audio interface">Audio settings</button>
               <button data-f="midi" title="Map your controller's pads and buttons">MIDI controller and pads</button>
+              <button data-f="helper" title="See the VST3, VST2 and CLAP plugins installed on your PC">Plugins on this PC</button>
               <button data-f="side">Move the Track Explorer</button>
               <button data-f="theme">Light / dark theme</button>
               <button data-f="install" class="install-btn" id="installMenuBtn" hidden>Install FM Studio</button>
             </div></div>
-            <div class="sub-wrap"><button class="sub-trig" type="button">Feelz Machine <span class="sub-arr">&#9656;</span></button><div class="sub-menu">
-              <button data-f="stats" title="Your plays, listeners and releases on Feelz Machine">My stats</button>
+            <div class="sub-wrap"><button class="sub-trig" type="button" title="">Feelz Machine <span class="sub-arr">&#9656;</span></button><div class="sub-menu">
+              <button data-f="stats" class="pop pop-stats" title="Your plays, listeners and releases on Feelz Machine">My stats</button>
               <button data-f="submit" class="pop" title="Share your sound packs with every producer in FM Studio">Submit your sounds <span class="pro-tag">PRO</span></button>
-              <button data-f="gallery" class="pg-item" title="Search Plugin Gallery without leaving FM Studio"><img class="pg-ico" src="https://www.projectfeelz.com/logo.png" alt="" width="16" height="16">Find plugins on Plugin Gallery</button>
+              <button data-f="gallery" class="pg-item pop pop-pg" title="Search Plugin Gallery without leaving FM Studio"><img class="pg-ico" src="https://www.projectfeelz.com/logo.png" alt="" width="16" height="16">Find plugins on Plugin Gallery</button>
               <button data-f="bug">Report a bug or idea</button>
             </div></div>
           </div>
@@ -470,6 +472,10 @@
   <script src="js/pads.js?v=5"></script>
   <script src="js/routing.js?v=5"></script>
   <script src="js/stretch.js?v=5"></script>
+  <script src="js/recorder.js?v=5"></script>
+  <script src="js/rolltools.js?v=5"></script>
+  <script src="js/workflow.js?v=5"></script>
+  <script src="js/helper.js?v=5"></script>
   <script src="js/coop.js?v=5"></script>
   <script src="js/resize.js?v=5"></script>
   <script src="js/perf.js?v=5"></script>

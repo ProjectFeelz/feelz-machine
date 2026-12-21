@@ -2,7 +2,6 @@ import { coverUrl } from '../utils/coverUrl';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { downloadTrack, downloadErrorMessage } from '../utils/downloadTrack';
-import { collabRoleLabel, collabCredit } from '../constants/collabRoles';
 import TrackActionSheet from '../components/TrackActionSheet';
 // TrackVersions is not imported here any more: versions moved to the track
 // page when Popular became a card rail with nowhere to expand into.
@@ -22,7 +21,7 @@ import {
   UserPlus, UserCheck, Instagram, Twitter, Youtube,
   Globe, Music, Loader, Heart, Check, DollarSign, MessageCircle,
   ChevronDown, ChevronUp, Send, Trash2, Shuffle, Users, Plus, ShoppingBag,
-  Radio, X, Search, Info, Bell, BellOff, ChevronRight, Disc3,
+  Radio, X, Search, Bell, BellOff, ChevronRight, Disc3,
 } from 'lucide-react';
 import VerifiedBadge from '../components/VerifiedBadge';
 import { ArtistProfileSkeleton } from '../components/SkeletonLoader';
@@ -456,7 +455,7 @@ export default function ArtistProfilePage() {
       // Two round trips to a usable page instead of nine.
 
       const COLLAB_SELECT =
-        '*, tracks(id, title, slug, cover_artwork_url, file_url, duration, stream_count, artist_id, is_downloadable, download_price, is_published)'
+        '*, tracks(id, title, slug, cover_artwork_url, file_url, duration, stream_count, artist_id, album_id, created_at, release_date, is_downloadable, download_price, is_published, artists(artist_name, slug))'
         + ', artists!collaborations_artist_id_fkey(id, artist_name, slug)';
 
       // START NOW, NOT WHENEVER SOMEBODY GETS ROUND TO AWAITING IT.
@@ -1259,11 +1258,35 @@ export default function ArtistProfilePage() {
     // Stamped so PlayerContext can tell a fresh click from a stale global.
     window.__feelz_play_source_at = Date.now();
     if (currentTrack?.id === track.id) { togglePlay(); return; }
+    // A collaboration released by another artist keeps that artist's name in the player.
+    const owner = track.artists && track.artist_id !== artist.id ? track.artists : null;
     playTrack(
-      { ...track, artist_name: artist.artist_name, artist_slug: artist.slug },
+      { ...track, artist_name: owner ? owner.artist_name : artist.artist_name, artist_slug: owner ? owner.slug : artist.slug },
       tracks.map(t => ({ ...t, artist_name: artist.artist_name, artist_slug: artist.slug }))
     );
   };
+
+  // Collaborations are releases for every artist on them, the way Spotify lists a
+  // feature in both discographies. Tracks this artist appears on (released by
+  // someone else) join their Singles, newest first, credited "with <owner>".
+  // Their own singles carry the names of the artists featured on them.
+  const releaseCredits = useMemo(() => {
+    const m = {};
+    collabs.filter(c => c.direction === 'host' && c.artists).forEach(c => {
+      (m[c.track_id || c.tracks?.id] = m[c.track_id || c.tracks?.id] || []).push(c.artists.artist_name);
+    });
+    return m;
+  }, [collabs]);
+  const singleReleases = useMemo(() => {
+    const own = tracks.filter(t => !t.album_id);
+    const seen = new Set(own.map(t => t.id));
+    const guest = collabs
+      .filter(c => c.direction === 'guest' && c.tracks && !seen.has(c.tracks.id) && (seen.add(c.tracks.id), true))
+      .map(c => ({ ...c.tracks, _guestOf: c.tracks.artists?.artist_name || null }));
+    const when = t => Date.parse(t.release_date || t.created_at || 0) || 0;
+    if (!guest.length) return own;
+    return [...own, ...guest].sort((a, b) => when(b) - when(a));
+  }, [tracks, collabs]);
 
   const themeStyles = useMemo(() => {
     if (!theme) return {};
@@ -2118,7 +2141,7 @@ export default function ArtistProfilePage() {
           horizontal rail like everything else. Each card opens its own page,
           the way a Spotify discography entry does. On mobile they stack,
           which is the same as before. */}
-      {(albums.length > 0 || tracks.filter(t => !t.album_id).length > 0) && (
+      {(albums.length > 0 || singleReleases.length > 0) && (
         <div className="px-6 mb-10 grid grid-cols-1 lg:grid-cols-2 gap-6">
 
           {albums.length > 0 && (
@@ -2159,17 +2182,17 @@ export default function ArtistProfilePage() {
             </div>
           )}
 
-          {tracks.filter(t => !t.album_id).length > 0 && (
+          {singleReleases.length > 0 && (
             <div className="rounded-2xl p-5"
               style={{ background: `linear-gradient(135deg, rgba(13,148,136,0.15) 0%, rgba(10,30,30,0.4) 100%)`, border: `1px solid rgba(20,184,166,0.15)` }}>
               <div className="flex items-baseline justify-between mb-3">
                 <h2 className="text-lg font-bold" style={{ fontFamily: `"${headingFont}", sans-serif` }}>
                   {isBeatmakerProfile ? 'Beat Catalogue' : 'Singles'}
                 </h2>
-                <span className="text-xs" style={{ color: `${textColor}40` }}>{tracks.filter(t => !t.album_id).length}</span>
+                <span className="text-xs" style={{ color: `${textColor}40` }}>{singleReleases.length}</span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {tracks.filter(t => !t.album_id).slice(0, 6).map(track => (
+                {singleReleases.slice(0, 6).map(track => (
                   <div key={track.id} className="cursor-pointer group" onClick={() => handlePlayTrack(track)}>
                     <div className="aspect-square rounded-xl overflow-hidden mb-2" style={{ backgroundColor: `${textColor}08` }}>
                       {track.cover_artwork_url
@@ -2177,14 +2200,16 @@ export default function ArtistProfilePage() {
                         : <div className="w-full h-full flex items-center justify-center"><Music className="w-8 h-8" style={{ color: `${textColor}20` }} /></div>}
                     </div>
                     <p className="text-sm font-medium truncate" style={{ color: textColor }}>{track.title}</p>
-                    <p className="text-xs truncate" style={{ color: `${textColor}50` }}>Single</p>
+                    <p className="text-xs truncate" style={{ color: `${textColor}50` }}>
+                      {track._guestOf ? `Single \u00b7 with ${track._guestOf}` : releaseCredits[track.id]?.length ? `Single \u00b7 with ${releaseCredits[track.id].join(', ')}` : 'Single'}
+                    </p>
                   </div>
                 ))}
               </div>
-              {tracks.filter(t => !t.album_id).length > 6 && (
+              {singleReleases.length > 6 && (
                 <button onClick={() => navigate(`/artist/${artist.slug}/singles`)}
                   className="text-xs font-semibold mt-3" style={{ color: primaryColor }}>
-                  See all {tracks.filter(t => !t.album_id).length} singles
+                  See all {singleReleases.length} singles
                 </button>
               )}
             </div>
@@ -2258,109 +2283,8 @@ export default function ArtistProfilePage() {
         </div>
       )}
 
-      {collabs.length > 0 && (
-        <div className="mb-8">
-          <h2 className="text-lg font-bold mb-3 px-6" style={{ fontFamily: `"${headingFont}", sans-serif` }}>Collaborations</h2>
-
-          <div className="flex space-x-3 overflow-x-auto px-6 scrollbar-hide" style={{ WebkitOverflowScrolling: 'touch' }}>
-            {collabs.map(collab => {
-              // Whose role is this?
-              //
-              // 'host' means the track belongs to THIS artist and the
-              // collaboration row describes somebody else on it, so the chip
-              // has to credit that person by name. Rendering the bare role
-              // here is what made this artist's own songs read "featured":
-              // true of the guest, nonsense about the owner.
-              //
-              // 'guest' means this artist appears on someone else's track, and
-              // the role genuinely is theirs.
-              const other = collab.artists;
-              const chip = collab.direction === 'host'
-                ? collabCredit(collab.role, other?.artist_name)
-                : collabRoleLabel(collab.role);
-              // The second line under the title is gone.
-              //
-              // It said "Featured Artist credit" or "On this track: Ian Sani",
-              // which is the SAME fact as the chip on the artwork, written
-              // twice in two different shapes, and neither of them is where
-              // the full picture lives. The track page has the whole credit
-              // list: every collaborator, every role, in one place. So the
-              // card now carries the chip for the glance and an ⓘ for the
-              // detail, the same affordance For You uses for exactly this.
-              //
-              // The outer element changed from <button> to <div role="button">
-              // on purpose: the ⓘ is a real button, and a button inside a
-              // button is invalid HTML that React warns about and browsers
-              // resolve inconsistently.
-              const trackPath = collab.tracks?.slug ? `/track/${collab.tracks.slug}` : null;
-              return (
-                <div
-                  key={collab.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => handlePlayTrack(collab.tracks)}
-                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handlePlayTrack(collab.tracks); } }}
-                  className="flex-shrink-0 w-36 text-left cursor-pointer group"
-                >
-                  <div
-                    className="relative aspect-square rounded-2xl overflow-hidden mb-2"
-                    style={{
-                      backgroundColor: `${secondaryColor}12`,
-                      boxShadow: `inset 0 0 0 1px ${secondaryColor}33`,
-                    }}
-                  >
-                    {collab.tracks?.cover_artwork_url
-                      ? <img src={coverUrl(collab.tracks.cover_artwork_url, 400)} alt={collab.tracks?.title || ''} className="w-full h-full object-cover" />
-                      : <div className="w-full h-full flex items-center justify-center"><Music className="w-8 h-8" style={{ color: `${textColor}20` }} /></div>}
-
-                    {/* The credit on the artwork, where Popular puts its rank. */}
-                    {chip && (
-                      <span
-                        className="absolute bottom-1.5 left-1.5 max-w-[calc(100%-12px)] truncate px-2 py-0.5 rounded-full text-[10px] font-semibold"
-                        style={{ background: 'rgba(0,0,0,0.55)', color: '#fff', backdropFilter: 'blur(4px)' }}
-                      >
-                        {chip}
-                      </span>
-                    )}
-
-                    <div className="absolute inset-0 flex items-center justify-center bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <Play className="w-7 h-7 text-white" fill="white" />
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <p className="text-sm font-medium truncate flex-1 min-w-0" style={{ color: textColor }}>
-                      {collab.tracks?.title}
-                    </p>
-                    {/* Full credits, on the page that owns them. Rendered only
-                        when the track actually has a slug, without one this
-                        would link to /track/undefined, which is the "not
-                        found" page wearing a working link's clothes. */}
-                    {trackPath && (
-                      <button
-                        onClick={e => { e.stopPropagation(); navigate(trackPath); }}
-                        title="Full credits"
-                        aria-label={`Credits for ${collab.tracks?.title || 'this track'}`}
-                        className="flex-shrink-0 w-6 h-6 flex items-center justify-center rounded-full transition hover:bg-white/10 active:scale-90"
-                      >
-                        <Info className="w-3.5 h-3.5" style={{ color: `${textColor}45` }} strokeWidth={2} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {collabs.length > 6 && (
-            <p className="mt-3 px-6 text-sm" style={{ color: `${textColor}40` }}>
-              {collabs.length} collaborations, scroll for more
-            </p>
-          )}
-        </div>
-      )}
-
-      {tracks.length === 0 && albums.length === 0 && (
+      {/* Collaborations are no longer a separate row: they are releases in Singles above. */}
+      {tracks.length === 0 && albums.length === 0 && singleReleases.length === 0 && (
         <div className="px-6 py-12 text-center">
           <Music className="w-12 h-12 mx-auto mb-3" style={{ color: `${textColor}15` }} />
           <p className="text-sm" style={{ color: `${textColor}40` }}>No music published yet. Stay tuned!</p>

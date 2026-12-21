@@ -202,7 +202,8 @@ function rebuildAllStrips() {
 function ensureAudio() {
   if (live) { if (live.ctx.state === 'suspended') live.ctx.resume(); return live.e; }
   const AC = window.AudioContext || window.webkitAudioContext;
-  const opts = { latencyHint: typeof AUDIO_SET !== 'undefined' ? (isMobile() && AUDIO_SET.latency === 'interactive' ? 'balanced' : AUDIO_SET.latency) : 'interactive' };
+  const lh = typeof AUDIO_SET !== 'undefined' ? AUDIO_SET.latency : 'interactive';
+  const opts = { latencyHint: isMobile() && (lh === 'interactive' || !isNaN(+lh)) ? 'balanced' : (!isNaN(+lh) ? +lh : lh) };
   if (typeof AUDIO_SET !== 'undefined' && AUDIO_SET.rate) opts.sampleRate = AUDIO_SET.rate;
   let ctx; try { ctx = new AC(opts); } catch (e) { ctx = new AC({ latencyHint: 'interactive' }); }
   const e = buildEngine(ctx);

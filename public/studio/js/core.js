@@ -194,30 +194,43 @@ FMStudio.registerPlugin({
 FMStudio.registerPlugin({
   id: 'eq3', type: 'EQ', name: 'Basic EQ', category: 'Plugins',
   // The face draws this curve and lets you drag the points.
-  graph: { bands: p => [{ type: 'highpass', f: p.hpf, q: 0.707 }, { type: 'lowshelf', f: 120, g: p.low }, { type: 'peaking', f: p.midf, g: p.mid, q: 0.9 }, { type: 'highshelf', f: 8000, g: p.high }],
-    nodes: [{ f: 'hpf', label: 'CUT' }, { f: 120, g: 'low', label: 'LOW' }, { f: 'midf', g: 'mid', label: 'MID' }, { f: 8000, g: 'high', label: 'HIGH' }] },
+  graph: { bands: p => [{ type: 'highpass', f: p.hpf, q: 0.707 }, { type: 'lowshelf', f: 120, g: p.low }, { type: 'peaking', f: p.midf, g: p.mid, q: 0.9 }, { type: 'highshelf', f: 8000, g: p.high },
+      { type: 'peaking', f: p.c1f || 200, g: p.c1g || 0, q: 2.2 }, { type: 'peaking', f: p.c2f || 1000, g: p.c2g || 0, q: 2.2 }, { type: 'peaking', f: p.c3f || 4000, g: p.c3g || 0, q: 2.2 }],
+    nodes: [{ f: 'hpf', label: 'CUT' }, { f: 120, g: 'low', label: 'LOW' }, { f: 'midf', g: 'mid', label: 'MID' }, { f: 8000, g: 'high', label: 'HIGH' },
+      { f: 'c1f', g: 'c1g', label: 'CLASH 1', ifSet: true }, { f: 'c2f', g: 'c2g', label: 'CLASH 2', ifSet: true }, { f: 'c3f', g: 'c3g', label: 'CLASH 3', ifSet: true }] },
   params: [
     { key: 'low', label: 'Low (120 Hz)', min: -12, max: 12, def: 0, fmt: v => v.toFixed(1) + ' dB' },
     { key: 'mid', label: 'Mid', min: -12, max: 12, def: 0, fmt: v => v.toFixed(1) + ' dB' },
     { key: 'midf', label: 'Mid freq', min: 200, max: 5000, def: 1000, fmt: v => Math.round(v) + ' Hz' },
     { key: 'high', label: 'High (8 kHz)', min: -12, max: 12, def: 0, fmt: v => v.toFixed(1) + ' dB' },
-    { key: 'hpf', label: 'Low cut', min: 20, max: 400, def: 20, fmt: v => Math.round(v) + ' Hz' }
+    { key: 'hpf', label: 'Low cut', min: 20, max: 400, def: 20, fmt: v => Math.round(v) + ' Hz' },
+    // Clash cuts: set by dragging a red clash zone down on the face (hidden from the knob rows).
+    { key: 'c1f', label: 'Clash cut 1', min: 30, max: 16000, def: 200, hidden: true, fmt: v => Math.round(v) + ' Hz' },
+    { key: 'c1g', label: 'Clash cut 1 depth', min: -15, max: 0, def: 0, hidden: true, fmt: v => v.toFixed(1) + ' dB' },
+    { key: 'c2f', label: 'Clash cut 2', min: 30, max: 16000, def: 1000, hidden: true, fmt: v => Math.round(v) + ' Hz' },
+    { key: 'c2g', label: 'Clash cut 2 depth', min: -15, max: 0, def: 0, hidden: true, fmt: v => v.toFixed(1) + ' dB' },
+    { key: 'c3f', label: 'Clash cut 3', min: 30, max: 16000, def: 4000, hidden: true, fmt: v => Math.round(v) + ' Hz' },
+    { key: 'c3g', label: 'Clash cut 3 depth', min: -15, max: 0, def: 0, hidden: true, fmt: v => v.toFixed(1) + ' dB' }
   ],
+  conflicts: 'eq',
   create(ctx, p) {
     const hp = ctx.createBiquadFilter(), lo = ctx.createBiquadFilter(), mid = ctx.createBiquadFilter(), hi = ctx.createBiquadFilter();
+    const cuts = [1, 2, 3].map(n => { const f = ctx.createBiquadFilter(); f.type = 'peaking'; f.Q.value = 2.2; f.frequency.value = p['c' + n + 'f'] || 200; f.gain.value = p['c' + n + 'g'] || 0; return f; });
     hp.type = 'highpass'; hp.frequency.value = p.hpf;
     lo.type = 'lowshelf'; lo.frequency.value = 120; lo.gain.value = p.low;
     mid.type = 'peaking'; mid.frequency.value = p.midf; mid.Q.value = 0.9; mid.gain.value = p.mid;
     hi.type = 'highshelf'; hi.frequency.value = 8000; hi.gain.value = p.high;
-    hp.connect(lo).connect(mid).connect(hi);
-    return { input: hp, output: hi,
-      set(k, v) { if (k === 'low') lo.gain.value = v; if (k === 'mid') mid.gain.value = v; if (k === 'midf') mid.frequency.value = v; if (k === 'high') hi.gain.value = v; if (k === 'hpf') hp.frequency.value = v; },
-      dispose() { disposeAll([hp, lo, mid, hi]); } };
+    hp.connect(lo).connect(mid).connect(hi).connect(cuts[0]).connect(cuts[1]).connect(cuts[2]);
+    return { input: hp, output: cuts[2],
+      set(k, v) { if (k === 'low') lo.gain.value = v; if (k === 'mid') mid.gain.value = v; if (k === 'midf') mid.frequency.value = v; if (k === 'high') hi.gain.value = v; if (k === 'hpf') hp.frequency.value = v;
+        const m = /^c([123])([fg])$/.exec(k); if (m) { const f = cuts[+m[1] - 1]; if (m[2] === 'f') f.frequency.value = v; else f.gain.value = v; } },
+      dispose() { disposeAll([hp, lo, mid, hi].concat(cuts)); } };
   }
 });
 
 FMStudio.registerPlugin({
   id: 'comp', type: 'Dynamics', name: 'Basic Comp', category: 'Plugins',
+  conflicts: 'duck',   // the face shows where this channel clashes with others; drag a zone down to duck under that channel
   params: [
     { key: 'threshold', label: 'Threshold', min: -50, max: 0, def: -18, fmt: v => Math.round(v) + ' dB' },
     { key: 'ratio', label: 'Ratio', min: 1, max: 20, def: 4, fmt: v => v.toFixed(1) + ':1' },

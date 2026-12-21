@@ -91,11 +91,11 @@ function faceTargetInfo(t) {
 /* Every face opens with a live display on top (the EQ curve with grab points for an EQ, the
    sound itself for everything else) and the knobs underneath. */
 function autoLayout(def) {
-  const ps = def.params || [], n = ps.length, per = Math.min(n > 8 ? 7 : 6, Math.max(1, n)), rows = Math.ceil(n / per);
+  const ps = (def.params || []).filter(p => !p.hidden), n = ps.length, per = Math.min(n > 8 ? 7 : 6, Math.max(1, n)), rows = Math.ceil(n / per);
   const gH = rows > 1 ? 136 : 168, top = FACE_TOP + gH + 16;
   const size = rows > 1 ? 56 : n <= 4 ? 80 : 68;
   const areaH = FACE_H - top, rowH = areaH / Math.max(1, rows);
-  const graph = { kind: 'graph', src: 'out', x: 24, y: FACE_TOP + 8, w: 672, h: gH, label: def.graph ? 'DRAG THE POINTS' : 'LIVE' };
+  const graph = { kind: 'graph', src: 'out', x: 24, y: FACE_TOP + 8, w: 672, h: gH, label: def.conflicts ? 'RED = CLASHES, DRAG ONE DOWN' : def.graph ? 'DRAG THE POINTS' : 'LIVE' };
   return [graph].concat(ps.map((p, i) => {
     const r = Math.floor(i / per), inRow = Math.min(per, n - r * per), c = i - r * per;
     const colW = FACE_W / inRow;
@@ -509,7 +509,7 @@ function graphCurve(def, vals, w) {
 }
 function graphNodes(def, vals, w, h) {
   if (!def.graph) return [];
-  return def.graph.nodes.map(n => { const f = typeof n.f === 'string' ? vals[n.f] : n.f, g = n.g ? vals[n.g] : 0; return Object.assign({ x: gx(f, w), y: gy(g, h), fv: f, gv: g }, n); });
+  return def.graph.nodes.filter(n => !n.ifSet || (vals[n.g] || 0) < -0.1).map(n => { const f = typeof n.f === 'string' ? vals[n.f] : n.f, g = n.g ? vals[n.g] : 0; return Object.assign({ x: gx(f, w), y: gy(g, h), fv: f, gv: g }, n); });
 }
 function drawFaceGraph(el, c, info) {
   const cv = el.querySelector('canvas'); if (!cv) return;
@@ -541,6 +541,7 @@ function drawFaceGraph(el, c, info) {
     g.fillStyle = grd; g.fill();
     g.save(); g.shadowColor = '#00E5FF'; g.shadowBlur = 10; g.strokeStyle = '#00E5FFAA'; g.lineWidth = 1.2; g.stroke(); g.restore();
   }
+  if (def.conflicts) drawConflicts(g, el, info, w, h);
   // EQ curve and points
   const cur = graphCurve(def, vals, w);
   if (cur) {
@@ -552,19 +553,19 @@ function drawFaceGraph(el, c, info) {
       g.save(); g.shadowColor = acc; g.shadowBlur = hot ? 22 : 12;
       g.fillStyle = hot ? '#fff' : acc; g.beginPath(); g.arc(n.x, n.y, hot ? 9 : 7, 0, Math.PI * 2); g.fill(); g.restore();
       g.strokeStyle = 'rgba(0,0,0,0.6)'; g.lineWidth = 2; g.beginPath(); g.arc(n.x, n.y, hot ? 9 : 7, 0, Math.PI * 2); g.stroke();
-      g.fillStyle = '#F1F5F9'; g.font = '800 9px Inter, sans-serif'; g.fillText(n.label, n.x - g.measureText(n.label).width / 2, n.y - 13);
+      g.fillStyle = '#F1F5F9'; g.font = '800 9px Inter, sans-serif'; { const lw = g.measureText(n.label).width; g.fillText(n.label, clamp(n.x - lw / 2, 2, w - lw - 2), n.y - 13); }
       if (hot) { const t = Math.round(n.fv) + ' Hz' + (n.g ? ' \u2022 ' + n.gv.toFixed(1) + ' dB' : ''); g.fillText(t, Math.min(w - 90, n.x + 12), n.y + 4); }
     });
   }
 }
 function graphPointer(ev, el, c, info) {
-  const def = info.def; if (!def.graph) return;
+  const def = info.def; if (!def.graph && !def.conflicts) return;
   const face = $('pfFace'), scale = face.getBoundingClientRect().width / FACE_W || 1;
   const w = c.w || 672, h = c.h || 168, r = el.getBoundingClientRect();
   const pos = e => ({ x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale });
   const p0 = pos(ev), nodes = graphNodes(def, info.values(), w, h);
   let best = -1, bd = 26; nodes.forEach((n, k) => { const d = Math.hypot(n.x - p0.x, n.y - p0.y); if (d < bd) { bd = d; best = k; } });
-  if (best < 0) return;
+  if (best < 0) { if (def.conflicts) conflictPointer(el, info, p0, pos, w, h); return; }
   commit(); el._drag = best;
   const n = nodes[best], pf = typeof n.f === 'string' ? def.params.find(x => x.key === n.f) : null, pg = n.g ? def.params.find(x => x.key === n.g) : null;
   const mv = e2 => { const q = pos(e2);
@@ -579,4 +580,83 @@ function syncFaceKnobs(info) {
   const face = $('pfFace'); if (!face) return;
   const vals = info.values();
   face.querySelectorAll('.pf-ctl:not(.pf-vis)').forEach(el => { const c = faceState.layout[+el.dataset.i], p = c && info.def.params.find(x => x.key === c.param); if (p) el.innerHTML = controlInner(c, p, vals[p.key], accentOf(info)); });
+}
+
+/* ---------- Clash detection (EQ and compressor) ----------
+   While the song plays, this channel's sound is compared with every other channel's,
+   averaged over a few seconds. Where both are strong in the same frequencies the
+   face shades a red zone and names the channel it clashes with. Drag a zone down:
+   the EQ cuts that range with a clash cut; the compressor ducks this channel under
+   the other one. */
+const CONF_N = 120;
+function stripSpectrum(an, out) {
+  if (!an) return false;
+  if (an.fftSize < 2048) an.fftSize = 2048;
+  const bins = an._fb || (an._fb = new Float32Array(an.frequencyBinCount)); an.getFloatFrequencyData(bins);
+  const ny = live.ctx.sampleRate / 2;
+  for (let i = 0; i < CONF_N; i++) {
+    const f0 = gfreq(i / CONF_N * 672, 672), f1 = gfreq((i + 1) / CONF_N * 672, 672);
+    const b0 = Math.floor(f0 / ny * bins.length), b1 = Math.max(b0 + 1, Math.floor(f1 / ny * bins.length));
+    let pk = -140; for (let k = b0; k < b1 && k < bins.length; k++) if (bins[k] > pk) pk = bins[k];
+    out[i] = clamp((pk + 95) / 70, 0, 1);
+  }
+  return true;
+}
+function drawConflicts(g, el, info, w, h) {
+  if (!live || faceState.target.kind !== 'fx') return;
+  const tr = info.tr, C = el._conf || (el._conf = { me: new Float32Array(CONF_N), oth: new Float32Array(CONF_N), who: new Array(CONF_N).fill(null), tmp: new Float32Array(CONF_N), mine: new Float32Array(CONF_N) });
+  if (state.isPlaying) {
+    const meAn = faceMeterSource(info, 'in') || (live.e.strips[tr.id] && live.e.strips[tr.id].meter);
+    if (stripSpectrum(meAn, C.mine)) for (let i = 0; i < CONF_N; i++) C.me[i] = Math.max(C.me[i] * 0.996, C.mine[i]);   // rises at once, fades over a few seconds: hits count, not just held notes
+    const cur = new Float32Array(CONF_N), whoNow = new Array(CONF_N).fill(null);
+    project.tracks.forEach(t => {
+      if (t.id === tr.id || t.muted) return; const s = live.e.strips[t.id]; if (!s || !stripSpectrum(s.meter, C.tmp)) return;
+      for (let i = 0; i < CONF_N; i++) if (C.tmp[i] > cur[i]) { cur[i] = C.tmp[i]; whoNow[i] = t.id; }
+    });
+    for (let i = 0; i < CONF_N; i++) { if (cur[i] >= C.oth[i] * 0.996 && whoNow[i]) C.who[i] = whoNow[i]; C.oth[i] = Math.max(C.oth[i] * 0.996, cur[i]); }
+  }
+  // Zones where both are strong, joined into runs, the three biggest kept.
+  const runs = []; let r = null;
+  for (let i = 0; i < CONF_N; i++) {
+    const sc = Math.min(C.me[i], C.oth[i]);
+    if (sc > 0.5) { if (!r) r = { i0: i, i1: i, sum: 0, who: {} }; r.i1 = i; r.sum += sc; if (C.who[i]) r.who[C.who[i]] = (r.who[C.who[i]] || 0) + sc; }
+    else if (r) { runs.push(r); r = null; }
+  }
+  if (r) runs.push(r);
+  const zones = runs.filter(z => z.i1 - z.i0 >= 2).sort((a, b) => b.sum - a.sum).slice(0, 3).map(z => {
+    const who = Object.keys(z.who).sort((a, b) => z.who[b] - z.who[a])[0];
+    const x0 = z.i0 / CONF_N * w, x1 = (z.i1 + 1) / CONF_N * w;
+    return { x0, x1, fc: Math.sqrt(gfreq(x0, w) * gfreq(x1, w)), who, depth: z.sum / (z.i1 - z.i0 + 1) };
+  });
+  el._zones = zones;
+  zones.forEach(z => {
+    const t = trackById(z.who);
+    g.fillStyle = 'rgba(239,68,68,' + (0.10 + z.depth * 0.18).toFixed(3) + ')'; g.fillRect(z.x0, 0, z.x1 - z.x0, h);
+    g.strokeStyle = 'rgba(239,68,68,0.65)'; g.setLineDash([3, 3]); g.strokeRect(z.x0 + 0.5, 0.5, z.x1 - z.x0 - 1, h - 1); g.setLineDash([]);
+    g.fillStyle = '#FCA5A5'; g.font = '800 9px Inter, sans-serif';
+    const lab = 'CLASH' + (t ? ' WITH ' + t.name.toUpperCase().slice(0, 14) : '');
+    g.fillText(lab, Math.max(2, Math.min(w - g.measureText(lab).width - 2, (z.x0 + z.x1) / 2 - g.measureText(lab).width / 2)), 14);
+  });
+  if (!zones.length && !state.isPlaying) { g.fillStyle = 'rgba(255,255,255,0.35)'; g.font = '700 10px Inter, sans-serif'; const m = 'Play the song to find clashes with your other channels'; g.fillText(m, w / 2 - g.measureText(m).width / 2, h / 2 + 30); }
+}
+function conflictPointer(el, info, p0, pos, w, h) {
+  const z = (el._zones || []).find(q => p0.x >= q.x0 && p0.x <= q.x1); if (!z) return;
+  commit();
+  const def = info.def, tr = info.tr;
+  let slot = null;
+  if (def.conflicts === 'eq') {
+    const v = info.values();
+    slot = [1, 2, 3].find(n => (v['c' + n + 'g'] || 0) < -0.1 && Math.abs(Math.log2((v['c' + n + 'f'] || 1) / z.fc)) < 0.5) || [1, 2, 3].find(n => (v['c' + n + 'g'] || 0) >= -0.1) || 3;
+    info.set('c' + slot + 'f', clamp(z.fc, 30, 16000));
+  }
+  const g0 = def.conflicts === 'eq' ? (info.values()['c' + slot + 'g'] || 0) : 0;
+  const mv = e2 => {
+    const dy = pos(e2).y - p0.y;
+    if (def.conflicts === 'eq') { info.set('c' + slot + 'g', clamp(g0 - dy / h * 24, -15, 0)); syncFaceKnobs(info); }
+    else { tr.duck = { from: z.who, amount: clamp(dy / h * 1.4, 0, 0.9) }; markDirty(); el.dataset.duck = Math.round(tr.duck.amount * 100); }
+  };
+  const up = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up);
+    if (def.conflicts === 'duck' && tr.duck) { const t = trackById(tr.duck.from); showToast(tr.duck.amount > 0.02 ? tr.name + ' now dips ' + Math.round(tr.duck.amount * 100) + '% when ' + (t ? t.name : 'it') + ' plays' : 'Ducking off'); if (tr.duck.amount <= 0.02) tr.duck = null; }
+    else if (slot) showToast('Cut ' + Math.round(info.values()['c' + slot + 'g'] * 10) / 10 + ' dB at ' + Math.round(z.fc) + ' Hz'); };
+  el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up);
 }
