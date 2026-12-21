@@ -23,8 +23,9 @@ import CreateMenuSection, { MENU_TINTS } from './CreateMenuSection';
 import {
   Trophy, Camera, Mic, TrendingUp, HeartHandshake, Store, Coins, Wallet,
   Megaphone, MessagesSquare, Mail, Radar, Pencil, Star, ShoppingBag, User,
-  Settings, Inbox, GraduationCap, Calendar, Shield,
+  Settings, Inbox, GraduationCap, Calendar, Shield, SlidersHorizontal, Wrench,
 } from 'lucide-react';
+import useStudioAccess, { STUDIO_URL } from '../hooks/useStudioAccess';
 
 // Exact copy of the "+" create menu from ArtistProfilePage.js — same
 // dimensions (maxWidth 360, maxHeight 85vh), same styling, same tab flow.
@@ -40,6 +41,9 @@ const LIVE_KINDS = [
   { id: 'party',  icon: Music,   title: 'Listening party', sub: 'Tracks in sync for everyone, with chat',      grad: 'from-pink-500 to-violet-600' },
   { id: 'video',  icon: Youtube, title: 'Video stream',    sub: 'You on camera, fans watch and chat',          grad: 'from-red-500 to-pink-500' },
 ];
+// Platform hosts only: the FM Studio build stream. FM Studio shows its Music
+// Dev: Live pill while one of these is on, and only for this kind of show.
+const MUSIC_DEV_KIND = { id: 'music_dev', icon: Wrench, title: 'Music Dev', sub: 'Build FM Studio live with the chat', grad: 'from-lime-500 to-emerald-600' };
 
 function SetupToggle({ on, onChange, title, sub }) {
   return (
@@ -63,6 +67,8 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
   // Once direct streaming is switched on it is the first choice.
   useEffect(() => { if (directCfg.canHost) setLiveMode(m => (m === 'youtube' ? 'direct' : m)); }, [directCfg.canHost]); // eslint-disable-line react-hooks/exhaustive-deps
   const { isAdmin } = useAuth();
+  const studioOpen = useStudioAccess();
+  const liveKinds = isAdmin ? [...LIVE_KINDS, MUSIC_DEV_KIND] : LIVE_KINDS;
   // Story, voice memo and message fans share one panel, with a switch at the top.
   const [shareTab, setShareTab] = useState('story');
   // Newsletter shortcut, shown only to admins and newsletter editors so
@@ -221,13 +227,14 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
   const forOther = !!hostId && host?.id !== artist?.id;
   const pickHost = (id) => { setHostId(id); if (id) setScheduleMode(true); if (id && liveMode === 'direct') setLiveMode('youtube'); };
   const kindTitle = (k) => k === 'review' ? `${host?.artist_name || 'Live'} Live Reviews`
-    : k === 'party' ? `${host?.artist_name || 'Live'} Listening Party` : `${host?.artist_name || 'Live'} Live`;
+    : k === 'party' ? `${host?.artist_name || 'Live'} Listening Party`
+    : k === 'music_dev' ? 'FM Studio: Music Dev Live' : `${host?.artist_name || 'Live'} Live`;
   useEffect(() => { if (artist && !titleTouched) setLiveTitle(kindTitle(liveKind)); }, [artist?.id, liveKind, hostId]); // eslint-disable-line react-hooks/exhaustive-deps
   const pickKind = (k) => {
     setLiveKind(k);
     setLiveReviews(k === 'review');
     if (k === 'party') setLiveMode('audio');
-    else if (liveKind === 'party' || (k === 'video' && liveMode === 'audio')) setLiveMode('youtube');
+    else if (liveKind === 'party' || ((k === 'video' || k === 'music_dev') && liveMode === 'audio')) setLiveMode('youtube');
   };
 
   const close = () => {
@@ -278,6 +285,7 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
       }
       const { data: session, error } = await supabase.from('listening_sessions').insert({
         artist_id: host.id, title, mode: forOther && liveMode === 'direct' ? 'youtube' : liveMode,
+        live_kind: liveKind,
         status: isScheduled ? 'scheduled' : 'live',
         ...(isScheduled ? { scheduled_at: new Date(scheduledAt).toISOString() } : {}),
         ...(liveMode === 'youtube' && liveYoutubeUrl ? { youtube_url: liveYoutubeUrl } : {}),
@@ -528,6 +536,7 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
                   tint: MENU_TINTS.create,
                   items: [
                     { id: 'upload', icon: Music, label: 'Upload Track', sub: 'Add new music to your profile' },
+                    ...(studioOpen ? [{ id: 'studio', icon: SlidersHorizontal, label: 'FM Studio', sub: 'Make beats in your browser, free' }] : []),
                     gated('live_streaming', { id: 'live', icon: Radio, label: 'Go Live', sub: 'Start a live session' }),
                     // Story, voice memo and message to fans share one panel.
                     (hasFeature('stories') || hasFeature('voice_memo') || hasFeature('fan_broadcast'))
@@ -620,6 +629,7 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
                       else if (id === 'share') { setShareTab(hasFeature('stories') ? 'story' : hasFeature('voice_memo') ? 'memo' : 'dm'); setCreateTab('share'); }
                       else if (id === 'live_streams') { close(); navigate('/live'); }
                       else if (id === 'upload') { close(); navigate('/dashboard?tab=upload'); }
+                      else if (id === 'studio') { close(); window.location.assign(STUDIO_URL); }
                       else if (id === 'edit') { close(); navigate('/profile/edit'); }
                       // The account page, not the bio form. See the Account group above.
                       else if (id === 'hub') { close(); navigate('/hub'); }
@@ -816,8 +826,8 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
               {/* What the show is */}
               <div className="space-y-2">
                 <label className="text-xs text-white/50 font-black uppercase tracking-[0.15em]">What is the show?</label>
-                <div className="grid grid-cols-3 gap-2.5">
-                  {LIVE_KINDS.map(k => {
+                <div className={`grid gap-2.5 ${liveKinds.length > 3 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                  {liveKinds.map(k => {
                     const on = liveKind === k.id;
                     return (
                       <button key={k.id} onClick={() => pickKind(k.id)}

@@ -125,10 +125,14 @@
     # but password-reset and invite links carry tokens in the URL and those
     # must never reach a third party in a Referer header.
     Referrer-Policy = "strict-origin-when-cross-origin"
-    # Nothing here needs a camera, a microphone or a location. Microphone is
-    # listed explicitly rather than left out, because leaving a permission
+    # Nothing here needs a camera or a location. The microphone is this site
+    # only, for recording in FM Studio (/studio/), which asks first when the
+    # record button is pressed; embeds from any other site still get none.
+    # It is set here rather than on /studio/* alone because Netlify combines
+    # matching rules, and a second value for the same header is not a
+    # reliable override. Listed explicitly, because leaving a permission
     # unlisted grants it to the page by default.
-    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=(self), interest-cohort=()"
+    Permissions-Policy = "camera=(), microphone=(self), geolocation=(), payment=(self), interest-cohort=()"
     # Already sent by Netlify, restated so it lives with the rest and survives
     # a platform default changing.
     Strict-Transport-Security = "max-age=31536000"
@@ -156,6 +160,13 @@
   for = "/gill/*"
   [headers.values]
     # G.I.L.L.: same as Feelz Run, phones always fetch the newest game files.
+    Cache-Control = "no-cache, must-revalidate"
+
+[[headers]]
+  for = "/studio/*"
+  [headers.values]
+    # FM Studio: always check for the newest app files, so a fix or a new
+    # Stream Drop reaches everyone on the next load.
     Cache-Control = "no-cache, must-revalidate"
 
 [[headers]]

@@ -1,6 +1,7 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Home, Search, Library, User, Sparkles, Gamepad2, Radio, Coins, Upload, Trophy } from 'lucide-react';
+import { Home, Search, Library, User, Sparkles, Gamepad2, Radio, Coins, Upload, Trophy, SlidersHorizontal } from 'lucide-react';
+import useStudioAccess, { STUDIO_URL } from '../../hooks/useStudioAccess';
 import { useAuth } from '../../contexts/AuthContext';
 import { Bell } from 'lucide-react';
 import useNotifications from '../../contexts/useNotifications';
@@ -60,6 +61,9 @@ export default function DesktopSidebar() {
   // before initialization" and the router caught it as a screen that failed
   // to load. The whole sidebar, and the page with it, went down.
   const sessionsGate = useSchoolSessions();
+  // FM Studio, the browser DAW. Shown to everyone once it launches, and to
+  // platform admins before that. It is its own page, not a route in this app.
+  const studioOpen = useStudioAccess();
 
   // GROUPED, BECAUSE TEN ITEMS IN A COLUMN IS A LIST, NOT A STRUCTURE.
   //
@@ -84,9 +88,13 @@ export default function DesktopSidebar() {
       //
       // Artists and beat makers only, so a listener never sees it and the nav
       // stays short for the people who are here to listen.
-      items: artist || isBeatmaker
-        ? [{ path: '/dashboard?tab=catalog', icon: Upload, label: isBeatmaker ? 'Upload Beat' : 'Upload' }]
-        : [],
+      items: [
+        ...(artist || isBeatmaker
+          ? [{ path: '/dashboard?tab=catalog', icon: Upload, label: isBeatmaker ? 'Upload Beat' : 'Upload' }]
+          : []),
+        // Directly under Upload, above For You.
+        ...(studioOpen ? [{ path: STUDIO_URL, icon: SlidersHorizontal, label: 'FM Studio', external: true }] : []),
+      ],
     },
     {
       heading: 'Listen',
@@ -131,7 +139,8 @@ export default function DesktopSidebar() {
   // The Live item says when somebody is live or about to be.
   const liveNow = useLiveStreams();
 
-  const handleNav = (path) => {
+  const handleNav = (path, external) => {
+    if (external) { window.location.assign(path); return; }
     if ((path === '/library' || path === '/profile') && !user) {
       navigate('/login');
       return;
@@ -197,12 +206,12 @@ export default function DesktopSidebar() {
               </div>
             )}
             <div className="space-y-1">
-        {items.map(({ path, icon: Icon, label }) => {
+        {items.map(({ path, icon: Icon, label, external }) => {
           const isActive = location.pathname === path || (path !== '/' && location.pathname.startsWith(path)) || (path === '/' && location.pathname === '/for-you');
           return (
             <button
               key={path}
-              onClick={() => handleNav(path)}
+              onClick={() => handleNav(path, external)}
               // Profile carries a visible edge even when it is not the page
               // you are on. Everything above it is somewhere to go; Profile is
               // YOUR stuff, and it was reading as one more item in a list of

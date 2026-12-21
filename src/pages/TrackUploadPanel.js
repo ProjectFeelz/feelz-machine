@@ -1543,6 +1543,33 @@ export default function TrackUploadPanel() {
     ...BLANK_TRACK,
     is_podcast: artist?.slug === PODCAST_ACCOUNT_SLUG,
   }));
+
+  // FROM FM STUDIO.
+  //
+  // Publish in FM Studio bounces the song to a WAV and leaves it in this
+  // browser's IndexedDB, then opens this page with ?from=studio. The audio
+  // goes straight into the form so the artist only adds artwork and details,
+  // and every plan limit applies exactly as it does to any other upload.
+  // The record is deleted once read, so it is never picked up twice.
+  useEffect(() => {
+    if (!/[?&]from=studio\b/.test(window.location.search) || !window.indexedDB) return;
+    const req = window.indexedDB.open('fm-studio-handoff', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('bounce');
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction('bounce', 'readwrite');
+      const store = tx.objectStore('bounce');
+      const get = store.get('latest');
+      get.onsuccess = () => {
+        const rec = get.result;
+        if (!rec || !rec.blob) return;
+        store.delete('latest');
+        const file = new File([rec.blob], rec.name || 'FM Studio bounce.wav', { type: 'audio/wav' });
+        setTrackForm(prev => ({ ...prev, audio_file: file, title: prev.title || rec.title || '' }));
+        setMessage({ type: 'info', text: 'Your FM Studio bounce is ready. Add artwork and publish.' });
+      };
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [versionFiles, setVersionFiles]         = useState([]);
   const [stemFiles, setStemFiles]               = useState([]);
   const [beatEnabled, setBeatEnabled]           = useState({ free: true, basic: true }); // which tiers are on

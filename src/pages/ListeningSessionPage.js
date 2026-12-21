@@ -961,6 +961,14 @@ export default function ListeningSessionPage() {
   const queueRef      = useRef([]);
 
   const isHost = artist && session?.artist_id === artist.id;
+  // Someone the artist lets schedule for them (table live_schedulers): looks after an upcoming stream's
+  // details, like its thumbnail, but never runs the stream itself.
+  const [isScheduler, setIsScheduler] = useState(false);
+  useEffect(() => {
+    if (!user?.id || !session?.artist_id || isHost) { setIsScheduler(false); return; }
+    supabase.from('live_schedulers').select('user_id').eq('artist_id', session.artist_id).eq('user_id', user.id).maybeSingle()
+      .then(({ data }) => setIsScheduler(!!data));
+  }, [user?.id, session?.artist_id, isHost]);
   // Host status for realtime callbacks, which close over the first render.
   const hostRef = useRef(false);
   useEffect(() => { hostRef.current = !!isHost; }, [isHost]);
@@ -2158,7 +2166,7 @@ export default function ListeningSessionPage() {
           )}
           {/* The stream's own thumbnail: Feelz Live, Home, Library, the replay
               and shared links. The video's thumbnail on YouTube is not touched. */}
-          {isHost && (
+          {(isHost || (isScheduler && isScheduled)) && (
             <div className="mx-4 lg:mx-0 mt-3 p-3 rounded-2xl bg-white/[0.04] border border-white/[0.07]">
               <StreamThumbPicker compact artistId={session.artist_id} value={session.thumbnail_url || null}
                 fallback={ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : null}

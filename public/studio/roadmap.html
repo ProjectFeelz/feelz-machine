@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FM Studio Roadmap - Built live by Feelz Machine</title>
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#0E1115" />
+  <link rel="icon" href="/favicon.ico" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="studio.css?v=3" />
+  <style>
+    html, body { overflow: auto; height: auto; user-select: auto; }
+    .rm-head { max-width: 1180px; margin: 0 auto; padding: 22px 14px 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .rm-head h1 { font-size: 22px; font-weight: 900; letter-spacing: 0.02em; }
+    .rm-head p { font-size: 13px; color: var(--text-secondary); margin-top: 4px; max-width: 560px; line-height: 1.5; }
+    .rm-body { max-width: 1180px; margin: 0 auto; }
+    .rm-gate { max-width: 420px; margin: 80px auto; text-align: center; color: var(--text-secondary); font-size: 13px; line-height: 1.6; display: flex; flex-direction: column; gap: 12px; align-items: center; }
+  </style>
+</head>
+<body>
+  <div class="rm-head">
+    <div>
+      <h1>FM STUDIO <span style="color:var(--fm-lime)">ROADMAP</span></h1>
+      <p>A free DAW, built live on stream. See what has shipped, what is next, and vote for the next plugin drop.</p>
+    </div>
+    <div style="display:flex;gap:8px;"><a class="action-btn primary" href="/studio/" style="text-decoration:none;">Open FM Studio</a><a class="action-btn" href="/live" style="text-decoration:none;">Watch live</a></div>
+  </div>
+  <div class="rm-body" id="rmBody"><div class="rm-gate">Loading...</div></div>
+  <div class="toast" id="toast"></div>
+  <script src="/run/vendor/supabase-2.45.4/supabase.js"></script>
+  <script>
+    const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    function showToast(m) { const t = document.getElementById('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(window._tt); window._tt = setTimeout(() => t.classList.remove('show'), 2400); }
+  </script>
+  <script src="js/tracker.js?v=3"></script>
+  <script>
+    (async () => {
+      const db = window.supabase.createClient('https://bycdnwenbjusxpowojdb.supabase.co', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ5Y2Rud2VuYmp1c3hwb3dvamRiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk1MjIzOTYsImV4cCI6MjA4NTA5ODM5Nn0.ixUISqTydgNOKJn9w_p7po15mG9kE25yL0HbHprRHj4', { auth: { persistSession: true } });
+      const body = document.getElementById('rmBody');
+      const { data: s } = await db.auth.getSession();
+      const { data: access, error } = await db.rpc('fm_studio_my_access');
+      if (error || !access || !access.open) {
+        body.innerHTML = '<div class="rm-gate"><b style="color:var(--text-primary)">The roadmap opens with FM Studio.</b>Follow Feelz Machine to be there on launch day.<a class="action-btn primary" href="/" style="text-decoration:none;">Go to Feelz Machine</a></div>';
+        return;
+      }
+      access.user_id = s && s.session ? s.session.user.id : null;
+      renderTracker(body, { db, access, toast: showToast, onSignIn: () => { location.href = '/login'; } });
+    })();
+  </script>
+</body>
+</html>
