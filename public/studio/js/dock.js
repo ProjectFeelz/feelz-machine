@@ -6,6 +6,8 @@
 const DOCK_TABS = [
   { id: 'rack', label: 'Channel Rack', key: 'F6', el: 'channelRackPanel', icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="18" height="4" rx="1"/><rect x="3" y="16" width="18" height="4" rx="1"/></svg>' },
   { id: 'roll', label: 'Piano Roll', key: 'F7', el: 'rollPanel', icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v10M13 4v10M18 4v10"/></svg>' },
+  { id: 'pads', label: 'Pads', key: 'F10', el: 'padsPanel', icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2" opacity=".5"/></svg>' },
+  { id: 'chop', label: 'Chopper', key: 'F11', el: 'chopPanel', icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M2 12h3l2-6 3 12 3-9 2 5 2-2h5"/><path d="M9 3v18" stroke-dasharray="2 2"/></svg>' },
   { id: 'mixer', label: 'Mixer', key: 'F9', el: 'mixerPanel', icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 3v18M12 3v18M18 3v18"/><rect x="3" y="12" width="6" height="4" rx="1" fill="currentColor"/><rect x="9" y="6" width="6" height="4" rx="1" fill="currentColor"/><rect x="15" y="14" width="6" height="4" rx="1" fill="currentColor"/></svg>' }
 ];
 let dockTab = null;
@@ -16,10 +18,11 @@ function currentDock() { return DOCK_TABS.find(dockVisible) || null; }
 function hideDockEl(t) { const el = $(t.el); if (t.id === 'rack') el.classList.add('hidden'); else el.classList.remove('open'); }
 function copyPos(from, to) {
   if (!from || !to || isMobile()) return;
-  ['left', 'top', 'transform', 'width', 'height', 'maxHeight'].forEach(k => { to.style[k] = from.style[k]; });
+  return; // the dock is fixed along the bottom, every view shares its place
 }
 function syncDockButtons() {
   const cur = currentDock();
+  document.body.classList.toggle('dock-open', !!cur);
   document.querySelectorAll('.dock-tab').forEach(b => b.classList.toggle('active', !!cur && b.dataset.dock === cur.id));
   $('rackToggleBtn').classList.toggle('active', !!cur && cur.id === 'rack');
   $('rollToggleBtn').classList.toggle('active', !!cur && cur.id === 'roll');
@@ -37,7 +40,9 @@ function showDock(id, trackId) {
     const s = t && t.type === 'synth' ? t : (trackById(state.pianoTrack) || synthTracks()[0]);
     if (!s) { addLinkedTrack(ADD_CHANNEL_TYPES.find(x => x.type === 'synth')); return; }
     dockBase.openPianoRoll(s.id);
-  } else { openPanel('mixerPanel'); renderMixer(); }
+  } else if (id === 'mixer') { openPanel('mixerPanel'); renderMixer(); }
+  else if (id === 'pads') { openPanel('padsPanel'); renderPadsPanel(); }
+  else if (id === 'chop') { openPanel('chopPanel'); }
   syncDockButtons();
 }
 function closeDock() { DOCK_TABS.forEach(hideDockEl); syncDockButtons(); }
@@ -114,6 +119,10 @@ function wireDock() {
   rollTitle.childNodes.forEach(n => { if (n.nodeType === 3 && /Piano Roll/.test(n.textContent)) n.textContent = ' '; });
   const mixTitle = document.querySelector('#mixerPanel .fp-head .ttl');
   mixTitle.innerHTML = dockTabsHtml();
+  ['padsPanel', 'chopPanel'].forEach(id => { const t = document.querySelector('#' + id + ' .fp-head .ttl'); t.innerHTML = dockTabsHtml(); const c = document.querySelector('#' + id + ' .fp-head .ctl'); c.insertAdjacentHTML('beforeend', '<button class="mini-btn" data-dock-close title="Fold the panel down" aria-label="Close">&#10005;</button>'); });
+  document.addEventListener('click', ev => { if (ev.target.closest('[data-dock-close]')) closeDock(); });
+  // When the dock is folded, a slim bar of tabs stays along the bottom.
+  const bar = document.createElement('div'); bar.id = 'dockBar'; bar.className = 'dock-bar'; bar.innerHTML = dockTabsHtml(); document.body.appendChild(bar);
   document.addEventListener('click', ev => { const b = ev.target.closest('.dock-tab'); if (b) showDock(b.dataset.dock); });
   $('instCards').addEventListener('click', ev => { const b = ev.target.closest('.inst-card'); if (b) pickInstCard(b); });
   // Dragging one view moves the dock: the next view opens in the same spot.

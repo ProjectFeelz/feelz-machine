@@ -179,11 +179,12 @@ function openChopper(trackId, clipIndex, sampleIdOverride) {
   chop.slices = (project.samples[sampleId].slices || []).slice();
   chop.bpm = project.samples[sampleId].bpm || estimateBpm(buf);
   let m = $('chopperPage');
-  if (!m) { m = document.createElement('div'); m.id = 'chopperPage'; m.className = 'chopper'; document.body.appendChild(m); }
+  if (!m) { m = document.createElement('div'); m.id = 'chopperPage'; m.className = 'chopper'; $('chopBody').appendChild(m); }
+  const empty = $('chopEmpty'); if (empty) empty.hidden = true;
   m.innerHTML =
     '<div class="ch-head"><b>CHOPPER</b><span class="ch-name">' + esc(project.samples[sampleId].name) + ' \u2022 ' + fmtClock(buf.duration) + '</span>' +
       '<span class="fx-note">Drag to highlight. Tap T (or the Tap button) while it plays to drop slices. Double-click a slice line to remove it.</span>' +
-      '<button class="mini-btn" id="chClose" aria-label="Close">&#10005;</button></div>' +
+      '</div>' +
     '<div class="ch-tools">' +
       '<button class="action-btn" id="chPlay">Play</button><button class="action-btn" id="chPlaySel">Play highlight</button><button class="action-btn" id="chTap">Tap (T)</button>' +
       '<label>Auto slice <select class="cr-select" id="chAuto"><option value="">Choose</option><option value="4">4 equal</option><option value="8">8 equal</option><option value="16">16 equal</option><option value="beats">Every beat</option><option value="hits">On the hits</option></select></label>' +
@@ -192,13 +193,14 @@ function openChopper(trackId, clipIndex, sampleIdOverride) {
       '<button class="action-btn" id="chFit" title="Speed the sample up or down so it matches ' + project.bpm + ' BPM">Fit to ' + project.bpm + ' BPM</button>' +
       '<label>Stutter <select class="cr-select" id="chStutter">' + STUTTERS.map((s, i) => '<option value="' + i + '">' + s.label + '</option>').join('') + '</select></label>' +
     '</div>' +
-    '<div class="ch-wave-wrap"><canvas id="chWave"></canvas><div class="ch-sel" id="chSel"></div><div class="ch-head-line" id="chPlayhead"></div></div>' +
+    '<div class="ch-wave-wrap"><canvas id="chWave" title="Drag to highlight. Click to play from there."></canvas><div class="ch-sel" id="chSel"></div><div class="ch-head-line" id="chPlayhead"></div></div>' +
+    '<div class="ch-slices" id="chSlices" title="Drag a slice onto a pad"></div>' +
     '<div class="ch-bottom"><div class="ch-pads" id="chPads"></div>' +
       '<div class="ch-side"><button class="action-btn primary" id="chToChannels">Make pads into channels</button>' +
       '<p class="fx-note">Each slice becomes its own Channel Rack row with its own mixer strip, FX and automation, and is mapped to a FEEL pad (keys 1 to 4, Q to R, A to F, Z to V).</p>' +
       '<button class="action-btn" id="chHighlightClip">Trim the clip to the highlight</button></div></div>';
   m.classList.add('open');
-  $('chClose').onclick = closeChopper;
+  if (!(typeof padUi !== 'undefined' && padUi.full)) showDock('chop');
   $('chPlay').onclick = () => chopPlay(0, buf.duration);
   $('chPlaySel').onclick = () => { if (chop.sel) chopPlay(chop.sel[0], chop.sel[1]); else showToast('Drag across the wave to highlight first'); };
   $('chTap').onclick = chopTap;
@@ -212,7 +214,7 @@ function openChopper(trackId, clipIndex, sampleIdOverride) {
   wireChopWave();
   drawChop(); renderChopPads();
 }
-function closeChopper() { chopStop(); const m = $('chopperPage'); if (m) m.classList.remove('open'); }
+function closeChopper() { chopStop(); if (typeof closeDock === 'function') closeDock(); }
 function saveSlices() { chop.slices.sort((a, b) => a - b); project.samples[chop.sample].slices = chop.slices.slice(); markDirty(); }
 function sliceRanges() {
   const pts = [0].concat(chop.slices.filter(s => s > 0.01 && s < chop.buf.duration - 0.01)).concat([chop.buf.duration]);
@@ -251,7 +253,7 @@ function wireChopWave() {
     const x = t(ev), tol = chop.buf.duration / 120, i = chop.slices.findIndex(s => Math.abs(s - x) < tol);
     if (i >= 0) { chop.slices.splice(i, 1); saveSlices(); drawChop(); renderChopPads(); }
   });
-  window.addEventListener('resize', () => { if ($('chopperPage') && $('chopperPage').classList.contains('open')) drawChop(); });
+  window.addEventListener('resize', () => { if ($('chopperPage')) drawChop(); });
 }
 function chopStop() { if (chop.playing) { try { chop.playing.stop(); } catch (e) {} chop.playing = null; } cancelAnimationFrame(chop.raf); const ph = $('chPlayhead'); if (ph) ph.style.display = 'none'; }
 function chopPlay(from, to) {
@@ -322,17 +324,32 @@ function trimClipToHighlight() {
   renderAll(); showToast('Clip trimmed to the highlight');
 }
 function renderChopPads() {
-  const box = $('chPads'); if (!box) return;
+  const box = $('chPads'), chips = $('chSlices'); if (!box) return;
   const ranges = sliceRanges();
-  box.innerHTML = PAD_DEFS.map((p, i) => '<button class="pad ch-pad' + (ranges[i] ? '' : ' empty') + '" data-i="' + i + '" style="--pad-color:' + p.color + '"><span class="pad-name">' + (ranges[i] ? 'Slice ' + (i + 1) : '') + '</span><span class="pad-key">' + p.key + '</span></button>').join('');
+  chips.innerHTML = ranges.map(([a, b], i) => '<span class="ch-chip" draggable="true" data-si="' + i + '" style="--pad-color:' + PAD_DEFS[i % 16].color + '" title="Drag onto a pad, or click to hear it">Slice ' + (i + 1) + '</span>').join('') || '<span class="fx-note">Slice the sound first: Tap, or Auto slice.</span>';
+  chips.querySelectorAll('.ch-chip').forEach(c => {
+    const r = ranges[+c.dataset.si];
+    c.addEventListener('dragstart', ev => ev.dataTransfer.setData('text/fm-slice', JSON.stringify({ sample: chop.sample, from: r[0], to: r[1] })));
+    c.addEventListener('click', () => chopPlay(r[0], r[1]));
+  });
+  box.innerHTML = PAD_DEFS.map((p, i) => '<button class="pad ch-pad" data-pi="' + i + '" style="--pad-color:' + p.color + '" title="Drop a slice here. Click to play."><span class="pad-name">' + esc(padName(i)) + '</span><span class="pad-key">' + p.key + '</span></button>').join('');
   box.querySelectorAll('.ch-pad').forEach(b => {
-    const i = +b.dataset.i;
-    b.addEventListener('pointerdown', ev => { ev.preventDefault(); chopPadDown(i); b.classList.add('hit'); });
-    const up = () => { chopPadUp(i); b.classList.remove('hit'); };
+    const i = +b.dataset.pi;
+    b.addEventListener('pointerdown', ev => { ev.preventDefault(); if (chop.stutter && padTrack(i)) chopPadDown(i); else hitPad(i, 0.85); });
+    const up = () => chopPadUp(i);
     b.addEventListener('pointerup', up); b.addEventListener('pointerleave', up);
+    b.addEventListener('dragover', ev => { ev.preventDefault(); b.classList.add('drop'); });
+    b.addEventListener('dragleave', () => b.classList.remove('drop'));
+    b.addEventListener('drop', ev => { ev.preventDefault(); b.classList.remove('drop'); dropOnPad(i, ev.dataTransfer.getData('text/fm-slice')); renderChopPads(); });
   });
 }
 function chopPadDown(i) {
+  const tr = typeof padTrack === 'function' ? padTrack(i) : null;
+  if (tr && chop.stutter) {
+    const e = ensureAudio(), every = 60 / project.bpm / STUTTERS[chop.stutter].div; let next = e.ctx.currentTime;
+    const timer = setInterval(() => { while (next < e.ctx.currentTime + 0.1) { playDrum(e, tr, 0.85, next, 1); next += every; } }, 25);
+    chop.held.set(i, timer); return;
+  }
   const r = sliceRanges()[i]; if (!r) return;
   const e = ensureAudio();
   const once = at => { const s = e.ctx.createBufferSource(); s.buffer = chop.buf; s.connect(e.master); s.start(at, r[0], r[1] - r[0]); return s; };
@@ -360,11 +377,11 @@ function chopToChannels() {
   showToast(made.length + ' channels made and mapped to the FEEL pads. Each has its own mixer strip and FX.');
 }
 document.addEventListener('keydown', ev => {
-  const m = $('chopperPage'); if (!m || !m.classList.contains('open') || (ev.target.closest && ev.target.closest('input,select,textarea'))) return;
+  const m = $('chopperPage'); if (!m || !(isPanelOpen('chopPanel') || (typeof padUi !== 'undefined' && padUi.full)) || (ev.target.closest && ev.target.closest('input,select,textarea'))) return;
   const k = ev.key.toLowerCase();
   if (k === 't') { ev.preventDefault(); ev.stopImmediatePropagation(); chopTap(); return; }
-  if (ev.key === 'Escape') { closeChopper(); return; }
+
   if (ev.code === 'Space') { ev.preventDefault(); ev.stopImmediatePropagation(); if (chop.playing) chopStop(); else chopPlay(chop.sel ? chop.sel[0] : 0, chop.sel ? chop.sel[1] : chop.buf.duration); return; }
   const i = PAD_DEFS.findIndex(p => p.key.toLowerCase() === k);
-  if (i >= 0 && !ev.repeat) { ev.preventDefault(); ev.stopImmediatePropagation(); chopPadDown(i); const up = e2 => { if (e2.key.toLowerCase() === k) { chopPadUp(i); window.removeEventListener('keyup', up, true); } }; window.addEventListener('keyup', up, true); }
+  if (i >= 0 && !ev.repeat) { ev.preventDefault(); ev.stopImmediatePropagation(); if (chop.stutter && padTrack(i)) chopPadDown(i); else hitPad(i, 0.85); const up = e2 => { if (e2.key.toLowerCase() === k) { chopPadUp(i); window.removeEventListener('keyup', up, true); } }; window.addEventListener('keyup', up, true); }
 }, true);

@@ -233,7 +233,7 @@ function openCtxMenu(x, y, items) {
   const m = document.createElement('div');
   m.className = 'drop-menu open ctx-menu'; m.id = 'trackMenu';
   m.style.position = 'fixed'; m.style.right = 'auto'; m.style.maxHeight = 'min(70vh, 520px)'; m.style.overflowY = 'auto';
-  m.innerHTML = items.map((it, i) => it.sep ? '<hr>' : '<button data-i="' + i + '"' + (it.danger ? ' class="danger"' : '') + '>' + esc(it.label) + '</button>').join('');
+  m.innerHTML = items.map((it, i) => it.sep ? '<hr>' : '<button data-i="' + i + '"' + (it.cls ? ' class="' + it.cls + '"' : '') + (it.title ? ' title="' + esc(it.title) + '"' : '') + '>' + (it.icon || '') + esc(it.label) + '</button>').join('');
   m.addEventListener('click', ev => { const b = ev.target.closest('button'); if (!b) return; ev.stopPropagation(); m.remove(); items[+b.dataset.i].run(); });
   document.body.appendChild(m);
   // Open where it fits: below the click when there is room, otherwise above it, never off screen.

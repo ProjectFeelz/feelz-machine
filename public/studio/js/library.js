@@ -144,6 +144,7 @@ async function deleteMySound(s) {
    EXPLORER TREE
 ============================================================ */
 const openFolders = new Set(['Sounds', 'Kicks']);
+const closedFolders = new Set();
 function explorerTree() {
   const byFolder = (list, key) => { const m = {}; list.forEach(x => { (m[x[key]] = m[x[key]] || []).push(x); }); return m; };
   const sf = byFolder(SOUND_LIBRARY, 'folder'), lf = byFolder(LOOP_LIBRARY, 'folder'), mf = byFolder(mySounds.list, 'folder');
@@ -153,7 +154,7 @@ function explorerTree() {
   return [
     { id: 'Sound Packs', pill: 'SOUNDS', children: packs, packs: true, empty: 'Loading packs...' },
     { id: 'Community Packs', pill: 'SOUNDS', children: COMMUNITY.packs.map(pk => ({ id: 'cpack:' + pk.id, label: pk.title, pack: { name: pk.title, by: pk.author_name || 'Producer', color: '#8AA82C', coverUrl: COMMUNITY.urls[pk.cover_path] }, items: pk.fm_studio_pack_sounds.map(snd => ({ kind: 'comm', s: snd, pk })) })), empty: 'Approved producer packs show up here. Pro producers can submit theirs from the Project menu.' },
-    { id: 'On this PC', pill: 'MINE', pc: true, children: pcNodes.map(n => ({ id: n.id, label: n.label, root: n.root, sub: n.children })) },
+    { id: 'On this PC', pill: 'MINE', pc: true, children: pcNodes },
     { id: 'Sounds', pill: 'SOUNDS', children: Object.keys(sf).map(f => ({ id: f, items: sf[f].map(s => ({ kind: 'sound', s })) })) },
     { id: 'Loops', pill: 'LOOPS', note: 'Loops play at your BPM', children: Object.keys(lf).map(f => ({ id: f, items: lf[f].map(l => ({ kind: 'loop', l })) })) },
     { id: 'My Sounds', pill: 'MINE', mine: true, children: ['My One-Shots', 'My Loops'].filter(f => mf[f]).map(f => ({ id: f, items: mf[f].map(s => ({ kind: 'mine', s })) })) },
@@ -166,7 +167,7 @@ function explorerTree() {
 }
 function itemText(it) {
   if (it.kind === 'preset') return [it.pr.name, it.pk.kind === 'synth' ? 'FM Synth sound' : 'FM Sampler instrument'];
-  if (it.kind === 'local') return [it.f.name, it.f.folder];
+  if (it.kind === 'local') return [it.f.name, (it.f.path.match(/\.([^.]+)$/) || ['', ''])[1].toUpperCase(), it.f.folder];
   if (it.kind === 'comm') return [it.s.name, (it.pk.author_name || 'Producer') + ' \u2022 ' + it.s.folder];
   if (it.kind === 'sound') return [it.s.name, it.s.meta];
   if (it.kind === 'loop') return [it.l.name, it.l.bars + ' bars'];
@@ -178,10 +179,11 @@ function itemText(it) {
 }
 function itemActions(it) {
   if (it.kind === 'preset') return '<button class="xa" data-x="preset" title="Add a track with this instrument">+TRK</button>';
-  if (it.kind === 'local' || it.kind === 'comm') return '<button class="xa" data-x="chan" title="Load into a channel">+CH</button><button class="xa" data-x="trk" title="Add to the playlist at the cursor">+TRK</button>';
+  if (it.kind === 'local' || it.kind === 'comm') return '<button class="xa" data-x="chop" title="Chop it onto the pads">CHOP</button><button class="xa" data-x="chan" title="Load into a channel">+CH</button><button class="xa" data-x="trk" title="Add to the playlist at the cursor">+TRK</button>';
   if (it.kind === 'sound') return '<button class="xa" data-x="chan" title="Add as a channel">+CH</button>';
-  if (it.kind === 'loop' || it.kind === 'audio') return '<button class="xa" data-x="trk" title="Add to the playlist at the cursor">+TRK</button>';
-  if (it.kind === 'mine') return '<button class="xa" data-x="chan" title="Load into a channel">+CH</button><button class="xa" data-x="trk" title="Add to the playlist at the cursor">+TRK</button><button class="xa" data-x="del" title="Delete">&#10005;</button>';
+  if (it.kind === 'audio') return '<button class="xa" data-x="chop" title="Chop it onto the pads">CHOP</button><button class="xa" data-x="trk" title="Add to the playlist at the cursor">+TRK</button>';
+  if (it.kind === 'loop') return '<button class="xa" data-x="trk" title="Add to the playlist at the cursor">+TRK</button>';
+  if (it.kind === 'mine') return '<button class="xa" data-x="chop" title="Chop it onto the pads">CHOP</button><button class="xa" data-x="chan" title="Load into a channel">+CH</button><button class="xa" data-x="trk" title="Add to the playlist at the cursor">+TRK</button><button class="xa" data-x="del" title="Delete">&#10005;</button>';
   if (it.kind === 'inst') return '<button class="xa" data-x="inst" title="Add a track with this instrument">+TRK</button>';
   return '<button class="xa" data-x="fx" title="Add to the selected track">+FX</button>';
 }
@@ -198,6 +200,13 @@ async function itemPrimary(it, row) {
 }
 async function itemAction(it, x) {
   if (x === 'preset') { addPackPresetTrack(it.pk, it.pr); return; }
+  if (x === 'chop') {
+    try {
+      const id = it.kind === 'audio' ? it.id : it.kind === 'local' ? await localSampleId(it) : it.kind === 'comm' ? await addSampleFromBlob(await communityBlob(it.s), it.s.name) : await addSampleFromBlob(await mySoundBlob(it.s), it.s.name);
+      openChopper(null, -1, id);
+    } catch (e) { showToast('That sound could not be opened'); }
+    return;
+  }
   if (x === 'chan') {
     // A channel waiting for a sound (from Add Channel > Sample) takes it; otherwise a new channel is made.
     let target = state.loadInto && trackById(state.loadInto);
@@ -239,10 +248,10 @@ function renderSamples() {
   let html = '', count = 0;
   const match = it => !q || itemText(it).join(' ').toLowerCase().includes(q);
   const itemsHtml = (items, depth) => items.filter(match).map(it => { count++; const [a, b] = itemText(it); const k = 'i' + (window.__xi = (window.__xi || 0) + 1); itemRefs[k] = it;
-    return '<div class="sample-item xi" data-k="' + k + '" style="margin-left:' + (depth * 10) + 'px"><div style="min-width:0"><div class="sample-name">' + esc(a) + '</div><div class="sample-meta">' + esc(b) + '</div></div><span class="xacts">' + itemActions(it) + '</span></div>'; }).join('');
+    return '<div class="sample-item xi" data-k="' + k + '" style="margin-left:' + (depth * 10) + 'px"><div style="min-width:0"><div class="sample-name" title="' + esc(a) + '">' + esc(a) + '</div><div class="sample-meta">' + esc(b) + '</div></div><span class="xacts">' + itemActions(it) + '</span></div>'; }).join('');
   itemRefs = {};
   tree.forEach(node => {
-    const open = q || openFolders.has(node.id) || pill !== 'ALL';
+    const open = q || openFolders.has(node.id) || (pill !== 'ALL' && !closedFolders.has(node.id));
     let inner = '';
     if (node.mine) {
       const st = mySounds.status;
@@ -251,13 +260,19 @@ function renderSamples() {
     }
     if (node.pc) {
       inner += '<div class="mine-bar" style="margin-left:10px"><button class="add-track-btn" data-link="1">' + (LOCAL.canLink ? '+ Link a folder on this PC' : '+ Import a folder') + '</button><div class="sample-meta">' + (LOCAL.canLink ? 'Sounds stay on your PC and load only when used.' : 'This browser imports the folder into the project.') + '</div></div>';
+      const dirHtml = (d, depth) => {
+        let sub = d.children.map(c => dirHtml(c, depth + 1)).join('') + itemsHtml(d.items, depth + 1);
+        if (q && !sub) return '';
+        const o = q || openFolders.has(d.id);
+        return '<button class="folder sub" style="margin-left:' + (depth * 10) + 'px" data-f="' + esc(d.id) + '" title="' + esc(d.label) + '"><span>' + (o ? '&#9662;' : '&#9656;') + ' ' + esc(d.label) + '</span><span>' + d.total + '</span></button>' + (o ? sub : '');
+      };
       node.children.forEach(ch => {
         const r = ch.root, o = q || openFolders.has(ch.id);
         let sub = '';
         if (!r.ok) sub = '<div class="list-empty" style="margin-left:20px"><button class="xa" data-reconnect="' + r.id + '">Allow access again</button></div>';
-        else ch.sub.forEach(g => { const gi = itemsHtml(g.items, 3); if (q && !gi) return; const go = q || openFolders.has(g.id); sub += '<button class="folder sub" style="margin-left:20px" data-f="' + esc(g.id) + '"><span>' + (go ? '&#9662;' : '&#9656;') + ' ' + esc(g.label) + '</span><span>' + g.items.length + '</span></button>' + (go ? gi : ''); });
+        else sub = ch.children.map(c => dirHtml(c, 2)).join('') + itemsHtml(ch.items, 2);
         if (q && !sub) return;
-        inner += '<button class="folder sub" data-f="' + esc(ch.id) + '"><span>' + (o ? '&#9662;' : '&#9656;') + ' ' + esc(ch.label) + '</span><span><span class="xa" role="button" data-unlink="' + r.id + '" title="Unlink this folder">&#10005;</span></span></button>' + (o ? sub : '');
+        inner += '<button class="folder sub" data-f="' + esc(ch.id) + '"><span>' + (o ? '&#9662;' : '&#9656;') + ' ' + esc(ch.label) + '</span><span>' + ch.total + ' <span class="xa" role="button" data-unlink="' + r.id + '" title="Unlink this folder">&#10005;</span></span></button>' + (o ? sub : '');
       });
     } else if (node.children) node.children.forEach(ch => {
       const sub = itemsHtml(ch.items, 2); if (q && !sub) return;
@@ -267,9 +282,10 @@ function renderSamples() {
       inner += '<button class="folder sub' + (ch.pack ? ' pack' : '') + '" data-f="' + esc(ch.id) + '"><span>' + cover + (o ? '&#9662;' : '&#9656;') + ' ' + esc(ch.label || ch.id) + (ch.pack ? '<em>' + esc(ch.pack.by || '') + '</em>' : '') + '</span><span>' + ch.items.length + '</span></button>' + (o ? sub : '');
     });
     if (node.items) { const sub = itemsHtml(node.items, 1); inner += sub || (!q && node.empty ? '<div class="list-empty" style="margin-left:10px">' + esc(node.empty) + '</div>' : ''); }
+    if (node.id === 'Plugins' || node.id === 'Instruments') inner += '<div style="margin-left:10px">' + pgButtonHtml(node.id === 'Plugins' ? 'Find more plugins on Plugin Gallery' : 'Find instruments on Plugin Gallery', '') + '</div>';
     if (q && !inner) return;
     if (node.id === 'Project Audio' && !node.items.length) return;
-    const total = node.pc ? node.children.reduce((a, c) => a + c.sub.reduce((x, g) => x + g.items.length, 0), 0) : node.children ? node.children.reduce((a, c) => a + c.items.length, 0) : node.items.length;
+    const total = node.pc ? node.children.reduce((a, c) => a + c.total, 0) : node.children ? node.children.reduce((a, c) => a + c.items.length, 0) : node.items.length;
     if (node.pc && !LOCAL.canLink && !node.children.length && pill === 'ALL' && !q) { html += '<button class="folder" data-link="1"><span>&#9656; ' + esc(node.id) + '</span><span>+</span></button>'; return; }
     html += '<button class="folder" data-f="' + esc(node.id) + '"><span>' + (open ? '&#9662;' : '&#9656;') + ' ' + esc(node.id) + (node.note && open ? ' <em>' + esc(node.note) + '</em>' : '') + '</span><span>' + total + '</span></button>' + (open ? inner : '');
   });
@@ -281,7 +297,7 @@ function wireExplorer() {
   const list = $('sampleList');
   list.addEventListener('click', ev => {
     const f = ev.target.closest('.folder');
-    if (f && !ev.target.closest('[data-unlink],[data-link]')) { const id = f.dataset.f; if (openFolders.has(id)) openFolders.delete(id); else openFolders.add(id); renderSamples(); return; }
+    if (f && !ev.target.closest('[data-unlink],[data-link]')) { const id = f.dataset.f, wasOpen = f.querySelector('span').textContent.includes('\u25BE'); if (wasOpen) { openFolders.delete(id); closedFolders.add(id); } else { openFolders.add(id); closedFolders.delete(id); } renderSamples(); return; }
     if (ev.target.closest('[data-upload]')) { $('soundFileInput').click(); return; }
     if (ev.target.closest('[data-link]')) { linkFolder(); return; }
     const rc = ev.target.closest('[data-reconnect]'); if (rc) { const r = LOCAL.roots.find(x => x.id === rc.dataset.reconnect); if (r) reconnectRoot(r); return; }

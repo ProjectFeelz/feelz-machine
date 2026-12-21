@@ -88,6 +88,7 @@ async function openUpgrade(kind, extra) {
       row('Project files on your device', no, yes, yes) +
       row('Your own sounds in the cloud', '100 MB', '2 GB', '10 GB') +
       row('Submit your sounds to the FM Studio library', no, yes, yes) +
+      row('Design your own plugin faces', no, yes, yes) +
     '</table>' + currencyToggleHtml() + '</div>' +
     '<div class="pp-foot"><button class="pp-cta" data-checkout="pro">Go Pro</button><button class="pp-ghost" data-checkout="premium">Go Premium</button><button class="pp-ghost" data-close-pro="1">Keep making music</button></div>';
   $('proPage').classList.add('open');

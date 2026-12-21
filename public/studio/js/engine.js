@@ -45,9 +45,12 @@ function buildEngine(ctx) {
   e.dL.connect(e.fbLR).connect(e.dR); e.dR.connect(e.fbRL).connect(e.dL);
   e.dL.connect(e.dMerge, 0, 0); e.dR.connect(e.dMerge, 0, 1);
   e.dMerge.connect(e.dTone).connect(e.delReturn).connect(e.out);
-  e.out.connect(e.limiter).connect(e.meter).connect(ctx.destination);
+  // Master inserts sit between the master bus and the limiter.
+  e.mIn = ctx.createGain(); e.mOut = ctx.createGain(); e.mInsts = [];
+  e.out.connect(e.mIn); e.mIn.connect(e.mOut); e.mOut.connect(e.limiter); e.limiter.connect(e.meter).connect(ctx.destination);
   if (!isOffline(ctx)) { e.split = ctx.createChannelSplitter(2); e.mL = ctx.createAnalyser(); e.mR = ctx.createAnalyser(); e.mL.fftSize = e.mR.fftSize = 1024; e.limiter.connect(e.split); e.split.connect(e.mL, 0); e.split.connect(e.mR, 1); }
   applyMaster(e, true);
+  buildMasterChain(e);
   return e;
 }
 
@@ -63,6 +66,18 @@ function applyMaster(e, immediate, at) {
   put(e.delReturn.gain, m.delayMix * 0.7);
   put(e.out.gain, m.vol);
   applyMasterFx(e, put, auto);
+}
+
+function buildMasterChain(e) {
+  try { e.mIn.disconnect(); } catch (err) {}
+  e.mInsts.forEach(x => { try { x.inst.dispose(); } catch (err) {} }); e.mInsts = [];
+  let last = e.mIn;
+  (project.masterChain || []).forEach(item => {
+    if (item.enabled === false) return;
+    const def = FMStudio.getPlugin(item.plugin); if (!def || !defReady(def, e.ctx, () => buildMasterChain(e))) return;
+    try { const inst = def.create(e.ctx, Object.assign(FMStudio.defaults(def), item.params)); last.connect(inst.input); last = inst.output; e.mInsts.push({ item, inst }); } catch (err) {}
+  });
+  last.connect(e.mOut);
 }
 
 /* Plugins and instruments with an async load() (AudioWorklet modules) are loaded
@@ -87,7 +102,7 @@ async function loadAllFor(ctx) {
 }
 
 function disposeStrip(s) {
-  disposeAll([s.input, s.pan, s.post, s.sendRev, s.sendDel, s.split].filter(Boolean));
+  disposeAll([s.input, s.pan, s.post, s.sendRev, s.sendDel, s.split, s.duck].concat(Object.values(s.sendGains || {})).filter(Boolean));
   if (s.instr) { try { s.instr.dispose(); } catch (e) {} }
   s.insts.forEach(x => { try { x.inst.dispose(); } catch (e) {} });
 }
@@ -122,7 +137,12 @@ function buildStrip(e, tr) {
     });
   }
   last.connect(s.post);
-  s.post.connect(e.master); s.post.connect(s.meter);
+  // Routing: out to the master or a bus, plus the sends; the duck gain sits last for sidechain.
+  s.duck = ctx.createGain();
+  const busOut = tr.out && e.strips[tr.out];
+  s.post.connect(s.duck).connect(busOut ? busOut.input : e.master); s.post.connect(s.meter);
+  s.sendGains = {};
+  Object.keys(tr.sends || {}).forEach(sid => { const dst = e.strips[sid]; if (!dst || sid === tr.id) return; const g = ctx.createGain(); g.gain.value = tr.sends[sid]; s.duck.connect(g).connect(dst.input); s.sendGains[sid] = g; });
   // Left and right meters for the mixer
   if (!isOffline(ctx)) { s.split = ctx.createChannelSplitter(2); s.mL = ctx.createAnalyser(); s.mR = ctx.createAnalyser(); s.mL.fftSize = s.mR.fftSize = 512; s.post.connect(s.split); s.split.connect(s.mL, 0); s.split.connect(s.mR, 1); }
   s.post.connect(s.sendRev).connect(e.revBus);
@@ -140,22 +160,33 @@ function applyStripMix(e, tr, immediate) {
   set(s.input.gain, g); set(s.pan.pan, tr.pan); set(s.sendRev.gain, tr.sendRev); set(s.sendDel.gain, tr.sendDel);
 }
 
-function applyMixAll() { if (live) project.tracks.forEach(tr => applyStripMix(live.e, tr)); }
-function refreshStrip(tr) { if (live) buildStrip(live.e, tr); }
+function applyMixAll() { if (live) allStrips().forEach(tr => applyStripMix(live.e, tr)); }
+/* Buses and send channels are mixer strips too; they are built first so tracks can feed them. */
+const allStrips = () => (project.buses || []).concat(project.tracks);
+const stripOwner = id => trackById(id) || (project.buses || []).find(b => b.id === id);
+function buildAllStrips(e) { (project.buses || []).forEach(b => buildStrip(e, b)); project.tracks.forEach(tr => buildStrip(e, tr)); }
+function refreshStrip(tr) {
+  if (!live) return;
+  buildStrip(live.e, tr);
+  // A rebuilt bus has new inputs, so everything feeding it reconnects.
+  if (tr.type === 'bus' || tr.type === 'send') project.tracks.concat(project.buses || []).forEach(t => { if (t !== tr && (t.out === tr.id || (t.sends && t.sends[tr.id] != null))) buildStrip(live.e, t); });
+}
 function rebuildAllStrips() {
   if (!live) return;
-  Object.keys(live.e.strips).forEach(id => { if (!trackById(id)) { disposeStrip(live.e.strips[id]); delete live.e.strips[id]; } });
-  project.tracks.forEach(tr => buildStrip(live.e, tr));
+  Object.keys(live.e.strips).forEach(id => { if (!stripOwner(id)) { disposeStrip(live.e.strips[id]); delete live.e.strips[id]; } });
+  buildAllStrips(live.e);
   applyMaster(live.e);
 }
 
 function ensureAudio() {
   if (live) { if (live.ctx.state === 'suspended') live.ctx.resume(); return live.e; }
   const AC = window.AudioContext || window.webkitAudioContext;
-  const ctx = new AC({ latencyHint: isMobile() ? 'balanced' : 'interactive' });
+  const opts = { latencyHint: typeof AUDIO_SET !== 'undefined' ? (isMobile() && AUDIO_SET.latency === 'interactive' ? 'balanced' : AUDIO_SET.latency) : 'interactive' };
+  if (typeof AUDIO_SET !== 'undefined' && AUDIO_SET.rate) opts.sampleRate = AUDIO_SET.rate;
+  let ctx; try { ctx = new AC(opts); } catch (e) { ctx = new AC({ latencyHint: 'interactive' }); }
   const e = buildEngine(ctx);
   live = { ctx, e };
-  project.tracks.forEach(tr => buildStrip(e, tr));
+  buildAllStrips(e);
   // Samples decoded before audio started are re-attached here.
   return e;
 }
@@ -450,6 +481,26 @@ async function addSampleFromBlob(blob, name) {
   return id;
 }
 
+/* The click: a short woodblock tick, higher on the first beat of each bar. Never in exports. */
+function clickAt(e, t, accent) {
+  const ctx = e.ctx, o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
+  o.type = 'square'; o.frequency.value = accent ? 1760 : 1175; f.type = 'bandpass'; f.frequency.value = accent ? 1760 : 1175; f.Q.value = 6;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(state.clickVol || 0.35, t + 0.002); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+  o.connect(f).connect(g).connect(ctx.destination); o.start(t); o.stop(t + 0.07);
+}
+
+/* Sidechain: a track set to duck under another dips each time that one plays. */
+function duckFrom(e, srcId, t) {
+  project.tracks.forEach(tr => {
+    if (!tr.duck || tr.duck.from !== srcId) return;
+    const s = e.strips[tr.id]; if (!s || !s.duck) return;
+    const amt = clamp(tr.duck.amount == null ? 0.6 : tr.duck.amount, 0, 1), rel = tr.duck.release || 0.18;
+    s.duck.gain.cancelScheduledValues(t);
+    s.duck.gain.setTargetAtTime(1 - amt, t, 0.004);
+    s.duck.gain.setTargetAtTime(1, t + 0.02, rel / 3);
+  });
+}
+
 /* ============================================================
    SCHEDULER
 ============================================================ */
@@ -463,6 +514,18 @@ function relStepFor(tr, bar, step, mode) {
   if (!c) return -1;
   const rel = Math.round((pos - c.start) * spb) + Math.round((c.offset || 0) * spb);
   return ((rel % patSteps()) + patSteps()) % patSteps();
+}
+/* Which pattern step plays in this tick, and how far into the tick (0..1 of a step).
+   Clips placed off the step grid (Alt) still play every hit at its exact time. */
+function patternHit(tr, bar, step, mode) {
+  if (mode === 'pattern') return { ps: relStepFor(tr, bar, step, mode), lag: 0 };
+  const spb = stepsPerBar(), pos = bar + step / spb;
+  const c = tr.clips.find(cl => cl.kind !== 'audio' && pos + 1 / spb > cl.start + EPS && pos < cl.start + cl.len - EPS);
+  if (!c) return null;
+  const rel = (pos - c.start) * spb, k = Math.ceil(rel - EPS);
+  if (k >= rel + 1 - EPS || k < 0 || k >= c.len * spb - EPS) return null;
+  const n = k + Math.round((c.offset || 0) * spb), P = patSteps();
+  return { ps: ((n % P) + P) % P, lag: k - rel };
 }
 function relBarFor(tr, bar, mode) { const r = relStepFor(tr, bar, 0, mode); return r < 0 ? -1 : Math.floor(r / stepsPerBar()); }
 
@@ -506,13 +569,17 @@ function scheduleStep(e, bar, step, time, mode, run) {
   const when = time + (n % 2 === 1 ? project.swing * sd : 0);
   const pm = pitchMult();
   if (mode === 'song') applyLanes(e, bar + step / spb, time);
+  if (state.click && !(typeof OfflineAudioContext !== 'undefined' && e.ctx instanceof OfflineAudioContext) && step % 4 === 0) clickAt(e, time, step === 0);
   project.tracks.forEach(tr => {
     if (!audible(tr)) return;
     if (tr.type === 'audio') { if (mode === 'song') scheduleAudioClips(e, tr, bar, step, time, run); return; }
-    const ps = relStepFor(tr, bar, step, mode);
-    if (ps < 0) return;
-    if (tr.type === 'synth') tr.notes.forEach(nt => { if (nt.s === ps) synthNote(e, tr, nt.p, when, nt.l * sd, nt.v || 0.8, stripDest(e, tr)); });
-    else if (tr.steps[ps]) playDrum(e, tr, 0.9, when, pm);
+    const hitAt = patternHit(tr, bar, step, mode);
+    if (!hitAt) return;
+    const ps = hitAt.ps, lag = hitAt.lag * sd;
+    let fired = false;
+    if (tr.type === 'synth') tr.notes.forEach(nt => { if (nt.s === ps) { fired = true; synthNote(e, tr, nt.p, when + lag, nt.l * sd, nt.v || 0.8, stripDest(e, tr)); } });
+    else if (tr.steps[ps]) { fired = true; playDrum(e, tr, 0.9, when + lag, pm); }
+    if (fired) duckFrom(e, tr.id, when + lag);
   });
   run.first = false;
 }
@@ -588,7 +655,7 @@ const rec = { stream: null, recorder: null, chunks: [], startBar: 0, trackId: nu
 async function armRecording(on) {
   if (!on) { state.armed = false; syncRecButton(); return; }
   try {
-    if (!rec.stream) rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    if (!rec.stream) rec.stream = await navigator.mediaDevices.getUserMedia(micConstraints());
     state.armed = true; syncRecButton();
     showToast('Armed. Press play to record into the playlist');
   } catch (err) { state.armed = false; syncRecButton(); showToast('Microphone access was not allowed'); }
@@ -636,12 +703,12 @@ function placeAudioClip(tr, start, sampleId, len, offset) {
    OFFLINE BOUNCE -> 24-bit WAV
 ============================================================ */
 async function renderSong(onProgress) {
-  const bars = songBars(), spb = stepsPerBar(), sr = 44100;
+  const bars = songBars(), spb = stepsPerBar(), sr = (typeof AUDIO_SET !== 'undefined' && AUDIO_SET.exportRate) || 44100;
   const dur = secondsBetween(0, bars);
   const ctx = new OfflineAudioContext(2, Math.ceil((dur + 2.5) * sr), sr);
   const e = buildEngine(ctx);
   await loadAllFor(ctx);
-  project.tracks.forEach(tr => buildStrip(e, tr));
+  buildAllStrips(e);
   const run = { first: true, started: new Set() };
   let t = 0;
   for (let bar = 0; bar < bars; bar++) {

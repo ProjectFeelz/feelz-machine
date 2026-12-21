@@ -25,7 +25,9 @@ async function openSubmit() {
       '<label class="field"><span>Pack name</span><input id="subTitle" maxlength="60" placeholder="Late Night Keys"></label>' +
       '<label class="field"><span>About it</span><textarea id="subDesc" maxlength="400" rows="2" placeholder="What is in it and what it is good for"></textarea></label>' +
       '<div class="sub-row"><label class="sub-cover" id="subCoverBox"><input type="file" id="subCover" accept="image/png,image/jpeg,image/webp" hidden><span>Add a cover<br><small>Square, 1000 x 1000</small></span></label>' +
-      '<label class="sub-drop"><input type="file" id="subFiles" accept="audio/*" multiple hidden><b>Add sounds</b><small>WAV, MP3, FLAC. Up to ' + SUBMIT_LIMITS.files + ' files, ' + SUBMIT_LIMITS.fileMb + ' MB each.</small><span id="subCount">None chosen</span></label></div>' +
+      '<div class="sub-drops"><label class="sub-drop"><input type="file" id="subFiles" accept="audio/*" multiple hidden><b>Add sounds</b><small>WAV, MP3, FLAC. Up to ' + SUBMIT_LIMITS.files + ' files, ' + SUBMIT_LIMITS.fileMb + ' MB each.</small><span id="subCount">None chosen</span></label>' +
+      '<label class="sub-drop" title="Pick a whole folder: its sub-folders become the pack\'s folders"><input type="file" id="subFolder" webkitdirectory multiple hidden><b>Or add a folder</b><small>Sub-folders (Drums, Loops, Stems) are kept.</small></label></div></div>' +
+      '<label class="field"><span>What is in it</span><select id="subKind" title="How FM Studio files the sounds"><option value="auto">Let FM Studio sort it (short sounds, loops)</option><option value="One-Shots">One-shots</option><option value="Loops">Loops</option><option value="Stems">Stems (parts of a song)</option><option value="Construction Kit">Construction kit (loops and stems together)</option></select></label>' +
       '<label class="sub-rights"><input type="checkbox" id="subRights"> I made these sounds and have the rights to share them. They contain no samples from other people\'s music.</label>' +
       '<button class="action-btn primary" id="subSend">Send for review</button><div class="progress-track" id="subProg" style="display:none"><div class="progress-fill" id="subFill"></div></div></div>'
       : '<div class="tier-card"><span>Submitting sounds to the FM Studio library is part of <b>Pro</b> and <b>Premium</b>.</span><button class="action-btn go-pro" data-pro>See Pro</button></div>') +
@@ -38,11 +40,12 @@ async function openSubmit() {
   if (!isPro) return;
   let cover = null, files = [];
   $('subCover').onchange = ev => { cover = ev.target.files[0] || null; if (cover) { const u = URL.createObjectURL(cover); $('subCoverBox').style.backgroundImage = 'url(' + u + ')'; $('subCoverBox').classList.add('has'); } };
-  $('subFiles').onchange = ev => {
+  const takeFiles = ev => {
     const all = Array.from(ev.target.files || []);
     files = all.filter(f => /^audio\//.test(f.type) || /\.(wav|mp3|flac|ogg|aif|aiff)$/i.test(f.name)).filter(f => f.size <= SUBMIT_LIMITS.fileMb * 1048576).slice(0, SUBMIT_LIMITS.files);
     $('subCount').textContent = files.length + ' sound' + (files.length === 1 ? '' : 's') + ' ready' + (all.length > files.length ? ' (' + (all.length - files.length) + ' skipped: too big or not audio)' : '');
   };
+  $('subFiles').onchange = takeFiles; $('subFolder').onchange = takeFiles;
   $('subSend').onclick = async () => {
     const title = $('subTitle').value.trim();
     if (title.length < 2) { showToast('Give the pack a name'); return; }
@@ -62,7 +65,9 @@ async function openSubmit() {
         const up = await fmDb.storage.from('fm-studio-community').upload(path, f, { contentType: f.type || 'audio/wav' });
         if (up.error) throw up.error;
         let dur = null; try { dur = (await decodeToBuffer(await f.arrayBuffer())).duration; } catch (e) {}
-        const ins = await fmDb.from('fm_studio_pack_sounds').insert({ pack_id: pack.id, name: f.name.replace(/\.[^.]+$/, '').slice(0, 80), folder: dur && dur > 3 ? 'Loops' : 'One-Shots', path, bytes: f.size, duration: dur });
+        const kind = $('subKind').value, rel = (f.webkitRelativePath || '').split('/').slice(1, -1).join(' / ');
+        const folder = (rel || (kind === 'auto' ? (dur && dur > 3 ? 'Loops' : 'One-Shots') : kind)).slice(0, 60);
+        const ins = await fmDb.from('fm_studio_pack_sounds').insert({ pack_id: pack.id, name: f.name.replace(/\.[^.]+$/, '').slice(0, 80), folder, path, bytes: f.size, duration: dur });
         if (ins.error) throw ins.error;
         $('subFill').style.width = ((i + 1) / files.length * 100) + '%';
       }
@@ -107,14 +112,3 @@ async function loadCommunityPacks() {
 }
 async function communityBlob(s) { const { data, error } = await fmDb.storage.from('fm-studio-community').download(s.path); if (error) throw error; return data; }
 
-/* ---- Plugin Gallery, inside the studio ---- */
-function openGallery(q) {
-  const url = 'https://www.projectfeelz.com/' + (q ? 'search?q=' + encodeURIComponent(q) : '');
-  openInApp(url, 'Plugin Gallery');
-  const head = document.querySelector('#inappModal .inapp-head');
-  if (head && !head.querySelector('[data-newtab]')) {
-    const b = document.createElement('a'); b.className = 'action-btn ghost'; b.dataset.newtab = '1'; b.target = '_blank'; b.rel = 'noopener'; b.textContent = 'Open in a new tab';
-    head.insertBefore(b, head.lastElementChild);
-  }
-  const nt = head && head.querySelector('[data-newtab]'); if (nt) { nt.href = url; nt.hidden = false; }
-}

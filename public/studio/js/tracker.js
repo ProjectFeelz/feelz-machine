@@ -40,6 +40,7 @@ async function loadTrackerData(db) {
 
 function trackerThumb(id) { return (window.FM_TRACKER_BASE || '') + 'thumbs/' + id + '.svg'; }
 
+let trackerTab = 'overview';
 async function renderTracker(container, opts) {
   const db = opts.db, access = opts.access || {};
   container.innerHTML = '<div class="bt-wrap"><div class="fx-note">Loading the build tracker...</div></div>';
@@ -75,38 +76,47 @@ async function renderTracker(container, opts) {
           '<input data-f="cost_zar" type="number" step="1" placeholder="Cost R" value="' + (b.cost_zar == null ? '' : b.cost_zar) + '" />' +
           '<input data-f="ai_prompts" type="number" step="1" placeholder="AI prompts" value="' + (b.ai_prompts == null ? '' : b.ai_prompts) + '" />' +
           '<input data-f="bugs_fixed" type="number" step="1" placeholder="Bugs fixed" value="' + (b.bugs_fixed == null ? '' : b.bugs_fixed) + '" />' +
-          (b.kind === 'drop' ? '<button class="mini-btn" data-prompts="' + esc(b.id) + '">Stream prompts</button><a class="mini-btn" style="text-align:center;text-decoration:none" href="/studio/?drop=' + esc(b.id) + '">Load build</a>' : '') +
+          (b.kind === 'drop' ? '<button class="mini-btn" data-prompts="' + esc(b.id) + '" title="Draft the new-chat opener and the three build prompts for this drop">Stream prompts</button>' + (opts.onLoadBuild ? '<button class="mini-btn" data-loadbuild="' + esc(b.id) + '" title="Try the work-in-progress build of this drop in FM Studio. Your project stays as it is.">Try build</button>' : '') : '') +
           '</div>' : '') +
       '</div></div>';
   };
 
-  const total = 300;
-  const runsheet = '<div class="rs-track">' + RUNSHEET.map(s => '<div class="rs-block' + (s.ai ? ' ai' : '') + '" style="flex:' + (s.to - s.from) + ';background:' + s.color + '" title="' + esc(s.title) + '">' + ((s.to - s.from) >= 30 ? esc(s.title) : '') + '</div>').join('') + '</div>' +
-    '<div class="rs-list">' + RUNSHEET.map(s => '<div class="rs-item"><span class="rs-dot" style="background:' + s.color + '"></span><div><b>' + Math.floor(s.from / 60) + ':' + String(s.from % 60).padStart(2, '0') + ' to ' + Math.floor(s.to / 60) + ':' + String(s.to % 60).padStart(2, '0') + '</b> ' + esc(s.title) + (s.ai ? ' <span class="pro-tag" style="background:var(--fm-lime);color:#0E1115">AI</span>' : '') + '<br />' + esc(s.text) + '</div></div>').join('') + '</div>' +
-    '<div class="rs-list">' + RUNSHEET_RULES.map(r => '<div class="rs-item"><span class="rs-dot" style="background:var(--fm-lime)"></span><div>' + esc(r) + '</div></div>').join('') + '</div>';
+  const hm = m => Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0');
+  const runsheet = '<p class="rs-intro">Every drop is built in one 5-hour live stream. This is the order it runs in. Steps marked <span class="rs-ai">AI</span> are the only three times the AI is asked to build; everything else is done by hand, on screen.</p>' +
+    '<div class="rs-time">' + RUNSHEET.map(s => '<div class="rs-step' + (s.ai ? ' ai' : '') + '" style="--c:' + s.color + '"><span class="rs-clock">' + hm(s.from) + '</span><span class="rs-bar" style="height:' + Math.max(28, (s.to - s.from) * 1.1) + 'px"></span><div class="rs-txt"><b>' + esc(s.title) + (s.ai ? ' <span class="rs-ai">AI</span>' : '') + '</b><span>' + esc(s.text) + '</span></div></div>').join('') + '<div class="rs-step end"><span class="rs-clock">5:00</span></div></div>' +
+    '<div class="rs-rules">' + RUNSHEET_RULES.map(r => '<div><span class="rs-dot" style="background:var(--fm-lime)"></span>' + esc(r) + '</div>').join('') + '</div>';
 
-  const budgetRows = data.budget.map((b, i) => '<div class="budget-row"><span>' + esc(b.label) + '</span>' + (admin ? '<input type="number" data-budget="' + i + '" value="' + (b.zar_month == null ? '' : b.zar_month) + '" placeholder="R per month" />' : '<b>' + (b.zar_month == null ? 'to be added' : fmtR(b.zar_month) + ' / month') + '</b>') + '</div>').join('');
+  const budgetRows = data.budget.map((b, i) => '<div class="budget-row"><span>' + esc(b.label) + '</span>' + (admin ? '<input type="number" data-budget="' + i + '" value="' + (b.zar_month == null ? '' : b.zar_month) + '" placeholder="Rand per month" title="What the AI plan costs you each month, in rand" />' : '<b>' + (b.zar_month == null ? 'to be added' : fmtR(b.zar_month) + ' / month') + '</b>') + '</div>').join('');
+  // Everything still to come, most voted first, so the next stream never sits alone.
+  const upcoming = drops.filter(b => b !== next && b.status !== 'shipped').sort((x, y) => (data.counts[y.id] || 0) - (data.counts[x.id] || 0) || x.sort - y.sort);
+  const tabs = [['overview', 'Overview'], ['drops', 'Plugin drops'], ['plan', 'How a stream runs'], ['core', 'Core features'], ['cost', 'AI cost']];
+  const tab = opts.tab || trackerTab || 'overview';
 
+  const panes = {
+    overview: '<div class="bt-stats">' +
+        '<div class="bt-stat"><b>' + drops.filter(b => b.status === 'shipped').length + '/' + drops.length + '</b><span>Plugin drops dropped</span></div>' +
+        '<div class="bt-stat"><b>' + bugs + '</b><span>Bugs found and fixed</span></div>' +
+        '<div class="bt-stat"><b>' + core.filter(b => b.status === 'shipped').length + '/' + core.length + '</b><span>Core features shipped</span></div>' +
+        '<div class="bt-stat"><b>' + (hours ? hours.toFixed(hours % 1 ? 1 : 0) : 0) + ' h</b><span>Hours on stream</span></div>' +
+        '<div class="bt-stat"><b>' + fmtR(cost) + '</b><span>AI cost so far</span></div>' +
+        '<div class="bt-stat"><b>' + prompts + '</b><span>AI prompts used</span></div>' +
+      '</div>' +
+      '<div class="bt-next">' + (next ? '<div><div class="bt-h"><span>Next stream</span></div>' + card(next) + '</div>' : '') +
+        '<div class="bt-queue"><div class="bt-h"><span>Coming up</span><span class="fx-note">Vote to move one up' + (access.signed_in ? '' : ' (sign in first)') + '</span></div>' +
+        '<div class="bt-qlist">' + upcoming.map((b, i) => '<div class="bt-q" data-id="' + esc(b.id) + '"><span class="bt-qn">' + (i + 2) + '</span><img src="' + trackerThumb(b.id) + '" alt="" loading="lazy" /><div><b>' + esc(b.title) + '</b><small>' + esc(b.alternative_to ? 'Free alternative to ' + b.alternative_to : b.summary || '') + '</small></div><span class="fx-note">' + (data.counts[b.id] || 0) + ' votes</span><button data-vote="' + esc(b.id) + '" class="' + (data.myVote === b.id ? 'mine' : '') + '">' + (data.myVote === b.id ? 'Your vote' : 'Vote') + '</button></div>').join('') + '</div></div></div>',
+    drops: '<div class="bt-grid">' + drops.map(card).join('') + '</div>',
+    plan: runsheet,
+    core: '<div class="bt-grid">' + core.map(card).join('') + '</div>',
+    cost: '<p class="rs-intro">The only running cost shown here is the AI that builds FM Studio. Each drop\'s cost is the AI plan for the week it was built.</p><div class="budget-list">' + budgetRows + '</div>' +
+      (admin ? '<button class="action-btn" id="saveBudgetBtn" style="align-self:flex-start;">Save</button>' : '')
+  };
   container.innerHTML = '<div class="bt-wrap">' +
-    '<div class="bt-hero"><b>Built with AI. Debugged by a human, live on stream.</b><span>One free plugin drop a week, each a free alternative to a plugin producers already love. Every bug found is counted below.</span></div>' +
-    '<div class="bt-stats">' +
-      '<div class="bt-stat"><b>' + drops.filter(b => b.status === 'shipped').length + '/' + drops.length + '</b><span>Plugin drops dropped</span></div>' +
-      '<div class="bt-stat"><b>' + bugs + '</b><span>Bugs found and fixed</span></div>' +
-      '<div class="bt-stat"><b>' + core.filter(b => b.status === 'shipped').length + '/' + core.length + '</b><span>Core features shipped</span></div>' +
-      '<div class="bt-stat"><b>' + (hours ? hours.toFixed(hours % 1 ? 1 : 0) : 0) + ' h</b><span>Hours on stream</span></div>' +
-      '<div class="bt-stat"><b>' + fmtR(cost) + '</b><span>Spent on builds so far</span></div>' +
-      '<div class="bt-stat"><b>' + (monthly ? fmtR(monthly) : 'R0') + '</b><span>Monthly running stack</span></div>' +
-      '<div class="bt-stat"><b>' + prompts + '</b><span>AI prompts used</span></div>' +
-    '</div>' +
-    (next ? '<div class="bt-h"><span>Next stream</span></div><div class="bt-grid" style="grid-template-columns:minmax(210px,320px)">' + card(next) + '</div>' : '') +
-    '<div class="bt-h"><span>The 5-hour stream plan</span><span class="fx-note">3 build prompts per stream, every one batched</span></div>' + runsheet +
-    '<div class="bt-h"><span>Plugin drops</span><span class="fx-note">Vote for the next drop' + (access.signed_in ? '' : ' after signing in') + '</span></div>' +
-    '<div class="bt-grid">' + drops.map(card).join('') + '</div>' +
-    '<div class="bt-h"><span>Core features</span></div><div class="bt-grid">' + core.map(card).join('') + '</div>' +
-    '<div class="bt-h"><span>The budget</span><span class="fx-note">What it costs to run all of this each month</span></div><div class="budget-list">' + budgetRows + '</div>' +
-    (admin ? '<button class="action-btn" id="saveBudgetBtn" style="align-self:flex-start;">Save budget</button>' : '') +
+    '<div class="bt-hero"><b>Built with AI. Debugged by a human, live on stream.</b><span>One free plugin drop a week, each a free alternative to a plugin producers already love.</span></div>' +
+    '<div class="bt-tabs" role="tablist">' + tabs.map(([k, l]) => '<button role="tab" data-tab="' + k + '" class="' + (k === tab ? 'on' : '') + '">' + l + '</button>').join('') + '</div>' +
+    '<div class="bt-pane">' + panes[tab] + '</div>' +
   '</div>';
-
+  container.querySelectorAll('[data-tab]').forEach(t => t.addEventListener('click', () => { trackerTab = t.dataset.tab; renderTracker(container, Object.assign({}, opts, { tab: trackerTab })); }));
+  container.querySelectorAll('[data-loadbuild]').forEach(btn => btn.addEventListener('click', () => opts.onLoadBuild(btn.dataset.loadbuild)));
   container.querySelectorAll('[data-vote]').forEach(b => b.addEventListener('click', async () => {
     if (!access.signed_in) { if (opts.onSignIn) opts.onSignIn(); return; }
     const { error } = await db.from('fm_studio_votes').upsert({ user_id: access.user_id, build_id: b.dataset.vote }, { onConflict: 'user_id' });
@@ -141,6 +151,7 @@ async function renderTracker(container, opts) {
 /* ============================================================
    STREAM PROMPTS: draft the chat opener and the three build prompts for a drop
 ============================================================ */
+const SPEC_EXAMPLE = 'Free Air Exciter: adds sparkle and breath to vocals without harshness.\nKnobs: AIR (0 to 100%), PRESENCE (0 to 100%), FREQUENCY (2 kHz to 16 kHz), MIX (0 to 100%).\nSound: smooth top end at low settings, bright and airy at high, never hissy.\nPresets: Subtle Air, Bright Vocal, Whisper Lift, Full Sparkle.';
 function draftPrompts(b) {
   const spec = (b.spec || 'Write the spec here: knobs, ranges, the sound it should make, presets.').trim();
   const alt = b.alternative_to ? ', a free alternative to ' + b.alternative_to : '';
@@ -165,13 +176,15 @@ function openStreamPrompts(b, db, opts) {
   document.getElementById('promptsTitle').textContent = 'Stream prompts: ' + b.title;
   const ps = draftPrompts(b);
   body.innerHTML = '<div class="fx-note">Edit the spec, save it, and the prompts redraw. Tweak each prompt, then copy it into the new chat.</div>' +
-    '<div class="field"><label>Drop spec</label><textarea id="promptSpec" rows="6">' + esc(b.spec || '') + '</textarea></div>' +
+    '<div class="field"><label>Drop spec: what this plugin is, in plain words</label><textarea id="promptSpec" rows="7" placeholder="' + esc(SPEC_EXAMPLE) + '">' + esc(b.spec || '') + '</textarea></div>' +
+    '<div class="spec-help"><span>Write four things: what it does, the knobs and their ranges, how it should sound, and the presets. The prompts below fill themselves in from it.</span><button class="action-btn ghost" id="promptSpecEx">Start from an example</button></div>' +
     '<button class="action-btn" id="promptSpecSave" style="align-self:flex-start;">Save spec and redraw</button>' +
     ps.map((p, i) => '<div class="field"><label>' + esc(p.title) + '</label><textarea rows="' + (i === 0 ? 9 : 7) + '" data-prompt="' + i + '">' + esc(p.text) + '</textarea><button class="action-btn primary" data-copy="' + i + '" style="align-self:flex-start;margin-top:4px;">Copy</button></div>').join('');
   body.querySelectorAll('[data-copy]').forEach(btn => btn.addEventListener('click', async () => {
     const t = body.querySelector('[data-prompt="' + btn.dataset.copy + '"]').value;
     try { await navigator.clipboard.writeText(t); (opts.toast || (() => {}))('Copied'); } catch (e) { prompt('Copy this', t); }
   }));
+  body.querySelector('#promptSpecEx').addEventListener('click', () => { const t = body.querySelector('#promptSpec'); if (!t.value.trim() || confirm('Replace the spec with the example?')) t.value = SPEC_EXAMPLE.replace('Free Air Exciter', b.title); });
   body.querySelector('#promptSpecSave').addEventListener('click', async () => {
     b.spec = body.querySelector('#promptSpec').value;
     const { error } = await db.from('fm_studio_builds').update({ spec: b.spec }).eq('id', b.id);

@@ -183,7 +183,7 @@ async function connectMidi(auto) {
 function onMidi(msg) {
   const [st, d1, d2] = msg.data, cmd = st & 0xf0, ch = st & 0x0f;
   if (ch === 9 && (cmd === 0x90 || cmd === 0x80)) {
-    if (cmd === 0x90 && d2 > 0) { const pad = PAD_DEFS[d1 - 36]; if (pad) { firePad(pad.sound); const b = document.querySelector('.pad[data-key="' + pad.key.toLowerCase() + '"]'); if (b) { b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 130); } } }
+    if (cmd === 0x90 && d2 > 0 && PAD_DEFS[d1 - 36]) hitPad(d1 - 36, d2 / 127);
     return;
   }
   const tr = armedSynth() || trackById(state.pianoTrack) || (trackById(state.selected) && trackById(state.selected).type === 'synth' ? trackById(state.selected) : synthTracks()[0]);
@@ -290,6 +290,11 @@ function renderFxPanel() {
     body.appendChild(box);
   });
   const sugg = document.createElement('div'); sugg.className = 'fx-suggest'; sugg.id = 'fxSuggestList'; body.appendChild(sugg);
+  // KB picks: what producers download most for this kind of track, straight from Plugin Gallery.
+  const kb = document.createElement('div'); kb.className = 'kb-box';
+  kb.innerHTML = '<div class="kb-h">' + pgIcon(14) + '<b>Producers use most for this</b></div><div class="kb-list fx-note">Loading...</div>' + pgButtonHtml('Find plugins on Plugin Gallery');
+  body.appendChild(kb);
+  kbPicksFor(tr).then(list => { const el = kb.querySelector('.kb-list'); if (!el) return; el.innerHTML = list.length ? list.map(p => '<button class="kb-pick" data-pg="' + esc(p.name) + '" title="' + esc(p.best_for || '') + '"><span style="background-image:url(\'' + String(p.thumbnail_url || '').replace(/'/g, '%27') + '\')"></span>' + esc(p.name) + '</button>').join('') : ''; }).catch(() => {});
   $('fxpPluginSel').innerHTML = FMStudio.listPlugins().map(p => '<option value="' + esc(p.id) + '">' + esc(p.name) + '</option>').join('');
   $('fxpChainSel').innerHTML = FMStudio.listChains().map(c => '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>').join('');
 }

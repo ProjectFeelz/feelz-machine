@@ -4,6 +4,7 @@
 
 /* ---------- Snap ---------- */
 const SNAPS = {
+  line: { label: 'Line', div: () => BAR_W < 30 ? 1 : BAR_W < 70 ? project.beats : BAR_W < 150 ? project.beats * 2 : BAR_W < 260 ? project.beats * 4 : project.beats * 8 },
   bar: { label: 'Bar', div: () => 1 },
   half: { label: '1/2 bar', div: () => 2 },
   beat: { label: 'Beat', div: () => project.beats },
@@ -33,11 +34,14 @@ function setZoom(w, anchorClientX) {
   const barAtAnchor = (sc.scrollLeft + (ax - r.left) - hw) / BAR_W;
   BAR_W = w;
   document.documentElement.style.setProperty('--bar-w', w + 'px');
+  syncSubLines();
   try { localStorage.setItem('fm-zoom', String(w)); } catch (e) {}
   renderPlaylist();
   sc.scrollLeft = Math.max(0, barAtAnchor * BAR_W + hw - (ax - r.left));
   updatePlayheadUI(); syncZoomBar();
 }
+/* The faint lines inside each bar follow the Line snap, so what you see is where things land. */
+function syncSubLines() { if (project) document.documentElement.style.setProperty('--sub-w', (BAR_W / SNAPS.line.div()) + 'px'); }
 function headWidth() { const h = document.querySelector('#tracksContainer .track-header'); return h ? h.getBoundingClientRect().width : 240; }
 function syncZoomBar() {
   const bar = $('zoomBar'); if (!bar) return;
@@ -52,9 +56,9 @@ function buildZoomBar() {
   const area = $('timelineScroll').parentElement;
   const bar = document.createElement('div'); bar.id = 'zoomBar'; bar.className = 'zoom-bar';
   bar.innerHTML = '<span class="zb-lbl">Snap</span><select class="zb-snap" id="snapSel" title="Clips and points snap to this. Hold Alt for free placement.">' +
-    Object.keys(SNAPS).map(k => '<option value="' + k + '">' + SNAPS[k].label + '</option>').join('') + '</select>' +
+    Object.keys(SNAPS).map(k => '<option value="' + k + '" title="' + (k === 'line' ? 'Snaps to the grid lines you can see: finer as you zoom in' : 'Snap to ' + SNAPS[k].label) + '">' + SNAPS[k].label + '</option>').join('') + '</select>' +
     '<button class="zb-btn" data-z="-" title="Zoom out" aria-label="Zoom out">&minus;</button>' +
-    '<div class="zb-track" title="Drag to scroll. Scroll here, or hold Z (or Ctrl) and scroll on the playlist, to zoom."><div class="zb-thumb"><i class="zb-edge l"></i><i class="zb-edge r"></i></div></div>' +
+    '<div class="zb-track" title="Drag to scroll. Scroll here, or hold Ctrl and scroll on the playlist, to zoom where your mouse is."><div class="zb-thumb"><i class="zb-edge l"></i><i class="zb-edge r"></i></div></div>' +
     '<button class="zb-btn" data-z="+" title="Zoom in" aria-label="Zoom in">+</button><span class="zb-val"></span>';
   area.appendChild(bar);
   const sel = bar.querySelector('#snapSel'); sel.value = state.snap;
@@ -80,16 +84,11 @@ function buildZoomBar() {
   if (window.ResizeObserver) new ResizeObserver(() => syncZoomBar()).observe(track);
   // Hold Z (or Ctrl) and scroll anywhere on the playlist to zoom into the spot under the mouse.
   sc.addEventListener('wheel', ev => {
-    if (!(zHeld || ev.ctrlKey)) return;
+    if (!ev.ctrlKey) return;
     ev.preventDefault(); setZoom(BAR_W * (ev.deltaY < 0 ? 1.15 : 0.87), ev.clientX);
   }, { passive: false });
   syncZoomBar();
 }
-let zHeld = false;
-window.addEventListener('keydown', ev => { if (ev.key.toLowerCase() === 'z' && !ev.ctrlKey && !ev.metaKey && !(ev.target.closest && ev.target.closest('input,textarea,select'))) zHeld = true; }, true);
-window.addEventListener('keyup', ev => { if (ev.key.toLowerCase() === 'z') zHeld = false; }, true);
-window.addEventListener('blur', () => { zHeld = false; });
-
 /* ---------- Clips ---------- */
 function clipLenSecs(c) { return secondsBetween(c.start, c.start + c.len); }
 /* Click empty space on a track while one of its clips is selected: a copy lands there. */
@@ -160,7 +159,7 @@ function armedSynth() { return project.tracks.find(t => t.arm && t.type === 'syn
 async function toggleArm(tr) {
   tr.arm = !tr.arm;
   if (tr.arm && tr.type === 'audio') {
-    try { if (!rec.stream) rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
+    try { if (!rec.stream) rec.stream = await navigator.mediaDevices.getUserMedia(micConstraints()); }
     catch (e) { tr.arm = false; showToast('Microphone access was not allowed'); }
   }
   if (tr.arm && tr.type === 'synth' && typeof connectMidi === 'function' && !midiIn) connectMidi(true);
@@ -242,12 +241,20 @@ function syncToolsBtn() { const b = $('toolsBtn'); if (b) b.classList.toggle('ac
 function wireArrange() {
   try { const z = parseInt(localStorage.getItem('fm-zoom'), 10); if (z >= ZOOM_MIN && z <= ZOOM_MAX) { BAR_W = z; document.documentElement.style.setProperty('--bar-w', z + 'px'); } } catch (e) {}
   try { const sn = localStorage.getItem('fm-snap'); if (sn && SNAPS[sn]) state.snap = sn; } catch (e) {}
-  buildZoomBar();
+  buildZoomBar(); syncSubLines();
   const tb = $('toolsBtn'); if (tb) tb.addEventListener('click', toggleTools);
   document.addEventListener('click', () => setTimeout(syncToolsBtn, 0));
   window.addEventListener('keydown', ev => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'd' && !(ev.target.closest && ev.target.closest('input,textarea,select'))) { ev.preventDefault(); duplicateForward(); }
   });
+  // Metronome, remembered on this device. Tap the BPM label to tap in a tempo.
+  try { state.click = localStorage.getItem('fm-click') === '1'; } catch (e) {}
+  const cb = $('btnClick'); cb.classList.toggle('active', !!state.click);
+  cb.addEventListener('click', () => { state.click = !state.click; cb.classList.toggle('active', state.click); try { localStorage.setItem('fm-click', state.click ? '1' : '0'); } catch (e) {} showToast(state.click ? 'Click on' : 'Click off'); });
+  const bpmLbl = document.querySelector('.bpm-wrap .readout-lbl');
+  if (bpmLbl) { bpmLbl.title = 'Tap here in time to set the tempo'; bpmLbl.style.cursor = 'pointer'; let taps = [];
+    bpmLbl.addEventListener('click', () => { const now = performance.now(); taps = taps.filter(t => now - t < 2500); taps.push(now);
+      if (taps.length >= 3) { const gaps = taps.slice(1).map((t, i) => t - taps[i]); const bpm = Math.round(60000 / (gaps.reduce((a, b) => a + b, 0) / gaps.length)); if (bpm >= 40 && bpm <= 220) { commit(); project.bpm = bpm; $('bpmInput').value = bpm; if (live) applyMaster(live.e); markDirty(); renderPlaylist(); showToast('Tempo ' + bpm); } } }); }
   $('btnRec').addEventListener('click', ev => {
     ev.stopImmediatePropagation();
     if (state.recording) { stopTransport(); return; }

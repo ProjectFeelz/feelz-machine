@@ -81,6 +81,20 @@ function wireWorkspaceResize() {
 }
 
 function wireResize() {
-  ['channelRackPanel', 'rollPanel', 'mixerPanel', 'facePanel', 'trackerPanel'].forEach(id => { makeResizable($(id)); applySavedSize($(id)); });
+  ['facePanel', 'trackerPanel'].forEach(id => { makeResizable($(id)); applySavedSize($(id)); });
+  // The tools panel docks along the bottom: drag its top edge to make it taller or shorter.
+  try { const h = parseInt(localStorage.getItem('fm-dock-h'), 10); if (h) setLayoutVar('--dock-h', h); } catch (e) {}
+  DOCK_TABS.forEach(t => {
+    const el = $(t.el); el.style.cssText = '';
+    const hnd = document.createElement('div'); hnd.className = 'dock-rz'; hnd.title = 'Drag to make the panel taller or shorter'; el.appendChild(hnd);
+    hnd.addEventListener('pointerdown', ev => {
+      if (isMobile()) return;
+      ev.preventDefault(); hnd.setPointerCapture(ev.pointerId); document.body.classList.add('resizing');
+      const sy = ev.clientY, h0 = el.getBoundingClientRect().height;
+      const mv = e2 => { setLayoutVar('--dock-h', clamp(h0 + (sy - e2.clientY), 180, window.innerHeight - 140)); if (t.id === 'roll') renderPianoRoll(); if (t.id === 'chop' && typeof drawChop === 'function' && chop.buf) drawChop(); };
+      const up = () => { hnd.removeEventListener('pointermove', mv); hnd.removeEventListener('pointerup', up); document.body.classList.remove('resizing'); try { localStorage.setItem('fm-dock-h', String(Math.round(el.getBoundingClientRect().height))); } catch (e) {} drawWaves(); };
+      hnd.addEventListener('pointermove', mv); hnd.addEventListener('pointerup', up);
+    });
+  });
   wireWorkspaceResize();
 }

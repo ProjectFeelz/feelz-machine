@@ -52,6 +52,14 @@ function resizeCtl(c, o, dx, dy) {
 function ctlSizeText(c) { const K = FACE_KINDS[c.kind] || FACE_KINDS.knob; return K.mode === 'size' ? c.size + ' px' : K.mode === 'w' ? c.w + ' wide' : c.w + ' x ' + c.h; }
 
 function faceTargetInfo(t) {
+  if (t.kind === 'mfx') {
+    const item = (project.masterChain || [])[t.index]; if (!item) return null;
+    const def = FMStudio.getPlugin(item.plugin); if (!def) return null;
+    const tr = { id: 'master', num: 'M', name: 'Master', color: '#8AA82C', chain: project.masterChain, type: 'master' };
+    return { tr, def, kindLabel: 'MASTER INSERT', values: () => Object.assign(FMStudio.defaults(def), item.params),
+      set(k, v) { item.params[k] = v; markDirty(); if (live) { const hit = live.e.mInsts.find(x => x.item === item); if (hit) hit.inst.set(k, v); } },
+      applyAll(params) { commit(); item.params = Object.assign({}, params); if (live) buildMasterChain(live.e); } };
+  }
   const tr = trackById(t.trackId); if (!tr) return null;
   if (t.kind === 'fx') {
     const item = tr.chain[t.index]; if (!item) return null;
@@ -110,8 +118,8 @@ function renderFace() {
   const accent = (def.face && def.face.accent) || tr.color || '#8AA82C';
   const wall = faceState.wallpaperOverride || (def.face && def.face.wallpaper) || null;
   const isDrop = def.category === 'Stream Drops';
-  $('faceTitle').textContent = 'TRK ' + tr.num + ' \u2022 ' + def.name;
-  $('faceEditBtn').hidden = !state.access.is_admin;
+  $('faceTitle').textContent = (tr.id === 'master' ? 'MASTER' : 'TRK ' + tr.num) + ' \u2022 ' + def.name;
+  $('faceEditBtn').hidden = false; // designing faces is Pro and Premium (and admins)
   $('faceEditBtn').classList.toggle('active', faceState.editing);
   $('faceEditTools').hidden = !faceState.editing;
 
@@ -143,6 +151,7 @@ function renderFace() {
 }
 
 function faceAutoAttr(info, key) {
+  if (faceState.target.kind === 'mfx') return '';
   if (faceState.target.kind === 'fx') { const item = info.tr.chain[faceState.target.index]; return autoAttr(info.tr.id, 'fx', key, fxUid(item)); }
   return autoAttr(info.tr.id, 'inst', key);
 }
@@ -330,7 +339,8 @@ function syncEditTools() {
   kindSel.disabled = !c; $('faceCtlLabel').disabled = !c;
   const pal = $('facePalette');
   if (pal) {
-    pal.innerHTML = Object.keys(FACE_KINDS).map(k => '<button class="pal-k' + (c && c.kind === k ? ' on' : '') + '" data-pk="' + k + '" title="' + (FACE_KINDS[k].visual ? 'Add a ' : 'Make the selected control a ') + FACE_KINDS[k].label.toLowerCase() + '">' + paletteIcon(k) + '<span>' + FACE_KINDS[k].label + '</span></button>').join('');
+    const kc = { knob: '#00E5FF', slider: '#A855F7', fader: '#8AA82C', toggle: '#FF9F0A', meter: '#3B82F6', hmeter: '#00E5FF', vu: '#FACC15' };
+    pal.innerHTML = Object.keys(FACE_KINDS).map(k => '<button class="pal-k' + (c && c.kind === k ? ' on' : '') + '" style="--k:' + kc[k] + '" data-pk="' + k + '" title="' + (FACE_KINDS[k].visual ? 'Add a ' : 'Make the selected control a ') + FACE_KINDS[k].label.toLowerCase() + '">' + paletteIcon(k) + '<span>' + FACE_KINDS[k].label + '</span></button>').join('');
   }
   const ps = $('facePress'), info = faceTargetInfo(faceState.target);
   if (ps && info) { ps.innerHTML = pressTargets(info).map(t => '<option value="' + esc(t.v) + '">' + esc(t.label) + '</option>').join(''); ps.disabled = !c || vis; ps.value = (c && c.press) || ''; }
@@ -344,7 +354,7 @@ function paletteIcon(k) {
   const i = { knob: '<circle cx="12" cy="12" r="8"/><path d="M12 12l4-4"/>', slider: '<path d="M3 12h18"/><circle cx="9" cy="12" r="3" fill="currentColor"/>', fader: '<path d="M12 3v18"/><rect x="8" y="10" width="8" height="5" rx="1" fill="currentColor"/>',
     toggle: '<rect x="3" y="8" width="18" height="8" rx="4"/><circle cx="16" cy="12" r="2.5" fill="currentColor"/>', meter: '<rect x="9" y="3" width="6" height="18" rx="1"/><rect x="9" y="11" width="6" height="10" fill="currentColor"/>',
     hmeter: '<rect x="3" y="9" width="18" height="6" rx="1"/><rect x="3" y="9" width="11" height="6" fill="currentColor"/>', vu: '<path d="M4 17a8 8 0 0 1 16 0"/><path d="M12 17l4-7"/>' }[k];
-  return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' + i + '</svg>';
+  return '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' + i + '</svg>';
 }
 function faceCode() {
   const info = faceTargetInfo(faceState.target); if (!info) return '';
@@ -359,7 +369,7 @@ function faceCode() {
 }
 
 function wireFaces() {
-  $('faceEditBtn').addEventListener('click', () => { faceState.editing = !faceState.editing; faceState.sel = -1; renderFace(); syncEditTools(); });
+  $('faceEditBtn').addEventListener('click', () => { if (!faceState.editing && !(state.access.is_admin || state.access.pro)) { openUpgrade('general', 'Designing your own plugin faces is part of Pro and Premium.'); return; } faceState.editing = !faceState.editing; faceState.sel = -1; renderFace(); syncEditTools(); });
   $('faceWallBtn').addEventListener('click', () => $('faceWallInput').click());
   $('faceWallInput').addEventListener('change', ev => {
     const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
@@ -442,3 +452,32 @@ function wireRollPresets() {
   if (o) o.addEventListener('click', ev => { ev.stopPropagation(); openRollPresets(o); });
   if (sv) sv.addEventListener('click', saveRollPreset);
 }
+
+/* ---------- Art prompt: the exact layout, ready for any image AI ---------- */
+function faceArtPrompt() {
+  const info = faceTargetInfo(faceState.target); if (!info) return '';
+  const W = FACE_W * 2, H = FACE_H * 2, px = v => Math.round(v * 2), pc = (v, of) => (v / of * 100).toFixed(1) + '%';
+  const lines = faceState.layout.map((c, i) => {
+    const b = ctlBox(c), x = px(c.x), y = px(c.y), w = px(b.w), h = px(b.h);
+    const shape = c.kind === 'knob' || c.kind === 'vu' ? 'round' : c.kind === 'fader' || c.kind === 'meter' ? 'tall narrow' : c.kind === 'toggle' ? 'rounded button' : 'long narrow';
+    return (i + 1) + '. ' + (c.label || c.param || c.kind).toString().toUpperCase() + ' (' + (FACE_KINDS[c.kind] || {}).label + '): a ' + shape + ' empty well from x ' + x + ' to ' + (x + w) + ' px, y ' + y + ' to ' + (y + h) + ' px (left ' + pc(x, W) + ', top ' + pc(y, H) + ', ' + w + ' x ' + h + ' px). Centre at ' + (x + Math.round(w / 2)) + ', ' + (y + Math.round(h / 2)) + '.';
+  });
+  return 'Create a plugin background image for an audio plugin called "' + info.def.name + '".\n\n' +
+    'Canvas: exactly ' + W + ' x ' + H + ' pixels, landscape, no border, no transparency.\n' +
+    'Top band: from y 0 to y 112 px, keep it plain and dark (the name and preset bar sits there).\n' +
+    'Style: dark near-black base (#0a0a0a), olive-lime accent (#8AA82C), soft glow, gloss and depth, premium hardware look. No brown, no pink. Dark purples are allowed.\n' +
+    'Do NOT draw any knobs, sliders, buttons, text, labels, numbers or logos: the app draws the controls on top. Instead, leave a subtle recessed area (a well or plate) under each control at these exact positions:\n\n' +
+    lines.join('\n') + '\n\n' +
+    'Keep 48 px clear at the left, right and bottom edges. Everything outside the wells can carry texture, lighting and artwork.\n' +
+    'My own touches: [add your ideas here, for example brushed metal, neon lines, a sunset behind the wells]';
+}
+function openArtPrompt() {
+  let m = $('artModal');
+  if (!m) { m = document.createElement('div'); m.id = 'artModal'; m.className = 'modal-backdrop'; m.innerHTML = '<div class="modal" role="dialog" aria-label="Art prompt"><div class="modal-head"><h3>Art prompt</h3><button class="mini-btn" data-x title="Close" aria-label="Close">&#10005;</button></div><p class="fx-note">Every control\'s exact spot on the 1440 x 840 picture. Add your own ideas at the end, copy it into Gemini or any image AI, then upload the picture with Upload wallpaper.</p><textarea id="artText" rows="16"></textarea><button class="action-btn primary" id="artCopy">Copy prompt</button></div>'; document.body.appendChild(m);
+    m.addEventListener('click', ev => { if (ev.target === m || ev.target.closest('[data-x]')) m.classList.remove('open'); });
+    m.querySelector('#artCopy').onclick = async () => { const t = $('artText').value; try { await navigator.clipboard.writeText(t); showToast('Prompt copied'); } catch (e) { prompt('Copy this', t); } };
+  }
+  $('artText').value = faceArtPrompt();
+  m.classList.add('open');
+}
+document.addEventListener('click', ev => { if (ev.target.closest('#faceArtBtn')) openArtPrompt(); });

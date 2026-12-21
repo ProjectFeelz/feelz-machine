@@ -43,10 +43,10 @@ async function exportStems(ids) {
     const tr = tracks[i];
     showToast('Stem ' + (i + 1) + ' of ' + tracks.length + ': ' + tr.name);
     const buf = trimBuffer(await renderOnlyTracks([tr.id]), secs);
-    files.push({ name: tr.num + ' ' + safeName(tr.name) + '.wav', data: new Uint8Array(await encodeWav24(buf).arrayBuffer()) });
+    files.push({ name: tr.num + ' ' + safeName(tr.name) + '.wav', data: new Uint8Array(await encodeWavBits(buf).arrayBuffer()) });
   }
   const zip = files.length === 1 ? new Blob([files[0].data], { type: 'audio/wav' }) : makeZip(files);
-  downloadBlob(zip, safeName(project.title) + (files.length === 1 ? ' ' + files[0].name : ' stems.zip'));
+  downloadBlob(zip, files.length === 1 ? exportName(files[0].name.replace(/\.wav$/, '')) + '.wav' : exportName('stems') + '.zip');
   showToast(files.length + ' stem' + (files.length > 1 ? 's' : '') + ' exported at ' + project.bpm + ' BPM, all starting at bar 1');
 }
 /* A plain zip (stored, no compression: WAV barely compresses anyway). */
@@ -68,4 +68,21 @@ function makeZip(files) {
   const end = new DataView(new ArrayBuffer(22));
   end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, cSize, true); end.setUint32(16, offset, true);
   return new Blob(parts.concat(central, [new Uint8Array(end.buffer)]), { type: 'application/zip' });
+}
+
+/* A pattern clip dragged onto an audio track is bounced there, in place. */
+async function renderClipToAudio(tr, clip, target, at) {
+  showToast('Bouncing ' + tr.name + ' to audio...');
+  try {
+    const keep = tr.clips; tr.clips = [Object.assign({}, clip, { start: 0 })];
+    let buf;
+    try { buf = await renderOnlyTracks([tr.id]); } finally { tr.clips = keep; }
+    const secs = secondsBetween(0, clip.len);
+    const id = await addSampleFromBlob(encodeWav24(trimBuffer(buf, secs + 0.05)), tr.name + ' bounce');
+    commit();
+    const placed = placeAudioClip(target, at, id, clip.len, 0);
+    if (!placed) { showToast('No room on ' + target.name + ' there'); return; }
+    renderAll(); renderSamples();
+    showToast(tr.name + ' bounced onto ' + target.name + '. The pattern clip stays where it was.');
+  } catch (e) { console.error(e); showToast('That bounce did not finish'); }
 }

@@ -27,8 +27,9 @@ const faderVal = p => 1.2 * p * p;
 function renderMixer() {
   const box = $('mixerStrips'); if (!box) return;
   box.innerHTML = '';
-  if (!mixer.sel || (mixer.sel !== 'master' && !trackById(mixer.sel))) mixer.sel = state.selected && trackById(state.selected) ? state.selected : 'master';
+  if (!mixer.sel || (mixer.sel !== 'master' && !stripOwner(mixer.sel))) mixer.sel = state.selected && trackById(state.selected) ? state.selected : 'master';
   project.tracks.forEach(tr => box.appendChild(mixStrip(tr)));
+  (project.buses || []).forEach(b => box.appendChild(mixStrip(b)));
   box.appendChild(mixStrip(null));
   renderMixerSide(); renderDrawers();
   $('mixerToggleBtn').classList.add('active');
@@ -37,18 +38,19 @@ function renderMixer() {
 function mixStrip(tr) {
   const isM = !tr, id = isM ? 'master' : tr.id;
   const d = document.createElement('div');
-  d.className = 'mx2' + (isM ? ' master' : '') + (mixer.sel === id ? ' sel' : '');
+  d.className = 'mx2' + (isM ? ' master' : '') + (tr && tr.type === 'bus' ? ' bus' : '') + (tr && tr.type === 'send' ? ' send' : '') + (mixer.sel === id ? ' sel' : '');
   d.style.setProperty('--trk-color', isM ? 'var(--fm-lime)' : tr.color);
   d.dataset.id = id;
   const vol = isM ? project.master.vol : tr.vol;
   const chain = isM ? [] : tr.chain;
-  const slots = isM ? '<div class="mx2-note">Delay and Space are the master returns. Right-click their knobs on the deck for the full units.</div>' :
-    chain.map((it, i) => { const def = FMStudio.getPlugin(it.plugin); return '<div class="mx2-slot' + (it.enabled === false ? ' off' : '') + '" data-slot="' + i + '"><button class="mx2-pow" data-pow="' + i + '" title="On or off" aria-label="Toggle"></button><span data-open="' + i + '" title="Open">' + esc(def ? def.name : it.plugin) + '</span><button class="mx2-x" data-rm="' + i + '" title="Remove" aria-label="Remove">&#10005;</button></div>'; }).join('') +
-    '<button class="mx2-add" data-add="1" title="Add an effect to this channel">+ Add effect</button>';
+  const mchain = isM ? (project.masterChain || []) : chain;
+  const slots = (isM ? mchain : chain).map((it, i) => { const def = FMStudio.getPlugin(it.plugin); return '<div class="mx2-slot' + (it.enabled === false ? ' off' : '') + '" data-slot="' + i + '"><button class="mx2-pow" data-pow="' + i + '" title="On or off" aria-label="Toggle"></button><span data-open="' + i + '" title="Open">' + esc(def ? def.name : it.plugin) + '</span><button class="mx2-x" data-rm="' + i + '" title="Remove" aria-label="Remove">&#10005;</button></div>'; }).join('') +
+    '<button class="mx2-add" data-add="1" title="' + (isM ? 'Add an effect to the whole mix (a master insert)' : 'Add an effect to this channel') + '">+ Add effect</button>';
   d.innerHTML =
     '<div class="mx2-name" title="' + esc(isM ? 'Master' : tr.name) + '">' + (isM ? 'MASTER' : tr.num + ' ' + esc(tr.name)) + '</div>' +
     '<div class="mx2-slots">' + slots + '</div>' +
-    (isM ? '<div class="mx2-btns"></div>' : '<div class="mx2-btns"><button class="mini-btn mute' + (tr.muted ? ' active' : '') + '" data-m="mute">M</button><button class="mini-btn solo' + (tr.solo ? ' active' : '') + '" data-m="solo">S</button><button class="arm-btn' + (tr.arm ? ' on' : '') + '" data-m="arm" title="Record arm" aria-label="Record arm"></button></div>') +
+    (isM ? '<div class="mx2-btns"></div>' : '<div class="mx2-btns"><button class="mini-btn mute' + (tr.muted ? ' active' : '') + '" data-m="mute" title="Mute">M</button><button class="mini-btn solo' + (tr.solo ? ' active' : '') + '" data-m="solo" title="Solo">S</button>' + (tr.type === 'bus' || tr.type === 'send' ? '<button class="mini-btn" data-m="rmbus" title="Remove this ' + tr.type + '">&#10005;</button>' : '<button class="arm-btn' + (tr.arm ? ' on' : '') + '" data-m="arm" title="Record arm" aria-label="Record arm"></button>') + '</div>') +
+    (isM ? '' : routingHtml(tr)) +
     '<div class="mx2-knobs"></div>' +
     '<div class="mx2-fader-area"><div class="mx2-scale"><span>+1.6</span><span>0</span><span>-6</span><span>-12</span><span>-24</span><span>-inf</span></div>' +
       '<div class="mx2-fader" data-auto="' + (isM ? autoAttr('master', 'master', 'vol') : autoAttr(id, 'mix', 'vol')) + '" title="Drag to set the level. Double-click for 0 dB. Right-click to automate."><div class="mx2-groove"></div><div class="mx2-cap" style="bottom:calc(' + (faderPos(vol) * 100) + '% - 11px)"></div></div>' +
@@ -56,17 +58,20 @@ function mixStrip(tr) {
     '<div class="mx2-db" data-db="' + id + '">' + dbOf(vol) + ' dB</div>';
   if (!isM) {
     const kn = d.querySelector('.mx2-knobs');
-    [['Pan', 'pan', -1, 1, 0, 'pan'], ['Rev', 'sendRev', 0, 1, 0.3, ''], ['Dly', 'sendDel', 0, 1, 0.2, '']].forEach(([lbl, key, mn, mx, df, cls]) => {
+    [['Pan', 'pan', -1, 1, 0, 'pan'], ['Space', 'sendRev', 0, 1, 0.3, ''], ['Delay', 'sendDel', 0, 1, 0.2, '']].forEach(([lbl, key, mn, mx, df, cls]) => {
       const w = document.createElement('div'); w.className = 'mx2-k';
-      w.appendChild(miniKnob({ value: tr[key], min: mn, max: mx, def: df, cls, auto: autoAttr(id, 'mix', key), title: lbl === 'Rev' ? 'Reverb send: how much of this channel goes to Space' : lbl === 'Dly' ? 'Delay send: how much of this channel goes to the master Delay' : 'Pan', onStart: commit, onInput: v => { tr[key] = key === 'pan' && Math.abs(v) < 0.04 ? 0 : v; if (live) applyStripMix(live.e, tr); markDirty(); } }));
+      w.appendChild(miniKnob({ value: tr[key], min: mn, max: mx, def: df, cls, auto: autoAttr(id, 'mix', key), title: lbl === 'Space' ? 'How much of this channel goes into the master Space (reverb)' : lbl === 'Delay' ? 'How much of this channel goes into the master Delay' : 'Pan: left or right', onStart: commit, onInput: v => { tr[key] = key === 'pan' && Math.abs(v) < 0.04 ? 0 : v; if (live) applyStripMix(live.e, tr); markDirty(); } }));
       w.insertAdjacentHTML('beforeend', '<span>' + lbl + '</span>'); kn.appendChild(w);
     });
   }
   wireFader(d.querySelector('.mx2-fader'), tr);
+  if (!isM) wireRoutingStrip(d, tr);
   d.addEventListener('pointerdown', ev => { if (ev.button === 0 && mixer.sel !== id) { mixer.sel = id; if (!isM) state.selected = id; document.querySelectorAll('.mx2.sel').forEach(x => x.classList.remove('sel')); d.classList.add('sel'); renderMixerSide(); } });
   d.addEventListener('click', ev => {
-    const b = ev.target.closest('[data-m],[data-add],[data-rm],[data-pow],[data-open]'); if (!b || isM) return;
+    const b = ev.target.closest('[data-m],[data-add],[data-rm],[data-pow],[data-open]'); if (!b) return;
+    if (isM) { masterSlotClick(b); return; }
     if (b.dataset.m === 'arm') { toggleArm(tr); renderMixer(); return; }
+    if (b.dataset.m === 'rmbus') { removeBus(tr); return; }
     if (b.dataset.m) { commit(); const k = b.dataset.m === 'mute' ? 'muted' : 'solo'; tr[k] = !tr[k]; applyMixAll(); renderAll(); return; }
     if (b.dataset.add) { openAddFxMenu(tr, b); return; }
     if (b.dataset.rm != null) { commit(); tr.chain.splice(+b.dataset.rm, 1); tr.fx = tr.chain.length > 0; refreshStrip(tr); renderMixer(); renderPlaylist(); return; }
@@ -76,6 +81,19 @@ function mixStrip(tr) {
   return d;
 }
 
+/* Master inserts: effects on the whole mix, before the limiter. */
+function masterSlotClick(b) {
+  const mc = project.masterChain = project.masterChain || [];
+  const rebuild = () => { if (live) buildMasterChain(live.e); renderMixer(); };
+  if (b.dataset.add) {
+    const items = FMStudio.listPlugins().map(p => ({ label: (p.type || 'Effect') + ': ' + p.name, run: () => { commit(); mc.push({ uid: uid('f'), plugin: p.id, params: {}, enabled: true }); rebuild(); } }));
+    items.push({ sep: true }, { label: 'Find plugins on Plugin Gallery', icon: pgIcon(), run: () => openGallery() });
+    const r = b.getBoundingClientRect(); openCtxMenu(r.left, r.bottom + 4, items).classList.add('scroll'); return;
+  }
+  if (b.dataset.rm != null) { commit(); mc.splice(+b.dataset.rm, 1); rebuild(); return; }
+  if (b.dataset.pow != null) { commit(); const it = mc[+b.dataset.pow]; it.enabled = it.enabled === false; rebuild(); return; }
+  if (b.dataset.open != null) openFace({ kind: 'mfx', index: +b.dataset.open });
+}
 function wireFader(el, tr) {
   const isM = !tr;
   const get = () => isM ? project.master.vol : tr.vol;
@@ -111,6 +129,7 @@ function openAddFxMenu(tr, anchor) {
     items.push({ sep: !!items.length });
     list.forEach(p => items.push({ label: dw.label + ': ' + p.name, run: () => { addPluginToTrack(tr, p.id); renderMixer(); } }));
   });
+  items.push({ sep: true }, { label: 'Find plugins on Plugin Gallery', icon: pgIcon(), cls: 'pg-item', run: () => openGallery() });
   const m = openCtxMenu(r.left, r.bottom + 4, items.filter(x => !(x.sep === false)));
   m.classList.add('scroll');
 }
@@ -118,7 +137,7 @@ function openAddFxMenu(tr, anchor) {
 /* ---------- Selected channel: big meters ---------- */
 function renderMixerSide() {
   const side = $('mixerSide'); if (!side) return;
-  const tr = mixer.sel === 'master' ? null : trackById(mixer.sel);
+  const tr = mixer.sel === 'master' ? null : stripOwner(mixer.sel);
   side.style.setProperty('--trk-color', tr ? tr.color : 'var(--fm-lime)');
   side.innerHTML = '<div class="ms-name">' + (tr ? 'TRK ' + tr.num + ' ' + esc(tr.name) : 'MASTER') + '</div>' +
     '<div class="ms-big"><div class="ms-col"><div class="ms-bar"><i id="msL"></i><b id="msPL"></b></div><span>L</span></div><div class="ms-col"><div class="ms-bar"><i id="msR"></i><b id="msPR"></b></div><span>R</span></div>' +
@@ -134,19 +153,19 @@ function renderDrawers() {
   box.innerHTML = '<div class="dw-row">' + FX_DRAWERS.map(dw => {
     const n = FMStudio.listPlugins().filter(p => pluginType(p) === dw.id).length;
     return '<button class="dw' + (mixer.drawer === dw.id ? ' open' : '') + '" data-dw="' + dw.id + '"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' + dw.icon + '</svg><b>' + dw.label + '</b><small>' + (n ? n + (n === 1 ? ' effect' : ' effects') : 'Coming') + '</small></button>';
-  }).join('') + '</div>' + (mixer.drawer ? drawerPanel(mixer.drawer) : '');
+  }).join('') + '<button class="dw pg" data-pg="" title="Search Plugin Gallery for third-party plugins">' + pgIcon(22) + '<b>Plugin Gallery</b><small>Find more plugins</small></button></div>' + (mixer.drawer ? drawerPanel(mixer.drawer) : '');
   const row = box.querySelector('.dw-row');
   row.addEventListener('wheel', ev => { if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) { ev.preventDefault(); row.scrollLeft += ev.deltaY; } }, { passive: false });
   box.querySelectorAll('[data-dw]').forEach(b => b.addEventListener('click', () => { mixer.drawer = mixer.drawer === b.dataset.dw ? null : b.dataset.dw; renderDrawers(); }));
   box.querySelectorAll('[data-dwadd]').forEach(b => b.addEventListener('click', () => {
-    const tr = mixer.sel !== 'master' && trackById(mixer.sel);
+    const tr = mixer.sel !== 'master' && stripOwner(mixer.sel);
     if (!tr) { showToast('Select a channel strip first, then add the effect'); return; }
     addPluginToTrack(tr, b.dataset.dwadd); renderMixer();
   }));
 }
 function drawerPanel(id) {
   const list = FMStudio.listPlugins().filter(p => pluginType(p) === id);
-  const tr = mixer.sel !== 'master' && trackById(mixer.sel);
+  const tr = mixer.sel !== 'master' && stripOwner(mixer.sel);
   return '<div class="dw-panel"><div class="dw-head">' + esc((FX_DRAWERS.find(d => d.id === id) || {}).label || id) + ' <span class="fx-note">' + (tr ? 'Adds to TRK ' + tr.num + ' ' + esc(tr.name) : 'Select a channel strip to add to it') + '</span></div><div class="dw-list">' +
     (list.length ? list.map(p => '<button class="dw-item" data-dwadd="' + p.id + '"><b>' + esc(p.name) + '</b><small>' + esc(p.alternativeTo ? 'Free alternative to ' + p.alternativeTo : p.params.map(x => x.label).slice(0, 4).join(', ')) + '</small><span>+ Add</span></button>').join('') : '<div class="list-empty">More of these arrive as Stream Drops.</div>') + '</div></div>';
 }
@@ -173,7 +192,7 @@ function meterLoop(ts) {
     const mm = $('masterMeter'); if (mm) mm.style.width = (meterLevel(e.meter) * 100) + '%';
     if (isPanelOpen('mixerPanel')) {
       const now = performance.now();
-      const ids = project.tracks.map(t => t.id).concat(['master']);
+      const ids = allStrips().map(t => t.id).concat(['master']);
       ids.forEach(id => {
         const s = id === 'master' ? e : e.strips[id]; if (!s) return;
         const l = levelOf(s.mL), r = levelOf(s.mR);

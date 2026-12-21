@@ -3,7 +3,7 @@
 'use strict';
 
 const FM_CONFIG = {
-  version: '0.4.0',
+  version: '0.5.0',
   site: 'https://www.feelzmachine.com',
   upgradeUrl: '/upgrade',
   loginUrl: '/login',
@@ -11,6 +11,8 @@ const FM_CONFIG = {
   live: { label: 'Music Dev: Live', url: '/live', kind: 'music_dev' },
   feedback: { endpoint: null },
   drops: { manifest: 'stream-drops/manifest.json' },
+  // Plugin Gallery's public, read-only search (published plugins only).
+  gallery: { url: 'https://wztmyvntbnpigowsrdnw.supabase.co', key: 'sb_publishable_6dFBcvoPmQcaNw4jvbInIg_RRdmi-0U', site: 'https://www.projectfeelz.com', icon: 'https://www.projectfeelz.com/logo.png' },
   supabase: {
     url: 'https://bycdnwenbjusxpowojdb.supabase.co',
     anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ5Y2Rud2VuYmp1c3hwb3dvamRiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk1MjIzOTYsImV4cCI6MjA4NTA5ODM5Nn0.ixUISqTydgNOKJn9w_p7po15mG9kE25yL0HbHprRHj4'
@@ -406,7 +408,7 @@ const uid = (p) => (p || 'x') + Date.now().toString(36) + Math.random().toString
 const mkSteps = arr => { const s = new Array(MAX_STEPS).fill(0); (arr || []).forEach((v, i) => { s[i] = v; }); return s; };
 const stepsPerBar = () => project.beats * 4;
 const patSteps = () => project.patBars * stepsPerBar();
-const trackById = id => project.tracks.find(t => t.id === id);
+const trackById = id => project.tracks.find(t => t.id === id) || (project.buses || []).find(b => b.id === id);
 
 function newTrack(o) {
   const n = (project ? project.tracks.length : 0) + 1;
@@ -421,7 +423,7 @@ function newTrack(o) {
 function blankProject(title) {
   return { v: 2, title: title || 'Untitled project', bpm: 124, beats: 4, swing: 0.12, patBars: 2, tempoMap: [],
     master: { feel: 0, feelV: 2, resonance: 0.2, pitch: 0.5, eq: 0.65, delayMix: 0.5, reverbMix: 0.5, stereo: 0.5, vol: 0.85 },
-    tracks: [], samples: {}, masterLanes: [], masterFx: {} };
+    tracks: [], samples: {}, masterLanes: [], masterFx: {}, buses: [], pads: [], masterChain: [] };
 }
 
 function chordNotes(root, s, l, kind) { const iv = kind === 'min' ? [0, 3, 7] : [0, 4, 7]; return iv.map(i => ({ s, l, p: root + i, v: 0.7 })); }
@@ -493,6 +495,9 @@ function normalizeProject(p) {
   out.tempoMap = Array.isArray(p.tempoMap) ? p.tempoMap : [];
   out.samples = p.samples || {};
   out.masterLanes = Array.isArray(p.masterLanes) ? p.masterLanes : [];
+  out.buses = (Array.isArray(p.buses) ? p.buses : []).map(b => Object.assign(newTrack({}), b, { clips: [], lanes: [], chain: (b.chain || []).map(it => Object.assign({ uid: uid('f') }, it)) }));
+  out.pads = Array.isArray(p.pads) ? p.pads : [];
+  out.masterChain = (Array.isArray(p.masterChain) ? p.masterChain : []).map(it => Object.assign({ uid: uid('f') }, it));
   out.masterFx = Object.assign({}, p.masterFx || {});
   out.tracks = (p.tracks || []).map(t => {
     const tr = Object.assign(newTrack({}), t);
@@ -556,7 +561,7 @@ const state = {
   bar: 0, step: 0, cursorBar: 0, barPage: 0, wideRack: false,
   activeCat: 'ALL', theme: 'dark', selected: null, fxTrack: null, pianoTrack: null,
   selClip: null, clipboard: null, autoEdit: null, dirty: false, cloudId: null, shareCode: null,
-  lastSaved: null, snap: 'beat', armedAny: false, access: { open: false, signed_in: false, pro: false, tier: 'free' }
+  lastSaved: null, snap: 'line', armedAny: false, access: { open: false, signed_in: false, pro: false, tier: 'free' }
 };
 
 const undoStack = { undo: [], redo: [] };
@@ -593,6 +598,12 @@ function showToast(msg) {
   const el = $('toast'); if (!el) return;
   el.textContent = msg; el.classList.add('show');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+/* Every export is named after the project, with the date and time: "My Song 2026-12-21 2310". */
+function exportName(extra) {
+  const d = new Date(), z = n => String(n).padStart(2, '0');
+  const stamp = d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + ' ' + z(d.getHours()) + z(d.getMinutes());
+  return (project.title || 'FM Studio Session').replace(/[^A-Za-z0-9 _-]+/g, '').trim().slice(0, 60) + (extra ? ' ' + extra : '') + ' ' + stamp;
 }
 function safeName(s) { return (s || 'fm-studio-session').trim().replace(/[^A-Za-z0-9 _-]+/g, '').replace(/\s+/g, '_') || 'fm-studio-session'; }
 function fmtTime(secs) { secs = Math.round(secs); return Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0'); }

@@ -220,7 +220,7 @@ async function saveProjectFile() {
   const audio = {};
   for (const id of Object.keys(project.samples)) if (runtime.blobs[id]) audio[id] = await blobToDataUrl(runtime.blobs[id]);
   const blob = new Blob([JSON.stringify({ app: 'FM Studio', version: FM_CONFIG.version, project: JSON.parse(snapshot()), audio })], { type: 'application/json' });
-  downloadBlob(blob, safeName(project.title) + '.fmstudio');
+  downloadBlob(blob, exportName() + '.fmstudio');
   showToast('Project file saved');
 }
 async function openProjectFile(file) {
@@ -253,7 +253,7 @@ async function bounceWithProgress() {
   const buf = await renderSong(p => { fill.style.width = Math.round(p * 100) + '%'; });
   status.textContent = 'Encoding...';
   await new Promise(r => setTimeout(r, 30));
-  const blob = encodeWav24(buf);
+  const blob = encodeWavBits(buf);
   fill.style.width = '100%';
   return blob;
 }
@@ -262,7 +262,7 @@ async function exportWav() {
   if (!requirePro('wav')) return;
   if (!$('publishModal').classList.contains('open')) openPublish();
   setPublishBusy(true);
-  try { const blob = await bounceWithProgress(); downloadBlob(blob, safeName($('pubTitle').value) + '.wav'); $('bounceStatus').textContent = 'WAV saved to your device.'; showToast('WAV exported'); }
+  try { const blob = await bounceWithProgress(); downloadBlob(blob, exportName() + '.wav'); $('bounceStatus').textContent = 'WAV saved to your device.'; showToast('WAV exported'); }
   catch (err) { console.error(err); $('bounceStatus').textContent = 'The bounce did not finish. Please try again.'; }
   finally { setPublishBusy(false); }
 }
@@ -506,6 +506,8 @@ function wireCloudUI() {
     else if (f === 'folder') linkFolder();
     else if (f === 'submit') openSubmit();
     else if (f === 'gallery') openGallery();
+    else if (f === 'stats') openInApp('/dashboard?tab=analytics', 'My stats');
+    else if (f === 'audio') openAudioSettings();
     else if (f === 'savefile') saveProjectFile();
     else if (f === 'openfile') { if (requirePro('file')) $('projFileInput').click(); }
     else if (f === 'install' && installEvt) { installEvt.prompt(); installEvt = null; $('installMenuBtn').hidden = true; }
@@ -534,7 +536,7 @@ function wireCloudUI() {
   $('buildsBtn').addEventListener('click', () => {
     if (isPanelOpen('trackerPanel')) { closePanel('trackerPanel'); return; }
     openPanel('trackerPanel');
-    if (fmDb) renderTracker($('trackerBody'), { db: fmDb, access: state.access, toast: showToast, onSignIn: () => requireSignIn('vote on the next drop') });
+    if (fmDb) renderTracker($('trackerBody'), { db: fmDb, access: state.access, toast: showToast, onSignIn: () => requireSignIn('vote on the next drop'), onLoadBuild: tryBuild });
   });
 
   $('upgradeCta').addEventListener('click', ev => {
@@ -552,12 +554,22 @@ function wireCloudUI() {
   $('dropBannerClose').addEventListener('click', () => { $('dropBanner').hidden = true; });
 }
 
+/* Try a drop that is still being built, in place. Nothing reloads and the project stays. */
+async function tryBuild(id) {
+  if (!confirm('Load the work-in-progress ' + id + ' build into FM Studio? Your project stays exactly as it is.')) return;
+  stashRecovery();
+  const ok = await FMStudio.loadDrop({ id, module: id + '/drop.js', version: Date.now() });
+  showToast(ok ? 'The ' + id + ' build is loaded. Find it under Stream Drops in the Track Explorer.' : 'The ' + id + ' build did not load yet.');
+  if (ok) { openFolders.add('Stream Drops'); renderSamples(); }
+}
+
 /* ============================================================
    START-UP
 ============================================================ */
 (async function boot() {
   wireUI(); wirePianoRoll(); wireFxPanel(); wireTempo(); wireHelp(); wireFaces(); wireExplorer(); wireMidi(); wirePro(); wireDock(); wireCloudUI();
-  wireAutomationMenus(); wireRollPresets(); wireResize(); wireLocalFiles(); wirePerformance(); loadPacks();
+  wireAutomationMenus(); wireRollPresets(); wireResize(); wirePads(); wireRouting(); wireAudioSettings(); wireCoop(); wireTooltips();
+  const rb = $('roadmapBtn'); if (rb) rb.addEventListener('click', () => openInApp('/studio/roadmap.html', 'Public roadmap')); wireLocalFiles(); wirePerformance(); loadPacks();
   setProject(TEMPLATES.starter.build());
   renderPads(); renderKnobs(); syncHeaderFromProject(); renderSamples();
   setRackOpen(!isMobile());

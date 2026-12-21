@@ -52,12 +52,24 @@ async function scanRoot(r) {
   files.sort((a, b) => a.path.localeCompare(b.path));
   LOCAL.tree[r.id] = files;
 }
+/* The linked folder shows exactly as it is on your PC: the same sub-folders, nested the
+   same way, sorted the way Windows Explorer sorts them (Kick 2 before Kick 10). */
+const LOCAL_SORT = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 function localNodes() {
   if (!LOCAL.canLink && !LOCAL.roots.length) return [];
   return LOCAL.roots.map(r => {
-    const files = LOCAL.tree[r.id] || [], byF = {};
-    files.forEach(f => { (byF[f.folder] = byF[f.folder] || []).push({ kind: 'local', f, r }); });
-    return { id: r.id, label: r.handle.name, root: r, children: Object.keys(byF).map(k => ({ id: r.id + ':' + k, label: k, items: byF[k] })) };
+    const top = { id: r.id, label: r.handle.name, dirs: {}, items: [] };
+    (LOCAL.tree[r.id] || []).forEach(f => {
+      const parts = f.path.split('/'); parts.pop();
+      let n = top;
+      parts.forEach((p, i) => { n = n.dirs[p] = n.dirs[p] || { id: r.id + ':' + parts.slice(0, i + 1).join('/'), label: p, dirs: {}, items: [] }; });
+      n.items.push({ kind: 'local', f, r });
+    });
+    const fin = n => { n.children = Object.values(n.dirs).sort((a, b) => LOCAL_SORT.compare(a.label, b.label)).map(fin); n.items.sort((a, b) => LOCAL_SORT.compare(a.f.name, b.f.name)); n.total = n.items.length + n.children.reduce((a, c) => a + c.total, 0); delete n.dirs; return n; };
+    fin(top); top.root = r;
+    // A download often wraps everything in a folder with the same name as the one you linked. Skip that extra level.
+    while (top.items.length === 0 && top.children.length === 1 && LOCAL_SORT.compare(top.children[0].label, top.label) === 0) { const only = top.children[0]; top.children = only.children; top.items = only.items; }
+    return top;
   });
 }
 async function localBlob(f) { const file = await f.h.getFile(); return file; }

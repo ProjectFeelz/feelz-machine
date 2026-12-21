@@ -30,7 +30,24 @@ function renderRuler() {
   project.tempoMap.forEach(m => { html += '<span class="tempo-flag" style="left:' + (m.bar * BAR_W) + 'px">' + m.bpm + '</span>'; });
   html += '<span class="cursor-flag" id="cursorFlag" style="left:' + (state.cursorBar * BAR_W) + 'px"></span>';
   ruler.innerHTML = html;
-  $('songLen').textContent = songBars() + ' BARS';
+  const hn = project.tracks.filter(t => t.hidden).length;
+  $('songLen').textContent = songBars() + ' BARS' + (hn ? ' \u2022 ' + hn + ' HIDDEN' : '');
+}
+/* Stops any sound playing outside the song (folder previews, the Chopper). Returns true if something was playing. */
+function stopAllPreviews() {
+  let was = false;
+  if (typeof previewSrc !== 'undefined' && previewSrc) { was = true; stopPreview(); }
+  if (typeof chop !== 'undefined' && chop) { if (chop.playing) { was = true; chopStop(); } if (chop.held && chop.held.size) { was = true; chop.held.forEach(t => clearInterval(t)); chop.held.clear(); } }
+  return was;
+}
+/* Move the seeker. While the song plays it jumps there and keeps playing. */
+function seekTo(bar, dragging) {
+  bar = clamp(bar, 0, TOTAL_BARS - 1);
+  if (state.isPlaying && state.mode === 'song') {
+    if (dragging) { const f = $('cursorFlag'); if (f) f.style.left = (bar * BAR_W) + 'px'; state.cursorBar = bar; return; }
+    state.cursorBar = bar; stopTransport(); startTransport('song'); return;
+  }
+  setCursor(bar);
 }
 function setCursor(bar) {
   state.cursorBar = clamp(bar, 0, TOTAL_BARS - 1);
@@ -69,7 +86,10 @@ function renderPlaylist(highlightId) {
     d.textContent = 'Add a track, import audio, or open a template from the Project menu to start.';
     container.appendChild(d);
   }
+  const hiddenN = project.tracks.filter(t => t.hidden).length;
+  const sl = $('songLen'); if (sl) { sl.title = hiddenN ? 'Click to show ' + hiddenN + ' hidden track' + (hiddenN > 1 ? 's' : '') : ''; sl.dataset.hidden = hiddenN; sl.onclick = hiddenN ? () => { commit(); project.tracks.forEach(t => { t.hidden = false; }); renderPlaylist(); } : null; }
   project.tracks.forEach(tr => {
+    if (tr.hidden) return;
     const row = document.createElement('div');
     row.className = 'track-row ' + (tr.view === 'collapsed' ? 'collapsed' : tr.view === 'expanded' ? 'expanded' : '') + (tr.id === state.selected ? ' selected' : '');
     row.style.setProperty('--trk-color', tr.color);
@@ -225,12 +245,13 @@ function wireClip(el, tr) {
         document.querySelectorAll('.pl-clip.selected').forEach(x => { x.style.transform = 'translateX(' + (dBars * BAR_W) + 'px)'; });
       } else if (mode === 'move') {
         el.style.left = (clamp(orig.start + dBars, 0, TOTAL_BARS - orig.len) * BAR_W) + 'px';
-        if (c.kind === 'audio') {
-          const hit = document.elementFromPoint(e2.clientX, e2.clientY);
-          const rowEl = hit && hit.closest('.track-row');
-          const t2 = rowEl && trackById(rowEl.dataset.id);
-          if (t2 && t2.type === 'audio') { targetTrack = t2; if (t2 !== tr) moved = true; }
-        }
+        // Audio moves between audio tracks. A pattern dropped on an audio track becomes audio there.
+        const hit = document.elementFromPoint(e2.clientX, e2.clientY);
+        const rowEl = hit && hit.closest('.track-row[data-id]');
+        const t2 = rowEl && trackById(rowEl.dataset.id);
+        document.querySelectorAll('.track-row.drop-target').forEach(x => x.classList.remove('drop-target'));
+        if (t2 && t2.type === 'audio' && t2 !== tr) { targetTrack = t2; moved = true; rowEl.classList.add('drop-target'); }
+        else if (t2 && t2 === tr) targetTrack = tr;
       } else if (mode === 'r') {
         el.style.width = (Math.max(minLen, orig.len + dBars) * BAR_W - 2) + 'px';
       } else {
@@ -242,7 +263,9 @@ function wireClip(el, tr) {
       el.removeEventListener('pointermove', onMove); el.removeEventListener('pointerup', onUp); el.removeEventListener('pointercancel', onUp);
       el.classList.remove('dragging');
       if (!moved) return;
+      document.querySelectorAll('.track-row.drop-target').forEach(x => x.classList.remove('drop-target'));
       if (multi && mode === 'move') { moveSelection(dBars); return; }
+      if (mode === 'move' && c.kind !== 'audio' && targetTrack !== tr && targetTrack.type === 'audio') { renderClipToAudio(tr, c, targetTrack, clamp(orig.start + dBars, 0, TOTAL_BARS - orig.len)); return; }
       const next = Object.assign({}, c);
       if (mode === 'move') next.start = clamp(orig.start + dBars, 0, TOTAL_BARS - orig.len);
       else if (mode === 'r') next.len = clamp(orig.len + dBars, minLen, TOTAL_BARS - orig.start);
@@ -290,7 +313,7 @@ function openTrackMenu(tr, anchor) {
   m.style.position = 'fixed';
   const r = anchor.getBoundingClientRect();
   m.style.top = (r.bottom + 4) + 'px'; m.style.left = Math.min(window.innerWidth - 230, r.left) + 'px'; m.style.right = 'auto';
-  const items = [['rename', 'Rename'], ['height', 'Change height'], ['dup', 'Duplicate track'], ['render', 'Render to audio track'], ['stem', 'Export this stem'], ['clearauto', 'Clear all automation']];
+  const items = [['rename', 'Rename'], ['height', 'Change height'], ['hide', 'Hide this track'], ['color', 'Colour'], ['dup', 'Duplicate track'], ['render', 'Render to audio track'], ['stem', 'Export this stem'], ['clearauto', 'Clear all automation']];
   if (tr.type === 'synth') items.unshift(['roll', 'Open piano roll']);
   if (tr.type === 'audio') items.unshift(['arm', tr.arm ? 'Disarm recording' : 'Arm for recording']);
   items.push(['delete', 'Delete track']);
@@ -299,6 +322,8 @@ function openTrackMenu(tr, anchor) {
     const b = ev.target.closest('button'); if (!b) return;
     const k = b.dataset.k; m.remove();
     if (k === 'rename') renameTrack(tr);
+    else if (k === 'hide') { commit(); tr.hidden = true; renderPlaylist(); showToast(tr.name + ' is hidden. Show it again from the Playlist heading.'); }
+    else if (k === 'color') { const cols = ['#00E5FF', '#A855F7', '#8AA82C', '#FF9F0A', '#3B82F6', '#14B8A6', '#EF4444', '#FACC15']; const r = anchor.getBoundingClientRect(); openCtxMenu(r.left, r.bottom, cols.map(c => ({ label: 'Colour', icon: '<i class="col-dot" style="background:' + c + '"></i>', run: () => { commit(); tr.color = c; renderAll(); } }))); }
     else if (k === 'height') { tr.view = tr.view === 'normal' ? 'expanded' : tr.view === 'expanded' ? 'collapsed' : 'normal'; renderPlaylist(); }
     else if (k === 'dup') { commit(); const copy = normalizeProject({ tracks: [JSON.parse(JSON.stringify(tr))] }).tracks[0]; copy.id = uid('t'); copy.name = tr.name + ' copy'; copy.num = String(project.tracks.length + 1).padStart(2, '0'); project.tracks.push(copy); if (live) buildStrip(live.e, copy); renderAll(); }
     else if (k === 'clearauto') { commit(); tr.lanes = []; restoreAutomated(); renderPlaylist(); }
@@ -454,8 +479,11 @@ function renderChannelRack() {
 
 function updateRackFooter() {
   const spb = stepsPerBar(), p = state.barPage;
-  $('pageLabel').textContent = 'Bar ' + (p + 1) + '/' + project.patBars + ' \u2022 Steps ' + (p * spb + 1) + '-' + (p * spb + spb);
-  $('cursorLabel').textContent = 'Bar ' + (state.cursorBar + 1);
+  $('pageLabel').textContent = 'Bar ' + (p + 1) + '/' + project.patBars;
+  const tabs = $('pageTabs');
+  if (tabs) tabs.innerHTML = project.patBars > 1 ? Array.from({ length: project.patBars }, (_, i) => '<button class="' + (i === p ? 'on' : '') + '" data-page="' + i + '" title="Edit bar ' + (i + 1) + ' of the pattern">Bar ' + (i + 1) + '</button>').join('') : '<span class="fx-note">Bar 1</span>';
+  const sel = trackById(state.selected);
+  $('cursorLabel').textContent = 'Place ' + (sel && sel.type !== 'audio' ? sel.name : 'pattern') + ' at bar ' + (state.cursorBar + 1);
   $('wideBtn').classList.toggle('active', state.wideRack);
 }
 
@@ -510,7 +538,7 @@ function renderPads() {
     btn.className = 'pad'; btn.dataset.key = p.key.toLowerCase();
     btn.style.setProperty('--pad-color', p.color);
     btn.innerHTML = '<span class="pad-name">' + p.name + '</span><span class="pad-key">' + p.key + '</span>';
-    btn.addEventListener('pointerdown', ev => { ev.preventDefault(); firePad(p.sound); btn.classList.add('hit'); setTimeout(() => btn.classList.remove('hit'), 130); });
+    btn.addEventListener('pointerdown', ev => { ev.preventDefault(); hitPad(PAD_DEFS.indexOf(p), 0.85); });
     grid.appendChild(btn);
   });
 }
@@ -627,6 +655,7 @@ function makeDraggable(panel, handle) {
   let dragging = false, ox = 0, oy = 0;
   handle.addEventListener('pointerdown', ev => {
     if (isMobile() || ev.target.closest('button, select, input, a, label')) return;
+    if (panel.matches('#channelRackPanel, #rollPanel, #mixerPanel, #padsPanel, #chopPanel')) return; // docked along the bottom
     const r = panel.getBoundingClientRect();
     panel.style.transform = 'none'; panel.style.left = r.left + 'px'; panel.style.top = r.top + 'px';
     ox = ev.clientX - r.left; oy = ev.clientY - r.top; dragging = true;
@@ -647,7 +676,9 @@ function makeDraggable(panel, handle) {
 function wireUI() {
   $('btnPlay').addEventListener('click', () => togglePlay('song'));
   $('crPlayBtn').addEventListener('click', () => togglePlay('pattern'));
-  $('btnStop').addEventListener('click', () => stopTransport());
+  // Stop once: stops where the seeker started. Stop again: back to the beginning.
+  // A loop or sound previewing in the folders or the Chopper stops with it too.
+  $('btnStop').addEventListener('click', () => { const was = stopAllPreviews(); if (state.isPlaying) stopTransport(); else if (!was) { setCursor(0); showToast('Back to the start'); } });
   $('btnLoop').addEventListener('click', ev => { state.isLooping = !state.isLooping; ev.currentTarget.classList.toggle('active', state.isLooping); });
   $('btnRec').addEventListener('click', () => { if (state.recording) stopTransport(); else armRecording(!state.armed); });
   $('undoBtn').addEventListener('click', undo); $('redoBtn').addEventListener('click', redo);
@@ -667,8 +698,21 @@ function wireUI() {
   $('prevPageBtn').addEventListener('click', () => { state.barPage = Math.max(0, state.barPage - 1); renderChannelRack(); });
   $('nextPageBtn').addEventListener('click', () => { state.barPage = Math.min(project.patBars - 1, state.barPage + 1); renderChannelRack(); });
   $('cursorDec').addEventListener('click', () => setCursor(state.cursorBar - 1));
+  $('placeBtn').addEventListener('click', () => { const t = trackById(state.selected); if (!t || t.type === 'audio') { showToast('Pick a channel in the rack first'); return; } sendToTrack(t); setCursor(state.cursorBar + t.bars); });
+  $('pageTabs').addEventListener('click', ev => { const b = ev.target.closest('[data-page]'); if (b) { state.barPage = +b.dataset.page; renderChannelRack(); } });
   $('cursorInc').addEventListener('click', () => setCursor(state.cursorBar + 1));
-  $('rulerBars').addEventListener('click', ev => { const r = $('rulerBars').getBoundingClientRect(); setCursor(Math.floor((ev.clientX - r.left) / BAR_W)); });
+  // Seeker: press and drag along the ruler (or grab the playhead line) to move it.
+  const seekFromX = x => { const r = $('rulerBars').getBoundingClientRect(); return Math.floor((x - r.left) / BAR_W); };
+  const startScrub = ev => {
+    if (ev.button !== 0) return; ev.preventDefault();
+    seekTo(seekFromX(ev.clientX), true);
+    const move = e => seekTo(seekFromX(e.clientX), true);
+    const up = e => { document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); seekTo(seekFromX(e.clientX)); };
+    document.addEventListener('pointermove', move); document.addEventListener('pointerup', up);
+  };
+  $('rulerBars').addEventListener('pointerdown', startScrub);
+  $('playhead').addEventListener('pointerdown', startScrub);
+  $('playhead').title = 'Drag to move the seeker. Arrow keys move it a bar, Shift+arrow moves 4 bars.';
   wireArrange();
 
   const rack = $('channelRackPanel');
@@ -752,6 +796,8 @@ function onKeyDown(ev) {
   if (ev.key === 'F6') { ev.preventDefault(); setRackOpen($('channelRackPanel').classList.contains('hidden')); return; }
   if (ev.key === 'F7') { ev.preventDefault(); togglePianoRoll(); return; }
   if (ev.key === 'F9') { ev.preventDefault(); toggleMixer(); return; }
+  if (ev.key === 'F10') { ev.preventDefault(); const c = currentDock(); if (c && c.id === 'pads') closeDock(); else showDock('pads'); return; }
+  if (ev.key === 'F11') { ev.preventDefault(); const c = currentDock(); if (c && c.id === 'chop') closeDock(); else showDock('chop'); return; }
   if (typingTarget(ev.target)) return;
   if (ctrl && k === 's') { ev.preventDefault(); if (ev.shiftKey) saveCopy(); else saveToCloud(); return; }
   if (ctrl && k === 'z' && !ev.shiftKey) { ev.preventDefault(); undo(); return; }
@@ -761,6 +807,10 @@ function onKeyDown(ev) {
   if (ctrl && k === 'c') { if (state.sel && state.sel.keys.length) { ev.preventDefault(); copySelection(); } else if (state.selClip) { ev.preventDefault(); copyClip(); } return; }
   if (ctrl && k === 'v') { if (state.clipboard) { ev.preventDefault(); if (state.clipboard.multi) pasteMulti(state.cursorBar); else pasteClip(); } return; }
   if (ctrl && k === 'b') { if (state.sel && state.sel.keys.length > 1) { ev.preventDefault(); if (copySelection()) pasteMulti(state.sel.to); } else if (state.selClip) { ev.preventDefault(); duplicateClip(); } return; }
+  if (!ctrl && !ev.altKey && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') && !(typeof faceState !== 'undefined' && faceState.editing && isPanelOpen('facePanel'))) {
+    ev.preventDefault(); seekTo(state.cursorBar + (ev.key === 'ArrowLeft' ? -1 : 1) * (ev.shiftKey ? 4 : 1)); return;
+  }
+  if (ev.key === 'Home') { ev.preventDefault(); seekTo(0); return; }
   if (ctrl || ev.altKey || ev.repeat) return;
   if (ev.code === 'Space') { ev.preventDefault(); togglePlay(isPanelOpen('rollPanel') || (!$('channelRackPanel').classList.contains('hidden') && state.mode === 'pattern') ? state.mode : 'song'); return; }
   if ((ev.key === 'Delete' || ev.key === 'Backspace') && state.sel && state.sel.keys.length > 1) { ev.preventDefault(); deleteSelection(); return; }
@@ -777,7 +827,7 @@ function onKeyDown(ev) {
     return;
   }
   const pad = PAD_DEFS.find(p => p.key.toLowerCase() === k);
-  if (pad) { firePad(pad.sound); const b = document.querySelector('.pad[data-key="' + k + '"]'); if (b) { b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 130); } }
+  if (pad) hitPad(PAD_DEFS.indexOf(pad), 0.85);
 }
 function onKeyUp(ev) {
   const k = ev.key.toLowerCase();
