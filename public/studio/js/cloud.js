@@ -35,6 +35,7 @@ function openInApp(url, title, onClose) {
 }
 function closeInApp() {
   $('inappModal').classList.remove('open');
+  const nt = document.querySelector('#inappModal [data-newtab]'); if (nt) nt.hidden = true;
   $('inappIframe').src = 'about:blank';
   const f = inappOnClose; inappOnClose = null; if (f) f();
 }
@@ -87,10 +88,19 @@ function updateSaveState() {
    CLOUD PROJECTS (free)
 ============================================================ */
 function extFor(type) { return /mpeg|mp3/.test(type) ? 'mp3' : /ogg/.test(type) ? 'ogg' : /webm/.test(type) ? 'webm' : /flac/.test(type) ? 'flac' : /mp4|m4a|aac/.test(type) ? 'm4a' : 'wav'; }
+/* Only audio the song actually uses goes to the cloud. Sounds linked from a folder on
+   your PC stay there and are found again when the project opens on that PC. */
+function usedSampleIds() {
+  const used = new Set();
+  project.tracks.forEach(t => { if (t.sample) used.add(t.sample); t.clips.forEach(c => { if (c.sample) used.add(c.sample); }); });
+  return used;
+}
 async function uploadSamples(projectId) {
+  const used = usedSampleIds();
   for (const id of Object.keys(project.samples)) {
     const s = project.samples[id];
-    if (s.path || !runtime.blobs[id]) continue;
+    if (!used.has(id)) continue;
+    if (s.path || s.local || !runtime.blobs[id]) continue;
     const blob = runtime.blobs[id];
     const path = session.user.id + '/' + projectId + '/' + id + '.' + extFor(blob.type || s.type || '');
     const { error } = await fmDb.storage.from('fm-studio').upload(path, blob, { upsert: true, contentType: blob.type || 'audio/wav' });
@@ -144,6 +154,7 @@ async function loadSampleAudio() {
     } catch (e) { missing++; }
   }
   renderPlaylist(); renderSamples();
+  if (typeof relinkProjectSamples === 'function') relinkProjectSamples();
   if (missing) showToast(missing + ' audio file' + (missing > 1 ? 's are' : ' is') + ' private to the project owner');
 }
 async function openCloudProject(id) {
@@ -259,14 +270,15 @@ async function exportWav() {
 /* ============================================================
    PUBLISH
 ============================================================ */
-function setPublishBusy(b) { ['pubRelease', 'pubShare', 'pubWav', 'pubFile'].forEach(id => { const el = $(id); if (el) el.disabled = b; }); }
+function setPublishBusy(b) { ['pubRelease', 'pubShare', 'pubWav', 'pubFile', 'pubStems'].forEach(id => { const el = $(id); if (el) el.disabled = b; }); }
 function tierCardHtml() {
   const a = state.access;
   if (!a.signed_in) return '<div class="tier-card"><span>Sign in to Feelz Machine to release this. It is free.</span><button class="action-btn primary" data-signin="1">Sign in</button></div>';
-  if (a.pro) return '<div class="tier-card"><span><b style="color:var(--text-primary)">' + (a.tier === 'premium' ? 'Premium' : 'Pro') + '</b>: unlimited releases and WAV exports.</span></div>';
-  if (!a.artist_id) return '<div class="tier-card"><span>Releasing needs an artist profile on Feelz Machine. You will set one up on the next screen.</span></div>';
+  if (a.pro) return '';
+  // Free artists see no counter while they still have releases left; the limit only shows once it is reached.
   const used = a.singles_used || 0, lim = a.singles_limit || 2;
-  return '<div class="tier-card"><div style="flex:1"><span>Free plan: <b style="color:var(--text-primary)">' + Math.min(used, lim) + ' of ' + lim + '</b> singles released</span><div class="tier-bar"><div style="width:' + Math.min(100, used / lim * 100) + '%"></div></div></div><button class="action-btn go-pro" data-go-pro="1">Go Pro</button></div>';
+  if (!a.artist_id || used < lim) return '';
+  return '<div class="tier-card"><span>You have released your free singles. Go Pro to keep releasing.</span><button class="action-btn go-pro" data-go-pro="1">Go Pro</button></div>';
 }
 function openPublish() {
   $('pubTitle').value = project.title;
@@ -289,7 +301,8 @@ async function releaseOnFeelzMachine() {
   const a = state.access;
   if (!requireSignIn('release your music')) return;
   if (a.artist_id && !a.pro && (a.singles_used || 0) >= (a.singles_limit || 2)) {
-    openUpgrade('release', 'Your Free plan includes ' + (a.singles_limit || 2) + ' singles and you have released ' + a.singles_used + '. Go Pro to keep releasing. Save this project to the cloud and release it when you are ready.');
+    if (a.signed_in && state.dirty) saveToCloud(true);
+    openUpgrade('release', 'This song is saved in your projects. Go Pro and it can go out to your fans today.');
     return;
   }
   setPublishBusy(true);
@@ -489,6 +502,10 @@ function wireCloudUI() {
     else if (f === 'tempo') { renderTempoList(); $('tempoModal').classList.add('open'); }
     else if (f === 'import') $('audioFileInput').click();
     else if (f === 'export') exportWav();
+    else if (f === 'stems') exportStems();
+    else if (f === 'folder') linkFolder();
+    else if (f === 'submit') openSubmit();
+    else if (f === 'gallery') openGallery();
     else if (f === 'savefile') saveProjectFile();
     else if (f === 'openfile') { if (requirePro('file')) $('projFileInput').click(); }
     else if (f === 'install' && installEvt) { installEvt.prompt(); installEvt = null; $('installMenuBtn').hidden = true; }
@@ -504,6 +521,7 @@ function wireCloudUI() {
   $('pubShare').addEventListener('click', shareProject);
   $('pubWav').addEventListener('click', exportWav);
   $('pubFile').addEventListener('click', saveProjectFile);
+  $('pubStems').addEventListener('click', () => exportStems());
   $('goProBtn').addEventListener('click', () => openUpgrade('general'));
   $('copyShareBtn').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('shareUrl').textContent); showToast('Link copied'); } catch (e) { showToast('Copy the link above'); } });
   $('stopShareBtn').addEventListener('click', stopSharing);
@@ -539,6 +557,7 @@ function wireCloudUI() {
 ============================================================ */
 (async function boot() {
   wireUI(); wirePianoRoll(); wireFxPanel(); wireTempo(); wireHelp(); wireFaces(); wireExplorer(); wireMidi(); wirePro(); wireDock(); wireCloudUI();
+  wireAutomationMenus(); wireRollPresets(); wireResize(); wireLocalFiles(); wirePerformance(); loadPacks();
   setProject(TEMPLATES.starter.build());
   renderPads(); renderKnobs(); syncHeaderFromProject(); renderSamples();
   setRackOpen(!isMobile());
@@ -572,7 +591,7 @@ function wireCloudUI() {
   await FMStudio.loadDrops(FM_CONFIG.drops.manifest);
   setInterval(pollDrops, 45000);
   if (state.access.stream_live && !state.access.launched && !state.access.is_admin) showToast('FM Studio is open while the Music Dev stream is live');
-  loadCommunityChains();
+  loadCommunityChains(); loadCommunityPacks();
   checkLive(); setInterval(checkLive, 60000);
 
   const qs = new URLSearchParams(location.search);

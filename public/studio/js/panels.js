@@ -146,16 +146,6 @@ function wirePianoRoll() {
 }
 
 /* Notes played while the pattern is recording land on the grid. */
-function recordLiveNote(midi) {
-  const tr = trackById(state.pianoTrack);
-  if (!tr || !state.isPlaying || !state.armed) return;
-  const rel = relBarFor(tr, state.bar, state.mode); if (rel < 0) return;
-  const s = (rel % project.patBars) * stepsPerBar() + state.step;
-  if (tr.notes.some(n => n.s === s && n.p === midi)) return;
-  tr.notes.push({ s, l: ROLL.lastLen, p: midi, v: 0.8 }); markDirty();
-  renderPianoRoll();
-}
-
 /* ============================================================
    MIDI KEYBOARDS (picked by name, remembered on this device)
    Keys play the selected instrument. Channel 10 pads play the FEEL pads.
@@ -196,9 +186,9 @@ function onMidi(msg) {
     if (cmd === 0x90 && d2 > 0) { const pad = PAD_DEFS[d1 - 36]; if (pad) { firePad(pad.sound); const b = document.querySelector('.pad[data-key="' + pad.key.toLowerCase() + '"]'); if (b) { b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 130); } } }
     return;
   }
-  const tr = trackById(state.pianoTrack) || (trackById(state.selected) && trackById(state.selected).type === 'synth' ? trackById(state.selected) : synthTracks()[0]);
-  if (cmd === 0x90 && d2 > 0) { liveNoteOn(tr, d1, d2 / 127); recordLiveNote(d1); }
-  else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) liveNoteOff(d1);
+  const tr = armedSynth() || trackById(state.pianoTrack) || (trackById(state.selected) && trackById(state.selected).type === 'synth' ? trackById(state.selected) : synthTracks()[0]);
+  if (cmd === 0x90 && d2 > 0) { liveNoteOn(tr, d1, d2 / 127); recordLiveNote(d1, d2 / 127); }
+  else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) { liveNoteOff(d1); recordLiveNoteOff(d1); }
   else if (cmd === 0xb0 && isPanelOpen('facePanel') && !faceState.editing) {
     const info = faceTargetInfo(faceState.target); if (!info) return;
     const key = (info.def.id) + ':' + d1;
@@ -233,69 +223,20 @@ function wireMidi() {
 ============================================================ */
 let meterRaf = 0;
 function toggleMixer() { if (isPanelOpen('mixerPanel')) closePanel('mixerPanel'); else { openPanel('mixerPanel'); renderMixer(); } }
-function renderMixer() {
-  const box = $('mixerStrips'); box.innerHTML = '';
-  const strip = (tr) => {
-    const d = document.createElement('div');
-    d.className = 'mx-strip'; d.style.setProperty('--trk-color', tr.color);
-    d.innerHTML = '<div class="mx-name" title="' + esc(tr.name) + '">' + tr.num + ' ' + esc(tr.name) + '</div>' +
-      '<div class="mx-row"><button class="mini-btn mute' + (tr.muted ? ' active' : '') + '" data-m="mute">M</button><button class="mini-btn solo' + (tr.solo ? ' active' : '') + '" data-m="solo">S</button><button class="mini-btn fx' + (tr.fx ? ' active' : '') + '" data-m="fx">FX</button></div>' +
-      '<div class="mx-row mx-knobs"></div>' +
-      '<div class="mx-fader-wrap"><input class="mx-fader" type="range" min="0" max="1.2" step="0.01" value="' + tr.vol + '" aria-label="Fader" /><div class="mx-meter"><div data-meter="' + tr.id + '"></div></div></div>' +
-      '<div class="mx-val">' + (20 * Math.log10(Math.max(0.0001, tr.vol))).toFixed(1) + ' dB</div>';
-    const kn = d.querySelector('.mx-knobs');
-    [['Pan', 'pan', -1, 1, 0, 'pan'], ['Rev', 'sendRev', 0, 1, 0.3, ''], ['Dly', 'sendDel', 0, 1, 0.2, '']].forEach(([lbl, key, mn, mx, df, cls]) => {
-      const w = document.createElement('div'); w.className = 'mx-send';
-      w.appendChild(miniKnob({ value: tr[key], min: mn, max: mx, def: df, cls, title: lbl, onStart: commit, onInput: v => { tr[key] = v; if (live) applyStripMix(live.e, tr); } }));
-      w.appendChild(document.createTextNode(lbl)); kn.appendChild(w);
-    });
-    d.querySelector('.mx-fader').addEventListener('pointerdown', () => commit());
-    d.querySelector('.mx-fader').addEventListener('input', ev => { tr.vol = parseFloat(ev.target.value); d.querySelector('.mx-val').textContent = (20 * Math.log10(Math.max(0.0001, tr.vol))).toFixed(1) + ' dB'; if (live) applyStripMix(live.e, tr); const s = document.querySelector('[data-vol-for="' + tr.id + '"]'); if (s) s.value = tr.vol; markDirty(); });
-    d.addEventListener('click', ev => {
-      const b = ev.target.closest('[data-m]'); if (!b) return;
-      if (b.dataset.m === 'fx') { openFxPanel(tr.id); return; }
-      commit(); tr[b.dataset.m === 'mute' ? 'muted' : 'solo'] = !tr[b.dataset.m === 'mute' ? 'muted' : 'solo']; applyMixAll(); renderAll();
-    });
-    return d;
-  };
-  project.tracks.forEach(tr => box.appendChild(strip(tr)));
-  const m = document.createElement('div');
-  m.className = 'mx-strip master';
-  m.innerHTML = '<div class="mx-name">MASTER</div><div class="mx-row" style="font-size:9px;color:var(--text-muted);">Rev and Dly returns are the Space and Delay knobs</div>' +
-    '<div class="mx-fader-wrap"><input class="mx-fader" type="range" min="0" max="1.2" step="0.01" value="' + project.master.vol + '" aria-label="Master fader" /><div class="mx-meter"><div data-meter="master"></div></div></div><div class="mx-val" id="mxMasterVal">' + (20 * Math.log10(project.master.vol)).toFixed(1) + ' dB</div>';
-  m.querySelector('.mx-fader').addEventListener('pointerdown', () => commit());
-  m.querySelector('.mx-fader').addEventListener('input', ev => { project.master.vol = Math.max(0.0001, parseFloat(ev.target.value)); $('mxMasterVal').textContent = (20 * Math.log10(project.master.vol)).toFixed(1) + ' dB'; if (live) applyMaster(live.e); markDirty(); });
-  box.appendChild(m);
-  $('mixerToggleBtn').classList.add('active');
-}
-function meterLoop() {
-  if (live) {
-    const mm = $('masterMeter'); if (mm) mm.style.width = (meterLevel(live.e.meter) * 100) + '%';
-    if (isPanelOpen('mixerPanel')) {
-      document.querySelectorAll('[data-meter]').forEach(el => {
-        const id = el.dataset.meter;
-        const an = id === 'master' ? live.e.meter : (live.e.strips[id] && live.e.strips[id].meter);
-        el.style.height = (meterLevel(an) * 100) + '%';
-      });
-    }
-  }
-  meterRaf = requestAnimationFrame(meterLoop);
-}
-
 /* ============================================================
    FX CHAIN DRAWER
 ============================================================ */
 function openFxPanel(id) { state.fxTrack = id; $('fxPanel').classList.add('open'); renderFxPanel(); }
 function closeFxPanel() { $('fxPanel').classList.remove('open'); state.fxTrack = null; }
-function addPluginToTrack(tr, pluginId) {
-  commit(); tr.chain.push({ plugin: pluginId, params: {}, enabled: true }); tr.fx = true;
-  refreshStrip(tr); renderPlaylist(); openFxPanel(tr.id);
+function addPluginToTrack(tr, pluginId, quiet) {
+  commit(); tr.chain.push({ uid: uid('f'), plugin: pluginId, params: {}, enabled: true }); tr.fx = true;
+  refreshStrip(tr); renderPlaylist(); if (!quiet && !isPanelOpen('mixerPanel')) openFxPanel(tr.id);
   showToast('Added ' + FMStudio.getPlugin(pluginId).name + ' to TRK ' + tr.num);
 }
 function addChainToTrack(tr, chainId) {
   const ch = FMStudio.getChain(chainId); if (!ch) return;
   commit();
-  ch.steps.forEach(s => { if (FMStudio.getPlugin(s.plugin)) tr.chain.push({ plugin: s.plugin, params: Object.assign({}, s.params), enabled: true }); });
+  ch.steps.forEach(s => { if (FMStudio.getPlugin(s.plugin)) tr.chain.push({ uid: uid('f'), plugin: s.plugin, params: Object.assign({}, s.params), enabled: true }); });
   tr.fx = true; refreshStrip(tr); renderPlaylist(); openFxPanel(tr.id);
   if (ch.remoteId && typeof chainUsed === 'function') chainUsed(ch.remoteId);
   showToast('Added "' + ch.name + '" to TRK ' + tr.num);

@@ -5,7 +5,51 @@
    into place, resize them, then copy the face code into the drop file. */
 'use strict';
 
-const faceState = { target: null, editing: false, sel: -1, wallpaperOverride: null, guides: true, layout: null, userPresets: [], communityPresets: [] };
+const faceState = { target: null, editing: false, sel: -1, wallpaperOverride: null, guides: true, grid: 16, layout: null, userPresets: [], communityPresets: [] };
+
+/* Design grid. Controls snap to it when you move or stretch them, and every
+   control kind has a smallest and largest size so a face always stays usable. */
+/* How each kind stretches: one size (knob, VU), width only (slider), or width and height. */
+const FACE_KINDS = {
+  knob:   { label: 'Knob',             mode: 'size', min: 40, max: 160, def: 72 },
+  slider: { label: 'Slider',           mode: 'w', minW: 96, maxW: 480, defW: 160, h: 44 },
+  fader:  { label: 'Fader',            mode: 'wh', minW: 36, maxW: 96, minH: 96, maxH: 340, defW: 48, defH: 170 },
+  toggle: { label: 'Toggle',           mode: 'wh', minW: 56, maxW: 240, minH: 32, maxH: 120, defW: 96, defH: 40 },
+  meter:  { label: 'Level meter',      mode: 'wh', minW: 12, maxW: 80, minH: 48, maxH: 340, defW: 24, defH: 160, visual: true },
+  hmeter: { label: 'Wide level meter', mode: 'wh', minW: 80, maxW: 480, minH: 10, maxH: 40, defW: 200, defH: 14, visual: true },
+  vu:     { label: 'VU needle',        mode: 'size', min: 80, max: 240, def: 128, visual: true }
+};
+const isVisualKind = k => !!(FACE_KINDS[k] && FACE_KINDS[k].visual);
+function faceGrid() { return faceState.grid > 1 ? faceState.grid : 1; }
+function snapX(v) { const g = faceGrid(); return Math.round(v / g) * g; }
+function snapY(v) { const g = faceGrid(); return FACE_TOP + Math.round((v - FACE_TOP) / g) * g; }
+function snapLen(v) { const g = faceGrid(); return Math.max(g, Math.round(v / g) * g); }
+function ctlBox(c) {
+  const K = FACE_KINDS[c.kind] || FACE_KINDS.knob;
+  if (c.kind === 'knob') return { w: c.size, h: c.size + 28 };
+  if (c.kind === 'vu') return { w: c.size, h: Math.round(c.size * 0.62) + 18 };
+  if (c.kind === 'slider') return { w: c.w || Math.max(K.defW, (c.size || 60) * 2), h: K.h };
+  const lab = c.kind === 'fader' || c.kind === 'meter' ? 18 : c.kind === 'hmeter' ? 16 : 0;
+  return { w: c.w || K.defW, h: (c.h || K.defH) + lab };
+}
+function fitCtl(c) {
+  const K = FACE_KINDS[c.kind] || (c.kind = 'knob', FACE_KINDS.knob);
+  if (K.mode === 'size') c.size = clamp(c.size || K.def, K.min, K.max);
+  if (K.mode === 'w') c.w = clamp(c.w || Math.max(K.defW, (c.size || 60) * 2), K.minW, K.maxW);
+  if (K.mode === 'wh') { c.w = clamp(c.w || K.defW, K.minW, K.maxW); c.h = clamp(c.h || K.defH, K.minH, K.maxH); }
+  if (!c.size) c.size = 72;
+  const b = ctlBox(c);
+  c.x = clamp(c.x || 0, 0, Math.max(0, FACE_W - b.w)); c.y = clamp(c.y || FACE_TOP, FACE_TOP, Math.max(FACE_TOP, FACE_H - b.h));
+  return c;
+}
+function resizeCtl(c, o, dx, dy) {
+  const K = FACE_KINDS[c.kind];
+  if (K.mode === 'size') c.size = snapLen(o.size + Math.max(dx, dy));
+  else if (K.mode === 'w') c.w = snapLen(o.w + dx);
+  else { c.w = snapLen(o.cw + dx); c.h = snapLen(o.ch + dy); }
+  return fitCtl(c);
+}
+function ctlSizeText(c) { const K = FACE_KINDS[c.kind] || FACE_KINDS.knob; return K.mode === 'size' ? c.size + ' px' : K.mode === 'w' ? c.w + ' wide' : c.w + ' x ' + c.h; }
 
 function faceTargetInfo(t) {
   const tr = trackById(t.trackId); if (!tr) return null;
@@ -45,7 +89,7 @@ function autoLayout(def) {
     return { param: p.key, kind: 'knob', size, x: Math.round(colW * (c + 0.5) - size / 2), y: Math.round(FACE_TOP + rowH * (r + 0.5) - size / 2 - 10), label: p.label.toUpperCase() };
   });
 }
-function faceLayout(def) { return (def.face && Array.isArray(def.face.controls) && def.face.controls.length) ? def.face.controls.map(c => Object.assign({}, c)) : autoLayout(def); }
+function faceLayout(def) { return (def.face && Array.isArray(def.face.controls) && def.face.controls.length) ? def.face.controls.map(c => fitCtl(Object.assign({}, c))) : autoLayout(def); }
 
 function openFace(target) {
   faceState.target = target; faceState.editing = false; faceState.sel = -1; faceState.wallpaperOverride = null;
@@ -71,15 +115,19 @@ function renderFace() {
   $('faceEditBtn').classList.toggle('active', faceState.editing);
   $('faceEditTools').hidden = !faceState.editing;
 
-  const host = $('faceHost');
-  const scale = Math.min(1, (host.clientWidth || FACE_W) / FACE_W);
+  const host = $('faceHost'), panel = $('facePanel');
+  const hw = Math.max(200, (host.clientWidth || FACE_W + 24) - 24), hh = (host.clientHeight || 0) - 24;
+  /* A stretched panel grows the face too, up to double size. */
+  const scale = panel.style.height && hh > 100 ? Math.min(hw / FACE_W, hh / FACE_H, 2) : Math.min(1, hw / FACE_W);
   const controls = faceState.layout.map((c, i) => {
-    const p = def.params.find(x => x.key === c.param); if (!p) return '';
     const sel = faceState.editing && faceState.sel === i;
+    if (isVisualKind(c.kind)) return '<div class="pf-ctl pf-vis pf-' + c.kind + (faceState.editing ? ' editing' : '') + (sel ? ' sel' : '') + '" data-i="' + i + '" style="' + ctlStyle(c, ctlBox(c)) + '">' + meterInner(c) + (faceState.editing ? editHandle(c) : '') + '</div>';
+    const p = def.params.find(x => x.key === c.param); if (!p) return '';
     const v = vals[p.key], t = (v - p.min) / (p.max - p.min);
-    const cls = c.kind === 'slider' ? 'pf-slider' : c.kind === 'toggle' ? 'pf-toggle' + (t >= 0.5 ? ' on' : '') : 'pf-knob';
-    const w = c.kind === 'slider' ? Math.max(120, c.size * 2) : c.size;
-    return '<div class="pf-ctl ' + cls + (sel ? ' sel' : '') + '" data-i="' + i + '" style="left:' + c.x + 'px;top:' + c.y + 'px;width:' + w + 'px">' + controlInner(c, p, v, accent) + '</div>';
+    const cls = c.kind === 'slider' ? 'pf-slider' : c.kind === 'fader' ? 'pf-fader' : c.kind === 'toggle' ? 'pf-toggle' + (t >= 0.5 ? ' on' : '') : 'pf-knob';
+    const b = ctlBox(c);
+    const aa = faceAutoAttr(info, p.key), pr = c.press ? ' data-press="' + esc(c.press) + '" data-press-label="' + esc(pressLabel(info, c.press)) + '"' : '';
+    return '<div data-auto="' + aa + '"' + pr + ' class="pf-ctl ' + cls + (faceState.editing ? ' editing' : '') + (sel ? ' sel' : '') + '" data-i="' + i + '" style="' + ctlStyle(c, b) + '">' + controlInner(c, p, v, accent) + (faceState.editing ? editHandle(c) : '') + '</div>';
   }).join('');
 
   host.innerHTML = '<div class="pf-scale" style="width:' + (FACE_W * scale) + 'px;height:' + (FACE_H * scale) + 'px"><div class="pf" id="pfFace" style="--pf-accent:' + accent + ';transform:scale(' + scale + ');' + (wall ? 'background-image:url(\'' + String(wall).replace(/'/g, '%27') + '\');' : '') + '">' +
@@ -87,16 +135,87 @@ function renderFace() {
     '<div class="pf-bar"><span class="pf-badge">' + (isDrop ? 'FM STUDIO DROP' : 'FM STUDIO') + '</span><span class="pf-name">' + esc(def.name) + '</span>' +
       (def.alternativeTo ? '<span class="pf-alt">Free alternative to ' + esc(def.alternativeTo) + '</span>' : '<span class="pf-alt">' + info.kindLabel + '</span>') +
       '<select id="facePreset" class="pf-preset" aria-label="Presets"></select><button class="pf-save ghost" id="faceSavePreset" title="Save these settings as your own preset">Save</button><button class="pf-save" id="faceSharePreset" title="Share this sound with every producer using this plugin">Share</button></div>' +
-    (faceState.editing && faceState.guides ? '<div class="pf-guide-top"></div><div class="pf-guide-grid"></div>' : '') +
+    (faceState.editing && faceState.guides ? '<div class="pf-guide-top"></div><div class="pf-guide-grid" style="--g:' + faceGrid() + 'px"></div>' : '') +
     controls + '</div></div>';
   renderFacePresets();
   wireFaceControls(info);
+  startFaceMeters();
 }
+
+function faceAutoAttr(info, key) {
+  if (faceState.target.kind === 'fx') { const item = info.tr.chain[faceState.target.index]; return autoAttr(info.tr.id, 'fx', key, fxUid(item)); }
+  return autoAttr(info.tr.id, 'inst', key);
+}
+/* "Press in" (right-click) a control to open a deeper panel: another plugin on this track, or the instrument. */
+function pressTargets(info) {
+  const out = [{ v: '', label: 'Nothing' }];
+  info.tr.chain.forEach((it, i) => { const d = FMStudio.getPlugin(it.plugin); if (d) out.push({ v: 'fx:' + info.tr.id + ':' + i, label: d.name + ' panel' }); });
+  if (info.tr.type === 'synth') out.push({ v: 'inst:' + info.tr.id, label: 'Instrument panel' });
+  out.push({ v: 'master-space', label: 'Master Space' }, { v: 'master-delay', label: 'Master Delay' });
+  return out;
+}
+function pressLabel(info, v) { const t = pressTargets(info).find(x => x.v === v); return t ? t.label : 'panel'; }
+function ctlStyle(c, b) {
+  return 'left:' + c.x + 'px;top:' + c.y + 'px;width:' + b.w + 'px' + (FACE_KINDS[c.kind] && FACE_KINDS[c.kind].mode !== 'size' && c.kind !== 'slider' ? ';height:' + b.h + 'px' : '');
+}
+/* Meters show sound, they don't change it. IN is what enters the plugin, OUT is what leaves it. */
+function meterInner(c) {
+  const lab = '<div class="pf-lbl">' + esc(c.label || (c.src === 'in' ? 'IN' : 'OUT')) + '</div>';
+  if (c.kind === 'vu') {
+    const w = c.size, h = Math.round(c.size * 0.62), cx = w / 2, cy = h * 0.95, r = h * 0.8;
+    const ticks = Array.from({ length: 11 }, (_, k) => { const a = (-50 + k * 10) * Math.PI / 180, r1 = r * 0.86, r2 = r * (k % 5 === 0 ? 0.72 : 0.78);
+      return '<line x1="' + (cx + Math.sin(a) * r1) + '" y1="' + (cy - Math.cos(a) * r1) + '" x2="' + (cx + Math.sin(a) * r2) + '" y2="' + (cy - Math.cos(a) * r2) + '" stroke="' + (k > 7 ? '#EF4444' : 'rgba(255,255,255,0.55)') + '" stroke-width="2"/>'; }).join('');
+    return '<div class="pf-vu-face" style="height:' + h + 'px"><svg width="' + w + '" height="' + h + '">' + ticks +
+      '<line class="pf-needle" x1="' + cx + '" y1="' + cy + '" x2="' + cx + '" y2="' + (cy - r * 0.92) + '" stroke="var(--pf-accent)" stroke-width="3" stroke-linecap="round" style="transform-origin:' + cx + 'px ' + cy + 'px;transform:rotate(-50deg)"/>' +
+      '<circle cx="' + cx + '" cy="' + cy + '" r="5" fill="#F1F5F9"/></svg></div>' + lab;
+  }
+  if (c.kind === 'hmeter') return '<div class="pf-mbar h"><div class="pf-mfill"></div><div class="pf-mpeak"></div></div>' + lab;
+  return '<div class="pf-mbar"><div class="pf-mfill"></div><div class="pf-mpeak"></div></div>' + lab;
+}
+
+/* Live meter feed: an analyser taps the plugin's input or output while the face is open. */
+const faceTaps = new WeakMap();
+let faceMeterRaf = 0;
+function tapNode(node) {
+  if (!node || !live) return null;
+  let an = faceTaps.get(node);
+  if (!an) { an = live.ctx.createAnalyser(); an.fftSize = 512; try { node.connect(an); } catch (e) { return null; } faceTaps.set(node, an); }
+  return an;
+}
+function faceMeterSource(info, src) {
+  if (!live || !info) return null;
+  const strip = live.e.strips && live.e.strips[info.tr.id]; if (!strip) return null;
+  if (faceState.target.kind === 'fx') {
+    const item = info.tr.chain[faceState.target.index], hit = strip.insts.find(x => x.item === item);
+    if (!hit) return src === 'in' ? null : strip.meter;
+    return tapNode(src === 'in' ? hit.inst.input : hit.inst.output);
+  }
+  return src === 'in' ? tapNode(strip.instr && strip.instr.output) : strip.meter;
+}
+function startFaceMeters() { if (!faceMeterRaf && $('pfFace') && $('pfFace').querySelector('.pf-vis')) faceMeterRaf = requestAnimationFrame(tickFaceMeters); }
+function tickFaceMeters() {
+  const face = $('pfFace');
+  if (!face || !isPanelOpen('facePanel')) { faceMeterRaf = 0; return; }
+  const info = faceTargetInfo(faceState.target), now = performance.now();
+  face.querySelectorAll('.pf-vis').forEach(el => {
+    const c = faceState.layout[+el.dataset.i]; if (!c) return;
+    const raw = state.playing || heldAnyNote() ? meterLevel(faceMeterSource(info, c.src || 'out')) : 0;
+    const prev = +(el.dataset.lv || 0), lv = raw > prev ? raw : prev * 0.9 + raw * 0.1;
+    el.dataset.lv = lv;
+    if (lv >= +(el.dataset.pk || 0) || now - +(el.dataset.pt || 0) > 900) { el.dataset.pk = lv; el.dataset.pt = now; }
+    if (c.kind === 'vu') { const n = el.querySelector('.pf-needle'); if (n) n.style.transform = 'rotate(' + (-50 + lv * 100) + 'deg)'; }
+    else { el.style.setProperty('--lv', lv.toFixed(3)); el.style.setProperty('--pk', (+el.dataset.pk).toFixed(3)); }
+  });
+  faceMeterRaf = requestAnimationFrame(tickFaceMeters);
+}
+function heldAnyNote() { return typeof heldNotes !== 'undefined' && heldNotes.size > 0; }
+function editHandle(c) { return '<i class="pf-rz" title="Drag to resize"></i><b class="pf-size">' + ctlSizeText(c) + '</b>'; }
 
 function controlInner(c, p, v, accent) {
   const t = (v - p.min) / (p.max - p.min);
   if (c.kind === 'slider') return '<div class="pf-lbl">' + esc(c.label || p.label) + '</div><div class="pf-track"><div class="pf-fill" style="width:' + (t * 100) + '%"></div><div class="pf-thumb" style="left:' + (t * 100) + '%"></div></div><div class="pf-val">' + esc(fmtParam(p, v)) + '</div>';
   if (c.kind === 'toggle') return '<span>' + esc(c.label || p.label) + '</span>';
+  if (c.kind === 'fader') return '<div class="pf-ftrack"><div class="pf-ffill" style="height:' + (t * 100) + '%"></div><div class="pf-fcap" style="bottom:' + (t * 100) + '%"></div></div><div class="pf-lbl">' + esc(c.label || p.label) + '</div>';
   const r = c.size / 2, R = r - 5, circ = 2 * Math.PI * R, arc = circ * 0.75, a = (135 + 270 * t) * Math.PI / 180;
   return '<svg width="' + c.size + '" height="' + c.size + '" viewBox="0 0 ' + c.size + ' ' + c.size + '"><g transform="rotate(135 ' + r + ' ' + r + ')">' +
     '<circle cx="' + r + '" cy="' + r + '" r="' + R + '" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="5" stroke-dasharray="' + arc + ' ' + circ + '" stroke-linecap="round"/>' +
@@ -141,33 +260,60 @@ function wireFaceControls(info) {
   const face = $('pfFace'); if (!face) return;
   const scale = face.getBoundingClientRect().width / FACE_W || 1;
   face.querySelectorAll('.pf-ctl').forEach(el => {
-    const i = +el.dataset.i, c = faceState.layout[i], p = info.def.params.find(x => x.key === c.param);
+    const i = +el.dataset.i, c = faceState.layout[i], p = isVisualKind(c.kind) ? null : info.def.params.find(x => x.key === c.param);
+    const inner = () => p ? controlInner(c, p, info.values()[p.key], accentOf(info)) : meterInner(c);
     el.addEventListener('pointerdown', ev => {
       ev.preventDefault(); el.setPointerCapture(ev.pointerId);
       const sx = ev.clientX, sy = ev.clientY;
       if (faceState.editing) {
-        faceState.sel = i; const ox = c.x, oy = c.y;
+        faceState.sel = i;
         face.querySelectorAll('.pf-ctl.sel').forEach(x => x.classList.remove('sel')); el.classList.add('sel'); syncEditTools();
-        const mv = e2 => { c.x = clamp(Math.round((ox + (e2.clientX - sx) / scale) / 8) * 8, 0, FACE_W - 40); c.y = clamp(Math.round((oy + (e2.clientY - sy) / scale) / 8) * 8, FACE_TOP, FACE_H - 40); el.style.left = c.x + 'px'; el.style.top = c.y + 'px'; };
-        const up = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); };
+        const resizing = ev.target.classList.contains('pf-rz');
+        const o = { x: c.x, y: c.y, size: c.size, w: c.w || ctlBox(c).w, cw: c.w || ctlBox(c).w, ch: c.h || (FACE_KINDS[c.kind].defH || 40) };
+        const mv = e2 => {
+          const dx = (e2.clientX - sx) / scale, dy = (e2.clientY - sy) / scale;
+          if (resizing) {
+            resizeCtl(c, o, dx, dy);
+            el.style.cssText = ctlStyle(c, ctlBox(c));
+            el.innerHTML = inner() + editHandle(c);
+          } else {
+            c.x = snapX(o.x + dx); c.y = snapY(o.y + dy); fitCtl(c);
+            el.style.left = c.x + 'px'; el.style.top = c.y + 'px';
+            const sz = el.querySelector('.pf-size'); if (sz) sz.textContent = c.x + ', ' + c.y;
+          }
+        };
+        const up = () => {
+          el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up);
+          const sz = el.querySelector('.pf-size'); if (sz) sz.textContent = ctlSizeText(c);
+        };
         el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up);
         return;
       }
+      if (!p) return;
       commit();
       const v0 = info.values()[p.key];
       if (c.kind === 'toggle') { info.set(p.key, (v0 - p.min) / (p.max - p.min) >= 0.5 ? p.min : p.max); renderFace(); return; }
       const mv = e2 => {
         const range = p.max - p.min;
-        const d = c.kind === 'slider' ? (e2.clientX - sx) / (Math.max(120, c.size * 2) * scale) : (sy - e2.clientY) / 160;
+        const d = c.kind === 'slider' ? (e2.clientX - sx) / (ctlBox(c).w * scale) : c.kind === 'fader' ? (sy - e2.clientY) / ((c.h || 170) * scale) : (sy - e2.clientY) / 160;
         info.set(p.key, clamp(v0 + d * range, p.min, p.max)); el.innerHTML = controlInner(c, p, info.values()[p.key], accentOf(info));
       };
       const up = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); if (isOpenFx()) renderFxPanel(); };
       el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up);
     });
-    el.addEventListener('dblclick', () => { if (faceState.editing) return; commit(); info.set(p.key, p.def); renderFace(); });
+    el.addEventListener('dblclick', () => { if (faceState.editing || !p) return; commit(); info.set(p.key, p.def); renderFace(); });
     el.addEventListener('wheel', ev => {
       ev.preventDefault();
-      if (faceState.editing) { c.size = clamp(c.size + (ev.deltaY < 0 ? 4 : -4), 32, 200); renderFace(); return; }
+      if (faceState.editing) {
+        const step = Math.max(4, faceGrid()) * (ev.deltaY < 0 ? 1 : -1);
+        const K = FACE_KINDS[c.kind];
+        if (K.mode === 'size') c.size = snapLen(c.size + step);
+        else if (K.mode === 'w') c.w = snapLen(c.w + step);
+        else if (c.kind === 'hmeter') c.w = snapLen(c.w + step);
+        else c.h = snapLen(c.h + step);
+        fitCtl(c); faceState.sel = i; renderFace(); syncEditTools(); return;
+      }
+      if (!p) return;
       const v = info.values()[p.key];
       info.set(p.key, clamp(v - Math.sign(ev.deltaY) * (p.max - p.min) / 50, p.min, p.max)); el.innerHTML = controlInner(c, p, info.values()[p.key], accentOf(info));
     }, { passive: false });
@@ -178,16 +324,37 @@ function isOpenFx() { return $('fxPanel').classList.contains('open'); }
 function accentOf(info) { return (info.def.face && info.def.face.accent) || info.tr.color || '#8AA82C'; }
 
 function syncEditTools() {
-  const c = faceState.layout[faceState.sel];
-  $('faceCtlKind').disabled = !c; $('faceCtlLabel').disabled = !c;
+  const c = faceState.layout[faceState.sel], vis = !!c && isVisualKind(c.kind);
+  const kindSel = $('faceCtlKind');
+  kindSel.innerHTML = Object.keys(FACE_KINDS).filter(k => !!FACE_KINDS[k].visual === vis).map(k => '<option value="' + k + '">' + FACE_KINDS[k].label + '</option>').join('');
+  kindSel.disabled = !c; $('faceCtlLabel').disabled = !c;
+  const pal = $('facePalette');
+  if (pal) {
+    pal.innerHTML = Object.keys(FACE_KINDS).map(k => '<button class="pal-k' + (c && c.kind === k ? ' on' : '') + '" data-pk="' + k + '" title="' + (FACE_KINDS[k].visual ? 'Add a ' : 'Make the selected control a ') + FACE_KINDS[k].label.toLowerCase() + '">' + paletteIcon(k) + '<span>' + FACE_KINDS[k].label + '</span></button>').join('');
+  }
+  const ps = $('facePress'), info = faceTargetInfo(faceState.target);
+  if (ps && info) { ps.innerHTML = pressTargets(info).map(t => '<option value="' + esc(t.v) + '">' + esc(t.label) + '</option>').join(''); ps.disabled = !c || vis; ps.value = (c && c.press) || ''; }
+  $('faceMeterSrc').hidden = !vis; $('faceRemoveBtn').hidden = !vis;
   if (!c) { $('faceCtlLabel').value = ''; return; }
-  $('faceCtlKind').value = c.kind; $('faceCtlLabel').value = c.label || '';
+  kindSel.value = c.kind; $('faceCtlLabel').value = c.label || '';
+  if (vis) $('faceMeterSrc').value = c.src || 'out';
 }
 
+function paletteIcon(k) {
+  const i = { knob: '<circle cx="12" cy="12" r="8"/><path d="M12 12l4-4"/>', slider: '<path d="M3 12h18"/><circle cx="9" cy="12" r="3" fill="currentColor"/>', fader: '<path d="M12 3v18"/><rect x="8" y="10" width="8" height="5" rx="1" fill="currentColor"/>',
+    toggle: '<rect x="3" y="8" width="18" height="8" rx="4"/><circle cx="16" cy="12" r="2.5" fill="currentColor"/>', meter: '<rect x="9" y="3" width="6" height="18" rx="1"/><rect x="9" y="11" width="6" height="10" fill="currentColor"/>',
+    hmeter: '<rect x="3" y="9" width="18" height="6" rx="1"/><rect x="3" y="9" width="11" height="6" fill="currentColor"/>', vu: '<path d="M4 17a8 8 0 0 1 16 0"/><path d="M12 17l4-7"/>' }[k];
+  return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' + i + '</svg>';
+}
 function faceCode() {
   const info = faceTargetInfo(faceState.target); if (!info) return '';
   const accent = (info.def.face && info.def.face.accent) || '#8AA82C';
-  const lines = faceState.layout.map(c => "      { param: '" + c.param + "', kind: '" + c.kind + "', x: " + c.x + ', y: ' + c.y + ', size: ' + c.size + ", label: '" + String(c.label || '').replace(/'/g, '') + "' }");
+  const lines = faceState.layout.map(c => {
+    const K = FACE_KINDS[c.kind] || FACE_KINDS.knob, lbl = ", label: '" + String(c.label || '').replace(/'/g, '') + "' }";
+    const dims = K.mode === 'size' ? ', size: ' + c.size : K.mode === 'w' ? ', w: ' + c.w : ', w: ' + c.w + ', h: ' + c.h;
+    const head = K.visual ? "      { kind: '" + c.kind + "', src: '" + (c.src || 'out') + "'" : "      { param: '" + c.param + "', kind: '" + c.kind + "'";
+    return head + ', x: ' + c.x + ', y: ' + c.y + dims + (c.press ? ", press: '" + c.press.replace(/^fx:[^:]+:/, 'fx:TRACK:') + "'" : '') + lbl;
+  });
   return "  face: {\n    accent: '" + accent + "',\n    wallpaper: new URL('face.png', import.meta.url).href,\n    controls: [\n" + lines.join(',\n') + '\n    ]\n  },';
 }
 
@@ -206,7 +373,37 @@ function wireFaces() {
   });
   $('faceGuideBtn').addEventListener('click', () => { faceState.guides = !faceState.guides; renderFace(); });
   $('faceResetBtn').addEventListener('click', () => { const info = faceTargetInfo(faceState.target); if (!info) return; faceState.layout = autoLayout(info.def); faceState.sel = -1; renderFace(); });
-  $('faceCtlKind').addEventListener('change', ev => { const c = faceState.layout[faceState.sel]; if (c) { c.kind = ev.target.value; renderFace(); } });
+  $('faceCtlKind').addEventListener('change', ev => { const c = faceState.layout[faceState.sel]; if (c) { c.kind = ev.target.value; delete c.w; delete c.h; fitCtl(c); renderFace(); syncEditTools(); } });
+  $('facePalette').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-pk]'); if (!b) return;
+    const k = b.dataset.pk, c = faceState.layout[faceState.sel];
+    if (FACE_KINDS[k].visual) {
+      if (c && isVisualKind(c.kind)) { c.kind = k; delete c.w; delete c.h; fitCtl(c); }
+      else { faceState.layout.push(fitCtl({ kind: k, src: 'out', x: 32, y: FACE_TOP + 16, label: '' })); faceState.sel = faceState.layout.length - 1; }
+    } else if (c && !isVisualKind(c.kind)) { c.kind = k; delete c.w; delete c.h; fitCtl(c); }
+    else { showToast('Click a control on the face first, then pick what it should be'); return; }
+    renderFace(); syncEditTools();
+  });
+  $('facePress').addEventListener('change', ev => { const c = faceState.layout[faceState.sel]; if (c) { c.press = ev.target.value || undefined; renderFace(); } });
+  $('faceMeterSrc').addEventListener('change', ev => { const c = faceState.layout[faceState.sel]; if (c) { c.src = ev.target.value; renderFace(); } });
+  $('faceAddMeterBtn').addEventListener('click', () => {
+    const outs = faceState.layout.filter(c => isVisualKind(c.kind)).length;
+    const c = fitCtl({ kind: 'meter', src: outs % 2 ? 'in' : 'out', x: FACE_W - 48 - outs * 32, y: FACE_TOP + 32, label: '' });
+    faceState.layout.push(c); faceState.sel = faceState.layout.length - 1; renderFace(); syncEditTools();
+  });
+  $('faceRemoveBtn').addEventListener('click', () => { const c = faceState.layout[faceState.sel]; if (c && isVisualKind(c.kind)) { faceState.layout.splice(faceState.sel, 1); faceState.sel = -1; renderFace(); syncEditTools(); } });
+  $('faceGridSel').addEventListener('change', ev => { faceState.grid = parseInt(ev.target.value, 10) || 0; try { localStorage.setItem('fm-face-grid', String(faceState.grid)); } catch (e) {} renderFace(); });
+  try { const g = parseInt(localStorage.getItem('fm-face-grid'), 10); if (g >= 0) { faceState.grid = g; $('faceGridSel').value = String(g); } } catch (e) {}
+  /* Arrow keys nudge the selected control one grid step (Shift for four). */
+  document.addEventListener('keydown', ev => {
+    if (!faceState.editing || faceState.sel < 0 || !isPanelOpen('facePanel')) return;
+    if (ev.target.closest && ev.target.closest('input, select, textarea')) return;
+    if ((ev.key === 'Delete' || ev.key === 'Backspace') && isVisualKind(faceState.layout[faceState.sel].kind)) { ev.preventDefault(); ev.stopPropagation(); $('faceRemoveBtn').click(); return; }
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key]; if (!d) return;
+    ev.preventDefault(); ev.stopPropagation();
+    const c = faceState.layout[faceState.sel], step = Math.max(1, faceGrid()) * (ev.shiftKey ? 4 : 1);
+    c.x += d[0] * step; c.y += d[1] * step; fitCtl(c); renderFace();
+  }, true);
   $('faceCtlLabel').addEventListener('input', ev => { const c = faceState.layout[faceState.sel]; if (c) { c.label = ev.target.value.toUpperCase().slice(0, 16); renderFace(); syncEditTools(); } });
   $('faceCopyBtn').addEventListener('click', async () => {
     const code = faceCode();
@@ -214,4 +411,34 @@ function wireFaces() {
     catch (e) { prompt('Copy the face code', code); }
   });
   window.addEventListener('resize', () => { if (isPanelOpen('facePanel')) renderFace(); });
+}
+
+/* ---------- Piano roll: open and save sounds ---------- */
+function rollInfo() { const tr = trackById(state.pianoTrack); return tr ? faceTargetInfo({ kind: 'inst', trackId: tr.id }) : null; }
+async function openRollPresets(anchor) {
+  const info = rollInfo(); if (!info) return;
+  const id = info.def.id;
+  const [mine, comm] = await Promise.all([typeof fetchUserPresets === 'function' ? fetchUserPresets(id) : [], typeof fetchCommunityPresets === 'function' ? fetchCommunityPresets(id) : []]);
+  const items = [];
+  const apply = (name, params, remoteId) => { info.applyAll(Object.assign({}, params, { name })); if (info.def.id === 'fm-synth') info.tr.synth.preset = name; renderPianoRoll(); if (isPanelOpen('facePanel')) renderFace(); showToast('Sound: ' + name); if (remoteId && typeof presetUsed === 'function') presetUsed(remoteId); };
+  (info.def.presets || []).forEach(p => items.push({ label: p.name, run: () => apply(p.name, p.params) }));
+  if (id === 'fm-synth') PACKS.list.filter(pk => pk.kind === 'synth').forEach(pk => { items.push({ sep: true }); pk.presets.forEach(pr => items.push({ label: pk.name + ': ' + pr.name.replace(pk.name + ' ', ''), run: () => apply(pr.name, pr.params) })); });
+  if (id === 'fm-sampler') PACKS.list.filter(pk => pk.kind === 'sampler').forEach(pk => { items.push({ sep: true }); pk.presets.forEach(pr => items.push({ label: pk.name + ': ' + pr.name, run: () => { commit(); info.tr.instParams = packPresetParams(pk, pr); info.tr.name = pr.name.slice(0, 22); refreshStrip(info.tr); renderAll(); showToast('Sound: ' + pr.name); } })); });
+  if ((mine || []).length) { items.push({ sep: true }); mine.forEach(p => items.push({ label: 'Mine: ' + p.name, run: () => apply(p.name, p.params) })); }
+  if ((comm || []).length) { items.push({ sep: true }); comm.forEach(p => items.push({ label: p.name + ' by ' + (p.author_name || 'a producer'), run: () => apply(p.name, p.params, p.id) })); }
+  const r = anchor.getBoundingClientRect();
+  openCtxMenu(r.left, r.bottom + 4, items).classList.add('scroll');
+}
+async function saveRollPreset() {
+  const info = rollInfo(); if (!info) return;
+  if (!state.access.signed_in) { requireSignIn('save your sounds'); return; }
+  const name = prompt('Name this sound'); if (!name || !name.trim()) return;
+  const share = confirm('Share "' + name.trim() + '" with every producer using ' + info.def.name + '?\nOK shares it, Cancel keeps it to yourself.');
+  const vals = Object.assign({}, info.values()); delete vals.name;
+  if (typeof saveUserPreset === 'function' && await saveUserPreset(info.def.id, name.trim().slice(0, 40), vals, share)) showToast(share ? 'Saved and shared' : 'Saved to your sounds');
+}
+function wireRollPresets() {
+  const o = $('rollOpenPreset'), sv = $('rollSavePreset');
+  if (o) o.addEventListener('click', ev => { ev.stopPropagation(); openRollPresets(o); });
+  if (sv) sv.addEventListener('click', saveRollPreset);
 }

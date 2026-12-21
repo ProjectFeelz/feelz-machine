@@ -56,25 +56,9 @@ function clipHtml(tr, c, ci, highlight) {
     inner = '<div class="pl-clip-bars">' + tr.steps.slice(0, patSteps()).map(on => '<div class="pl-step-pip' + (on ? ' on' : '') + '"></div>').join('') + '</div>';
   }
   return '<div class="pl-clip' + (sel ? ' selected' : '') + (highlight ? ' pulse-new' : '') + (missing ? ' missing' : '') + '" data-ti="' + tr.id + '" data-ci="' + ci + '" style="left:' + (c.start * BAR_W) + 'px;width:' + (c.len * BAR_W - 2) + 'px;">' +
-    '<div class="pl-clip-head"><span style="overflow:hidden;text-overflow:ellipsis;">' + esc(label) + ' - ' + c.len + (missing ? ' - audio not loaded' : '') + '</span>' +
+    '<div class="pl-clip-head"><span style="overflow:hidden;text-overflow:ellipsis;" title="Double-click to edit, right-click to remove">' + esc(label) + ' \u2022 ' + fmtClock(clipLenSecs(c)).replace(/\.\d+$/, '') + (missing ? ' \u2022 audio not loaded' : '') + '</span>' +
     '<span><button class="pl-clip-del" data-act="split" title="Split at the cursor" aria-label="Split clip">&#9986;</button><button class="pl-clip-del" data-act="delclip" title="Remove clip" aria-label="Remove clip">&#10005;</button></span></div>' +
-    inner + '<span class="rz l"></span><span class="rz r"></span></div>';
-}
-
-function autoSvg(tr) {
-  const ae = state.autoEdit && state.autoEdit.id === tr.id ? state.autoEdit.param : null;
-  const param = ae || (tr.auto.vol.length ? 'vol' : tr.auto.pan.length ? 'pan' : null);
-  if (!param) return '';
-  const pts = tr.auto[param].slice().sort((a, b) => a.bar - b.bar);
-  const W = TOTAL_BARS * BAR_W;
-  const y = v => (1 - v) * 100;
-  const line = pts.map(p => (p.bar * BAR_W) + ',' + y(param === 'vol' ? p.v / 1.2 : p.v)).join(' ');
-  const col = param === 'vol' ? 'var(--trk-blue)' : 'var(--trk-amber)';
-  return '<svg class="auto-svg" data-ti="' + tr.id + '" data-param="' + param + '" viewBox="0 0 ' + W + ' 100" preserveAspectRatio="none">' +
-    (ae ? '<rect x="0" y="0" width="' + W + '" height="100" fill="transparent" data-auto-bg="1"></rect>' : '') +
-    (pts.length > 1 ? '<polyline points="' + line + '" fill="none" stroke="' + col + '" stroke-width="2" vector-effect="non-scaling-stroke"></polyline>' : '') +
-    pts.map((p, i) => '<circle data-pi="' + i + '" cx="' + (p.bar * BAR_W) + '" cy="' + y(param === 'vol' ? p.v / 1.2 : p.v) + '" r="4" fill="' + col + '" vector-effect="non-scaling-stroke" style="cursor:pointer"></circle>').join('') +
-    '</svg>';
+    inner + (c.kind === 'audio' ? fadeOverlay(c) + '<i class="fade-h in" title="Drag to fade in"></i><i class="fade-h out" title="Drag to fade out"></i>' : '') + '<span class="rz l"></span><span class="rz r"></span></div>';
 }
 
 function renderPlaylist(highlightId) {
@@ -90,29 +74,48 @@ function renderPlaylist(highlightId) {
     row.className = 'track-row ' + (tr.view === 'collapsed' ? 'collapsed' : tr.view === 'expanded' ? 'expanded' : '') + (tr.id === state.selected ? ' selected' : '');
     row.style.setProperty('--trk-color', tr.color);
     row.dataset.id = tr.id;
-    const ae = state.autoEdit && state.autoEdit.id === tr.id ? state.autoEdit.param : null;
+    const ae = null;
     const typeLbl = tr.type === 'synth' ? 'SYNTH' : tr.type === 'audio' ? 'AUDIO' : 'DRUM';
     row.innerHTML =
       '<div class="track-header">' +
-        '<div class="th-top"><span class="th-name" title="Double-click to rename"><span class="type-chip">' + typeLbl + '</span>' + tr.num + ' ' + esc(tr.name) + '</span>' +
+        '<div class="th-top"><button class="arm-btn' + (tr.arm ? ' on' : '') + '" data-act="arm" title="' + (tr.type === 'synth' ? 'Arm to record MIDI from your keyboard' : tr.type === 'audio' ? 'Arm to record your microphone or interface' : 'Arm to record pad hits') + '" aria-label="Record arm"></button>' +
+          (tr.lanes.length ? '<button class="lanes-tog' + (tr.lanesOpen === false ? '' : ' open') + '" data-act="lanes" title="Show or hide this track\'s automation" aria-label="Toggle automation">&#9656;</button>' : '') +
+          '<span class="th-name" title="Double-click to rename"><span class="type-chip">' + typeLbl + '</span>' + tr.num + ' ' + esc(tr.name) + '</span>' +
           '<div class="th-actions">' +
             '<button class="mini-btn mute' + (tr.muted ? ' active' : '') + '" data-act="mute" title="Mute">M</button>' +
             '<button class="mini-btn solo' + (tr.solo ? ' active' : '') + '" data-act="solo" title="Solo">S</button>' +
             '<button class="mini-btn fx' + (tr.fx ? ' active' : '') + '" data-act="fx" title="FX chain">FX</button>' +
-            '<button class="mini-btn auto' + (ae ? ' active' : '') + '" data-act="auto" title="Automation: volume, then pan">' + (ae === 'pan' ? 'A:P' : ae === 'vol' ? 'A:V' : 'A') + '</button>' +
+            '<button class="mini-btn auto' + (tr.lanes.length ? ' active' : '') + '" data-act="auto" title="Add automation (or right-click any knob)">A' + (tr.lanes.length ? '<small>' + tr.lanes.length + '</small>' : '') + '</button>' +
             '<button class="mini-btn" data-act="more" title="More">&#8942;</button>' +
           '</div></div>' +
-        '<div class="th-controls"><span>Vol</span><input type="range" min="0" max="1.2" step="0.01" value="' + tr.vol + '" data-act="vol" data-vol-for="' + tr.id + '" aria-label="Volume" />' +
+        '<div class="th-controls"><span>Vol</span><input type="range" min="0" max="1.2" step="0.01" value="' + tr.vol + '" data-act="vol" data-vol-for="' + tr.id + '" data-auto="' + autoAttr(tr.id, 'mix', 'vol') + '" aria-label="Volume" title="Right-click to automate" />' +
           '<span style="font-family:var(--font-mono);min-width:26px;" data-vol-lbl="' + tr.id + '">' + Math.round(tr.vol * 100) + '%</span></div>' +
       '</div>' +
       '<div class="track-lane' + (ae ? ' auto-edit' : '') + '" data-ti="' + tr.id + '">' +
         (state.sel && state.sel.trackIds.includes(tr.id) ? '<div class="range-hl" style="left:' + (state.sel.from * BAR_W) + 'px;width:' + ((state.sel.to - state.sel.from) * BAR_W) + 'px"></div>' : '') +
-        tr.clips.map((c, ci) => clipHtml(tr, c, ci, highlightId === tr.id)).join('') + autoSvg(tr) + '</div>';
+        tr.clips.map((c, ci) => clipHtml(tr, c, ci, highlightId === tr.id)).join('') + '</div>';
     wireTrackRow(row, tr);
     container.appendChild(row);
+    appendLaneRows(container, tr.id, tr);
   });
+  if (project.masterLanes.length) {
+    const mr = document.createElement('div');
+    mr.className = 'track-row master-row';
+    mr.innerHTML = '<div class="track-header"><div class="th-top"><button class="lanes-tog' + (project.masterLanesOpen === false ? '' : ' open') + '" data-act="lanes" aria-label="Toggle master automation">&#9656;</button><span class="th-name"><span class="type-chip">MASTER</span>Master automation</span></div></div><div class="track-lane"></div>';
+    mr.querySelector('[data-act="lanes"]').addEventListener('click', () => { project.masterLanesOpen = project.masterLanesOpen === false; renderPlaylist(); });
+    container.appendChild(mr);
+    appendLaneRows(container, 'master', 'master');
+  }
+  state.flashLane = null;
+  if (typeof syncZoomBar === 'function') requestAnimationFrame(syncZoomBar);
   drawWaves();
   renderRuler();
+}
+
+function appendLaneRows(container, ownerId, owner) {
+  const html = laneRowsHtml(ownerId, owner); if (!html) return;
+  const tmp = document.createElement('div'); tmp.innerHTML = html;
+  Array.from(tmp.children).forEach(r => { container.appendChild(r); wireLaneRow(r); });
 }
 
 function drawWaves() {
@@ -144,13 +147,10 @@ function wireTrackRow(row, tr) {
     if (act === 'mute') { commit(); tr.muted = !tr.muted; applyMixAll(); renderAll(); }
     else if (act === 'solo') { commit(); tr.solo = !tr.solo; applyMixAll(); renderAll(); }
     else if (act === 'fx') { openFxPanel(tr.id); }
-    else if (act === 'auto') {
-      const cur = state.autoEdit && state.autoEdit.id === tr.id ? state.autoEdit.param : null;
-      state.autoEdit = cur === null ? { id: tr.id, param: 'vol' } : cur === 'vol' ? { id: tr.id, param: 'pan' } : null;
-      if (state.autoEdit) { tr.view = 'expanded'; showToast('Click the lane to add ' + (state.autoEdit.param === 'vol' ? 'volume' : 'pan') + ' points. Click a point to remove it.'); }
-      renderPlaylist();
-    }
-    else if (act === 'more') openTrackMenu(tr, el);
+    else if (act === 'auto') { ev.stopPropagation(); openLaneMenu(tr, el); }
+    else if (act === 'lanes') { tr.lanesOpen = tr.lanesOpen === false; renderPlaylist(); }
+    else if (act === 'arm') { ev.stopPropagation(); toggleArm(tr); }
+    else if (act === 'more') { ev.stopPropagation(); openTrackMenu(tr, el); }
   });
   row.querySelector('.th-name').addEventListener('dblclick', () => renameTrack(tr));
   const vol = row.querySelector('[data-act="vol"]');
@@ -164,29 +164,10 @@ function wireTrackRow(row, tr) {
   const lane = row.querySelector('.track-lane');
   lane.addEventListener('pointerdown', ev => {
     if ((ev.target !== lane && !ev.target.classList.contains('range-hl')) || ev.button !== 0) return;
-    if (state.autoEdit && state.autoEdit.id === tr.id) return;
-    startMarquee(ev);
+    startLaneGesture(ev, tr, lane);
   });
   // Clips: select, drag, resize, split, delete
   lane.querySelectorAll('.pl-clip').forEach(el => wireClip(el, tr));
-  // Automation editing
-  const svg = lane.querySelector('.auto-svg');
-  if (svg && state.autoEdit && state.autoEdit.id === tr.id) {
-    svg.addEventListener('click', ev => {
-      const param = svg.dataset.param;
-      const circ = ev.target.closest('circle');
-      commit();
-      const sorted = tr.auto[param].slice().sort((a, b) => a.bar - b.bar);
-      if (circ) { sorted.splice(+circ.dataset.pi, 1); tr.auto[param] = sorted; }
-      else {
-        const r = lane.getBoundingClientRect();
-        const bar = Math.round(((ev.clientX - r.left) / BAR_W) * 4) / 4;
-        const v = clamp(1 - (ev.clientY - r.top) / r.height, 0, 1);
-        tr.auto[param] = sorted.filter(p => Math.abs(p.bar - bar) > 0.01).concat([{ bar, v: param === 'vol' ? v * 1.2 : v }]);
-      }
-      renderPlaylist();
-    });
-  }
   // Audio drops onto this lane
   lane.addEventListener('dragover', ev => { if (hasFiles(ev)) { ev.preventDefault(); lane.classList.add('lane-drop'); } });
   lane.addEventListener('dragleave', () => lane.classList.remove('lane-drop'));
@@ -194,11 +175,11 @@ function wireTrackRow(row, tr) {
     if (!hasFiles(ev)) return;
     ev.preventDefault(); ev.stopPropagation(); lane.classList.remove('lane-drop');
     const r = lane.getBoundingClientRect();
-    const bar = clamp(Math.floor((ev.clientX - r.left) / BAR_W), 0, TOTAL_BARS - 1);
+    const bar = clamp(snapBar((ev.clientX - r.left) / BAR_W, ev.altKey), 0, TOTAL_BARS - 1);
     importFiles(ev.dataTransfer.files, tr.type === 'audio' ? tr : null, bar);
   });
   lane.addEventListener('dblclick', ev => {
-    if (ev.target !== lane || tr.type === 'audio') return;
+    if (ev.target !== lane || tr.type === 'audio' || state.selClip) return;
     const r = lane.getBoundingClientRect();
     state.cursorBar = clamp(Math.floor((ev.clientX - r.left) / BAR_W), 0, TOTAL_BARS - 1);
     sendToTrack(tr);
@@ -209,6 +190,7 @@ function hasFiles(ev) { return ev.dataTransfer && Array.from(ev.dataTransfer.typ
 
 function wireClip(el, tr) {
   const ci = +el.dataset.ci;
+  wireClipExtras(el, tr);
   el.addEventListener('click', ev => {
     const b = ev.target.closest('[data-act]');
     if (!b) return;
@@ -217,7 +199,7 @@ function wireClip(el, tr) {
     else if (b.dataset.act === 'split') splitClip(tr, ci);
   });
   el.addEventListener('pointerdown', ev => {
-    if (ev.target.closest('[data-act]')) return;
+    if (ev.target.closest('[data-act]') || ev.target.classList.contains('fade-h') || ev.button !== 0) return;
     ev.preventDefault();
     const c = tr.clips[ci];
     const key = tr.id + '@' + c.start;
@@ -233,11 +215,12 @@ function wireClip(el, tr) {
     const mode = ev.target.classList.contains('r') ? 'r' : ev.target.classList.contains('l') ? 'l' : 'move';
     const sx = ev.clientX, orig = { start: c.start, len: c.len, offset: c.offset || 0 };
     let moved = false, dBars = 0, targetTrack = tr;
+    const minLen = c.kind === 'audio' ? 1 / 16 : 1 / project.beats;
     el.setPointerCapture(ev.pointerId);
     el.classList.add('dragging');
     const onMove = e2 => {
-      dBars = Math.round((e2.clientX - sx) / BAR_W);
-      if (dBars !== 0) moved = true;
+      dBars = snapDelta((e2.clientX - sx) / BAR_W, e2.altKey, c.kind !== 'audio');
+      if (Math.abs(e2.clientX - sx) > 3) moved = true;
       if (mode === 'move' && multi) {
         document.querySelectorAll('.pl-clip.selected').forEach(x => { x.style.transform = 'translateX(' + (dBars * BAR_W) + 'px)'; });
       } else if (mode === 'move') {
@@ -249,9 +232,9 @@ function wireClip(el, tr) {
           if (t2 && t2.type === 'audio') { targetTrack = t2; if (t2 !== tr) moved = true; }
         }
       } else if (mode === 'r') {
-        el.style.width = (Math.max(1, orig.len + dBars) * BAR_W - 2) + 'px';
+        el.style.width = (Math.max(minLen, orig.len + dBars) * BAR_W - 2) + 'px';
       } else {
-        const d = clamp(dBars, -orig.start, orig.len - 1);
+        const d = clamp(dBars, -orig.start, orig.len - minLen);
         el.style.left = ((orig.start + d) * BAR_W) + 'px'; el.style.width = ((orig.len - d) * BAR_W - 2) + 'px';
       }
     };
@@ -262,18 +245,21 @@ function wireClip(el, tr) {
       if (multi && mode === 'move') { moveSelection(dBars); return; }
       const next = Object.assign({}, c);
       if (mode === 'move') next.start = clamp(orig.start + dBars, 0, TOTAL_BARS - orig.len);
-      else if (mode === 'r') next.len = clamp(orig.len + dBars, 1, TOTAL_BARS - orig.start);
+      else if (mode === 'r') next.len = clamp(orig.len + dBars, minLen, TOTAL_BARS - orig.start);
       else {
-        const d = clamp(dBars, -orig.start, orig.len - 1);
+        const d = clamp(dBars, -orig.start, orig.len - minLen);
         next.start = orig.start + d; next.len = orig.len - d;
         next.offset = c.kind === 'audio' ? Math.max(0, orig.offset + (d >= 0 ? secondsBetween(orig.start, orig.start + d) : -secondsBetween(orig.start + d, orig.start))) : Math.max(0, orig.offset + d);
       }
       const others = (targetTrack === tr ? tr.clips.filter((_, i) => i !== ci) : targetTrack.clips);
-      const overlap = others.some(o => next.start < o.start + o.len && o.start < next.start + next.len);
+      const overlap = others.some(o => next.start < o.start + o.len - 1e-6 && o.start < next.start + next.len - 1e-6);
       if (overlap) { showToast('Clips cannot overlap on one track'); renderPlaylist(); return; }
       commit();
       if (targetTrack !== tr) { tr.clips.splice(ci, 1); targetTrack.clips.push(next); targetTrack.clips.sort((a, b) => a.start - b.start); state.selClip = null; }
-      else { tr.clips[ci] = next; tr.clips.sort((a, b) => a.start - b.start); state.selClip = { trackId: tr.id, index: tr.clips.indexOf(next) }; }
+      else {
+        if (mode === 'move') shiftLanePoints(tr, orig.start, orig.len, next.start - orig.start);
+        tr.clips[ci] = next; tr.clips.sort((a, b) => a.start - b.start); state.selClip = { trackId: tr.id, index: tr.clips.indexOf(next) };
+      }
       renderAll();
     };
     el.addEventListener('pointermove', onMove); el.addEventListener('pointerup', onUp); el.addEventListener('pointercancel', onUp);
@@ -304,9 +290,9 @@ function openTrackMenu(tr, anchor) {
   m.style.position = 'fixed';
   const r = anchor.getBoundingClientRect();
   m.style.top = (r.bottom + 4) + 'px'; m.style.left = Math.min(window.innerWidth - 230, r.left) + 'px'; m.style.right = 'auto';
-  const items = [['rename', 'Rename'], ['height', 'Change height'], ['dup', 'Duplicate track'], ['clearauto', 'Clear automation']];
+  const items = [['rename', 'Rename'], ['height', 'Change height'], ['dup', 'Duplicate track'], ['render', 'Render to audio track'], ['stem', 'Export this stem'], ['clearauto', 'Clear all automation']];
   if (tr.type === 'synth') items.unshift(['roll', 'Open piano roll']);
-  if (tr.type === 'audio') items.unshift(['arm', 'Record into this track']);
+  if (tr.type === 'audio') items.unshift(['arm', tr.arm ? 'Disarm recording' : 'Arm for recording']);
   items.push(['delete', 'Delete track']);
   m.innerHTML = items.map(([k, l]) => '<button data-k="' + k + '">' + l + '</button>').join('');
   m.addEventListener('click', ev => {
@@ -315,13 +301,15 @@ function openTrackMenu(tr, anchor) {
     if (k === 'rename') renameTrack(tr);
     else if (k === 'height') { tr.view = tr.view === 'normal' ? 'expanded' : tr.view === 'expanded' ? 'collapsed' : 'normal'; renderPlaylist(); }
     else if (k === 'dup') { commit(); const copy = normalizeProject({ tracks: [JSON.parse(JSON.stringify(tr))] }).tracks[0]; copy.id = uid('t'); copy.name = tr.name + ' copy'; copy.num = String(project.tracks.length + 1).padStart(2, '0'); project.tracks.push(copy); if (live) buildStrip(live.e, copy); renderAll(); }
-    else if (k === 'clearauto') { commit(); tr.auto = { vol: [], pan: [] }; applyMixAll(); renderPlaylist(); }
+    else if (k === 'clearauto') { commit(); tr.lanes = []; restoreAutomated(); renderPlaylist(); }
+    else if (k === 'render') renderTrackToAudio(tr);
+    else if (k === 'stem') exportStems([tr.id]);
     else if (k === 'roll') openPianoRoll(tr.id);
-    else if (k === 'arm') { state.selected = tr.id; armRecording(true); }
+    else if (k === 'arm') toggleArm(tr);
     else if (k === 'delete') { if (confirm('Delete ' + tr.name + '?')) { commit(); project.tracks = project.tracks.filter(t => t !== tr); if (live && live.e.strips[tr.id]) { disposeStrip(live.e.strips[tr.id]); delete live.e.strips[tr.id]; } renumber(); renderAll(); } }
   });
   document.body.appendChild(m);
-  setTimeout(() => document.addEventListener('click', function off(e) { if (!m.contains(e.target)) { m.remove(); document.removeEventListener('click', off); } }), 0);
+  setTimeout(() => document.addEventListener('pointerdown', function off(e) { if (!m.contains(e.target)) { m.remove(); document.removeEventListener('pointerdown', off); } }), 0);
 }
 function renumber() { project.tracks.forEach((t, i) => { t.num = String(i + 1).padStart(2, '0'); }); }
 
@@ -367,7 +355,7 @@ function addAudioToTimeline(sampleId) {
 ============================================================ */
 function rackTracks() { const f = $('crFilter').value; return project.tracks.filter(tr => tr.type !== 'audio' && (f === 'ALL' || tr.group === f)); }
 
-function miniKnob({ value, min, max, def, title, cls, onInput, onStart }) {
+function miniKnob({ value, min, max, def, title, cls, onInput, onStart, auto }) {
   const el = document.createElement('div');
   el.className = 'mk ' + (cls || ''); el.title = title;
   el.innerHTML = '<div class="mk-ind"></div>';
@@ -376,12 +364,14 @@ function miniKnob({ value, min, max, def, title, cls, onInput, onStart }) {
   const sync = () => { ind.style.transform = 'rotate(' + (-135 + ((v - min) / (max - min)) * 270) + 'deg)'; };
   sync();
   let dragging = false, sy = 0, sv = 0;
-  el.addEventListener('pointerdown', ev => { ev.stopPropagation(); dragging = true; sy = ev.clientY; sv = v; el.setPointerCapture(ev.pointerId); onStart && onStart(); });
+  if (auto) el.dataset.auto = auto;
+  el.addEventListener('pointerdown', ev => { if (ev.button !== 0) return; ev.stopPropagation(); dragging = true; sy = ev.clientY; sv = v; el.setPointerCapture(ev.pointerId); onStart && onStart(); });
   el.addEventListener('pointermove', ev => { if (!dragging) return; v = clamp(sv + ((sy - ev.clientY) / 110) * (max - min), min, max); sync(); onInput(v); });
   const end = () => { dragging = false; };
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
   el.addEventListener('dblclick', () => { onStart && onStart(); v = def; sync(); onInput(v); });
   el.addEventListener('wheel', ev => { ev.preventDefault(); v = clamp(v - ev.deltaY * 0.001 * (max - min), min, max); sync(); onInput(v); }, { passive: false });
+  el.setValue = x => { v = x; sync(); };
   return el;
 }
 
@@ -428,12 +418,12 @@ function renderChannelRack() {
       '<div class="bars-stepper"><button class="bars-step-btn" data-act="bar-dec" aria-label="Fewer bars">&minus;</button><span class="bars-readout">' + tr.bars + ' BARS</span><button class="bars-step-btn" data-act="bar-inc" aria-label="More bars">+</button></div>' +
       '<button class="send-trk-btn" data-act="send" title="Place ' + tr.bars + ' bars on the linked playlist track"><span>SEND TO TRK</span><span>&#10140;</span></button>' + grid;
     const knobs = row.querySelector('.cr-knobs');
-    knobs.appendChild(miniKnob({ value: tr.vol, min: 0, max: 1.2, def: 0.8, title: 'Volume (double-click to reset)', onStart: commit, onInput: v => {
+    knobs.appendChild(miniKnob({ value: tr.vol, min: 0, max: 1.2, def: 0.8, auto: autoAttr(tr.id, 'mix', 'vol'), title: 'Volume (double-click to reset, right-click to automate)', onStart: commit, onInput: v => {
       tr.vol = v; if (live) applyStripMix(live.e, tr);
       const s = document.querySelector('[data-vol-for="' + tr.id + '"]'); if (s) s.value = v;
       const l = document.querySelector('[data-vol-lbl="' + tr.id + '"]'); if (l) l.textContent = Math.round(v * 100) + '%';
     } }));
-    knobs.appendChild(miniKnob({ value: tr.pan, min: -1, max: 1, def: 0, cls: 'pan', title: 'Pan (double-click to centre)', onStart: commit, onInput: v => { tr.pan = Math.abs(v) < 0.05 ? 0 : v; if (live) applyStripMix(live.e, tr); } }));
+    knobs.appendChild(miniKnob({ value: tr.pan, min: -1, max: 1, def: 0, cls: 'pan', auto: autoAttr(tr.id, 'mix', 'pan'), title: 'Pan (double-click to centre, right-click to automate)', onStart: commit, onInput: v => { tr.pan = Math.abs(v) < 0.05 ? 0 : v; if (live) applyStripMix(live.e, tr); } }));
     row.addEventListener('click', ev => {
       const el = ev.target.closest('[data-act], .step-pad');
       if (!el) return;
@@ -442,7 +432,7 @@ function renderChannelRack() {
         commit();
         tr.steps[idx] = tr.steps[idx] ? 0 : 1;
         el.classList.toggle('active', !!tr.steps[idx]);
-        if (tr.steps[idx]) { const e = ensureAudio(); voice(e, tr.sound, 0.8, e.ctx.currentTime, stripDest(e, tr), pitchMult()); }
+        if (tr.steps[idx]) { const e = ensureAudio(); playDrum(e, tr, 0.8, e.ctx.currentTime, pitchMult()); }
         renderPlaylist(); return;
       }
       const act = el.dataset.act;
@@ -525,19 +515,27 @@ function renderPads() {
   });
 }
 const knobSyncers = [];
-function createKnob(container, { label, key, large = false, fmt = v => Math.round(v * 100) + '%' }) {
+function createKnob(container, { label, key, large = false, fmt = v => Math.round(v * 100) + '%', press }) {
   const el = document.createElement('div');
   el.className = 'knob-unit' + (large ? ' lg' : '');
+  el.dataset.auto = autoAttr('master', 'master', key);
+  if (press) { el.dataset.press = press; el.dataset.pressLabel = label + ' settings'; }
   el.innerHTML = '<div class="knob-dial"><div class="knob-indicator"></div></div><span class="knob-label">' + label + '</span><span class="knob-val"></span>';
   const ind = el.querySelector('.knob-indicator'), val = el.querySelector('.knob-val');
   const sync = () => { const v = project.master[key]; ind.style.transform = 'rotate(' + (-135 + v * 270) + 'deg)'; val.textContent = fmt(v); };
   knobSyncers.push(sync); sync();
   let dragging = false, sy = 0, sv = 0;
-  el.addEventListener('pointerdown', ev => { dragging = true; sy = ev.clientY; sv = project.master[key]; el.setPointerCapture(ev.pointerId); ensureAudio(); commit(); });
+  el.addEventListener('pointerdown', ev => { if (ev.button !== 0 || ev.target.closest('.knob-gear')) return; dragging = true; sy = ev.clientY; sv = project.master[key]; el.setPointerCapture(ev.pointerId); ensureAudio(); commit(); });
   el.addEventListener('pointermove', ev => { if (!dragging) return; project.master[key] = clamp(sv + (sy - ev.clientY) / 130, 0, 1); sync(); if (live) applyMaster(live.e); });
   const end = () => { dragging = false; };
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
   el.addEventListener('wheel', ev => { ev.preventDefault(); project.master[key] = clamp(project.master[key] - ev.deltaY * 0.001, 0, 1); sync(); if (live) applyMaster(live.e); markDirty(); }, { passive: false });
+  if (press) {
+    const g = document.createElement('button'); g.className = 'knob-gear'; g.title = label + ' settings'; g.setAttribute('aria-label', label + ' settings'); g.dataset.mfxOpen = '1';
+    g.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>';
+    g.addEventListener('click', ev => { ev.stopPropagation(); pressIn(el); });
+    el.appendChild(g);
+  }
   container.appendChild(el);
 }
 function renderKnobs() {
@@ -547,8 +545,8 @@ function renderKnobs() {
   createKnob(m, { label: 'Resonance', key: 'resonance' });
   createKnob(m, { label: 'Pitch', key: 'pitch', fmt: v => Math.round((v - 0.5) * 12) + ' st' });
   createKnob(fx, { label: 'EQ', key: 'eq' });
-  createKnob(fx, { label: 'Delay', key: 'delayMix' });
-  createKnob(fx, { label: 'Space', key: 'reverbMix' });
+  createKnob(fx, { label: 'Delay', key: 'delayMix', press: 'master-delay' });
+  createKnob(fx, { label: 'Space', key: 'reverbMix', press: 'master-space' });
   createKnob(fx, { label: 'Stereo', key: 'stereo', fmt: v => (Math.abs(v - 0.5) < 0.05 ? 'C' : v > 0.5 ? 'R' : 'L') });
 }
 
@@ -559,6 +557,7 @@ function updatePlayheadUI(follow) {
   const spb = stepsPerBar(), x = BAR_W * (state.bar + state.step / spb);
   $('playhead').style.left = 'calc(var(--head-w) + ' + x + 'px)';
   $('barReadout').textContent = 'Bar ' + (state.bar + 1) + ':' + (Math.floor(state.step / 4) + 1);
+  const tr = $('timeReadout'); if (tr) tr.textContent = fmtClock(secondsBetween(0, state.bar + state.step / spb));
   if (follow && state.mode === 'song') {
     const sc = $('timelineScroll'), hw = isMobile() ? 150 : 240, px = hw + x;
     if (px > sc.scrollLeft + sc.clientWidth - 60 || px < sc.scrollLeft + hw) sc.scrollLeft = Math.max(0, px - 300);
@@ -569,9 +568,9 @@ function updatePlayheadUI(follow) {
     const first = wide ? Math.min(state.barPage, project.patBars - 2) : state.barPage;
     document.querySelectorAll('.cr-row').forEach(row => {
       const tr = trackById(row.dataset.id); if (!tr) return;
-      const rel = relBarFor(tr, state.bar, state.mode); if (rel < 0) return;
-      const pb = rel % project.patBars;
-      const col = pb === first ? state.step : (wide && pb === first + 1 ? spb + state.step : -1);
+      const ps = relStepFor(tr, state.bar, state.step, state.mode); if (ps < 0) return;
+      const pb = Math.floor(ps / spb), st = ps % spb;
+      const col = pb === first ? st : (wide && pb === first + 1 ? spb + st : -1);
       if (col < 0) return;
       const pad = row.querySelector('.step-pad[data-step="' + col + '"]'); if (pad) pad.classList.add('playhead-col');
     });
@@ -670,6 +669,7 @@ function wireUI() {
   $('cursorDec').addEventListener('click', () => setCursor(state.cursorBar - 1));
   $('cursorInc').addEventListener('click', () => setCursor(state.cursorBar + 1));
   $('rulerBars').addEventListener('click', ev => { const r = $('rulerBars').getBoundingClientRect(); setCursor(Math.floor((ev.clientX - r.left) / BAR_W)); });
+  wireArrange();
 
   const rack = $('channelRackPanel');
   window.setRackOpen = open => {
@@ -683,9 +683,9 @@ function wireUI() {
   document.querySelectorAll('[data-drag]').forEach(h => makeDraggable($(h.dataset.drag), h));
 
   const menu = $('addMenu');
-  menu.innerHTML = ADD_CHANNEL_TYPES.map((t, i) => '<button data-i="' + i + '">' + t.label + '</button>').join('');
+  menu.innerHTML = ADD_KINDS.map((t, i) => '<button data-k="' + t.id + '"><b>' + t.label + '</b><small>' + t.sub + '</small></button>').join('');
   $('crAddChannelBtn').addEventListener('click', ev => { ev.stopPropagation(); menu.classList.toggle('open'); });
-  menu.addEventListener('click', ev => { const b = ev.target.closest('button'); if (!b) return; addLinkedTrack(ADD_CHANNEL_TYPES[+b.dataset.i]); menu.classList.remove('open'); });
+  menu.addEventListener('click', ev => { const b = ev.target.closest('button'); if (!b) return; menu.classList.remove('open'); addByKind(b.dataset.k, b); });
   $('sidebarAddTrack').addEventListener('click', ev => {
     ev.stopPropagation();
     const r = ev.currentTarget.getBoundingClientRect();
@@ -693,7 +693,7 @@ function wireUI() {
     menu.style.position = 'fixed'; menu.style.left = r.left + 'px'; menu.style.top = (r.bottom + 4) + 'px'; menu.style.bottom = 'auto';
     setTimeout(() => document.addEventListener('click', function off() { menu.style.position = ''; menu.style.left = ''; menu.style.top = ''; menu.style.bottom = ''; document.removeEventListener('click', off); }), 0);
   });
-  document.addEventListener('click', ev => { if (!ev.target.closest('.menu-wrap') && !ev.target.closest('.add-menu-wrap') && !ev.target.closest('#sidebarAddTrack')) document.querySelectorAll('.drop-menu.open, .pop-menu.open').forEach(m => m.classList.remove('open')); });
+  document.addEventListener('click', ev => { if (!ev.target.closest('.menu-wrap') && !ev.target.closest('.add-menu-wrap') && !ev.target.closest('#sidebarAddTrack')) document.querySelectorAll('.drop-menu.open:not(.ctx-menu), .pop-menu.open').forEach(m => m.classList.remove('open')); });
 
   $('importAudioBtn').addEventListener('click', () => $('audioFileInput').click());
   $('audioFileInput').addEventListener('change', ev => { importFiles(ev.target.files, null, state.cursorBar); ev.target.value = ''; });
@@ -773,7 +773,7 @@ function onKeyDown(ev) {
   if (isPanelOpen('rollPanel')) {
     if (k === 'z') { kbOctave = Math.max(1, kbOctave - 1); showToast('Octave ' + kbOctave); return; }
     if (k === 'x') { kbOctave = Math.min(7, kbOctave + 1); showToast('Octave ' + kbOctave); return; }
-    if (k in KEY_NOTES && !heldKeys.has(k)) { heldKeys.add(k); const m = 12 * (kbOctave + 1) + KEY_NOTES[k]; liveNoteOn(trackById(state.pianoTrack), m, 0.8); recordLiveNote(m); }
+    if (k in KEY_NOTES && !heldKeys.has(k)) { heldKeys.add(k); const m = 12 * (kbOctave + 1) + KEY_NOTES[k]; liveNoteOn(armedSynth() || trackById(state.pianoTrack), m, 0.8); recordLiveNote(m, 0.8); }
     return;
   }
   const pad = PAD_DEFS.find(p => p.key.toLowerCase() === k);
@@ -781,7 +781,7 @@ function onKeyDown(ev) {
 }
 function onKeyUp(ev) {
   const k = ev.key.toLowerCase();
-  if (heldKeys.has(k)) { heldKeys.delete(k); liveNoteOff(12 * (kbOctave + 1) + KEY_NOTES[k]); }
+  if (heldKeys.has(k)) { heldKeys.delete(k); liveNoteOff(12 * (kbOctave + 1) + KEY_NOTES[k]); recordLiveNoteOff(12 * (kbOctave + 1) + KEY_NOTES[k]); }
 }
 
 /* ---- Clipboard ---- */
@@ -837,16 +837,16 @@ function startMarquee(ev) {
       state.sel = null; state.selClip = null;
       setCursor(Math.floor(bar(x0))); renderPlaylist(); return;
     }
-    const from = Math.floor(bar(Math.min(x0, x1))), to = Math.max(from + 1, Math.ceil(bar(Math.max(x0, x1))));
+    const from = snapBar(bar(Math.min(x0, x1)), e2.altKey), to = Math.max(from + 1 / project.beats, snapBar(bar(Math.max(x0, x1)), e2.altKey));
     const top = Math.min(y0, y1) + cr.top, bottom = Math.max(y0, y1) + cr.top;
     const trackIds = [];
-    cont.querySelectorAll('.track-row').forEach(r => { const rr = r.getBoundingClientRect(); if (rr.bottom > top && rr.top < bottom) trackIds.push(r.dataset.id); });
+    cont.querySelectorAll('.track-row[data-id]').forEach(r => { const rr = r.getBoundingClientRect(); if (rr.bottom > top && rr.top < bottom) trackIds.push(r.dataset.id); });
     const keys = [];
     project.tracks.forEach(tr => { if (trackIds.includes(tr.id)) tr.clips.forEach(c => { if (c.start < to && c.start + c.len > from) keys.push(tr.id + '@' + c.start); }); });
     state.sel = { from, to, trackIds, keys }; state.selClip = null;
     if (trackIds.length) state.selected = trackIds[0];
-    setCursor(from); renderPlaylist();
-    showToast(keys.length ? keys.length + ' clip' + (keys.length > 1 ? 's' : '') + ' selected, bars ' + (from + 1) + ' to ' + to : 'Bars ' + (from + 1) + ' to ' + to + ' highlighted');
+    setCursor(Math.floor(from)); renderPlaylist();
+    showToast(keys.length ? keys.length + ' clip' + (keys.length > 1 ? 's' : '') + ' selected, bars ' + fmtBar(from) + ' to ' + fmtBar(to) : 'Bars ' + fmtBar(from) + ' to ' + fmtBar(to) + ' highlighted');
   };
   window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
 }
@@ -858,6 +858,9 @@ function moveSelection(d) {
   });
   if (!ok) { showToast('That move would overlap other clips'); renderPlaylist(); return; }
   commit();
+  const pts = new Set();
+  refs.forEach(({ tr, c }) => tr.lanes.forEach(l => l.points.forEach(p => { if (p.bar >= c.start - 1e-6 && p.bar < c.start + c.len - 1e-6) pts.add(p); })));
+  pts.forEach(p => { p.bar = clamp(p.bar + d, 0, TOTAL_BARS); });
   refs.forEach(({ tr, c }) => { c.start += d; tr.clips.sort((a, b) => a.start - b.start); });
   state.sel.from += d; state.sel.to += d; state.sel.keys = refs.map(({ tr, c }) => tr.id + '@' + c.start);
   state.selClip = null; renderAll();

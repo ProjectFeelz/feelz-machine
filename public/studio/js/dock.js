@@ -16,7 +16,7 @@ function currentDock() { return DOCK_TABS.find(dockVisible) || null; }
 function hideDockEl(t) { const el = $(t.el); if (t.id === 'rack') el.classList.add('hidden'); else el.classList.remove('open'); }
 function copyPos(from, to) {
   if (!from || !to || isMobile()) return;
-  ['left', 'top', 'transform'].forEach(k => { to.style[k] = from.style[k]; });
+  ['left', 'top', 'transform', 'width', 'height', 'maxHeight'].forEach(k => { to.style[k] = from.style[k]; });
 }
 function syncDockButtons() {
   const cur = currentDock();

@@ -73,6 +73,12 @@ Rules for the engine:
 - Steve designs the wallpaper, opens the drop in FM Studio, presses Face, then Edit face (admins only). He uploads the wallpaper to preview it, drags the controls into place, scrolls on a control to resize it, sets each control to knob, slider or toggle, and presses Copy face code. That code goes into the drop's `face`.
 - Without a layout, FM Studio lays the knobs out in neat rows in the FM style.
 
+### Face controls (FM Studio 0.5)
+- Kinds: `knob` (size 40 to 160), `slider` (w 96 to 480), `fader` (w 36 to 96, h 96 to 340), `toggle` (w and h), and the visual meters `meter`, `hmeter`, `vu` (they show sound, with `src: 'in'` or `'out'`, and need no `param`).
+- Everything snaps to the designer grid (8, 16 or 24 px). Use Edit face, drag and stretch, then Copy face code: it writes `x`, `y`, `size` or `w`/`h`, and `press`.
+- `press` makes a right-click on the control offer a deeper panel (another plugin on the track, the instrument, or the master Space or Delay).
+- Every control can be automated by right-clicking it. Instruments should implement `set(key, value, isAuto)` and `clearAuto()` so automation never overwrites the saved setting; effects just need `set(key, value)`.
+
 ## Testing
 
 1. Sandbox first: `node tools/fm-studio/drop-harness.js <clone-root> <drop-id> <out-dir>`. It renders real audio through the drop at the defaults, every preset and the min and max of every param, and fails on NaN, silence, clipping or clicks. It also screenshots the face. Fix everything it reports before deploying.

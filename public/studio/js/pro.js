@@ -24,11 +24,41 @@ async function loadPlans() {
   } catch (e) { planCache = {}; }
   return planCache;
 }
-const money = v => { const n = Number(v); return isFinite(n) && n > 0 ? '$' + (n % 1 ? n.toFixed(2) : n) : null; };
+/* Prices show in the visitor's own money, the same way the main Feelz Machine upgrade page
+   does it (same lookups, same remembered choice), with a switch back to dollars. */
+const CURRENCY_MAP = { ZA: { c: 'ZAR', s: 'R', l: 'en-ZA' }, NG: { c: 'NGN', s: '\u20A6', l: 'en-NG' }, GH: { c: 'GHS', s: 'GH\u20B5', l: 'en-GH' }, KE: { c: 'KES', s: 'KSh', l: 'en-KE' },
+  GB: { c: 'GBP', s: '\u00A3', l: 'en-GB' }, DE: { c: 'EUR', s: '\u20AC', l: 'de-DE' }, FR: { c: 'EUR', s: '\u20AC', l: 'fr-FR' }, AU: { c: 'AUD', s: 'A$', l: 'en-AU' }, CA: { c: 'CAD', s: 'C$', l: 'en-CA' } };
+const localMoney = { info: null, rate: 1, ready: false };
+async function detectCurrency() {
+  if (localMoney.ready) return;
+  localMoney.ready = true;
+  try {
+    const geo = await (await fetch('https://ipapi.co/json/')).json();
+    const info = CURRENCY_MAP[geo.country_code]; if (!info) return;
+    const rates = await (await fetch('https://api.exchangerate-api.com/v4/latest/USD')).json();
+    const rate = rates.rates && rates.rates[info.c];
+    if (rate > 0) { localMoney.info = info; localMoney.rate = rate; }
+  } catch (e) {}
+}
+function usingUsd() { try { return localStorage.getItem('fm_price_currency') === 'usd' || !localMoney.info; } catch (e) { return !localMoney.info; } }
+const money = v => {
+  const n = Number(v); if (!isFinite(n) || n <= 0) return null;
+  if (usingUsd()) return '$' + (n % 1 ? n.toFixed(2) : n);
+  const x = n * localMoney.rate, i = localMoney.info;
+  return i.s + (x < 10 ? x.toFixed(2) : Math.round(x).toLocaleString(i.l));
+};
+function currencyToggleHtml() {
+  if (!localMoney.info) return '';
+  const usd = usingUsd();
+  return '<div class="pp-cur"><button data-cur="local" class="' + (usd ? '' : 'on') + '">' + localMoney.info.c + '</button><button data-cur="usd" class="' + (usd ? 'on' : '') + '">USD</button>' +
+    '<span>' + (usd ? 'Prices in US dollars.' : 'Shown in ' + localMoney.info.c + ' for guidance. Checkout confirms the final amount.') + '</span></div>';
+}
 
 async function openUpgrade(kind, extra) {
   const k = PRO_HERO[kind] ? kind : 'general';
   const [title, sub] = PRO_HERO[k];
+  lastUpgradeArgs = [k, extra];
+  await Promise.race([detectCurrency(), new Promise(r => setTimeout(r, 1800))]);
   const plans = await loadPlans();
   const pro = plans.pro || {}, prem = plans.premium || {};
   const order = ['release', 'wav', 'file', 'storage'];
@@ -57,13 +87,17 @@ async function openUpgrade(kind, extra) {
       row('WAV export', no, yes, yes) +
       row('Project files on your device', no, yes, yes) +
       row('Your own sounds in the cloud', '100 MB', '2 GB', '10 GB') +
-    '</table></div>' +
+      row('Submit your sounds to the FM Studio library', no, yes, yes) +
+    '</table>' + currencyToggleHtml() + '</div>' +
     '<div class="pp-foot"><button class="pp-cta" data-checkout="pro">Go Pro</button><button class="pp-ghost" data-checkout="premium">Go Premium</button><button class="pp-ghost" data-close-pro="1">Keep making music</button></div>';
   $('proPage').classList.add('open');
 }
+let lastUpgradeArgs = ['general'];
 function wirePro() {
   $('proPage').addEventListener('click', ev => {
     if (ev.target.closest('[data-close-pro]') || ev.target === $('proPage')) { $('proPage').classList.remove('open'); return; }
+    const cur = ev.target.closest('[data-cur]');
+    if (cur) { try { localStorage.setItem('fm_price_currency', cur.dataset.cur); } catch (e) {} openUpgrade.apply(null, lastUpgradeArgs); return; }
     const c = ev.target.closest('[data-checkout]');
     if (!c) return;
     $('proPage').classList.remove('open');

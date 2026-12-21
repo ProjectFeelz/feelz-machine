@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="studio.css?v=4" />
+  <link rel="stylesheet" href="studio.css?v=5" />
 </head>
 <body>
   <div class="fm-gate" id="fmGate">
@@ -59,6 +59,7 @@
             </select>
             <span class="readout-val" id="barReadout">Bar 1:1</span>
           </div>
+          <div class="time-readout" title="Song time"><span class="readout-lbl">TIME</span><span class="readout-val" id="timeReadout">0:00.00</span></div>
           <div class="master-meter hide-sm" title="Master level"><div id="masterMeter"></div></div>
         </div>
         <button class="t-btn rec" id="btnRec" title="Arm recording" aria-label="Record"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="8"/></svg></button>
@@ -74,9 +75,8 @@
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           <span>Publish</span>
         </button>
-        <button class="icon-btn active hide-sm" id="rackToggleBtn" title="Channel Rack (F6)">CR</button>
-        <button class="icon-btn hide-sm" id="rollToggleBtn" title="Piano Roll (F7)">PR</button>
-        <button class="icon-btn hide-sm" id="mixerToggleBtn" title="Mixer (F9)">MX</button>
+        <button class="icon-btn tools-btn hide-sm" id="toolsBtn" title="Tools: Channel Rack (F6), Piano Roll (F7), Mixer (F9)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 3v18M12 3v18M18 3v18"/><rect x="3" y="12" width="6" height="4" rx="1" fill="currentColor"/><rect x="9" y="6" width="6" height="4" rx="1" fill="currentColor"/><rect x="15" y="14" width="6" height="4" rx="1" fill="currentColor"/></svg><span>Tools</span></button>
+        <span hidden><button id="rackToggleBtn"></button><button id="rollToggleBtn"></button><button id="mixerToggleBtn"></button></span>
         <button class="action-btn" id="buildsBtn" title="Build tracker">Builds</button>
         <div class="menu-wrap">
           <button class="action-btn" id="fileBtn">Project &#9662;</button>
@@ -90,12 +90,16 @@
             <button data-f="templates">Templates</button>
             <button data-f="tempo">Tempo changes</button>
             <button data-f="import">Import audio</button>
+            <button data-f="folder">Import or link a sample folder</button>
             <hr />
             <button data-f="export">Export WAV <span class="pro-tag">PRO</span></button>
+            <button data-f="stems">Export stems <span class="pro-tag">PRO</span></button>
             <button data-f="savefile">Save project file <span class="pro-tag">PRO</span></button>
             <button data-f="openfile">Open project file <span class="pro-tag">PRO</span></button>
             <hr />
             <button data-f="install" class="install-btn" id="installMenuBtn" hidden>Install FM Studio</button>
+            <button data-f="submit">Submit your sounds <span class="pro-tag">PRO</span></button>
+            <button data-f="gallery">Find plugins on Plugin Gallery</button>
             <button data-f="bug">Report a bug or idea</button>
             <button data-f="side">Move the Track Explorer</button>
             <button data-f="theme">Light / dark theme</button>
@@ -201,7 +205,9 @@
       <div class="fp-head" data-drag="rollPanel">
         <div class="ttl">Piano Roll <select class="cr-select" id="rollTrackSel" title="Track"></select> <select class="cr-select" id="rollInst" title="Instrument" hidden></select></div>
         <div class="ctl">
-          <button class="mini-btn" id="rollFaceBtn" title="Open the instrument face">Face</button>
+          <button class="mini-btn" id="rollFaceBtn" title="Open the instrument face with every control">Face</button>
+          <button class="mini-btn" id="rollOpenPreset" title="Open a saved sound">Sounds &#9662;</button>
+          <button class="mini-btn" id="rollSavePreset" title="Save this sound as a preset">Save sound</button>
           <select class="cr-select" id="rollPreset" title="Synth preset" hidden></select>
           <select class="cr-select" id="rollWave" title="Wave" hidden><option>sine</option><option>triangle</option><option>sawtooth</option><option>square</option></select>
           <span id="rollSynthCtl" style="display:contents">
@@ -228,7 +234,7 @@
         <div class="ttl">Mixer</div>
         <div class="ctl"><button class="mini-btn" data-close-panel="mixerPanel" aria-label="Close">&#10005;</button></div>
       </div>
-      <div class="fp-body"><div class="mixer-strips" id="mixerStrips"></div></div>
+      <div class="fp-body mixer-body"><div class="mixer-main"><div class="mixer-strips" id="mixerStrips"></div><aside class="mixer-side" id="mixerSide"></aside></div><div class="mixer-drawers" id="mixerDrawers"></div></div>
     </section>
 
     <!-- ==================== PLUGIN FACE ==================== -->
@@ -241,14 +247,22 @@
         </div>
       </div>
       <div class="face-tools" id="faceEditTools" hidden>
-        <button class="mini-btn" id="faceWallBtn">Upload wallpaper (1440 x 840)</button>
-        <input type="file" id="faceWallInput" accept="image/png,image/jpeg,image/webp" hidden />
-        <select class="cr-select" id="faceCtlKind" disabled><option value="knob">Knob</option><option value="slider">Slider</option><option value="toggle">Toggle</option></select>
-        <input id="faceCtlLabel" placeholder="Label" maxlength="16" disabled />
-        <button class="mini-btn" id="faceGuideBtn">Guides</button>
-        <button class="mini-btn" id="faceResetBtn">Auto layout</button>
-        <button class="action-btn primary" id="faceCopyBtn">Copy face code</button>
-        <span class="fx-note">Drag controls to move them. Scroll on a control to resize it.</span>
+        <div class="pal" id="facePalette" aria-label="Control types"></div>
+        <div class="face-tools-row">
+          <button class="mini-btn" id="faceWallBtn">Upload wallpaper (1440 x 840)</button>
+          <input type="file" id="faceWallInput" accept="image/png,image/jpeg,image/webp" hidden />
+          <select class="cr-select" id="faceCtlKind" disabled></select>
+          <input id="faceCtlLabel" placeholder="Label" maxlength="16" disabled />
+          <label class="fx-note">Press-in opens <select class="cr-select" id="facePress" disabled></select></label>
+          <select class="cr-select" id="faceMeterSrc" hidden><option value="out">Meter: OUT</option><option value="in">Meter: IN</option></select>
+          <button class="mini-btn" id="faceAddMeterBtn">+ Meter</button>
+          <button class="mini-btn" id="faceRemoveBtn" hidden>Remove meter</button>
+          <label class="fx-note">Grid <select class="cr-select" id="faceGridSel"><option value="8">8 px</option><option value="16" selected>16 px</option><option value="24">24 px</option><option value="0">Off</option></select></label>
+          <button class="mini-btn" id="faceGuideBtn">Guides</button>
+          <button class="mini-btn" id="faceResetBtn">Auto layout</button>
+          <button class="action-btn primary" id="faceCopyBtn">Copy face code</button>
+        </div>
+        <span class="fx-note">Drag to move, drag the corner to resize, everything snaps to the grid. Arrow keys nudge. Right-click a control to automate it or open its press-in panel.</span>
       </div>
       <div class="fp-body" id="faceHost" style="padding:12px;display:flex;justify-content:center;"></div>
     </section>
@@ -312,6 +326,7 @@
         <button class="publish-option" id="pubShare"><b>Share link</b><span>Free</span></button>
         <button class="publish-option" id="pubWav"><b>WAV file</b><span class="pro-tag">PRO</span></button>
         <button class="publish-option" id="pubFile"><b>Project file</b><span class="pro-tag">PRO</span></button>
+        <button class="publish-option" id="pubStems"><b>Stems</b><span class="pro-tag">PRO</span></button>
       </div>
       <input type="hidden" id="pubBpm" value="124" />
     </div>
@@ -404,15 +419,25 @@
   <div class="toast" id="toast"></div>
 
   <script src="/run/vendor/supabase-2.45.4/supabase.js"></script>
-  <script src="js/core.js?v=4"></script>
-  <script src="js/engine.js?v=4"></script>
-  <script src="js/ui.js?v=4"></script>
-  <script src="js/panels.js?v=4"></script>
-  <script src="js/dock.js?v=4"></script>
-  <script src="js/faces.js?v=4"></script>
-  <script src="js/library.js?v=4"></script>
-  <script src="js/tracker.js?v=4"></script>
-  <script src="js/pro.js?v=4"></script>
-  <script src="js/cloud.js?v=4"></script>
+  <script src="js/core.js?v=5"></script>
+  <script src="js/engine.js?v=5"></script>
+  <script src="js/masterfx.js?v=5"></script>
+  <script src="js/automation.js?v=5"></script>
+  <script src="js/ui.js?v=5"></script>
+  <script src="js/arrange.js?v=5"></script>
+  <script src="js/panels.js?v=5"></script>
+  <script src="js/mixer.js?v=5"></script>
+  <script src="js/dock.js?v=5"></script>
+  <script src="js/faces.js?v=5"></script>
+  <script src="js/sampler.js?v=5"></script>
+  <script src="js/localfiles.js?v=5"></script>
+  <script src="js/library.js?v=5"></script>
+  <script src="js/stems.js?v=5"></script>
+  <script src="js/submit.js?v=5"></script>
+  <script src="js/resize.js?v=5"></script>
+  <script src="js/perf.js?v=5"></script>
+  <script src="js/tracker.js?v=5"></script>
+  <script src="js/pro.js?v=5"></script>
+  <script src="js/cloud.js?v=5"></script>
 </body>
 </html>

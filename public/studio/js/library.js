@@ -148,7 +148,12 @@ function explorerTree() {
   const byFolder = (list, key) => { const m = {}; list.forEach(x => { (m[x[key]] = m[x[key]] || []).push(x); }); return m; };
   const sf = byFolder(SOUND_LIBRARY, 'folder'), lf = byFolder(LOOP_LIBRARY, 'folder'), mf = byFolder(mySounds.list, 'folder');
   const drops = FMStudio.listPlugins().filter(p => p.category === 'Stream Drops').map(p => ({ kind: 'plugin', p })).concat(FMStudio.listInstruments().filter(i => i.category === 'Stream Drops').map(i => ({ kind: 'inst', i })));
+  const packs = PACKS.list.map(pk => ({ id: 'pack:' + pk.id, label: pk.name, pack: pk, items: pk.presets.map(pr => ({ kind: 'preset', pk, pr })) }));
+  const pcNodes = localNodes();
   return [
+    { id: 'Sound Packs', pill: 'SOUNDS', children: packs, packs: true, empty: 'Loading packs...' },
+    { id: 'Community Packs', pill: 'SOUNDS', children: COMMUNITY.packs.map(pk => ({ id: 'cpack:' + pk.id, label: pk.title, pack: { name: pk.title, by: pk.author_name || 'Producer', color: '#8AA82C', coverUrl: COMMUNITY.urls[pk.cover_path] }, items: pk.fm_studio_pack_sounds.map(snd => ({ kind: 'comm', s: snd, pk })) })), empty: 'Approved producer packs show up here. Pro producers can submit theirs from the Project menu.' },
+    { id: 'On this PC', pill: 'MINE', pc: true, children: pcNodes.map(n => ({ id: n.id, label: n.label, root: n.root, sub: n.children })) },
     { id: 'Sounds', pill: 'SOUNDS', children: Object.keys(sf).map(f => ({ id: f, items: sf[f].map(s => ({ kind: 'sound', s })) })) },
     { id: 'Loops', pill: 'LOOPS', note: 'Loops play at your BPM', children: Object.keys(lf).map(f => ({ id: f, items: lf[f].map(l => ({ kind: 'loop', l })) })) },
     { id: 'My Sounds', pill: 'MINE', mine: true, children: ['My One-Shots', 'My Loops'].filter(f => mf[f]).map(f => ({ id: f, items: mf[f].map(s => ({ kind: 'mine', s })) })) },
@@ -160,6 +165,9 @@ function explorerTree() {
   ];
 }
 function itemText(it) {
+  if (it.kind === 'preset') return [it.pr.name, it.pk.kind === 'synth' ? 'FM Synth sound' : 'FM Sampler instrument'];
+  if (it.kind === 'local') return [it.f.name, it.f.folder];
+  if (it.kind === 'comm') return [it.s.name, (it.pk.author_name || 'Producer') + ' \u2022 ' + it.s.folder];
   if (it.kind === 'sound') return [it.s.name, it.s.meta];
   if (it.kind === 'loop') return [it.l.name, it.l.bars + ' bars'];
   if (it.kind === 'mine') return [it.s.name, fmtTime(it.s.duration || 0) + ' \u2022 ' + mb(it.s.bytes || 0)];
@@ -169,22 +177,44 @@ function itemText(it) {
   return [it.c.name, it.c.steps.length + ' steps' + (it.c.author ? ' \u2022 ' + it.c.author : '')];
 }
 function itemActions(it) {
+  if (it.kind === 'preset') return '<button class="xa" data-x="preset" title="Add a track with this instrument">+TRK</button>';
+  if (it.kind === 'local' || it.kind === 'comm') return '<button class="xa" data-x="chan" title="Load into a channel">+CH</button><button class="xa" data-x="trk" title="Add to the playlist at the cursor">+TRK</button>';
   if (it.kind === 'sound') return '<button class="xa" data-x="chan" title="Add as a channel">+CH</button>';
   if (it.kind === 'loop' || it.kind === 'audio') return '<button class="xa" data-x="trk" title="Add to the playlist at the cursor">+TRK</button>';
-  if (it.kind === 'mine') return '<button class="xa" data-x="trk" title="Add to the playlist at the cursor">+TRK</button><button class="xa" data-x="del" title="Delete">&#10005;</button>';
+  if (it.kind === 'mine') return '<button class="xa" data-x="chan" title="Load into a channel">+CH</button><button class="xa" data-x="trk" title="Add to the playlist at the cursor">+TRK</button><button class="xa" data-x="del" title="Delete">&#10005;</button>';
   if (it.kind === 'inst') return '<button class="xa" data-x="inst" title="Add a track with this instrument">+TRK</button>';
   return '<button class="xa" data-x="fx" title="Add to the selected track">+FX</button>';
 }
 async function itemPrimary(it, row) {
   row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 240);
   if (it.kind === 'sound') firePad(it.s.sound);
+  else if (it.kind === 'preset') previewPackPreset(it.pk, it.pr);
+  else if (it.kind === 'local') previewLocal(it);
+  else if (it.kind === 'comm') { try { previewBuffer(await decodeToBuffer(await (await communityBlob(it.s)).arrayBuffer())); } catch (e) { showToast('That sound could not play'); } }
   else if (it.kind === 'loop') { showToast('Previewing ' + it.l.name); previewBuffer(await renderLoop(it.l)); }
   else if (it.kind === 'mine') previewMySound(it.s);
   else if (it.kind === 'audio' && runtime.buffers[it.id]) previewBuffer(runtime.buffers[it.id]);
   else if (it.kind === 'plugin' || it.kind === 'chain' || it.kind === 'inst') itemAction(it, it.kind === 'inst' ? 'inst' : 'fx');
 }
-function itemAction(it, x) {
-  if (x === 'chan') addLinkedTrack({ label: it.s.name, sound: it.s.sound, group: SOUND_GROUP[it.s.folder] || 'Drums' });
+async function itemAction(it, x) {
+  if (x === 'preset') { addPackPresetTrack(it.pk, it.pr); return; }
+  if (x === 'chan') {
+    // A channel waiting for a sound (from Add Channel > Sample) takes it; otherwise a new channel is made.
+    let target = state.loadInto && trackById(state.loadInto);
+    if (it.kind === 'sound') {
+      if (target) { commit(); target.sound = it.s.sound; target.sample = null; target.name = it.s.name.slice(0, 24); state.loadInto = null; renderAll(); firePad(it.s.sound); return; }
+      addLinkedTrack({ label: it.s.name, sound: it.s.sound, group: SOUND_GROUP[it.s.folder] || 'Drums' }); return;
+    }
+    try {
+      const id = it.kind === 'local' ? await localSampleId(it) : it.kind === 'comm' ? await addSampleFromBlob(await communityBlob(it.s), it.s.name) : await addSampleFromBlob(await mySoundBlob(it.s), it.s.name);
+      if (it.kind === 'mine') project.samples[id].path = it.s.path;
+      if (!target) { addLinkedTrack({ label: 'Sample', sound: null, group: 'Drums' }); target = trackById(state.selected); target.steps = mkSteps([1]); }
+      loadIntoChannel(target, id, (it.f || it.s).name);
+    } catch (e) { showToast('That sound could not be loaded'); }
+    return;
+  }
+  if (x === 'trk' && it.kind === 'comm') { try { addAudioToTimeline(await addSampleFromBlob(await communityBlob(it.s), it.s.name)); } catch (e) { showToast('That sound could not be added'); } return; }
+  if (x === 'trk' && it.kind === 'local') { try { const id = await localSampleId(it); addAudioToTimeline(id); } catch (e) { showToast('That file could not be read'); } return; }
   else if (x === 'trk' && it.kind === 'loop') addLoopToTimeline(it.l);
   else if (x === 'trk' && it.kind === 'mine') addMySound(it.s);
   else if (x === 'trk' && it.kind === 'audio') addAudioToTimeline(it.id);
@@ -219,15 +249,28 @@ function renderSamples() {
       inner += '<div class="mine-bar" style="margin-left:10px"><button class="add-track-btn" data-upload="1">+ Upload sounds</button>' +
         (st ? '<div class="sample-meta">' + mb(st.used || 0) + ' of ' + mb(st.total) + ' used \u2022 files up to ' + mb(st.file) + (state.access.pro ? '' : ' \u2022 <a href="#" data-more="1">More with Pro</a>') + '</div><div class="tier-bar"><div style="width:' + Math.min(100, (st.used || 0) / st.total * 100) + '%"></div></div>' : '<div class="sample-meta">' + (state.access.signed_in ? 'Loading...' : 'Sign in to keep your own sounds') + '</div>') + '</div>';
     }
-    if (node.children) node.children.forEach(ch => {
+    if (node.pc) {
+      inner += '<div class="mine-bar" style="margin-left:10px"><button class="add-track-btn" data-link="1">' + (LOCAL.canLink ? '+ Link a folder on this PC' : '+ Import a folder') + '</button><div class="sample-meta">' + (LOCAL.canLink ? 'Sounds stay on your PC and load only when used.' : 'This browser imports the folder into the project.') + '</div></div>';
+      node.children.forEach(ch => {
+        const r = ch.root, o = q || openFolders.has(ch.id);
+        let sub = '';
+        if (!r.ok) sub = '<div class="list-empty" style="margin-left:20px"><button class="xa" data-reconnect="' + r.id + '">Allow access again</button></div>';
+        else ch.sub.forEach(g => { const gi = itemsHtml(g.items, 3); if (q && !gi) return; const go = q || openFolders.has(g.id); sub += '<button class="folder sub" style="margin-left:20px" data-f="' + esc(g.id) + '"><span>' + (go ? '&#9662;' : '&#9656;') + ' ' + esc(g.label) + '</span><span>' + g.items.length + '</span></button>' + (go ? gi : ''); });
+        if (q && !sub) return;
+        inner += '<button class="folder sub" data-f="' + esc(ch.id) + '"><span>' + (o ? '&#9662;' : '&#9656;') + ' ' + esc(ch.label) + '</span><span><span class="xa" role="button" data-unlink="' + r.id + '" title="Unlink this folder">&#10005;</span></span></button>' + (o ? sub : '');
+      });
+    } else if (node.children) node.children.forEach(ch => {
       const sub = itemsHtml(ch.items, 2); if (q && !sub) return;
       const o = q || openFolders.has(ch.id);
-      inner += '<button class="folder sub" data-f="' + esc(ch.id) + '"><span>' + (o ? '&#9662;' : '&#9656;') + ' ' + esc(ch.id) + '</span><span>' + ch.items.length + '</span></button>' + (o ? sub : '');
+      const cu = ch.pack && (ch.pack.coverUrl || (ch.pack.cover ? 'library/' + ch.pack.dir + '/' + ch.pack.cover : ''));
+      const cover = ch.pack ? '<span class="pack-cov" style="--pc:' + (ch.pack.color || '#8AA82C') + (cu ? ';background-image:url(\'' + cu.replace(/'/g, '%27') + '\')' : '') + '">' + (cu ? '' : esc(ch.pack.name.slice(0, 2).toUpperCase())) + '</span>' : '';
+      inner += '<button class="folder sub' + (ch.pack ? ' pack' : '') + '" data-f="' + esc(ch.id) + '"><span>' + cover + (o ? '&#9662;' : '&#9656;') + ' ' + esc(ch.label || ch.id) + (ch.pack ? '<em>' + esc(ch.pack.by || '') + '</em>' : '') + '</span><span>' + ch.items.length + '</span></button>' + (o ? sub : '');
     });
     if (node.items) { const sub = itemsHtml(node.items, 1); inner += sub || (!q && node.empty ? '<div class="list-empty" style="margin-left:10px">' + esc(node.empty) + '</div>' : ''); }
     if (q && !inner) return;
     if (node.id === 'Project Audio' && !node.items.length) return;
-    const total = node.children ? node.children.reduce((a, c) => a + c.items.length, 0) : node.items.length;
+    const total = node.pc ? node.children.reduce((a, c) => a + c.sub.reduce((x, g) => x + g.items.length, 0), 0) : node.children ? node.children.reduce((a, c) => a + c.items.length, 0) : node.items.length;
+    if (node.pc && !LOCAL.canLink && !node.children.length && pill === 'ALL' && !q) { html += '<button class="folder" data-link="1"><span>&#9656; ' + esc(node.id) + '</span><span>+</span></button>'; return; }
     html += '<button class="folder" data-f="' + esc(node.id) + '"><span>' + (open ? '&#9662;' : '&#9656;') + ' ' + esc(node.id) + (node.note && open ? ' <em>' + esc(node.note) + '</em>' : '') + '</span><span>' + total + '</span></button>' + (open ? inner : '');
   });
   $('sampleCount').textContent = count;
@@ -238,8 +281,11 @@ function wireExplorer() {
   const list = $('sampleList');
   list.addEventListener('click', ev => {
     const f = ev.target.closest('.folder');
-    if (f) { const id = f.dataset.f; if (openFolders.has(id)) openFolders.delete(id); else openFolders.add(id); renderSamples(); return; }
+    if (f && !ev.target.closest('[data-unlink],[data-link]')) { const id = f.dataset.f; if (openFolders.has(id)) openFolders.delete(id); else openFolders.add(id); renderSamples(); return; }
     if (ev.target.closest('[data-upload]')) { $('soundFileInput').click(); return; }
+    if (ev.target.closest('[data-link]')) { linkFolder(); return; }
+    const rc = ev.target.closest('[data-reconnect]'); if (rc) { const r = LOCAL.roots.find(x => x.id === rc.dataset.reconnect); if (r) reconnectRoot(r); return; }
+    const ul = ev.target.closest('[data-unlink]'); if (ul) { ev.stopPropagation(); const r = LOCAL.roots.find(x => x.id === ul.dataset.unlink); if (r && confirm('Unlink ' + r.handle.name + '? Nothing on your PC is deleted.')) unlinkRoot(r); return; }
     if (ev.target.closest('[data-more]')) { ev.preventDefault(); openUpgrade('storage'); return; }
     const row = ev.target.closest('.xi'); if (!row) return;
     const it = itemRefs[row.dataset.k]; if (!it) return;

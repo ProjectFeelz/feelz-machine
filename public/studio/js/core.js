@@ -21,7 +21,7 @@ const FM_CONFIG = {
    1440 x 840 (2x) in Canva. The top 56 px (112 at 2x) is the name and preset bar. */
 const FACE_W = 720, FACE_H = 420, FACE_TOP = 56;
 const TOTAL_BARS = 64;
-const BAR_W = 40;
+let BAR_W = 40; // pixels per bar, changed by the zoom bar
 const MAX_STEPS = 256;
 const BAR_OPTIONS = [4, 8, 16, 32];
 const TRACK_COLORS = ['#00E5FF', '#A855F7', '#8AA82C', '#FF9F0A', '#3B82F6'];
@@ -99,7 +99,7 @@ const disposeAll = nodes => nodes.forEach(n => { try { n.disconnect(); } catch (
 
 /* ---- Built-in plugins ---- */
 FMStudio.registerPlugin({
-  id: 'drive', name: 'Soft Drive', category: 'Plugins',
+  id: 'drive', type: 'Saturation', name: 'Soft Drive', category: 'Plugins',
   params: [{ key: 'drive', label: 'Drive', min: 0, max: 1, def: 0.35 }],
   create(ctx, p) {
     const input = ctx.createGain(), shaper = ctx.createWaveShaper(), output = ctx.createGain();
@@ -137,7 +137,7 @@ class FMCrush extends AudioWorkletProcessor {
 registerProcessor('fm-crush', FMCrush);`;
 let crushUrl = null;
 FMStudio.registerPlugin({
-  id: 'bitcrush', name: 'Bit Crusher', category: 'Plugins',
+  id: 'bitcrush', type: 'Lo-Fi', name: 'Bit Crusher', category: 'Plugins',
   params: [
     { key: 'bits', label: 'Bits', min: 1, max: 16, def: 6, fmt: v => Math.round(v) + ' bit' },
     { key: 'rate', label: 'Crush', min: 0, max: 1, def: 0.4, fmt: v => Math.round(44100 / Math.max(1, Math.round(1 + v * v * 39))) + ' Hz' },
@@ -156,27 +156,41 @@ FMStudio.registerPlugin({
 });
 
 FMStudio.registerPlugin({
-  id: 'tape-delay', name: 'Tape Delay', category: 'Plugins',
+  id: 'tape-delay', name: 'FM Delay', category: 'Plugins', type: 'Delay',
   params: [
-    { key: 'time', label: 'Time', min: 0.05, max: 0.8, def: 0.28, fmt: v => Math.round(v * 1000) + ' ms' },
-    { key: 'feedback', label: 'Feedback', min: 0, max: 0.85, def: 0.35 },
+    { key: 'sync', label: 'Sync', min: 0, max: 1, def: 1, kind: 'toggle', fmt: v => v >= 0.5 ? 'Tempo' : 'Free' },
+    { key: 'div', label: 'Note', min: 0, max: 6, def: 2, fmt: v => ['1/16', '1/8', '1/8 dotted', '1/4', '1/4 dotted', '1/2', '1 bar'][Math.round(v)] },
+    { key: 'time', label: 'Free Time', min: 0.02, max: 2, def: 0.28, fmt: v => Math.round(v * 1000) + ' ms' },
+    { key: 'feedback', label: 'Feedback', min: 0, max: 0.92, def: 0.35 },
+    { key: 'ping', label: 'Ping-pong', min: 0, max: 1, def: 0 },
+    { key: 'tone', label: 'Tone', min: 0, max: 1, def: 0.5 },
     { key: 'mix', label: 'Mix', min: 0, max: 1, def: 0.3 }
   ],
   create(ctx, p) {
+    p = Object.assign({ sync: 1, div: 2, ping: 0, tone: 0.5 }, p);
     const input = ctx.createGain(), output = ctx.createGain(), dry = ctx.createGain(), wet = ctx.createGain();
-    const delay = ctx.createDelay(1), fb = ctx.createGain(), tone = ctx.createBiquadFilter();
-    tone.type = 'lowpass'; tone.frequency.value = 3200;
-    delay.delayTime.value = p.time; fb.gain.value = p.feedback; wet.gain.value = p.mix;
+    const dL = ctx.createDelay(4), dR = ctx.createDelay(4), fLL = ctx.createGain(), fRR = ctx.createGain(), fLR = ctx.createGain(), fRL = ctx.createGain(), inR = ctx.createGain();
+    const tone = ctx.createBiquadFilter(), merge = ctx.createChannelMerger(2);
+    tone.type = 'lowpass';
     input.connect(dry).connect(output);
-    input.connect(delay); delay.connect(tone); tone.connect(fb); fb.connect(delay); tone.connect(wet).connect(output);
-    return { input, output,
-      set(k, v) { if (k === 'time') delay.delayTime.value = v; if (k === 'feedback') fb.gain.value = v; if (k === 'mix') wet.gain.value = v; },
-      dispose() { disposeAll([input, output, dry, wet, delay, fb, tone]); } };
+    input.connect(dL); input.connect(inR).connect(dR);
+    dL.connect(fLL).connect(dL); dR.connect(fRR).connect(dR); dL.connect(fLR).connect(dR); dR.connect(fRL).connect(dL);
+    dL.connect(merge, 0, 0); dR.connect(merge, 0, 1); merge.connect(tone).connect(wet).connect(output);
+    const divs = [0.25, 0.5, 0.75, 1, 1.5, 2, 4];
+    const apply = () => {
+      const t = p.sync >= 0.5 ? Math.min(3.9, 60 / (project ? project.bpm : 120) * divs[clamp(Math.round(p.div), 0, 6)]) : p.time;
+      dL.delayTime.value = t; dR.delayTime.value = t;
+      fLL.gain.value = fRR.gain.value = p.feedback * (1 - p.ping); fLR.gain.value = fRL.gain.value = p.feedback * p.ping; inR.gain.value = 1 - p.ping;
+      tone.frequency.value = 600 + Math.pow(p.tone, 2) * 15000; wet.gain.value = p.mix; dry.gain.value = 1;
+    };
+    apply();
+    return { input, output, set(k, v) { p[k] = v; apply(); },
+      dispose() { disposeAll([input, output, dry, wet, dL, dR, fLL, fRR, fLR, fRL, inR, tone, merge]); } };
   }
 });
 
 FMStudio.registerPlugin({
-  id: 'eq3', name: 'Basic EQ', category: 'Plugins',
+  id: 'eq3', type: 'EQ', name: 'Basic EQ', category: 'Plugins',
   params: [
     { key: 'low', label: 'Low (120 Hz)', min: -12, max: 12, def: 0, fmt: v => v.toFixed(1) + ' dB' },
     { key: 'mid', label: 'Mid', min: -12, max: 12, def: 0, fmt: v => v.toFixed(1) + ' dB' },
@@ -198,7 +212,7 @@ FMStudio.registerPlugin({
 });
 
 FMStudio.registerPlugin({
-  id: 'comp', name: 'Basic Comp', category: 'Plugins',
+  id: 'comp', type: 'Dynamics', name: 'Basic Comp', category: 'Plugins',
   params: [
     { key: 'threshold', label: 'Threshold', min: -50, max: 0, def: -18, fmt: v => Math.round(v) + ' dB' },
     { key: 'ratio', label: 'Ratio', min: 1, max: 20, def: 4, fmt: v => v.toFixed(1) + ':1' },
@@ -224,23 +238,33 @@ function makeImpulse(ctx, secs, decay) {
 }
 
 FMStudio.registerPlugin({
-  id: 'reverb', name: 'Basic Reverb', category: 'Plugins',
+  id: 'reverb', name: 'FM Space', category: 'Plugins', type: 'Reverb',
   params: [
-    { key: 'size', label: 'Size', min: 0.3, max: 4, def: 1.4, fmt: v => v.toFixed(1) + ' s' },
-    { key: 'mix', label: 'Mix', min: 0, max: 1, def: 0.25 }
+    { key: 'size', label: 'Room Size', min: 0.3, max: 6, def: 1.4, fmt: v => v.toFixed(1) + ' s' },
+    { key: 'damping', label: 'Damping', min: 0, max: 1, def: 0.4 },
+    { key: 'predelay', label: 'Pre-delay', min: 0, max: 0.2, def: 0.015, fmt: v => Math.round(v * 1000) + ' ms' },
+    { key: 'width', label: 'Width', min: 0, max: 1, def: 1 },
+    { key: 'lowcut', label: 'Low Cut', min: 20, max: 800, def: 150, fmt: v => Math.round(v) + ' Hz' },
+    { key: 'mix', label: 'Wet/Dry', min: 0, max: 1, def: 0.25 }
   ],
   create(ctx, p) {
+    p = Object.assign({ damping: 0.4, predelay: 0.015, width: 1, lowcut: 150 }, p);
     const input = ctx.createGain(), output = ctx.createGain(), dry = ctx.createGain(), wet = ctx.createGain(), conv = ctx.createConvolver();
-    conv.buffer = makeImpulse(ctx, p.size, 2.6); wet.gain.value = p.mix; dry.gain.value = 1 - p.mix * 0.5;
-    input.connect(dry).connect(output); input.connect(conv).connect(wet).connect(output);
-    return { input, output,
-      set(k, v) { if (k === 'mix') { wet.gain.value = v; dry.gain.value = 1 - v * 0.5; } if (k === 'size') conv.buffer = makeImpulse(ctx, v, 2.6); },
-      dispose() { disposeAll([input, output, dry, wet, conv]); } };
+    const pre = ctx.createDelay(0.5), hp = ctx.createBiquadFilter(); hp.type = 'highpass';
+    input.connect(dry).connect(output); input.connect(pre).connect(hp).connect(conv).connect(wet).connect(output);
+    let key = '';
+    const apply = () => {
+      wet.gain.value = p.mix; dry.gain.value = 1 - p.mix * 0.5; pre.delayTime.value = p.predelay; hp.frequency.value = p.lowcut;
+      const k = [p.size, p.damping, p.width].map(x => (+x).toFixed(2)).join('|');
+      if (k !== key) { key = k; conv.buffer = typeof makeRoom === 'function' ? makeRoom(ctx, p.size, p.damping, p.width) : makeImpulse(ctx, p.size, 2.6); }
+    };
+    apply();
+    return { input, output, set(k, v) { p[k] = v; apply(); }, dispose() { disposeAll([input, output, dry, wet, conv, pre, hp]); } };
   }
 });
 
 FMStudio.registerPlugin({
-  id: 'sibilance', name: 'Sibilance Tamer', category: 'Plugins',
+  id: 'sibilance', type: 'Vocal', name: 'Sibilance Tamer', category: 'Plugins',
   params: [
     { key: 'amount', label: 'Amount', min: 0, max: 12, def: 4, fmt: v => '-' + v.toFixed(1) + ' dB' },
     { key: 'freq', label: 'Frequency', min: 4000, max: 10000, def: 6500, fmt: v => (v / 1000).toFixed(1) + ' kHz' }
@@ -252,7 +276,7 @@ FMStudio.registerPlugin({
 });
 
 FMStudio.registerPlugin({
-  id: 'chorus', name: 'Basic Chorus', category: 'Plugins',
+  id: 'chorus', type: 'Modulation', name: 'Basic Chorus', category: 'Plugins',
   params: [
     { key: 'rate', label: 'Rate', min: 0.1, max: 5, def: 0.8, fmt: v => v.toFixed(1) + ' Hz' },
     { key: 'depth', label: 'Depth', min: 0, max: 1, def: 0.5 },
@@ -275,7 +299,7 @@ FMStudio.registerPlugin({
 });
 
 FMStudio.registerPlugin({
-  id: 'limiter', name: 'Basic Limiter', category: 'Plugins',
+  id: 'limiter', type: 'Dynamics', name: 'Basic Limiter', category: 'Plugins',
   params: [{ key: 'ceiling', label: 'Ceiling', min: -12, max: 0, def: -1, fmt: v => v.toFixed(1) + ' dB' }, { key: 'gain', label: 'Input gain', min: 0, max: 12, def: 0, fmt: v => '+' + v.toFixed(1) + ' dB' }],
   create(ctx, p) {
     const g = ctx.createGain(), c = ctx.createDynamicsCompressor();
@@ -287,7 +311,7 @@ FMStudio.registerPlugin({
 });
 
 FMStudio.registerPlugin({
-  id: 'wobble', name: 'FM Wobble Filter', category: 'Plugins',
+  id: 'wobble', type: 'Modulation', name: 'FM Wobble Filter', category: 'Plugins',
   params: [
     { key: 'rate', label: 'Rate', min: 0.2, max: 12, def: 3, fmt: v => v.toFixed(1) + ' Hz' },
     { key: 'depth', label: 'Depth', min: 0, max: 1, def: 0.6 },
@@ -309,7 +333,7 @@ FMStudio.registerPlugin({
 });
 
 FMStudio.registerPlugin({
-  id: 'bit-vox', name: 'FM Bit Vox', category: 'Plugins',
+  id: 'bit-vox', type: 'Vocal', name: 'FM Bit Vox', category: 'Plugins',
   params: [{ key: 'bits', label: 'Bits', min: 3, max: 10, def: 6, fmt: v => Math.round(v) + ' bit' }, { key: 'focus', label: 'Focus', min: 0, max: 1, def: 0.5 }],
   create(ctx, p) {
     const input = ctx.createGain(), output = ctx.createGain(), shaper = ctx.createWaveShaper(), bp = ctx.createBiquadFilter();
@@ -324,6 +348,17 @@ FMStudio.registerChain({ id: 'lofi-tape', name: 'Lo-Fi Tape Bus', category: 'Com
   steps: [{ plugin: 'drive', params: { drive: 0.25 } }, { plugin: 'bitcrush', params: { bits: 10 } }, { plugin: 'tape-delay', params: { time: 0.34, feedback: 0.3, mix: 0.22 } }] });
 FMStudio.registerChain({ id: 'wobble-bus', name: 'Wobble Bus', category: 'Community Chains', author: 'FM Studio',
   steps: [{ plugin: 'wobble', params: { rate: 2.5, depth: 0.7, base: 0.4 } }, { plugin: 'drive', params: { drive: 0.4 } }] });
+/* Two vocal chains from Steve's free-plugin presets, rebuilt with FM Studio's own effects.
+   The pitch step joins when the pitch-correction drop ships. */
+FMStudio.registerChain({ id: 'feelz-vocal-1', name: 'Feelz Vocal Chain 1', category: 'Community Chains', author: 'Project Feelz',
+  basedOn: 'SpotOn Autotune, ZL Equalizer, Analog Obsession LALA, IVGI 2, Softube Saturation Knob, T-De-Esser 2, Acon Multiply',
+  steps: [{ plugin: 'eq3', params: { hpf: 100, mid: -2, midf: 350, high: 3 } }, { plugin: 'comp', params: { threshold: -22, ratio: 4 } }, { plugin: 'drive', params: { drive: 0.18 } },
+    { plugin: 'sibilance', params: { amount: 5 } }, { plugin: 'chorus', params: { mix: 0.18 } }] });
+FMStudio.registerChain({ id: 'feelz-vocal-2', name: 'Feelz Vocal Chain 2', category: 'Community Chains', author: 'Project Feelz',
+  basedOn: 'MAutoPitch, Ozone 11 EQ, MCompressor, Fresh Air, T-Saturator, T-De-Esser, TAL-Chorus, Valhalla Supermassive, TAL-Verb 4, Baby Come Back delay',
+  steps: [{ plugin: 'eq3', params: { hpf: 90, mid: -1.5, midf: 300, high: 4 } }, { plugin: 'comp', params: { threshold: -20, ratio: 3.5 } }, { plugin: 'drive', params: { drive: 0.14 } },
+    { plugin: 'sibilance', params: { amount: 4 } }, { plugin: 'chorus', params: { mix: 0.15 } }, { plugin: 'reverb', params: { size: 2.4, mix: 0.18, damping: 0.5 } },
+    { plugin: 'tape-delay', params: { sync: 1, div: 3, feedback: 0.3, ping: 0.7, mix: 0.14 } }] });
 FMStudio.registerChain({ id: 'clean-vocal', name: 'Clean Vocal Starter', category: 'Community Chains', author: 'FM Studio',
   steps: [{ plugin: 'eq3', params: { hpf: 90, mid: -2, midf: 300, high: 3 } }, { plugin: 'comp', params: { threshold: -20, ratio: 4 } }, { plugin: 'sibilance', params: { amount: 4 } }, { plugin: 'reverb', params: { size: 1.2, mix: 0.15 } }] });
 
@@ -333,6 +368,8 @@ FMStudio.registerChain({ id: 'clean-vocal', name: 'Clean Vocal Starter', categor
 /* FM Synth presets. shape morphs Smooth > Soft > Buzzy > Hollow; thick is unison;
    bright and bite are the filter; move is how far the filter opens on each note;
    wobble moves the filter in time. */
+/* Second oscillator, vibrato and the built-in effects every FM Synth sound can use. */
+const SYNTH_FX_DEFAULTS = { shape2: 0.66, osc2Mix: 0, osc2Semi: 12, vibrato: 0, chorus: 0, echo: 0, echoDiv: 2, echoFeedback: 0.35, space: 0, spaceSize: 0.5, ripple: 0 };
 const SYNTH_PRESETS = {
   'Feelz Keys': { shape: 0.3, thick: 0.15, sub: 0.1, noise: 0, cutoff: 0.62, reso: 0.1, move: 0.35, attack: 0.005, decay: 0.35, sustain: 0.4, release: 0.35, wobble: 0, wobbleRate: 0.3, drive: 0, drop: 0 },
   'Lead Saw': { shape: 0.66, thick: 0.45, sub: 0.15, noise: 0, cutoff: 0.66, reso: 0.25, move: 0.3, attack: 0.01, decay: 0.25, sustain: 0.6, release: 0.2, wobble: 0, wobbleRate: 0.3, drive: 0.15, drop: 0 },
@@ -342,7 +379,11 @@ const SYNTH_PRESETS = {
   'Log Drum': { shape: 0.15, thick: 0, sub: 0.2, noise: 0, cutoff: 0.5, reso: 0.4, move: 0.5, attack: 0.002, decay: 0.35, sustain: 0, release: 0.2, wobble: 0, wobbleRate: 0.3, drive: 0.3, drop: 0.5 },
   'Wobble Bass': { shape: 0.7, thick: 0.35, sub: 0.6, noise: 0, cutoff: 0.32, reso: 0.45, move: 0.1, attack: 0.005, decay: 0.3, sustain: 0.9, release: 0.15, wobble: 0.75, wobbleRate: 0.45, drive: 0.35, drop: 0 },
   'Bright Bell': { shape: 0.45, thick: 0.2, sub: 0, noise: 0, cutoff: 0.85, reso: 0.15, move: 0.2, attack: 0.002, decay: 0.9, sustain: 0.1, release: 0.8, wobble: 0, wobbleRate: 0.3, drive: 0, drop: 0 },
-  'Air Lead': { shape: 0.95, thick: 0.6, sub: 0, noise: 0.12, cutoff: 0.6, reso: 0.2, move: 0.25, attack: 0.05, decay: 0.3, sustain: 0.7, release: 0.4, wobble: 0.1, wobbleRate: 0.6, drive: 0.1, drop: 0 }
+  'Air Lead': { shape: 0.95, thick: 0.6, sub: 0, noise: 0.12, cutoff: 0.6, reso: 0.2, move: 0.25, attack: 0.05, decay: 0.3, sustain: 0.7, release: 0.4, wobble: 0.1, wobbleRate: 0.6, drive: 0.1, drop: 0 },
+  'Ripple Keys': { shape: 0.25, thick: 0.3, sub: 0.1, noise: 0, cutoff: 0.6, reso: 0.15, move: 0.3, attack: 0.004, decay: 0.8, sustain: 0.35, release: 0.7, wobble: 0, wobbleRate: 0.3, drive: 0, drop: 0, ripple: 0.6, chorus: 0.3, space: 0.3, spaceSize: 0.5 },
+  'Echo Pluck': { shape: 0.5, thick: 0.25, sub: 0, noise: 0, cutoff: 0.7, reso: 0.2, move: 0.55, attack: 0.002, decay: 0.22, sustain: 0, release: 0.25, wobble: 0, wobbleRate: 0.3, drive: 0, drop: 0, echo: 0.45, echoDiv: 2, echoFeedback: 0.45, space: 0.2 },
+  'Dream Pad': { shape: 0.45, thick: 0.9, sub: 0.1, noise: 0.05, cutoff: 0.45, reso: 0.1, move: 0.1, attack: 0.9, decay: 1, sustain: 0.8, release: 2.2, wobble: 0.1, wobbleRate: 0.12, drive: 0, drop: 0, shape2: 0.9, osc2Mix: 0.35, osc2Semi: 7, chorus: 0.5, space: 0.6, spaceSize: 0.85, vibrato: 0.1 },
+  'Space Bell': { shape: 0.4, thick: 0.15, sub: 0, noise: 0, cutoff: 0.9, reso: 0.1, move: 0.25, attack: 0.002, decay: 1.6, sustain: 0.05, release: 1.6, wobble: 0, wobbleRate: 0.3, drive: 0, drop: 0, shape2: 0, osc2Mix: 0.3, osc2Semi: 19, echo: 0.3, echoDiv: 3, echoFeedback: 0.4, space: 0.5, spaceSize: 0.7 }
 };
 /* Older projects stored wave names; they map onto the shape dial. */
 const WAVE_SHAPE = { sine: 0, triangle: 0.33, sawtooth: 0.66, square: 1 };
@@ -350,7 +391,7 @@ function upgradeSynth(sy) {
   if (!sy) return sy;
   if (sy.shape == null) sy.shape = WAVE_SHAPE[sy.wave] != null ? WAVE_SHAPE[sy.wave] : 0.3;
   if (sy.thick == null) sy.thick = Math.min(1, (sy.detune || 0) / 20);
-  const d = SYNTH_PRESETS['Feelz Keys'];
+  const d = Object.assign({}, SYNTH_FX_DEFAULTS, SYNTH_PRESETS['Feelz Keys']);
   Object.keys(d).forEach(k => { if (sy[k] == null) sy[k] = d[k]; });
   return sy;
 }
@@ -373,14 +414,14 @@ function newTrack(o) {
     id: uid('t'), num: String(n).padStart(2, '0'), name: 'Track ' + n, group: 'Drums', type: 'drum',
     color: TRACK_COLORS[(n - 1) % TRACK_COLORS.length], sound: 'kick', synth: null, instrument: 'fm-synth', instParams: {}, wallpapers: {},
     vol: 0.8, pan: 0, muted: false, solo: false, fx: false, chain: [], sendRev: 0.3, sendDel: 0.2,
-    bars: 4, view: 'normal', steps: mkSteps([]), notes: [], clips: [], auto: { vol: [], pan: [] }
+    bars: 4, view: 'normal', steps: mkSteps([]), notes: [], clips: [], auto: { vol: [], pan: [] }, lanes: [], lanesOpen: true, arm: false
   }, o);
 }
 
 function blankProject(title) {
   return { v: 2, title: title || 'Untitled project', bpm: 124, beats: 4, swing: 0.12, patBars: 2, tempoMap: [],
     master: { feel: 0, feelV: 2, resonance: 0.2, pitch: 0.5, eq: 0.65, delayMix: 0.5, reverbMix: 0.5, stereo: 0.5, vol: 0.85 },
-    tracks: [], samples: {} };
+    tracks: [], samples: {}, masterLanes: [], masterFx: {} };
 }
 
 function chordNotes(root, s, l, kind) { const iv = kind === 'min' ? [0, 3, 7] : [0, 4, 7]; return iv.map(i => ({ s, l, p: root + i, v: 0.7 })); }
@@ -451,12 +492,25 @@ function normalizeProject(p) {
   if (p.master && p.master.feelV !== 2 && typeof p.master.feel === 'number') { out.master.feel = clamp(1 - p.master.feel, 0, 1); out.master.feelV = 2; }
   out.tempoMap = Array.isArray(p.tempoMap) ? p.tempoMap : [];
   out.samples = p.samples || {};
+  out.masterLanes = Array.isArray(p.masterLanes) ? p.masterLanes : [];
+  out.masterFx = Object.assign({}, p.masterFx || {});
   out.tracks = (p.tracks || []).map(t => {
     const tr = Object.assign(newTrack({}), t);
     tr.steps = mkSteps(t.steps || []);
     tr.notes = Array.isArray(t.notes) ? t.notes : [];
     tr.clips = (t.clips || []).map(c => Object.assign({ kind: tr.type === 'audio' ? 'audio' : 'pattern', offset: 0 }, c));
     tr.auto = Object.assign({ vol: [], pan: [] }, t.auto || {});
+    // Automation lives in lanes under the track. Older projects kept volume and pan points on the track itself.
+    tr.lanes = Array.isArray(t.lanes) ? t.lanes : [];
+    [['vol', 1.2, 0], ['pan', 1, 0]].forEach(([k]) => {
+      if (tr.auto[k] && tr.auto[k].length && !tr.lanes.some(l => l.target.t === 'mix' && l.target.k === k)) {
+        tr.lanes.push({ id: uid('l'), target: { t: 'mix', k }, points: tr.auto[k].map(pt => ({ bar: pt.bar, v: k === 'vol' ? clamp(pt.v / 1.2, 0, 1) : pt.v })) });
+      }
+    });
+    tr.auto = { vol: [], pan: [] };
+    tr.chain = (tr.chain || []).map(it => Object.assign({ uid: uid('f') }, it));
+    if (tr.lanesOpen === undefined) tr.lanesOpen = true;
+    tr.arm = false;
     if (tr.type === 'synth' && !tr.synth) tr.synth = Object.assign({ preset: 'Feelz Keys' }, SYNTH_PRESETS['Feelz Keys']);
     if (tr.synth) upgradeSynth(tr.synth);
     tr.instrument = tr.instrument || 'fm-synth';
@@ -473,15 +527,25 @@ function bpmAt(bar) {
   return bpm;
 }
 const stepDurAt = (bar) => 60 / bpmAt(bar) / 4;
+/* Bars can be fractional (clips snap to beats and steps, Alt places them freely). */
 function secondsBetween(fromBar, toBar) {
+  if (toBar <= fromBar) return 0;
   let s = 0;
-  for (let b = fromBar; b < toBar; b++) s += stepDurAt(b) * stepsPerBar();
+  for (let b = Math.floor(fromBar); b < toBar; b++) {
+    const a = Math.max(b, fromBar), z = Math.min(b + 1, toBar);
+    if (z > a) s += (z - a) * stepDurAt(b) * stepsPerBar();
+  }
   return s;
+}
+function barAtSeconds(secs) {
+  let b = 0;
+  while (b < TOTAL_BARS) { const d = stepDurAt(b) * stepsPerBar(); if (secs < d) return b + secs / d; secs -= d; b++; }
+  return TOTAL_BARS;
 }
 function songBars() {
   let end = 4;
   project.tracks.forEach(t => t.clips.forEach(c => { end = Math.max(end, c.start + c.len); }));
-  return Math.min(TOTAL_BARS, end);
+  return Math.min(TOTAL_BARS, Math.ceil(end - 1e-6));
 }
 
 /* ============================================================
@@ -492,7 +556,7 @@ const state = {
   bar: 0, step: 0, cursorBar: 0, barPage: 0, wideRack: false,
   activeCat: 'ALL', theme: 'dark', selected: null, fxTrack: null, pianoTrack: null,
   selClip: null, clipboard: null, autoEdit: null, dirty: false, cloudId: null, shareCode: null,
-  lastSaved: null, access: { open: false, signed_in: false, pro: false, tier: 'free' }
+  lastSaved: null, snap: 'beat', armedAny: false, access: { open: false, signed_in: false, pro: false, tier: 'free' }
 };
 
 const undoStack = { undo: [], redo: [] };

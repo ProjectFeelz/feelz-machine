@@ -7,7 +7,8 @@ let live = null; // { ctx, e }
 const isOffline = ctx => typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext;
 const pitchMult = () => Math.pow(2, (project.master.pitch - 0.5) * 2 * 0.5);
 const anySolo = () => project.tracks.some(t => t.solo);
-const audible = tr => (anySolo() ? tr.solo : !tr.muted);
+let renderOnly = null; // a set of track ids while stems or a track render are being made
+const audible = tr => (renderOnly ? renderOnly.has(tr.id) : anySolo() ? tr.solo : !tr.muted);
 
 function makeNoise(ctx) {
   const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate), d = buf.getChannelData(0);
@@ -24,23 +25,36 @@ function buildEngine(ctx) {
   e.pan = ctx.createStereoPanner();
   e.out = ctx.createGain();
   // Send buses: every track sends a little to each, the master knobs set the returns.
-  e.revBus = ctx.createGain(); e.verb = ctx.createConvolver(); e.verb.buffer = makeImpulse(ctx, 1.8, 2.5); e.verbReturn = ctx.createGain();
-  e.delBus = ctx.createGain(); e.delay = ctx.createDelay(1); e.delay.delayTime.value = 0.32; e.fb = ctx.createGain(); e.fb.gain.value = 0.32; e.delReturn = ctx.createGain();
+  // Space: pre-delay, then a room whose size and damping shape the tail.
+  e.revBus = ctx.createGain(); e.preDelay = ctx.createDelay(0.5); e.verb = ctx.createConvolver(); e.verbReturn = ctx.createGain();
+  e.verbWidth = ctx.createStereoPanner ? null : null;
+  // Delay: tempo-synced, two sides so it can ping-pong, with a tone control on the repeats.
+  e.delBus = ctx.createGain();
+  e.dL = ctx.createDelay(4); e.dR = ctx.createDelay(4);
+  e.fbLL = ctx.createGain(); e.fbRR = ctx.createGain(); e.fbLR = ctx.createGain(); e.fbRL = ctx.createGain(); e.inR = ctx.createGain();
+  e.dTone = ctx.createBiquadFilter(); e.dTone.type = 'lowpass';
+  e.dMerge = ctx.createChannelMerger(2); e.delReturn = ctx.createGain();
   e.limiter = ctx.createDynamicsCompressor();
   e.limiter.threshold.value = -3; e.limiter.knee.value = 6; e.limiter.ratio.value = 12; e.limiter.attack.value = 0.003; e.limiter.release.value = 0.15;
   e.meter = ctx.createAnalyser(); e.meter.fftSize = 1024;
 
   e.master.connect(e.feel).connect(e.eq).connect(e.pan).connect(e.out);
-  e.revBus.connect(e.verb).connect(e.verbReturn).connect(e.out);
-  e.delBus.connect(e.delay); e.delay.connect(e.fb); e.fb.connect(e.delay); e.delay.connect(e.delReturn).connect(e.out);
+  e.revBus.connect(e.preDelay).connect(e.verb).connect(e.verbReturn).connect(e.out);
+  e.delBus.connect(e.dL); e.delBus.connect(e.inR).connect(e.dR);
+  e.dL.connect(e.fbLL).connect(e.dL); e.dR.connect(e.fbRR).connect(e.dR);
+  e.dL.connect(e.fbLR).connect(e.dR); e.dR.connect(e.fbRL).connect(e.dL);
+  e.dL.connect(e.dMerge, 0, 0); e.dR.connect(e.dMerge, 0, 1);
+  e.dMerge.connect(e.dTone).connect(e.delReturn).connect(e.out);
   e.out.connect(e.limiter).connect(e.meter).connect(ctx.destination);
+  if (!isOffline(ctx)) { e.split = ctx.createChannelSplitter(2); e.mL = ctx.createAnalyser(); e.mR = ctx.createAnalyser(); e.mL.fftSize = e.mR.fftSize = 1024; e.limiter.connect(e.split); e.split.connect(e.mL, 0); e.split.connect(e.mR, 1); }
   applyMaster(e, true);
   return e;
 }
 
-function applyMaster(e, immediate) {
-  const ctx = e.ctx, t = ctx.currentTime, m = project.master;
-  const put = (p, v) => { if (immediate || isOffline(ctx)) p.value = v; else p.setTargetAtTime(v, t, 0.03); };
+function applyMaster(e, immediate, at) {
+  const ctx = e.ctx, auto = e.mAuto || {}, t = at != null ? at : ctx.currentTime;
+  const m = Object.assign({}, project.master); Object.keys(auto).forEach(k => { if (!k.startsWith('fx:')) m[k] = auto[k]; });
+  const put = (p, v) => { if (immediate || (isOffline(ctx) && at == null)) p.value = v; else p.setTargetAtTime(v, t, 0.03); };
   put(e.feel.frequency, 200 + Math.pow(1 - m.feel, 2.2) * 16000);
   put(e.feel.Q, 0.8 + m.resonance * 14);
   put(e.eq.gain, (m.eq - 0.5) * 12);
@@ -48,7 +62,7 @@ function applyMaster(e, immediate) {
   put(e.verbReturn.gain, m.reverbMix * 0.9);
   put(e.delReturn.gain, m.delayMix * 0.7);
   put(e.out.gain, m.vol);
-  e.delay.delayTime.value = Math.min(0.99, 60 / project.bpm * 0.75);
+  applyMasterFx(e, put, auto);
 }
 
 /* Plugins and instruments with an async load() (AudioWorklet modules) are loaded
@@ -73,7 +87,7 @@ async function loadAllFor(ctx) {
 }
 
 function disposeStrip(s) {
-  disposeAll([s.input, s.pan, s.post, s.sendRev, s.sendDel]);
+  disposeAll([s.input, s.pan, s.post, s.sendRev, s.sendDel, s.split].filter(Boolean));
   if (s.instr) { try { s.instr.dispose(); } catch (e) {} }
   s.insts.forEach(x => { try { x.inst.dispose(); } catch (e) {} });
 }
@@ -109,6 +123,8 @@ function buildStrip(e, tr) {
   }
   last.connect(s.post);
   s.post.connect(e.master); s.post.connect(s.meter);
+  // Left and right meters for the mixer
+  if (!isOffline(ctx)) { s.split = ctx.createChannelSplitter(2); s.mL = ctx.createAnalyser(); s.mR = ctx.createAnalyser(); s.mL.fftSize = s.mR.fftSize = 512; s.post.connect(s.split); s.split.connect(s.mL, 0); s.split.connect(s.mR, 1); }
   s.post.connect(s.sendRev).connect(e.revBus);
   s.post.connect(s.sendDel).connect(e.delBus);
   e.strips[tr.id] = s;
@@ -136,7 +152,7 @@ function rebuildAllStrips() {
 function ensureAudio() {
   if (live) { if (live.ctx.state === 'suspended') live.ctx.resume(); return live.e; }
   const AC = window.AudioContext || window.webkitAudioContext;
-  const ctx = new AC({ latencyHint: 'interactive' });
+  const ctx = new AC({ latencyHint: isMobile() ? 'balanced' : 'interactive' });
   const e = buildEngine(ctx);
   live = { ctx, e };
   project.tracks.forEach(tr => buildStrip(e, tr));
@@ -218,21 +234,37 @@ function shapeWave(ctx, shape) {
   const w = ctx.createPeriodicWave(real, imag);
   m.set(q, w); return w;
 }
+/* A preset can carry its own wave (harmonics), like the Feelz Keys rebuilt from Vital. */
+function harmWave(ctx, h) {
+  let m = waveCache.get(ctx); if (!m) { m = new Map(); waveCache.set(ctx, m); }
+  const key = 'h' + h.im.slice(0, 8).join(',') + h.re.slice(0, 4).join(',');
+  if (!m.has(key)) m.set(key, ctx.createPeriodicWave(new Float32Array(h.re), new Float32Array(h.im)));
+  return m.get(key);
+}
 function synthVoice(e, sy, midi, t, vel, dest) {
   const ctx = e.ctx, pm = pitchMult(), f = midiHz(midi) * pm;
   upgradeSynth(sy);
   const voices = 1 + Math.round(sy.thick * 4), spread = sy.thick * 24;
   const mix = ctx.createGain(), filt = ctx.createBiquadFilter(), amp = ctx.createGain(), oscs = [];
+  const voiceOscs = [];
   mix.gain.value = 0.34 / Math.sqrt(voices);
-  const wave = shapeWave(ctx, sy.shape);
+  const wave = sy.harm && sy.harm.im ? harmWave(ctx, sy.harm) : shapeWave(ctx, sy.shape);
+  let vib = null;
+  if (sy.vibrato > 0) { const l = ctx.createOscillator(), lg = ctx.createGain(); l.frequency.value = 5.2; lg.gain.value = sy.vibrato * 30; l.connect(lg); vib = lg; oscs.push(l); }
   for (let i = 0; i < voices; i++) {
     const o = ctx.createOscillator(); o.setPeriodicWave(wave);
     o.detune.value = voices === 1 ? 0 : (i / (voices - 1) - 0.5) * 2 * spread;
     if (sy.drop > 0) { o.frequency.setValueAtTime(f * (1 + sy.drop * 1.5), t); o.frequency.exponentialRampToValueAtTime(f, t + 0.06 + sy.drop * 0.08); }
     else o.frequency.setValueAtTime(f, t);
     if (voices > 1 && ctx.createStereoPanner) { const pn = ctx.createStereoPanner(); pn.pan.value = (i / (voices - 1) - 0.5) * 1.4 * sy.thick; o.connect(pn).connect(mix); } else o.connect(mix);
-    oscs.push(o);
+    oscs.push(o); voiceOscs.push(o);
   }
+  if (sy.osc2Mix > 0) {
+    const o2 = ctx.createOscillator(), g2 = ctx.createGain();
+    o2.setPeriodicWave(shapeWave(ctx, sy.shape2)); o2.frequency.setValueAtTime(f * Math.pow(2, Math.round(sy.osc2Semi) / 12), t); o2.detune.value = 4;
+    g2.gain.value = sy.osc2Mix * 0.34; o2.connect(g2).connect(mix); oscs.push(o2); voiceOscs.push(o2);
+  }
+  if (vib) voiceOscs.forEach(o => vib.connect(o.detune));
   if (sy.sub > 0) { const s = ctx.createOscillator(), g = ctx.createGain(); s.type = 'sine'; s.frequency.setValueAtTime(f / 2, t); g.gain.value = sy.sub * 0.45; s.connect(g).connect(mix); oscs.push(s); }
   if (sy.noise > 0 && e.noise !== undefined) {
     const n = ctx.createBufferSource(), g = ctx.createGain();
@@ -290,28 +322,102 @@ FMStudio.registerInstrument({
     { key: 'move', label: 'Pluck', min: 0, max: 1, def: 0.35 },
     { key: 'drive', label: 'Dirt', min: 0, max: 1, def: 0 },
     { key: 'attack', label: 'Fade In', min: 0.001, max: 2, def: 0.005, fmt: v => v < 0.02 ? 'Instant' : v.toFixed(2) + ' s' },
-    { key: 'decay', label: 'Punch', min: 0.02, max: 2, def: 0.35, fmt: v => v.toFixed(2) + ' s' },
+    { key: 'decay', label: 'Punch', min: 0.02, max: 8, def: 0.35, fmt: v => v.toFixed(2) + ' s' },
     { key: 'sustain', label: 'Hold', min: 0, max: 1, def: 0.4 },
     { key: 'release', label: 'Fade Out', min: 0.02, max: 3, def: 0.35, fmt: v => v.toFixed(2) + ' s' },
     { key: 'wobble', label: 'Wobble', min: 0, max: 1, def: 0 },
-    { key: 'wobbleRate', label: 'Wobble Speed', min: 0, max: 1, def: 0.3, fmt: v => (0.2 + v * v * 14).toFixed(1) + ' Hz' }
+    { key: 'wobbleRate', label: 'Wobble Speed', min: 0, max: 1, def: 0.3, fmt: v => (0.2 + v * v * 14).toFixed(1) + ' Hz' },
+    { key: 'shape2', label: 'Shape 2', min: 0, max: 1, def: 0.66, fmt: SHAPE_NAME },
+    { key: 'osc2Mix', label: 'Layer', min: 0, max: 1, def: 0 },
+    { key: 'osc2Semi', label: 'Layer Pitch', min: -24, max: 24, def: 12, fmt: v => (Math.round(v) > 0 ? '+' : '') + Math.round(v) + ' st' },
+    { key: 'vibrato', label: 'Vibrato', min: 0, max: 1, def: 0 },
+    { key: 'chorus', label: 'Chorus', min: 0, max: 1, def: 0 },
+    { key: 'ripple', label: 'Ripple', min: 0, max: 1, def: 0 },
+    { key: 'echo', label: 'Echo', min: 0, max: 1, def: 0 },
+    { key: 'echoDiv', label: 'Echo Time', min: 0, max: 6, def: 2, fmt: v => ['1/16', '1/8', '1/8 dotted', '1/4', '1/4 dotted', '1/2', '1 bar'][Math.round(v)] },
+    { key: 'echoFeedback', label: 'Echo Repeats', min: 0, max: 0.9, def: 0.35 },
+    { key: 'space', label: 'Space', min: 0, max: 1, def: 0 },
+    { key: 'spaceSize', label: 'Space Size', min: 0, max: 1, def: 0.5 }
   ],
   presets: Object.keys(SYNTH_PRESETS).map(n => ({ name: n, params: SYNTH_PRESETS[n] })),
   // Four rows a child can read: what it sounds like, how bright, how it moves in time, how it wobbles.
+  // Three rows a child can read: the sound itself, how it moves, then the space around it.
   face: { accent: '#8AA82C', controls: [
-    { param: 'shape', kind: 'knob', x: 32, y: 72, size: 84, label: 'SHAPE' }, { param: 'thick', kind: 'knob', x: 144, y: 72, size: 84, label: 'THICK' },
-    { param: 'sub', kind: 'knob', x: 256, y: 72, size: 84, label: 'SUB' }, { param: 'noise', kind: 'knob', x: 368, y: 72, size: 84, label: 'AIR' },
-    { param: 'cutoff', kind: 'knob', x: 488, y: 64, size: 100, label: 'BRIGHT' }, { param: 'reso', kind: 'knob', x: 608, y: 72, size: 84, label: 'BITE' },
-    { param: 'attack', kind: 'knob', x: 32, y: 232, size: 72, label: 'FADE IN' }, { param: 'decay', kind: 'knob', x: 128, y: 232, size: 72, label: 'PUNCH' },
-    { param: 'sustain', kind: 'knob', x: 224, y: 232, size: 72, label: 'HOLD' }, { param: 'release', kind: 'knob', x: 320, y: 232, size: 72, label: 'FADE OUT' },
-    { param: 'move', kind: 'knob', x: 424, y: 232, size: 72, label: 'PLUCK' }, { param: 'drive', kind: 'knob', x: 520, y: 232, size: 72, label: 'DIRT' },
-    { param: 'wobble', kind: 'knob', x: 616, y: 224, size: 80, label: 'WOBBLE' }, { param: 'wobbleRate', kind: 'slider', x: 448, y: 352, size: 120, label: 'WOBBLE SPEED' }
+    { param: 'shape', kind: 'knob', x: 16, y: 72, size: 56, label: 'SHAPE' },
+    { param: 'shape2', kind: 'knob', x: 94, y: 72, size: 56, label: 'SHAPE 2' },
+    { param: 'osc2Mix', kind: 'knob', x: 172, y: 72, size: 56, label: 'LAYER' },
+    { param: 'osc2Semi', kind: 'knob', x: 250, y: 72, size: 56, label: 'LAYER PITCH' },
+    { param: 'thick', kind: 'knob', x: 328, y: 72, size: 56, label: 'THICK' },
+    { param: 'sub', kind: 'knob', x: 406, y: 72, size: 56, label: 'SUB' },
+    { param: 'noise', kind: 'knob', x: 484, y: 72, size: 56, label: 'AIR' },
+    { param: 'vibrato', kind: 'knob', x: 562, y: 72, size: 56, label: 'VIBRATO' },
+    { param: 'drive', kind: 'knob', x: 640, y: 72, size: 56, label: 'DIRT' },
+    { param: 'cutoff', kind: 'knob', x: 16, y: 184, size: 56, label: 'BRIGHT' },
+    { param: 'reso', kind: 'knob', x: 94, y: 184, size: 56, label: 'BITE' },
+    { param: 'move', kind: 'knob', x: 172, y: 184, size: 56, label: 'PLUCK' },
+    { param: 'wobble', kind: 'knob', x: 250, y: 184, size: 56, label: 'WOBBLE' },
+    { param: 'wobbleRate', kind: 'knob', x: 328, y: 184, size: 56, label: 'WOB SPEED' },
+    { param: 'attack', kind: 'knob', x: 406, y: 184, size: 56, label: 'FADE IN' },
+    { param: 'decay', kind: 'knob', x: 484, y: 184, size: 56, label: 'PUNCH' },
+    { param: 'sustain', kind: 'knob', x: 562, y: 184, size: 56, label: 'HOLD' },
+    { param: 'release', kind: 'knob', x: 640, y: 184, size: 56, label: 'FADE OUT' },
+    { param: 'chorus', kind: 'knob', x: 16, y: 296, size: 56, label: 'CHORUS' },
+    { param: 'ripple', kind: 'knob', x: 94, y: 296, size: 56, label: 'RIPPLE' },
+    { param: 'echo', kind: 'knob', x: 172, y: 296, size: 56, label: 'ECHO' },
+    { param: 'echoDiv', kind: 'knob', x: 250, y: 296, size: 56, label: 'ECHO TIME' },
+    { param: 'echoFeedback', kind: 'knob', x: 328, y: 296, size: 56, label: 'REPEATS' },
+    { param: 'space', kind: 'knob', x: 406, y: 296, size: 56, label: 'SPACE' },
+    { param: 'spaceSize', kind: 'knob', x: 484, y: 296, size: 56, label: 'SPACE SIZE' }
   ] },
   create(ctx, params) {
-    const out = ctx.createGain(), e = { ctx, noise: null };
-    return { output: out, noteOn: (m, v, t) => synthVoice(e, params, m, t, v, out), set(k, v) { params[k] = v; }, dispose() { disposeAll([out]); } };
+    const out = ctx.createGain(), e = { ctx, noise: null }, auto = {};
+    const fx = synthFxChain(ctx, out);
+    const P = () => { upgradeSynth(params); return Object.keys(auto).length ? Object.assign({}, params, auto) : params; };
+    fx.apply(P());
+    return {
+      output: fx.input,
+      noteOn: (m, v, t) => synthVoice(e, P(), m, t, v, fx.input),
+      set(k, v, isAuto) { if (isAuto) auto[k] = v; else params[k] = v; fx.apply(P()); },
+      clearAuto() { Object.keys(auto).forEach(k => delete auto[k]); fx.apply(P()); },
+      dispose() { fx.dispose(); disposeAll([out]); }
+    };
   }
 });
+
+/* Effects built into every FM Synth sound: chorus, ripple (a phaser), tempo echo and a space. */
+function synthFxChain(ctx, out) {
+  const input = ctx.createGain(), dry = ctx.createGain();
+  // ripple: four allpass stages swept by a slow LFO
+  const rIn = ctx.createGain(), rWet = ctx.createGain(), rl = ctx.createOscillator(), rlg = ctx.createGain(), stages = [];
+  let node = rIn;
+  for (let i = 0; i < 4; i++) { const ap = ctx.createBiquadFilter(); ap.type = 'allpass'; ap.frequency.value = 700; ap.Q.value = 0.6; node.connect(ap); node = ap; stages.push(ap); rlg.connect(ap.frequency); }
+  node.connect(rWet); rl.frequency.value = 0.35; rl.connect(rlg); rlg.gain.value = 500; rl.start();
+  // chorus
+  const cIn = ctx.createGain(), cWet = ctx.createGain(), cl = ctx.createOscillator(), clg = ctx.createGain(), c1 = ctx.createDelay(0.05), c2 = ctx.createDelay(0.05), cm = ctx.createChannelMerger(2);
+  c1.delayTime.value = 0.013; c2.delayTime.value = 0.019; cl.frequency.value = 0.6; clg.gain.value = 0.003; cl.connect(clg); clg.connect(c1.delayTime); clg.connect(c2.delayTime); cl.start();
+  cIn.connect(c1).connect(cm, 0, 0); cIn.connect(c2).connect(cm, 0, 1); cm.connect(cWet);
+  const pre = ctx.createGain();
+  input.connect(dry).connect(pre); input.connect(rIn); rWet.connect(pre); pre.connect(cIn); cWet.connect(out); pre.connect(out);
+  // echo and space after the tone
+  const eD = ctx.createDelay(4), eFb = ctx.createGain(), eWet = ctx.createGain(), sV = ctx.createConvolver(), sWet = ctx.createGain();
+  pre.connect(eD); eD.connect(eFb).connect(eD); eD.connect(eWet).connect(out);
+  pre.connect(sV).connect(sWet).connect(out); cWet.connect(sV);
+  let roomKey = '';
+  const divs = [0.25, 0.5, 0.75, 1, 1.5, 2, 4];
+  return {
+    input,
+    apply(p) {
+      rWet.gain.value = (p.ripple || 0) * 0.9; dry.gain.value = 1 - (p.ripple || 0) * 0.35;
+      cWet.gain.value = (p.chorus || 0) * 0.8;
+      eWet.gain.value = (p.echo || 0) * 0.6; eFb.gain.value = p.echoFeedback == null ? 0.35 : p.echoFeedback;
+      eD.delayTime.value = Math.min(3.9, 60 / (project ? project.bpm : 120) * divs[clamp(Math.round(p.echoDiv == null ? 2 : p.echoDiv), 0, 6)]);
+      sWet.gain.value = (p.space || 0) * 0.9;
+      const k = (p.spaceSize == null ? 0.5 : p.spaceSize).toFixed(2);
+      if ((p.space || 0) > 0 && k !== roomKey) { roomKey = k; sV.buffer = makeRoom(ctx, 0.6 + (+k) * 5, 0.45, 1); }
+    },
+    dispose() { try { rl.stop(); cl.stop(); } catch (e) {} disposeAll([input, dry, rIn, rWet, cIn, cWet, pre, eD, eFb, eWet, sV, sWet].concat(stages)); }
+  };
+}
 
 /* ---- Pads and live playing ---- */
 function firePad(sound) { const e = ensureAudio(); voice(e, sound, 0.85, e.ctx.currentTime, e.master, pitchMult()); }
@@ -344,51 +450,50 @@ async function addSampleFromBlob(blob, name) {
   return id;
 }
 
-/* ---- Automation ---- */
-function autoValue(points, pos) {
-  if (!points.length) return null;
-  const pts = points.slice().sort((a, b) => a.bar - b.bar);
-  if (pos <= pts[0].bar) return pts[0].v;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const a = pts[i], b = pts[i + 1];
-    if (pos >= a.bar && pos <= b.bar) return a.v + (b.v - a.v) * ((pos - a.bar) / Math.max(0.0001, b.bar - a.bar));
-  }
-  return pts[pts.length - 1].v;
-}
-function applyAutomation(e, tr, pos, time) {
-  const s = e.strips[tr.id]; if (!s) return;
-  if (tr.auto.vol.length) { const v = autoValue(tr.auto.vol, pos); s.input.gain.setTargetAtTime(audible(tr) ? v : 0, time, 0.012); }
-  if (tr.auto.pan.length) { const v = autoValue(tr.auto.pan, pos); s.pan.pan.setTargetAtTime(v * 2 - 1, time, 0.012); }
-}
-
 /* ============================================================
    SCHEDULER
 ============================================================ */
-const clipAt = (tr, bar) => tr.clips.find(c => c.kind !== 'audio' && bar >= c.start && bar < c.start + c.len);
-function relBarFor(tr, bar, mode) {
-  if (mode === 'pattern') return bar;
-  const c = clipAt(tr, bar);
-  return c ? bar - c.start + (c.offset || 0) : -1;
+/* Clips can start on beats or steps, so positions are worked out in steps. */
+const EPS = 1e-6;
+const clipAt = (tr, pos) => tr.clips.find(c => c.kind !== 'audio' && pos >= c.start - EPS && pos < c.start + c.len - EPS);
+function relStepFor(tr, bar, step, mode) {
+  const spb = stepsPerBar();
+  if (mode === 'pattern') return ((bar * spb + step) % patSteps());
+  const pos = bar + step / spb, c = clipAt(tr, pos);
+  if (!c) return -1;
+  const rel = Math.round((pos - c.start) * spb) + Math.round((c.offset || 0) * spb);
+  return ((rel % patSteps()) + patSteps()) % patSteps();
 }
+function relBarFor(tr, bar, mode) { const r = relStepFor(tr, bar, 0, mode); return r < 0 ? -1 : Math.floor(r / stepsPerBar()); }
 
 function scheduleAudioClips(e, tr, bar, step, time, run) {
+  const spb = stepsPerBar(), pos = bar + step / spb, stepEnd = pos + 1 / spb, sd = stepDurAt(bar);
   tr.clips.forEach(c => {
-    if (c.kind !== 'audio' || bar < c.start || bar >= c.start + c.len) return;
+    if (c.kind !== 'audio' || pos >= c.start + c.len - EPS || c.start >= stepEnd - EPS) return;
     const buf = runtime.buffers[c.sample]; if (!buf) return;
-    const atStart = bar === c.start && step === 0;
-    if (!atStart && !run.first) return;
+    const startsHere = c.start >= pos - EPS && c.start < stepEnd - EPS;
+    if (!startsHere && !run.first) return;
     const key = c.sample + '@' + c.start;
     if (run.started.has(key)) return;
     run.started.add(key);
-    const elapsed = atStart ? 0 : secondsBetween(c.start, bar) + step * stepDurAt(bar);
+    const lead = startsHere ? (c.start - pos) * spb * sd : 0;
+    const elapsed = startsHere ? 0 : secondsBetween(c.start, pos);
     const clipSecs = secondsBetween(c.start, c.start + c.len);
     const offset = (c.offset || 0) + elapsed;
-    const dur = clipSecs - elapsed;
+    const dur = Math.min(clipSecs - elapsed, buf.duration - offset);
     if (offset >= buf.duration || dur <= 0) return;
+    const at = time + lead;
     const src = e.ctx.createBufferSource(), g = e.ctx.createGain();
-    src.buffer = buf; g.gain.value = c.gain == null ? 1 : c.gain;
+    src.buffer = buf;
+    if (c.rate && c.rate !== 1) src.playbackRate.value = c.rate;
+    const gain = c.gain == null ? 1 : c.gain;
+    // Fades: seconds at each end of the clip, drawn with the handles on the clip corners.
+    const fi = Math.max(0, (c.fadeIn || 0) - elapsed), fo = Math.min(dur, c.fadeOut || 0);
+    g.gain.setValueAtTime(fi > 0 ? 0.0001 : gain, at);
+    if (fi > 0) g.gain.linearRampToValueAtTime(gain, at + fi);
+    if (fo > 0) { g.gain.setValueAtTime(gain, at + Math.max(fi, dur - fo)); g.gain.linearRampToValueAtTime(0.0001, at + dur); }
     src.connect(g).connect(stripDest(e, tr));
-    src.start(time, offset, Math.min(dur, buf.duration - offset));
+    src.start(at, offset, dur);
     e.sources.push(src);
     src.onended = () => { const i = e.sources.indexOf(src); if (i >= 0) e.sources.splice(i, 1); };
   });
@@ -400,15 +505,14 @@ function scheduleStep(e, bar, step, time, mode, run) {
   const n = bar * spb + step;
   const when = time + (n % 2 === 1 ? project.swing * sd : 0);
   const pm = pitchMult();
+  if (mode === 'song') applyLanes(e, bar + step / spb, time);
   project.tracks.forEach(tr => {
-    if (mode === 'song') applyAutomation(e, tr, bar + step / spb, time);
     if (!audible(tr)) return;
     if (tr.type === 'audio') { if (mode === 'song') scheduleAudioClips(e, tr, bar, step, time, run); return; }
-    const rel = relBarFor(tr, bar, mode);
-    if (rel < 0) return;
-    const ps = (rel % project.patBars) * spb + step;
+    const ps = relStepFor(tr, bar, step, mode);
+    if (ps < 0) return;
     if (tr.type === 'synth') tr.notes.forEach(nt => { if (nt.s === ps) synthNote(e, tr, nt.p, when, nt.l * sd, nt.v || 0.8, stripDest(e, tr)); });
-    else if (tr.steps[ps]) voice(e, tr.sound, 0.9, when, stripDest(e, tr), pm);
+    else if (tr.steps[ps]) playDrum(e, tr, 0.9, when, pm);
   });
   run.first = false;
 }
@@ -470,6 +574,7 @@ function stopTransport(keepPosition) {
   sched.queue = [];
   if (live) { live.e.sources.forEach(s => { try { s.stop(); } catch (e) {} }); live.e.sources = []; }
   if (state.recording) stopRecording();
+  if (typeof restoreAutomated === 'function') restoreAutomated();
   state.isPlaying = false;
   if (!keepPosition) { state.bar = state.cursorBar; state.step = 0; }
   syncPlayIcons(); updatePlayheadUI();
@@ -489,25 +594,20 @@ async function armRecording(on) {
   } catch (err) { state.armed = false; syncRecButton(); showToast('Microphone access was not allowed'); }
 }
 function startRecording(startBar) {
-  if (!rec.stream || typeof MediaRecorder === 'undefined') return;
-  let tr = trackById(state.selected);
-  if (!tr || tr.type !== 'audio') {
-    commit();
-    tr = newTrack({ name: 'Rec ' + String(project.tracks.filter(t => t.type === 'audio').length + 1), type: 'audio', group: 'Voice', sound: null, color: '#EF4444' });
-    project.tracks.push(tr); state.selected = tr.id;
-    if (live) buildStrip(live.e, tr);
-    renderAll();
-  }
+  state.recording = true; syncRecButton();
+  // Only armed tracks record. MIDI tracks capture notes; the first armed audio track takes the mic.
+  const tr = project.tracks.find(t => t.arm && t.type === 'audio');
+  if (!tr || !rec.stream || typeof MediaRecorder === 'undefined') return;
   rec.trackId = tr.id; rec.startBar = startBar; rec.chunks = [];
   rec.recorder = new MediaRecorder(rec.stream);
   rec.recorder.ondataavailable = ev => { if (ev.data && ev.data.size) rec.chunks.push(ev.data); };
   rec.recorder.onstop = finishRecording;
   rec.recorder.start();
-  state.recording = true; syncRecButton();
 }
-function stopRecording() { if (rec.recorder && rec.recorder.state !== 'inactive') rec.recorder.stop(); state.recording = false; syncRecButton(); }
+function stopRecording() { if (rec.recorder && rec.recorder.state !== 'inactive') rec.recorder.stop(); rec.recorder = null; state.recording = false; state.armed = project.tracks.some(t => t.arm); syncRecButton(); if (typeof renderPlaylist === 'function') renderPlaylist(); }
 async function finishRecording() {
   if (!rec.chunks.length) return;
+  rec.recorder = rec.recorder || { mimeType: rec.chunks[0].type };
   const blob = new Blob(rec.chunks, { type: rec.recorder.mimeType || 'audio/webm' });
   try {
     const tr = trackById(rec.trackId); if (!tr) return;
@@ -548,6 +648,11 @@ async function renderSong(onProgress) {
     const sd = stepDurAt(bar);
     for (let step = 0; step < spb; step++) { scheduleStep(e, bar, step, t, 'song', run); t += sd; }
   }
+  // Plugin and instrument automation changes settings that are not audio params,
+  // so the render pauses at each change and applies it in time.
+  const q = 128 / sr, groups = new Map();
+  (e.deferred || []).forEach(d => { const t = Math.ceil(Math.max(q, d.time) / q) * q; if (t >= ctx.length / sr) return; (groups.get(t) || groups.set(t, []).get(t)).push(d.fn); });
+  groups.forEach((fns, t) => { ctx.suspend(t).then(() => { fns.forEach(f => { try { f(); } catch (err) {} }); ctx.resume(); }); });
   onProgress && onProgress(0.4);
   const buf = await ctx.startRendering();
   onProgress && onProgress(0.85);
