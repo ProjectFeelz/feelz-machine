@@ -68,7 +68,7 @@ function wireRollTools() {
 }
 function drawVel() {
   const vel = $('rollVel'), tr = trackById(state.pianoTrack); if (!vel || !tr || !RT.vel) return;
-  const cols = patSteps(), W = ROLL.keysW + cols * ROLL.colW, H = 64, dpr = window.devicePixelRatio || 1;
+  const cols = patSteps(), W = ROLL.keysW + cols * ROLL.colW, H = isMobile() ? 44 : 64, dpr = window.devicePixelRatio || 1;
   vel.width = W * dpr; vel.height = H * dpr; vel.style.width = W + 'px'; vel.style.height = H + 'px';
   const g = vel.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.fillStyle = '#0b0b0e'; g.fillRect(0, 0, W, H);

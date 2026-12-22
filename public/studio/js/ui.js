@@ -617,8 +617,8 @@ function updatePlayheadUI(follow) {
   $('barReadout').textContent = 'Bar ' + (state.bar + 1) + ':' + (Math.floor(state.step / 4) + 1);
   const tr = $('timeReadout'); if (tr) tr.textContent = fmtClock(secondsBetween(0, state.bar + state.step / spb));
   if (follow && state.mode === 'song') {
-    const sc = $('timelineScroll'), hw = isMobile() ? 150 : 240, px = hw + x;
-    if (px > sc.scrollLeft + sc.clientWidth - 60 || px < sc.scrollLeft + hw) sc.scrollLeft = Math.max(0, px - 300);
+    const sc = $('timelineScroll'), hw = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--head-w')) || 150, px = hw + x;
+    if (px > sc.scrollLeft + sc.clientWidth - 60 || px < sc.scrollLeft + hw) sc.scrollLeft = Math.max(0, px - Math.min(300, sc.clientWidth * 0.4));
   }
   document.querySelectorAll('.step-pad.playhead-col').forEach(p => p.classList.remove('playhead-col'));
   if (state.isPlaying) {

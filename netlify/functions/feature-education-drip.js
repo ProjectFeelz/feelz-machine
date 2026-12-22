@@ -166,11 +166,22 @@ exports.handler = async (event) => {
     if (!allUserIds.length) return { statusCode: 200, body: JSON.stringify({ sent: 0 }) };
 
     // Fetch already-sent education tips
-    const { data: sentTips } = await supabase
-      .from('engagement_messages')
-      .select('user_id, message_type')
-      .in('user_id', allUserIds)
-      .like('message_type', 'edu_%');
+    // In chunks: hundreds of ids in one request came back empty, and then
+    // everyone was sent the first tip again on every run.
+    const sentTips = [];
+    for (let i = 0; i < allUserIds.length; i += 100) {
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await supabase
+          .from('engagement_messages')
+          .select('user_id, message_type')
+          .in('user_id', allUserIds.slice(i, i + 100))
+          .like('message_type', 'edu_%')
+          .range(from, from + 999);
+        if (error) throw new Error('Could not read sent tips: ' + error.message);
+        sentTips.push(...(data || []));
+        if (!data || data.length < 1000) break;
+      }
+    }
 
     const sentMap = {};
     (sentTips || []).forEach(r => {

@@ -1953,3 +1953,104 @@
     .adm-tr { display: grid; grid-template-columns: 1.3fr .7fr .7fr 1fr .8fr; gap: 8px; font-size: 12px; padding: 5px 4px; border-bottom: 1px solid var(--border-subtle); color: var(--text-secondary); }
     @media (max-width: 760px) { .adm-grid { grid-template-columns: 1fr; } .adm-tr { grid-template-columns: 1fr 1fr; } .adm-launch { flex-direction: column; align-items: flex-start; } }
     .modal.adm-modal { max-width: min(1100px, 96vw) !important; width: min(1100px, 96vw) !important; }
+
+    /* ============================================================
+       PHONE PASS 2: built for thumbs, not a shrunken desktop
+    ============================================================ */
+    .m-split-grab { display: none; }
+    @media (max-width: 900px) {
+      /* Top bar: logo and actions share one row that scrolls sideways; the transport row scrolls too */
+      .topbar { flex-wrap: wrap !important; row-gap: 6px; padding: 6px 8px !important; }
+      .brand { order: 1; flex: none; }
+      .brand svg { width: 30px; height: 30px; }
+      .actions-group { order: 2; flex: 1 1 0; min-width: 0; margin-left: 0 !important; flex-wrap: nowrap !important; overflow-x: auto; overflow-y: visible; scrollbar-width: none; justify-content: flex-start !important; gap: 6px !important; padding-right: 4px; }
+      .actions-group::-webkit-scrollbar { display: none; }
+      .actions-group > * { flex: none; }
+      .actions-group .drop-menu { position: fixed !important; top: var(--top-h, 120px) !important; left: 8px !important; right: 8px !important; width: auto !important; max-height: calc(100vh - var(--top-h, 120px) - 70px) !important; overflow-y: auto !important; z-index: 9500; }
+      .transport-group { order: 3; width: 100%; overflow-x: auto; flex-wrap: nowrap !important; justify-content: flex-start !important; scrollbar-width: none; }
+      .transport-group::-webkit-scrollbar { display: none; }
+      .transport-group > * { flex: none; }
+
+      /* Panels open under the playlist, the playlist stays in view above */
+      #channelRackPanel, #rollPanel, #mixerPanel, #padsPanel, #chopPanel, .fx-panel {
+        top: var(--m-split, 50vh) !important; bottom: var(--m-nav, 56px) !important; height: auto !important; max-height: none !important;
+        left: 0 !important; right: 0 !important; width: 100vw !important; transform: none !important; border-radius: 14px 14px 0 0 !important; }
+      .m-split-grab { position: fixed; left: 0; right: 0; top: calc(var(--m-split, 50vh) - 14px); height: 22px; z-index: 600; touch-action: none; align-items: center; justify-content: center; cursor: ns-resize; }
+      body:has(#channelRackPanel:not(.hidden)) .m-split-grab, body:has(#rollPanel.open) .m-split-grab, body:has(#mixerPanel.open) .m-split-grab,
+      body:has(#padsPanel.open) .m-split-grab, body:has(#chopPanel.open) .m-split-grab { display: flex; }
+      .m-split-grab i { width: 44px; height: 5px; border-radius: 3px; background: rgba(255,255,255,.35); box-shadow: 0 0 0 4px rgba(0,0,0,.35); }
+      body:has(#channelRackPanel:not(.hidden)) .timeline-area, body:has(#rollPanel.open) .timeline-area, body:has(#mixerPanel.open) .timeline-area,
+      body:has(#padsPanel.open) .timeline-area, body:has(#chopPanel.open) .timeline-area { display: flex !important; max-height: calc(var(--m-split, 50vh) - var(--top-h, 120px)); margin-bottom: 0 !important; }
+
+      /* Panel headers: one tidy row that scrolls, no wrapping into tall blocks */
+      .cr-header, #rollPanel .fp-head, #mixerPanel .fp-head, #padsPanel .fp-head, #chopPanel .fp-head { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; gap: 6px !important; padding: 8px !important; min-height: 0 !important; }
+      .cr-header::-webkit-scrollbar { display: none; }
+      .cr-header > *, .cr-controls > * { flex: none; }
+      .cr-controls { flex-wrap: nowrap !important; gap: 6px !important; }
+      .cr-title-group > span:first-child { display: none; }
+      .cr-footer { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; gap: 6px !important; padding: 6px 8px !important; }
+      .cr-footer > * { flex: none; }
+      .cr-footer .fx-note { display: none; }
+
+      /* The channel rack: every channel in one list, tap a name to open its knobs */
+      .cr-chips { display: none !important; }
+      .cr-body { overflow-y: auto; padding: 6px !important; gap: 6px !important; }
+      .cr-row, .cr-row.selected { display: flex !important; flex-wrap: wrap; align-items: center; gap: 6px !important; padding: 6px 8px !important; }
+      .cr-row .cr-leds { order: 0; flex-direction: column; gap: 6px; }
+      .cr-row .cr-badge { order: 1; flex: 0 0 84px !important; min-width: 0 !important; font-size: 11px; line-height: 1.2; padding: 8px 6px !important; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+      .cr-row .steps-grid, .cr-row .roll-preview { order: 2; flex: 1 1 0 !important; min-width: 0 !important; width: auto !important; flex-basis: 0 !important; }
+      .cr-row .steps-grid { grid-template-columns: repeat(8, 1fr) !important; gap: 4px !important; }
+      .cr-row .step-pad { height: 26px !important; min-width: 0; border-radius: 5px; }
+      .cr-row .roll-preview { height: 56px; }
+      .cr-row .cr-knobs, .cr-row .cr-tone, .cr-row .bars-stepper, .cr-row .send-trk-btn { display: none !important; order: 3; }
+      .cr-row.selected .cr-knobs, .cr-row.selected .cr-tone, .cr-row.selected .bars-stepper, .cr-row.selected .send-trk-btn { display: flex !important; }
+      .cr-row.selected .cr-knobs { margin-left: 26px; }
+
+      /* Playlist: slim track names, taller lanes you can hit with a thumb */
+      :root { --head-w: 112px !important; }
+      .track-row { min-height: 84px !important; }
+      .track-row.collapsed { min-height: 40px !important; }
+      .track-header { padding: 6px 6px 6px 10px !important; gap: 4px !important; justify-content: center; }
+      .track-header .th-top { flex-wrap: wrap; gap: 4px !important; }
+      .track-header .th-name { flex: 1 1 100%; font-size: 12px; line-height: 1.25; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+      .track-header .type-chip, .track-header .arm-btn:not(.on), .track-header .th-controls,
+      .track-header [data-act="fx"]:not(.active), .track-header [data-act="auto"], .track-header [data-act="more"] { display: none !important; }
+      .track-header .th-actions { gap: 4px !important; }
+      .track-header .th-actions .mini-btn { min-width: 32px; height: 28px; font-size: 12px; }
+      .track-lane { min-height: 84px; }
+      .pl-clip { top: 4px !important; bottom: 4px !important; }
+      .mobile-nav .m-nav-btn { font-size: 12px !important; padding: 10px 4px 12px !important; }
+      .float-panel .fp-head > .ttl, .float-panel .fp-head > .ctl { flex-wrap: nowrap !important; flex: none !important; gap: 6px !important; width: auto !important; }
+      .float-panel .fp-head > .ctl > *, .float-panel .fp-head > .ttl > * { flex: none; }
+      .float-panel .fp-head { scrollbar-width: none; }
+      .float-panel .fp-head::-webkit-scrollbar { display: none; }
+      .roll-tools { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; padding: 6px 8px !important; }
+      .roll-tools > * { flex: none; }
+      #rollPanel .roll-hint { display: none !important; }
+      #rollPanel .roll-split { flex-direction: column; }
+      #rollPanel #rollWrap { flex: 1 1 auto; min-height: 0; }
+      #rollPanel .inst-cards { display: none !important; }
+      #rollPanel .roll-vel { height: 44px !important; }
+      #rollPanel .dock-tabs { display: none !important; }
+      .cr-header .dock-tabs, #mixerPanel .dock-tabs { display: none !important; }
+      .mobile-nav { grid-template-columns: repeat(6, 1fr) !important; }
+      .cr-row.selected .steps-grid, .cr-row.selected .roll-preview { flex: 1 1 calc(100% - 132px) !important; flex-basis: calc(100% - 132px) !important; }
+      .cr-row.selected .cr-knobs { margin-left: 22px; }
+      #padsPanel .fp-head { flex-wrap: nowrap !important; overflow-x: auto; }
+    }
+    /* Bring your own VST plugins */
+    .vst-cta { display: grid !important; grid-template-columns: 52px minmax(0, 1fr); grid-template-rows: auto auto; align-items: center; gap: 10px 12px; box-sizing: border-box; width: auto !important; margin: 6px 6px 10px; padding: 14px; border-radius: 14px; cursor: pointer;
+      background: radial-gradient(120% 140% at 0% 0%, rgba(138,168,44,.35), transparent 55%), linear-gradient(135deg, #1a1f12, #14121f); border: 1px solid rgba(138,168,44,.55); box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+    .vst-cta:hover { border-color: #8AA82C; }
+    .vst-cta-art { flex: none; width: 52px; height: 52px; border-radius: 12px; display: grid; place-items: center; background: linear-gradient(135deg, #8AA82C, #06b6d4); box-shadow: 0 0 22px rgba(138,168,44,.45); }
+    .vst-cta-art span { font-weight: 900; font-size: 14px; color: #0b0b0e; letter-spacing: .04em; }
+    .vst-cta-txt { min-width: 0; display: flex !important; flex-direction: column; gap: 3px; }
+    .vst-cta-btn { grid-column: 1 / -1; width: 100%; }
+    .vst-cta-txt b { font-size: 14px; color: #fff; }
+    .vst-cta-txt span { font-size: 11px; color: var(--text-secondary); line-height: 1.4; }
+    .vst-cta-btn { flex: none; background: #8AA82C; color: #0b0b0e; border: 0; border-radius: 999px; padding: 9px 14px; font-weight: 800; font-size: 12px; cursor: pointer; }
+
+    .continue-bar { position: fixed; left: 50%; bottom: 76px; transform: translate(-50%, 20px); opacity: 0; transition: .25s; z-index: 9000; display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 16px; border-radius: 14px; background: var(--bg-elevated, #16161b); border: 1px solid rgba(138,168,44,.6); box-shadow: 0 16px 40px rgba(0,0,0,.6); font-size: 13px; max-width: calc(100vw - 20px); }
+    .continue-bar.show { opacity: 1; transform: translate(-50%, 0); }
+    .continue-bar small { color: var(--text-muted); margin-left: 4px; }
+    .continue-bar b { color: #fff; }

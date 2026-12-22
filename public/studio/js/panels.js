@@ -44,7 +44,9 @@ function renderPianoRoll(scrollToNotes) {
   if (!tr || tr.type !== 'synth') { closePanel('rollPanel'); return; }
   syncRollControls(tr);
   const cv = $('rollCanvas'), cols = patSteps(), rows = ROLL.hi - ROLL.lo + 1;
-  ROLL.colW = isMobile() ? Math.max(18, Math.floor((window.innerWidth - ROLL.keysW) / Math.min(cols, 16))) : 22;
+  // On a phone: fat rows and columns you can hit with a thumb (8 steps across, scroll for more).
+  ROLL.rowH = isMobile() ? 26 : 14; ROLL.keysW = isMobile() ? 40 : 46;
+  ROLL.colW = isMobile() ? Math.max(34, Math.floor((window.innerWidth - ROLL.keysW) / Math.min(cols, 8))) : 22;
   const W = ROLL.keysW + cols * ROLL.colW, H = rows * ROLL.rowH;
   const dpr = window.devicePixelRatio || 1;
   cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';

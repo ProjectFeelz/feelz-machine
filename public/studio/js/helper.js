@@ -11,13 +11,13 @@ async function helperGet(path) {
   finally { clearTimeout(t); }
 }
 async function helperProbe() {
-  try { const s = await helperGet('/status'); HELPER.up = s.app === 'fm-studio-helper'; HELPER.ver = s.version; HELPER.folders = s.folders || []; }
+  try { const s = await helperGet('/status'); HELPER.up = s.app === 'fm-studio-helper'; HELPER.ver = s.version; HELPER.folders = s.folders || []; if (HELPER.up) try { localStorage.setItem('fm-helper-on', '1'); } catch (e) {} }
   catch (e) { HELPER.up = false; }
   return HELPER.up;
 }
 async function helperScan(fresh) {
   if (!HELPER.up && !(await helperProbe())) return null;
-  try { const d = await helperGet('/plugins' + (fresh ? '?fresh=1' : '')); HELPER.list = d.plugins || []; return HELPER.list; }
+  try { const d = await helperGet('/plugins' + (fresh ? '?fresh=1' : '')); const had = HELPER.list.length; HELPER.list = d.plugins || []; if (had !== HELPER.list.length && typeof renderSamples === 'function') renderSamples(); return HELPER.list; }
   catch (e) { HELPER.up = false; return null; }
 }
 const normName = s => String(s || '').toLowerCase().replace(/\(x64\)|x64|vst3?|clap|[^a-z0-9]/g, '');
@@ -58,6 +58,8 @@ function wireHelper() {
     const card = a.closest('.gal-card'), side = a.closest('.gd-side');
     const name = card ? (card.querySelector('b') || {}).textContent : side ? (side.querySelector('h3') || {}).textContent : '';
     if (!name) return;
+    let on = false; try { on = localStorage.getItem('fm-helper-on') === '1'; } catch (e) {}
+    if (!on) return;
     const before = await helperScan(true);
     HELPER.watch = { name, at: Date.now(), before: before ? before.map(p => p.path) : null, tries: 0 };
   }, true);
@@ -74,5 +76,31 @@ function wireHelper() {
   addEventListener('focus', check);
   document.addEventListener('visibilitychange', check);
   setInterval(() => { if (HELPER.watch) check(); }, 30000);
-  helperProbe();
+  // Only look for the helper on PCs where it has run before, so nobody else
+  // gets a "connection refused" line in their console.
+  let on = false; try { on = localStorage.getItem('fm-helper-on') === '1'; } catch (e) {}
+  if (on) helperProbe();
 }
+
+/* The big "use your own plugins" card at the top of the Track Explorer
+   (All and Plugins), on computers only. */
+function helperCtaHtml() {
+  if (isMobile()) return '';
+  const n = HELPER.up ? HELPER.list.length : 0;
+  return '<div class="vst-cta" id="vstCta"><div class="vst-cta-art" aria-hidden="true"><span>VST</span></div><div class="vst-cta-txt"><b>' + (HELPER.up ? n + ' plugin' + (n === 1 ? '' : 's') + ' on this PC' : 'Bring your own VST plugins') + '</b>' +
+    '<span>' + (HELPER.up ? 'The FM Studio Helper is running. See them all, and spot new downloads.' : 'Install the free FM Studio Helper for Windows and FM Studio finds your VST3, VST2 and CLAP plugins.') + '</span></div>' +
+    '<button class="vst-cta-btn" data-vstcta="1">' + (HELPER.up ? 'Open' : 'Get the helper') + '</button></div>';
+}
+(function () {
+  const _rs = window.renderSamples;
+  if (typeof _rs !== 'function') return;
+  window.renderSamples = function () {
+    const r = _rs.apply(this, arguments);
+    const list = $('sampleList'), pill = state.activeCat;
+    if (list && (pill === 'ALL' || pill === 'PLUGINS') && !($('sampleSearch').value || '').trim()) {
+      const html = helperCtaHtml(); if (html) list.insertAdjacentHTML('afterbegin', html);
+    }
+    return r;
+  };
+  document.addEventListener('click', ev => { if (ev.target.closest('[data-vstcta], #vstCta')) { ev.preventDefault(); ev.stopPropagation(); openHelperPanel(); } }, true);
+})();

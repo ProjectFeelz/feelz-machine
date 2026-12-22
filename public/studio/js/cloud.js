@@ -98,12 +98,17 @@ function usedSampleIds() {
   return used;
 }
 async function uploadSamples(projectId) {
+  // Every sound the project uses goes up with it (linked folder files, takes,
+  // stretched copies, pad sounds), so the project opens the same on any device.
   const used = usedSampleIds();
+  const refs = JSON.stringify(Object.assign({}, project, { samples: null }));
+  Object.keys(project.samples).forEach(id => { if (refs.indexOf('"' + id + '"') >= 0) used.add(id); });
   for (const id of Object.keys(project.samples)) {
     const s = project.samples[id];
-    if (!used.has(id)) continue;
-    if (s.path || s.local || !runtime.blobs[id]) continue;
-    const blob = runtime.blobs[id];
+    if (!used.has(id) || s.path) continue;
+    let blob = runtime.blobs[id];
+    if (!blob && runtime.buffers[id] && typeof encodeWav24 === 'function') { blob = encodeWav24(runtime.buffers[id]); runtime.blobs[id] = blob; }
+    if (!blob) continue;
     const path = session.user.id + '/' + projectId + '/' + id + '.' + extFor(blob.type || s.type || '');
     const { error } = await fmDb.storage.from('fm-studio').upload(path, blob, { upsert: true, contentType: blob.type || 'audio/wav' });
     if (error) throw error;
@@ -575,7 +580,7 @@ async function tryBuild(id) {
 ============================================================ */
 (async function boot() {
   wireUI(); wirePianoRoll(); wireFxPanel(); wireTempo(); wireHelp(); wireFaces(); wireExplorer(); wireMidi(); wirePro(); wireDock(); wireCloudUI();
-  wireAutomationMenus(); wireRollPresets(); wireResize(); wirePads(); wireRouting(); wireAudioSettings(); wireStretch(); wireRollTools(); wireWorkflow(); wireHelper(); wireAnalytics(); wireCoop(); wireTooltips();
+  wireAutomationMenus(); wireRollPresets(); wireResize(); wirePads(); wireRouting(); wireAudioSettings(); wireStretch(); wireRollTools(); wireWorkflow(); wireHelper(); wireAnalytics(); wireMobile(); wireSync(); wireCoop(); wireTooltips();
   const rb = $('roadmapBtn'); if (rb) rb.addEventListener('click', () => openInApp('/studio/roadmap.html', 'Public roadmap')); wireLocalFiles(); wirePerformance(); loadPacks();
   setProject(TEMPLATES.starter.build());
   renderPads(); renderKnobs(); syncHeaderFromProject(); renderSamples();
