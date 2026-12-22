@@ -174,6 +174,30 @@ function ScrollToTop() {
   return null;
 }
 
+// The tab title for pages that do not set their own. It mounts before the
+// routes, so any page with its own <Helmet><title> still wins; a page without
+// one gets a title from here instead of keeping the previous page's.
+const ROUTE_TITLES = [
+  ['/browse', 'Browse'], ['/live/studio', 'Live Studio'], ['/live', 'Live'],
+  ['/artists', 'Artists'], ['/library', 'Library'], ['/upgrade', 'Upgrade'],
+  ['/community', 'Community'], ['/chat', 'Community'], ['/profile', 'Profile'],
+  ['/settings', 'Settings'], ['/notifications', 'Notifications'], ['/hub', 'Hub'],
+  ['/about', 'About'], ['/learn', 'Learn'], ['/guides', 'Guides'], ['/faq', 'FAQ'],
+  ['/affiliates', 'Affiliates'], ['/dashboard', 'Dashboard'],
+  ['/collab-radar', 'Collab Radar'], ['/splits', 'Splits'], ['/games', 'Games'],
+  ['/listener/stats', 'Your Stats'], ['/sessions', 'Sessions'], ['/genres', 'Genres'],
+  ['/admin', 'Admin'],
+];
+function RouteTitle() {
+  const { pathname } = useLocation();
+  const hit = ROUTE_TITLES.find(([p]) => pathname === p || pathname.startsWith(p + '/'));
+  return (
+    <Helmet>
+      <title>{hit ? `${hit[1]} · Feelz Machine` : 'Feelz Machine'}</title>
+    </Helmet>
+  );
+}
+
 function PageTitle({ title, children }) {
   return (
     <>
@@ -498,6 +522,7 @@ export default function AppRouter() {
     <HelmetProvider>
       <BrowserRouter>
         <ScrollToTop />
+        <RouteTitle />
         <SessionManager />
         <AffiliateTracker />
         <AuthProvider>
@@ -645,8 +670,12 @@ export default function AppRouter() {
                 <Route path="/library/streams" element={<WatchedStreamsPage />} />
                 <Route path="/artists" element={<ArtistsIndexPage />} />
                 <Route path="/genres/:slug" element={<GenrePage />} />
-                <Route path="/wheel" element={<WheelRevealPage />} />
-                <Route path="/competitions" element={<CompetitionsPage />} />
+                {/* Collab Roulette and open competitions ended; Sessions is the competition now.
+                    Old links (notifications, shares) land on Sessions. The old pages stay at /archive. */}
+                <Route path="/wheel" element={<Navigate to="/sessions" replace />} />
+                <Route path="/competitions" element={<Navigate to="/sessions" replace />} />
+                <Route path="/wheel/archive" element={<WheelRevealPage />} />
+                <Route path="/competitions/archive" element={<CompetitionsPage />} />
                 <Route path="/library" element={<LibraryPage />} />
                 <Route path="/library/likes" element={<LikedSongsPage />} />
                 <Route path="/library/downloads" element={<DownloadsPage />} />

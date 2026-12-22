@@ -22,6 +22,8 @@ const supabase = createClient(
 const STEVE_EMAIL = 'stillflexhere@gmail.com';
 
 const handler = async () => {
+  // Paid Collaborations ended with Collab Roulette. Nothing to remind about.
+  if (!process.env.COLLAB_ROULETTE_ENABLED) return { statusCode: 410, body: JSON.stringify({ error: 'Paid Collaborations are retired' }) };
   try {
     const now = new Date();
 

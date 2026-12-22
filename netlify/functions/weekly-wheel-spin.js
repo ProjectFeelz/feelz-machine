@@ -108,6 +108,12 @@ const BEATMAKER_PROMPTS = [
 const ALL_PROMPTS = [...SINGER_PROMPTS, ...BEATMAKER_PROMPTS];
 
 const handler = async () => {
+  // Collab Roulette is retired. Sessions is the competition now. This used to
+  // start or close a round for anyone who opened the function's address, so
+  // it now does nothing at all.
+  if (!process.env.COLLAB_ROULETTE_ENABLED) {
+    return { statusCode: 410, body: JSON.stringify({ error: 'Collab Roulette is retired' }) };
+  }
   try {
     const now = new Date();
 

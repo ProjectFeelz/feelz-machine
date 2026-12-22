@@ -21,18 +21,6 @@ const supabase = createClient(
 // Each tip has: id (stable), title, body, url, for (artist|listener|all)
 const ARTIST_TIPS = [
   {
-    id: 'competitions_enter',
-    title: '🎲 Collab Roulette — win 3 months Pro',
-    body: 'Every Sunday a random prompt drops. Make a track, fans vote, winner gets Pro or Premium free. Go to Competitions to see this week\'s challenge.',
-    url: '/competitions',
-  },
-  {
-    id: 'paid_collab',
-    title: '💰 Paid Collaborations = $50 USD',
-    body: 'Once a month a commission drops — stems provided, you complete the missing piece. Fans vote, winner gets paid $50 directly to PayPal.',
-    url: '/competitions',
-  },
-  {
     id: 'stories',
     title: '📸 Post a Story today',
     body: 'Stories show up on your profile and the home feed for 24 hours. A quick clip, a teaser, a behind-the-scenes moment — anything keeps you visible.',
@@ -101,7 +89,7 @@ const ARTIST_TIPS = [
   {
     id: 'paypal_email',
     title: '📧 Add your PayPal email',
-    body: 'Competition prizes and download sales need a PayPal email to reach you. Add it in Profile → Edit so you never miss a payout.',
+    body: 'Sessions prizes and download sales need a PayPal email to reach you. Add it in Profile → Edit so you never miss a payout.',
     url: '/profile',
   },
   {
@@ -114,10 +102,10 @@ const ARTIST_TIPS = [
 
 const LISTENER_TIPS = [
   {
-    id: 'vote_competitions',
+    id: 'vote_sessions',
     title: '🗳️ Your vote picks the winner',
-    body: 'Competitions are decided by fans, not labels. Go to Competitions, listen to the entries and cast your votes. You have 2 votes each round.',
-    url: '/competitions',
+    body: 'Sessions are decided by fans, not labels. Listen to the finalists and cast your vote. Everyone gets one.',
+    url: '/sessions/vote',
   },
   {
     id: 'follow_artists',
@@ -147,6 +135,25 @@ const LISTENER_TIPS = [
 
 // ── Main handler ──────────────────────────────────────────────
 exports.handler = async (event) => {
+  // This sends a notification and a push to every user, so only an admin
+  // (signed in, from Admin, Engagement) or an internal caller holding the
+  // shared secret may run it. Anything else that opens the URL gets a 401.
+  const secret = process.env.INTERNAL_FUNCTION_SECRET || '';
+  const h = event.headers || {};
+  let allowed = !!secret && (h['x-internal-secret'] || '') === secret;
+  if (!allowed) {
+    const token = (h.authorization || h.Authorization || '').replace('Bearer ', '').trim();
+    if (token) {
+      try {
+        const { data: { user } = {} } = await supabase.auth.getUser(token);
+        if (user) { const { data: adm } = await supabase.from('admins').select('user_id').eq('user_id', user.id).maybeSingle(); allowed = !!adm; if (allowed) console.log('[feature-education-drip] run by admin', user.id); }
+      } catch (e) {}
+    }
+  }
+  if (!allowed) {
+    console.warn('[feature-education-drip] refused a call that was not from an admin', { method: event.httpMethod, ua: h['user-agent'], ip: h['x-nf-client-connection-ip'] || h['client-ip'] });
+    return { statusCode: 401, body: JSON.stringify({ error: 'not allowed' }) };
+  }
   const isManual = event.httpMethod === 'POST';
   const siteUrl  = process.env.URL || 'https://www.feelzmachine.com';
 

@@ -1,0 +1,11 @@
+-- 265
+-- Applied 2026-12-22 through the Supabase connector as
+-- retire_paid_collab_reminder_and_roulette_bodies:
+--   job_expectations: paid-collab-reminder disabled (its schedule is commented
+--   out in netlify.toml, so the watchdog stops expecting it).
+--   skip_repeat_feature_tip(): engagement and admin_reminder notifications that
+--   mention Collab Roulette in the title OR the message, or Paid Collaboration
+--   in the title, are dropped on insert.
+--   Old notifications of those kinds, and engagement ones linking /competitions,
+--   were deleted.
+-- Sessions keeps its voting tip under the new tip id vote_sessions.

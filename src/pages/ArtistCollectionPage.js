@@ -45,13 +45,36 @@ export default function ArtistCollectionPage({ kind = 'albums' }) {
       setArtist(a);
 
       if (isAlbums) {
-        const { data } = await supabase
-          .from('albums')
-          .select('id, title, slug, cover_artwork_url, release_type, release_date')
-          .eq('artist_id', a.id)
-          .eq('is_published', true)
-          .order('release_date', { ascending: false, nullsFirst: false });
-        if (!cancelled) setItems(data || []);
+        // Their own albums plus albums they are on as a collaborator: a
+        // shared release belongs to every artist on it.
+        const [{ data }, { data: guest }] = await Promise.all([
+          supabase
+            .from('albums')
+            .select('id, title, slug, cover_artwork_url, release_type, release_date')
+            .eq('artist_id', a.id)
+            .eq('is_published', true)
+            .order('release_date', { ascending: false, nullsFirst: false }),
+          supabase
+            .from('collaborations')
+            .select('tracks(album_id, artist_id, is_published)')
+            .eq('artist_id', a.id)
+            .eq('status', 'accepted'),
+        ]);
+        const own = data || [], seen = new Set(own.map(al => al.id));
+        const albumIds = [...new Set((guest || []).map(c => c.tracks)
+          .filter(t => t && t.is_published && t.album_id && t.artist_id !== a.id && !seen.has(t.album_id))
+          .map(t => t.album_id))];
+        let shared = [];
+        if (albumIds.length) {
+          const { data: al } = await supabase
+            .from('albums')
+            .select('id, title, slug, cover_artwork_url, release_type, release_date')
+            .in('id', albumIds)
+            .eq('is_published', true);
+          shared = al || [];
+        }
+        const when = al => Date.parse(al.release_date || 0) || 0;
+        if (!cancelled) setItems(shared.length ? [...own, ...shared].sort((x, y) => when(y) - when(x)) : own);
       } else {
         // Singles are published tracks with no album. Same definition the
         // profile uses, so the count on the profile and the count here agree.
@@ -67,13 +90,13 @@ export default function ArtistCollectionPage({ kind = 'albums' }) {
             .order('created_at', { ascending: false }),
           supabase
             .from('collaborations')
-            .select('id, tracks(id, title, slug, cover_artwork_url, file_url, duration, stream_count, artist_id, created_at, release_date, is_published, artists(artist_name, slug))')
+            .select('id, tracks(id, title, slug, cover_artwork_url, file_url, duration, stream_count, artist_id, album_id, created_at, release_date, is_published, artists(artist_name, slug))')
             .eq('artist_id', a.id)
             .eq('status', 'accepted'),
         ]);
         const own = data || [], seen = new Set(own.map(t => t.id));
         const featured = (guest || []).map(c => c.tracks)
-          .filter(t => t && t.is_published && !seen.has(t.id) && (seen.add(t.id), true))
+          .filter(t => t && t.is_published && !t.album_id && !seen.has(t.id) && (seen.add(t.id), true))
           .map(t => ({ ...t, _guestOf: t.artists || null }));
         const when = t => Date.parse(t.release_date || t.created_at || 0) || 0;
         if (!cancelled) setItems(featured.length ? [...own, ...featured].sort((x, y) => when(y) - when(x)) : own);
@@ -97,6 +120,8 @@ export default function ArtistCollectionPage({ kind = 'albums' }) {
   }
 
   const heading = isAlbums ? 'Albums' : 'Singles';
+  // The player names the artist who uploaded the track.
+  const asPlayed = (t) => ({ ...t, artist_name: t._guestOf ? t._guestOf.artist_name : artist.artist_name, artist_slug: t._guestOf ? t._guestOf.slug : artist.slug });
 
   return (
     <div className="pt-4 pb-32 px-4 md:px-8">
@@ -134,7 +159,7 @@ export default function ArtistCollectionPage({ kind = 'albums' }) {
                  the visitor to For You. */
               onClick={() => isAlbums
                 ? navigate(`/album/${item.slug || item.id}`)
-                : playTrack({ ...item, artist_name: item._guestOf ? item._guestOf.artist_name : artist.artist_name, artist_slug: item._guestOf ? item._guestOf.slug : artist.slug }, items)}>
+                : playTrack(asPlayed(item), items.map(asPlayed))}>
               <div className="aspect-square rounded-xl overflow-hidden mb-2 bg-white/[0.05]">
                 {item.cover_artwork_url
                   ? <img src={item.cover_artwork_url} alt={item.title}
@@ -147,7 +172,7 @@ export default function ArtistCollectionPage({ kind = 'albums' }) {
               <p className="text-xs text-white/40 truncate">
                 {isAlbums
                   ? `${item.release_type?.toUpperCase() || 'ALBUM'}${item.release_date ? ` · ${new Date(item.release_date).getFullYear()}` : ''}`
-                  : item._guestOf ? `with ${item._guestOf.artist_name}` : `${item.stream_count || 0} plays`}
+                  : `${item.stream_count || 0} plays`}
               </p>
             </div>
           ))}

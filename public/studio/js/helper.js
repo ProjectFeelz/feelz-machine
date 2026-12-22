@@ -11,7 +11,7 @@ async function helperGet(path) {
   finally { clearTimeout(t); }
 }
 async function helperProbe() {
-  try { const s = await helperGet('/status'); HELPER.up = s.app === 'fm-studio-helper'; HELPER.ver = s.version; HELPER.folders = s.folders || []; if (HELPER.up) try { localStorage.setItem('fm-helper-on', '1'); } catch (e) {} }
+  try { const s = await helperGet('/status'); HELPER.up = s.app === 'fm-studio-helper'; HELPER.ver = s.version; HELPER.host = !!s.host; HELPER.folders = s.folders || []; if (HELPER.up) try { localStorage.setItem('fm-helper-on', '1'); } catch (e) {} }
   catch (e) { HELPER.up = false; }
   return HELPER.up;
 }
@@ -33,8 +33,8 @@ async function openHelperPanel() {
   if (!list) {
     m.innerHTML = '<div class="modal hist-modal helper-modal" role="dialog" aria-label="FM Studio Helper">' + head +
       '<p>The FM Studio Helper is a small optional Windows app. While it runs, FM Studio can see the plugins installed on your PC and tell you when a plugin you downloaded from Plugin Gallery has landed.</p>' +
-      '<div class="helper-warn"><b>Please read before you download</b><span>The helper is not code signed, so Windows will warn you that it is from an unknown publisher. To run it, click <i>More info</i>, then <i>Run anyway</i>. It only reads the names of your plugin folders. It does not change, run or upload anything, and it only talks to FM Studio on this computer.</span></div>' +
-      '<div class="helper-note">It lists plugins. It does not load them into FM Studio. FM Studio\'s own effects and instruments keep working with or without it.</div>' +
+      '<div class="helper-warn"><b>Please read before you download</b><span>The helper is not code signed, so Windows will warn you that it is from an unknown publisher. To run it, click <i>More info</i>, then <i>Run anyway</i>. It finds your plugins and runs the VST3 ones you add to a track. It never changes or uploads them, and it only talks to FM Studio on this computer.</span></div>' +
+      '<div class="helper-note">VST3 plugins play inside FM Studio while the helper is open. FM Studio\'s own effects and instruments work with or without it.</div>' +
       '<div class="helper-acts"><a class="action-btn primary" href="' + HELPER.dl + '" download>Download the helper for Windows</a><button class="action-btn ghost" id="hpRetry">I started it, check again</button></div>' +
       '<p class="fx-note">Keep its window open while you work. Close the window to stop it.</p></div>';
     wire(); $('hpRetry').onclick = openHelperPanel; return;
@@ -44,9 +44,9 @@ async function openHelperPanel() {
     '<div class="helper-on"><span class="pl-dot"></span>Helper ' + esc(HELPER.ver) + ' is running · ' + list.length + ' plugin' + (list.length === 1 ? '' : 's') + ' found</div>' +
     '<input class="helper-search" id="hpSearch" placeholder="Search your plugins">' +
     '<div class="hist-list" id="hpList"></div>' +
-    '<p class="fx-note">These are listed so you can check what you have and find new downloads. Loading them inside FM Studio is not available yet. Missing a folder? Add it to fm-helper-folders.json next to the helper.</p></div>';
+    (HELPER.host ? '<p class="fx-note">Instrument puts a VST3 on a new channel you can play. Effect adds it to the selected track. The plugin\'s own window opens on your PC. Missing a folder? Add it to fm-helper-folders.json next to the helper.</p></div>' : '<div class="helper-warn"><b>Get the new helper to play these in FM Studio</b><span>This helper lists your plugins. The new one also runs your VST3 plugins on your tracks. <a href="' + HELPER.dl + '" download>Download it</a>, close this one, and open the new one.</span></div></div>');
   wire();
-  const draw = q => { q = normName(q); $('hpList').innerHTML = Object.keys(by).filter(f => by[f].length).map(f => { const rows = by[f].filter(p => !q || normName(p.name + p.vendor).includes(q)); return rows.length ? '<div class="hp-grp">' + f + ' <small>' + rows.length + '</small></div>' + rows.map(p => '<div class="hist-row hp-row"><span class="hist-n">' + f + '</span>' + esc(p.name) + '<small>' + esc(p.vendor || '') + '</small></div>').join('') : ''; }).join('') || '<p class="fx-note">Nothing matches.</p>'; };
+  const draw = q => { q = normName(q); $('hpList').innerHTML = Object.keys(by).filter(f => by[f].length).map(f => { const rows = by[f].filter(p => !q || normName(p.name + p.vendor).includes(q)); return rows.length ? '<div class="hp-grp">' + f + ' <small>' + rows.length + '</small></div>' + rows.map(p => '<div class="hist-row hp-row"><span class="hist-n">' + f + '</span><span class="hp-name">' + esc(p.name) + '<small>' + esc(p.vendor || '') + '</small></span>' + (HELPER.host && p.format === 'VST3' ? '<span class="vst-add"><button class="mini-btn" data-vstadd="inst" data-path="' + esc(p.path) + '" title="Put it on a new channel and play it">Instrument</button><button class="mini-btn" data-vstadd="fx" data-path="' + esc(p.path) + '" title="Add it to the selected track">Effect</button></span>' : '') + '</div>').join('') : ''; }).join('') || '<p class="fx-note">Nothing matches.</p>'; };
   draw(''); $('hpSearch').oninput = e => draw(e.target.value);
 }
 
@@ -87,8 +87,8 @@ function wireHelper() {
 function helperCtaHtml() {
   if (isMobile()) return '';
   const n = HELPER.up ? HELPER.list.length : 0;
-  return '<div class="vst-cta" id="vstCta"><div class="vst-cta-art" aria-hidden="true"><span>VST</span></div><div class="vst-cta-txt"><b>' + (HELPER.up ? n + ' plugin' + (n === 1 ? '' : 's') + ' on this PC' : 'Bring your own VST plugins') + '</b>' +
-    '<span>' + (HELPER.up ? 'The FM Studio Helper is running. See them all, and spot new downloads.' : 'Install the free FM Studio Helper for Windows and FM Studio finds your VST3, VST2 and CLAP plugins.') + '</span></div>' +
+  return '<div class="vst-cta" id="vstCta"><div class="vst-cta-art" aria-hidden="true"><span>VST</span></div><div class="vst-cta-txt"><b>' + (HELPER.up ? n + ' plugin' + (n === 1 ? '' : 's') + ' on this PC' : 'Use your own VST plugins') + '</b>' +
+    '<span>' + (HELPER.up ? 'The FM Studio Helper is running. Put any VST3 on a track.' : 'Install the free FM Studio Helper for Windows and play your VST3 plugins right here in FM Studio.') + '</span></div>' +
     '<button class="vst-cta-btn" data-vstcta="1">' + (HELPER.up ? 'Open' : 'Get the helper') + '</button></div>';
 }
 (function () {

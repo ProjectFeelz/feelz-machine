@@ -30,6 +30,12 @@ const supabase = createClient(
 //
 // A manual run has to prove itself; the scheduler sends no headers.
 const handler = async (event) => {
+  // Collab Roulette is retired. Sessions is the competition now. This used to
+  // start or close a round for anyone who opened the function's address, so
+  // it now does nothing at all.
+  if (!process.env.COLLAB_ROULETTE_ENABLED) {
+    return { statusCode: 410, body: JSON.stringify({ error: 'Collab Roulette is retired' }) };
+  }
   if (event?.headers?.['x-manual-run']
       && event.headers['x-internal-secret'] !== process.env.INTERNAL_FUNCTION_SECRET) {
     return { statusCode: 401, body: 'Unauthorized' };

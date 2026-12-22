@@ -5,8 +5,8 @@
 --   is sent to a person once, ever, whoever calls feature-education-drip.
 --   The repeats already sent were deleted, keeping each person's first copy.
 --
--- NOT applied yet (the connector asked for approval and timed out). Run this
--- in the Supabase SQL editor so FM Studio settings follow you between devices:
+-- fm_studio_prefs below was applied 2026-12-22 as fm_studio_prefs_sync, so FM
+-- Studio settings follow you between devices.
 
 create table if not exists public.fm_studio_prefs (
   user_id uuid primary key references auth.users(id) on delete cascade,

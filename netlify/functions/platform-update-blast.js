@@ -6,7 +6,8 @@
  * new features — the competition system, Paid Collaborations, @username URLs etc.
  *
  * POST body: { secret: "INTERNAL_FUNCTION_SECRET", message?: { title, body } }
- * Defaults to the hardcoded update blast if no message provided.
+ * A message is required. The old built-in announcement described Collab
+ * Roulette and competitions, which no longer run, so there is no default.
  */
 
 const { createClient } = require('@supabase/supabase-js');
@@ -16,12 +17,6 @@ const supabase = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY
 );
 
-const DEFAULT_BLAST = {
-  title: "Feelz Machine just levelled up 🎲",
-  body: "Competitions, Collab Roulette, Paid Collabs, @username links and more. Come see what's new.",
-  url: '/competitions',
-  tag: 'platform-update-may-2026',
-};
 
 exports.handler = async (event) => {
   if (event.httpMethod !== 'POST') {
@@ -61,7 +56,10 @@ exports.handler = async (event) => {
     return { statusCode: 403, body: JSON.stringify({ error: 'Forbidden' }) };
   }
 
-  const blast = body?.message || DEFAULT_BLAST;
+  const blast = body?.message;
+  if (!blast || !blast.title || !blast.body) {
+    return { statusCode: 400, body: JSON.stringify({ error: 'A message with a title and body is required' }) };
+  }
 
   try {
     // Get all user IDs

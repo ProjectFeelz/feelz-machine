@@ -148,23 +148,55 @@ const openFolders = new Set(['Sounds', 'Kicks']);
 const closedFolders = new Set();
 function explorerTree() {
   const byFolder = (list, key) => { const m = {}; list.forEach(x => { (m[x[key]] = m[x[key]] || []).push(x); }); return m; };
-  const sf = byFolder(SOUND_LIBRARY, 'folder'), lf = byFolder(LOOP_LIBRARY, 'folder'), mf = byFolder(mySounds.list, 'folder');
+  const sf = byFolder(SOUND_LIBRARY, 'folder'), lf = byFolder(LOOP_LIBRARY, 'folder');
+  // Your uploads sit in the same folders as the built-in sounds (marked as yours);
+  // only the ones FM Studio can't place stay in My Sounds.
+  const minePlaced = { sounds: {}, loops: {} }, mineLoose = [];
+  mySounds.list.forEach(snd => { const f = mineFolder(snd); if (f) (minePlaced[f.lib][f.folder] = minePlaced[f.lib][f.folder] || []).push({ kind: 'mine', s: snd }); else mineLoose.push({ kind: 'mine', s: snd }); });
+  // Sounds from folders you linked on this PC join the same folders too (they also stay under On this PC).
+  const pcNodesAll = localNodes();
+  const walkPc = n => { (n.items || []).forEach(it => { const f = mineFolder({ name: it.f.path, duration: 0 }, true); if (f) (minePlaced[f.lib][f.folder] = minePlaced[f.lib][f.folder] || []).push(it); }); (n.children || []).forEach(walkPc); };
+  pcNodesAll.forEach(walkPc);
+  const merge = (lib, base, kindKey) => { const names = Object.keys(base); Object.keys(minePlaced[lib]).forEach(f => { if (!names.includes(f)) names.push(f); }); return names.map(f => ({ id: f, items: (base[f] || []).map(x => kindKey === 'sound' ? { kind: 'sound', s: x } : { kind: 'loop', l: x }).concat(minePlaced[lib][f] || []) })); };
   const drops = FMStudio.listPlugins().filter(p => p.category === 'Stream Drops').map(p => ({ kind: 'plugin', p })).concat(FMStudio.listInstruments().filter(i => i.category === 'Stream Drops').map(i => ({ kind: 'inst', i })));
   const packs = PACKS.list.map(pk => ({ id: 'pack:' + pk.id, label: pk.name, pack: pk, items: pk.presets.map(pr => ({ kind: 'preset', pk, pr })) }));
-  const pcNodes = localNodes();
+  const pcNodes = pcNodesAll;
   return [
     { id: 'Sound Packs', pill: 'SOUNDS', children: packs, packs: true, empty: 'Loading packs...' },
     { id: 'Community Packs', pill: 'SOUNDS', children: COMMUNITY.packs.map(pk => ({ id: 'cpack:' + pk.id, label: pk.title, pack: { name: pk.title, by: pk.author_name || 'Producer', color: '#8AA82C', coverUrl: COMMUNITY.urls[pk.cover_path] }, items: pk.fm_studio_pack_sounds.map(snd => ({ kind: 'comm', s: snd, pk })) })), empty: 'Approved producer packs show up here. Pro producers can submit theirs from the Project menu.' },
     { id: 'On this PC', pill: 'MINE', pc: true, children: pcNodes },
-    { id: 'Sounds', pill: 'SOUNDS', children: Object.keys(sf).map(f => ({ id: f, items: sf[f].map(s => ({ kind: 'sound', s })) })) },
-    { id: 'Loops', pill: 'LOOPS', note: 'Loops play at your BPM', children: Object.keys(lf).map(f => ({ id: f, items: lf[f].map(l => ({ kind: 'loop', l })) })) },
-    { id: 'My Sounds', pill: 'MINE', mine: true, children: ['My One-Shots', 'My Loops'].filter(f => mf[f]).map(f => ({ id: f, items: mf[f].map(s => ({ kind: 'mine', s })) })) },
+    { id: 'Sounds', pill: 'SOUNDS', children: merge('sounds', sf, 'sound') },
+    { id: 'Loops', pill: 'LOOPS', note: 'Loops play at your BPM', children: merge('loops', lf, 'loop') },
+    { id: 'My Sounds', pill: 'MINE', mine: true, items: mineLoose, empty: mySounds.list.length ? 'Your uploads are sorted into Sounds and Loops, marked YOURS.' : '' },
     { id: 'Project Audio', pill: 'SOUNDS', items: Object.keys(project.samples).map(id => ({ kind: 'audio', id, s: project.samples[id] })) },
     { id: 'Instruments', pill: 'PLUGINS', items: FMStudio.listInstruments().filter(i => i.category !== 'Stream Drops').map(i => ({ kind: 'inst', i })) },
     { id: 'Plugins', pill: 'PLUGINS', items: FMStudio.listPlugins().filter(p => p.category !== 'Stream Drops').map(p => ({ kind: 'plugin', p })) },
     { id: 'Stream Drops', pill: 'STREAM', items: drops, empty: 'The first drop lands on the next Music Dev stream.' },
     { id: 'Community Chains', pill: 'CHAINS', items: FMStudio.listChains().map(c => ({ kind: 'chain', c })) }
   ];
+}
+/* Where an uploaded sound belongs, from its name and length. */
+function mineFolder(snd, byNameOnly) {
+  const n = (snd.name || '').toLowerCase(), d = snd.duration || 0;
+  const kind = guessKind(n, d) || (byNameOnly ? null : (d > 1.5 ? 'loop' : 'one-shot'));
+  if (!kind) return null;
+  if (kind === 'one-shot') {
+    if (/kick|bd\b|bassdrum/.test(n)) return { lib: 'sounds', folder: 'Kicks' };
+    if (/snare|clap|rim|snap/.test(n)) return { lib: 'sounds', folder: 'Snares and Claps' };
+    if (/hat|hh\b|cymbal|crash|ride|open/.test(n)) return { lib: 'sounds', folder: 'Hats and Cymbals' };
+    if (/808|bass|sub\b/.test(n)) return { lib: 'sounds', folder: '808 and Bass' };
+    if (/perc|shaker|tom|conga|bongo|log|wood|tamb|cowbell|block/.test(n)) return { lib: 'sounds', folder: 'Percussion' };
+    if (/vox|vocal|chop|adlib|voice|chant/.test(n)) return { lib: 'sounds', folder: 'Vocal Chops' };
+    if (/fx|riser|rise|impact|sweep|noise|transition|whoosh|reverse|uplift|down/.test(n)) return { lib: 'sounds', folder: 'FX and Risers' };
+    if (/key|piano|stab|chord|pluck|synth|rhodes|organ|bell|guitar/.test(n)) return { lib: 'sounds', folder: 'Keys and Stabs' };
+    return null;
+  }
+  if (/drum|beat|break|perc|top|hat|kick|groove|shaker|snare|log/.test(n)) return { lib: 'loops', folder: 'Drum Loops' };
+  if (/bass|808|sub\b/.test(n)) return { lib: 'loops', folder: 'Bass Loops' };
+  if (/piano|keys|rhodes|chord|organ/.test(n)) return { lib: 'loops', folder: 'Piano Loops' };
+  if (/synth|pad|lead|pluck|arp|melod/.test(n)) return { lib: 'loops', folder: 'Synth Loops' };
+  if (/vox|vocal|acapella|voice/.test(n)) return { lib: 'loops', folder: 'Vocal Loops' };
+  return null;
 }
 function itemText(it) {
   if (it.kind === 'preset') return [it.pr.name, it.pk.kind === 'synth' ? 'FM Synth sound' : 'FM Sampler instrument'];
@@ -250,7 +282,7 @@ function renderSamples() {
   let html = '', count = 0;
   const match = it => !q || itemText(it).join(' ').toLowerCase().includes(q);
   const itemsHtml = (items, depth) => items.filter(match).map(it => { count++; const [a, b] = itemText(it); const k = 'i' + (window.__xi = (window.__xi || 0) + 1); itemRefs[k] = it;
-    return '<div class="sample-item xi" draggable="true" data-k="' + k + '" style="margin-left:' + (depth * 10) + 'px"><div style="min-width:0"><div class="sample-name" title="' + esc(a) + '">' + esc(a) + '</div><div class="sample-meta">' + esc(b) + '</div></div><span class="xacts">' + itemActions(it) + '</span></div>'; }).join('');
+    return '<div class="sample-item xi' + (it.kind === 'mine' || it.kind === 'local' ? ' is-mine' : '') + '" draggable="true" data-k="' + k + '" style="margin-left:' + (depth * 10) + 'px"><div style="min-width:0"><div class="sample-name" title="' + esc(a) + '">' + (it.kind === 'mine' ? '' : '') + esc(a) + '</div><div class="sample-meta">' + (it.kind === 'mine' || it.kind === 'local' ? '<span class="mine-tag">YOURS</span>' : '') + esc(b) + '</div></div><span class="xacts">' + itemActions(it) + '</span></div>'; }).join('');
   itemRefs = {};
   tree.forEach(node => {
     const open = q || openFolders.has(node.id) || (pill !== 'ALL' && !closedFolders.has(node.id));

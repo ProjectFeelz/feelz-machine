@@ -1,0 +1,592 @@
+// FM Studio Helper 2: lists the plugins on this PC and runs VST3 plugins for
+// FM Studio in the browser. FM Studio sends it audio and MIDI over a local
+// WebSocket (127.0.0.1:47800, only from feelzmachine.com or this computer);
+// the plugin runs here, its own window opens here, and the sound goes back.
+#include "JuceHeader.h"
+#include <map>
+#include <atomic>
+
+static const char* kVersion = "2.0.0";
+static const int kPort = 47800;
+
+//==============================================================================
+// SHA-1 for the WebSocket handshake (RFC 3174)
+static juce::String wsAccept (const juce::String& key)
+{
+    juce::String s = key.trim() + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    std::string msg = s.toStdString();
+    uint32_t h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE, h3 = 0x10325476, h4 = 0xC3D2E1F0;
+    uint64_t ml = (uint64_t) msg.size() * 8;
+    msg += (char) 0x80;
+    while (msg.size() % 64 != 56) msg += (char) 0;
+    for (int i = 7; i >= 0; --i) msg += (char) ((ml >> (i * 8)) & 0xff);
+    auto rol = [] (uint32_t v, int b) { return (v << b) | (v >> (32 - b)); };
+    for (size_t c = 0; c < msg.size(); c += 64)
+    {
+        uint32_t w[80];
+        for (int i = 0; i < 16; ++i)
+            w[i] = ((uint32_t)(uint8_t) msg[c + i*4] << 24) | ((uint32_t)(uint8_t) msg[c + i*4 + 1] << 16) | ((uint32_t)(uint8_t) msg[c + i*4 + 2] << 8) | (uint32_t)(uint8_t) msg[c + i*4 + 3];
+        for (int i = 16; i < 80; ++i) w[i] = rol (w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16], 1);
+        uint32_t a = h0, b = h1, cc = h2, d = h3, e = h4;
+        for (int i = 0; i < 80; ++i)
+        {
+            uint32_t f, k;
+            if (i < 20)      { f = (b & cc) | (~b & d);           k = 0x5A827999; }
+            else if (i < 40) { f = b ^ cc ^ d;                    k = 0x6ED9EBA1; }
+            else if (i < 60) { f = (b & cc) | (b & d) | (cc & d); k = 0x8F1BBCDC; }
+            else             { f = b ^ cc ^ d;                    k = 0xCA62C1D6; }
+            uint32_t t = rol (a, 5) + f + e + k + w[i];
+            e = d; d = cc; cc = rol (b, 30); b = a; a = t;
+        }
+        h0 += a; h1 += b; h2 += cc; h3 += d; h4 += e;
+    }
+    uint8_t out[20]; uint32_t hs[5] = { h0, h1, h2, h3, h4 };
+    for (int i = 0; i < 5; ++i) for (int j = 0; j < 4; ++j) out[i*4 + j] = (uint8_t) (hs[i] >> (24 - j*8));
+    return juce::Base64::toBase64 (out, 20);
+}
+
+//==============================================================================
+static bool allowedOrigin (const juce::String& o)
+{
+    return o == "https://www.feelzmachine.com" || o == "https://feelzmachine.com"
+        || o.startsWith ("http://localhost:") || o.startsWith ("http://127.0.0.1:");
+}
+
+static juce::Array<juce::File> pluginFolders()
+{
+    juce::Array<juce::File> list;
+    auto env = [] (const char* n) { return juce::SystemStats::getEnvironmentVariable (n, {}); };
+    juce::String pf = env ("ProgramFiles"), pf86 = env ("ProgramFiles(x86)"), common = env ("CommonProgramFiles"), local = env ("LOCALAPPDATA");
+    if (pf.isEmpty()) pf = "C:\\Program Files";
+    if (common.isEmpty()) common = pf + "\\Common Files";
+    for (auto p : { common + "\\VST3", common + "\\CLAP", pf + "\\VSTPlugins", pf + "\\Steinberg\\VSTPlugins", pf + "\\VST2", pf + "\\Vstplugins" })
+        list.add (juce::File (p));
+    if (pf86.isNotEmpty()) for (auto p : { pf86 + "\\VSTPlugins", pf86 + "\\Steinberg\\VSTPlugins", pf86 + "\\Common Files\\VST3" }) list.add (juce::File (p));
+    if (local.isNotEmpty()) for (auto p : { local + "\\Programs\\Common\\VST3", local + "\\Programs\\Common\\CLAP" }) list.add (juce::File (p));
+    // Extra folders: fm-helper-folders.json next to the exe, {"folders":["D:\\MyPlugins"]}
+    auto cfg = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getSiblingFile ("fm-helper-folders.json");
+    if (cfg.existsAsFile())
+        if (auto* arr = juce::JSON::parse (cfg).getProperty ("folders", {}).getArray())
+            for (auto& v : *arr) list.add (juce::File (v.toString()));
+    juce::Array<juce::File> out;
+    for (auto& f : list) if (! out.contains (f)) out.add (f);
+    return out;
+}
+
+static juce::var listPlugins()
+{
+    std::map<juce::String, juce::DynamicObject::Ptr> found;
+    for (auto& root : pluginFolders())
+    {
+        if (! root.isDirectory()) continue;
+        std::function<void (const juce::File&, int)> walk = [&] (const juce::File& dir, int depth)
+        {
+            if (depth > 6) return;
+            for (auto& f : dir.findChildFiles (juce::File::findFilesAndDirectories, false, "*"))
+            {
+                auto ext = f.getFileExtension().toLowerCase();
+                juce::String fmt = ext == ".vst3" ? "VST3" : ext == ".clap" ? "CLAP" : (ext == ".dll" && ! f.isDirectory()) ? "VST2" : "";
+                if (fmt.isNotEmpty())
+                {
+                    auto name = f.getFileNameWithoutExtension();
+                    auto parent = f.getParentDirectory();
+                    juce::DynamicObject::Ptr o = new juce::DynamicObject();
+                    o->setProperty ("name", name);
+                    o->setProperty ("format", fmt);
+                    o->setProperty ("vendor", parent == root ? juce::String() : parent.getFileName());
+                    o->setProperty ("path", f.getFullPathName());
+                    o->setProperty ("modified", (juce::int64) (f.getLastModificationTime().toMilliseconds() / 1000));
+                    o->setProperty ("loadable", fmt == "VST3");
+                    found[(name + "|" + fmt).toLowerCase()] = o;
+                }
+                else if (f.isDirectory()) walk (f, depth + 1);
+            }
+        };
+        walk (root, 0);
+    }
+    juce::Array<juce::var> arr;
+    for (auto& kv : found) arr.add (juce::var (kv.second.get()));
+    return arr;
+}
+
+//==============================================================================
+struct Log
+{
+    static Log& get() { static Log l; return l; }
+    void add (const juce::String& s) { const juce::ScopedLock sl (lock); lines.add (juce::Time::getCurrentTime().toString (false, true, true, true) + "  " + s); if (lines.size() > 200) lines.remove (0); ++version; }
+    juce::StringArray snapshot() { const juce::ScopedLock sl (lock); return lines; }
+    juce::CriticalSection lock; juce::StringArray lines; std::atomic<int> version { 0 };
+};
+
+class PluginWindow : public juce::DocumentWindow
+{
+public:
+    PluginWindow (juce::AudioProcessorEditor* ed, const juce::String& title)
+        : DocumentWindow (title, juce::Colour (0xff111114), DocumentWindow::closeButton)
+    {
+        setUsingNativeTitleBar (true);
+        setContentOwned (ed, true);
+        setResizable (ed->isResizable(), false);
+        centreWithSize (getWidth(), getHeight());
+        setVisible (true);
+        setAlwaysOnTop (true);
+        toFront (true);
+    }
+    void closeButtonPressed() override { setVisible (false); }
+};
+
+struct Slot
+{
+    std::unique_ptr<juce::AudioPluginInstance> plugin;
+    std::unique_ptr<PluginWindow> window;
+    juce::AudioBuffer<float> buffer;
+    juce::MidiBuffer midi;
+    bool instrument = false;
+    juce::CriticalSection lock;
+};
+
+static juce::AudioPluginFormatManager& formats()
+{
+    static juce::AudioPluginFormatManager fm;
+    static bool done = false;
+    if (! done) { done = true; fm.addFormat (std::make_unique<juce::VST3PluginFormat>()); }
+    return fm;
+}
+
+//==============================================================================
+class Connection : public juce::Thread
+{
+public:
+    explicit Connection (std::unique_ptr<juce::StreamingSocket> s) : Thread ("fm-conn"), sock (std::move (s)) {}
+    ~Connection() override { stopThread (2000); closeAll(); }
+
+    void run() override
+    {
+        juce::String head;
+        if (! readHeader (head)) return;
+        auto lines = juce::StringArray::fromLines (head);
+        auto reqLine = lines[0];
+        auto method = reqLine.upToFirstOccurrenceOf (" ", false, false);
+        auto path = reqLine.fromFirstOccurrenceOf (" ", false, false).upToFirstOccurrenceOf (" ", false, false);
+        juce::StringPairArray h;
+        for (int i = 1; i < lines.size(); ++i)
+            if (lines[i].contains (":"))
+                h.set (lines[i].upToFirstOccurrenceOf (":", false, false).trim().toLowerCase(), lines[i].fromFirstOccurrenceOf (":", false, false).trim());
+        auto origin = h["origin"];
+        if (origin.isNotEmpty() && ! allowedOrigin (origin)) { sendHttp (403, "text/plain", "not allowed", origin); return; }
+
+        if (method == "OPTIONS") { sendHttp (204, "text/plain", "", origin); return; }
+        if (h["upgrade"].equalsIgnoreCase ("websocket") && path.startsWith ("/ws"))
+        {
+            if (origin.isEmpty()) { sendHttp (403, "text/plain", "origin required", origin); return; }
+            juce::String resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + wsAccept (h["sec-websocket-key"]) + "\r\n\r\n";
+            writeAll (resp.toRawUTF8(), (int) resp.getNumBytesAsUTF8());
+            Log::get().add ("FM Studio connected");
+            wsLoop();
+            Log::get().add ("FM Studio disconnected");
+            closeAll();
+            return;
+        }
+        if (method != "GET") { sendHttp (405, "text/plain", "read only", origin); return; }
+        if (path.startsWith ("/status"))
+        {
+            juce::DynamicObject::Ptr o = new juce::DynamicObject();
+            o->setProperty ("app", "fm-studio-helper"); o->setProperty ("version", kVersion); o->setProperty ("os", "windows"); o->setProperty ("host", true);
+            juce::Array<juce::var> f; for (auto& x : pluginFolders()) f.add (x.getFullPathName()); o->setProperty ("folders", f);
+            sendHttp (200, "application/json", juce::JSON::toString (juce::var (o.get()), true), origin);
+            return;
+        }
+        if (path.startsWith ("/plugins"))
+        {
+            auto list = listPlugins();
+            juce::DynamicObject::Ptr o = new juce::DynamicObject();
+            o->setProperty ("count", list.size()); o->setProperty ("plugins", list);
+            sendHttp (200, "application/json", juce::JSON::toString (juce::var (o.get()), true), origin);
+            return;
+        }
+        sendHttp (404, "text/plain", "not found", origin);
+    }
+
+private:
+    std::unique_ptr<juce::StreamingSocket> sock;
+    std::map<int, std::unique_ptr<Slot>> slots;
+    int nextSlot = 1;
+    double sampleRate = 48000.0;
+    int blockSize = 512;
+
+    bool readHeader (juce::String& out)
+    {
+        juce::MemoryBlock mb; char c;
+        while (mb.getSize() < 16384)
+        {
+            if (sock->waitUntilReady (true, 5000) <= 0) return false;
+            if (sock->read (&c, 1, true) != 1) return false;
+            mb.append (&c, 1);
+            auto n = mb.getSize();
+            if (n >= 4 && memcmp ((char*) mb.getData() + n - 4, "\r\n\r\n", 4) == 0) { out = mb.toString(); return true; }
+        }
+        return false;
+    }
+    bool readExact (void* dst, size_t n)
+    {
+        auto* p = (char*) dst; size_t got = 0;
+        while (got < n)
+        {
+            if (threadShouldExit()) return false;
+            int r = sock->waitUntilReady (true, 500);
+            if (r < 0) return false;
+            if (r == 0) continue;
+            int k = sock->read (p + got, (int) (n - got), false);
+            if (k <= 0) return false;
+            got += (size_t) k;
+        }
+        return true;
+    }
+    void writeAll (const void* data, int n) { auto* p = (const char*) data; int sent = 0; while (sent < n) { int k = sock->write (p + sent, n - sent); if (k <= 0) return; sent += k; } }
+    void sendHttp (int code, const juce::String& type, const juce::String& body, const juce::String& origin)
+    {
+        juce::String status = code == 200 ? "OK" : code == 204 ? "No Content" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Method Not Allowed";
+        juce::String r = "HTTP/1.1 " + juce::String (code) + " " + status + "\r\nContent-Type: " + type + "\r\nCache-Control: no-store\r\nConnection: close\r\n";
+        if (origin.isNotEmpty() && allowedOrigin (origin))
+            r << "Access-Control-Allow-Origin: " << origin << "\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\n";
+        auto bytes = body.toUTF8();
+        r << "Content-Length: " << (int) body.getNumBytesAsUTF8() << "\r\n\r\n";
+        writeAll (r.toRawUTF8(), (int) r.getNumBytesAsUTF8());
+        writeAll (bytes.getAddress(), (int) body.getNumBytesAsUTF8());
+    }
+    void sendFrame (int opcode, const void* data, size_t n)
+    {
+        juce::MemoryBlock f;
+        uint8_t b0 = (uint8_t) (0x80 | opcode); f.append (&b0, 1);
+        if (n < 126) { uint8_t l = (uint8_t) n; f.append (&l, 1); }
+        else if (n < 65536) { uint8_t l[3] = { 126, (uint8_t) (n >> 8), (uint8_t) n }; f.append (l, 3); }
+        else { uint8_t l[9]; l[0] = 127; for (int i = 0; i < 8; ++i) l[1 + i] = (uint8_t) ((uint64_t) n >> (56 - i * 8)); f.append (l, 9); }
+        f.append (data, n);
+        writeAll (f.getData(), (int) f.getSize());
+    }
+    void sendJson (const juce::var& v) { auto s = juce::JSON::toString (v, true); sendFrame (1, s.toRawUTF8(), s.getNumBytesAsUTF8()); }
+
+    void wsLoop()
+    {
+        juce::MemoryBlock msg; int msgOp = 0;
+        while (! threadShouldExit())
+        {
+            uint8_t hdr[2];
+            if (! readExact (hdr, 2)) return;
+            bool fin = hdr[0] & 0x80; int op = hdr[0] & 0x0f; bool masked = hdr[1] & 0x80;
+            uint64_t len = hdr[1] & 0x7f;
+            if (len == 126) { uint8_t e[2]; if (! readExact (e, 2)) return; len = ((uint64_t) e[0] << 8) | e[1]; }
+            else if (len == 127) { uint8_t e[8]; if (! readExact (e, 8)) return; len = 0; for (int i = 0; i < 8; ++i) len = (len << 8) | e[i]; }
+            if (len > 64 * 1024 * 1024) return;
+            uint8_t mask[4] = { 0, 0, 0, 0 };
+            if (masked && ! readExact (mask, 4)) return;
+            juce::MemoryBlock payload ((size_t) len);
+            if (len && ! readExact (payload.getData(), (size_t) len)) return;
+            auto* p = (uint8_t*) payload.getData();
+            if (masked) for (uint64_t i = 0; i < len; ++i) p[i] ^= mask[i % 4];
+            if (op == 8) { sendFrame (8, nullptr, 0); return; }
+            if (op == 9) { sendFrame (10, p, (size_t) len); continue; }
+            if (op == 10) continue;
+            if (op != 0) { msg.reset(); msgOp = op; }
+            msg.append (p, (size_t) len);
+            if (! fin) continue;
+            if (msgOp == 1) handleText (msg.toString());
+            else if (msgOp == 2) handleBinary (msg);
+            msg.reset();
+        }
+    }
+
+    juce::var reply (const juce::var& req, bool ok, const juce::String& err = {})
+    {
+        juce::DynamicObject::Ptr o = new juce::DynamicObject();
+        o->setProperty ("id", req.getProperty ("id", {})); o->setProperty ("ok", ok);
+        if (err.isNotEmpty()) o->setProperty ("error", err);
+        return juce::var (o.get());
+    }
+
+    void handleText (const juce::String& text)
+    {
+        auto req = juce::JSON::parse (text);
+        auto op = req.getProperty ("op", {}).toString();
+        if (op == "hello")
+        {
+            auto r = reply (req, true);
+            r.getDynamicObject()->setProperty ("version", kVersion);
+            sendJson (r);
+        }
+        else if (op == "prepare")
+        {
+            sampleRate = (double) req.getProperty ("sampleRate", 48000.0);
+            blockSize = juce::jlimit (64, 8192, (int) req.getProperty ("block", 512));
+            for (auto& kv : slots) { const juce::ScopedLock sl (kv.second->lock); kv.second->plugin->releaseResources(); kv.second->plugin->prepareToPlay (sampleRate, blockSize); }
+            sendJson (reply (req, true));
+        }
+        else if (op == "load") loadPlugin (req);
+        else if (op == "unload")
+        {
+            int id = (int) req.getProperty ("slot", 0);
+            auto it = slots.find (id);
+            if (it != slots.end())
+            {
+                auto* s = it->second.release(); slots.erase (it);
+                juce::MessageManager::callAsync ([s] { delete s; });
+            }
+            sendJson (reply (req, true));
+        }
+        else if (op == "editor")
+        {
+            auto it = slots.find ((int) req.getProperty ("slot", 0));
+            if (it == slots.end()) { sendJson (reply (req, false, "no such plugin")); return; }
+            auto* s = it->second.get();
+            juce::MessageManager::callAsync ([s]
+            {
+                if (s->window == nullptr)
+                {
+                    if (! s->plugin->hasEditor()) return;
+                    if (auto* ed = s->plugin->createEditorAndMakeActive())
+                        s->window = std::make_unique<PluginWindow> (ed, s->plugin->getName() + " (FM Studio)");
+                }
+                else { s->window->setVisible (true); s->window->toFront (true); }
+            });
+            sendJson (reply (req, true));
+        }
+        else if (op == "param")
+        {
+            auto it = slots.find ((int) req.getProperty ("slot", 0));
+            if (it != slots.end())
+            {
+                auto& ps = it->second->plugin->getParameters();
+                int i = (int) req.getProperty ("index", -1);
+                if (i >= 0 && i < ps.size()) ps[i]->setValueNotifyingHost ((float) (double) req.getProperty ("value", 0.0));
+            }
+            sendJson (reply (req, true));
+        }
+        else if (op == "getState")
+        {
+            auto it = slots.find ((int) req.getProperty ("slot", 0));
+            if (it == slots.end()) { sendJson (reply (req, false, "no such plugin")); return; }
+            juce::MemoryBlock mb;
+            { const juce::ScopedLock sl (it->second->lock); it->second->plugin->getStateInformation (mb); }
+            auto r = reply (req, true); r.getDynamicObject()->setProperty ("state", mb.toBase64Encoding());
+            sendJson (r);
+        }
+        else if (op == "setState")
+        {
+            auto it = slots.find ((int) req.getProperty ("slot", 0));
+            if (it == slots.end()) { sendJson (reply (req, false, "no such plugin")); return; }
+            juce::MemoryBlock mb; mb.fromBase64Encoding (req.getProperty ("state", {}).toString());
+            { const juce::ScopedLock sl (it->second->lock); it->second->plugin->setStateInformation (mb.getData(), (int) mb.getSize()); }
+            sendJson (reply (req, true));
+        }
+        else sendJson (reply (req, false, "unknown op"));
+    }
+
+    void loadPlugin (const juce::var& req)
+    {
+        juce::String path = req.getProperty ("path", {}).toString();
+        juce::File file (path);
+        if (! file.exists() || file.getFileExtension().toLowerCase() != ".vst3") { sendJson (reply (req, false, "Only VST3 plugins can run in FM Studio for now")); return; }
+        std::unique_ptr<juce::AudioPluginInstance> inst; juce::String err; juce::PluginDescription desc;
+        double sr = sampleRate; int bs = blockSize;
+        struct LoadJob { juce::File* file; std::unique_ptr<juce::AudioPluginInstance>* inst; juce::String* err; juce::PluginDescription* desc; double sr; int bs; };
+        LoadJob job { &file, &inst, &err, &desc, sr, bs };
+        juce::MessageManager::getInstance()->callFunctionOnMessageThread ([] (void* ctx) -> void*
+        {
+            auto* a = (LoadJob*) ctx;
+            juce::OwnedArray<juce::PluginDescription> types;
+            for (auto* f : formats().getFormats())
+                f->findAllTypesForFile (types, a->file->getFullPathName());
+            if (types.isEmpty()) { *a->err = "That plugin did not open"; return nullptr; }
+            *a->desc = *types[0];
+            juce::String e;
+            *a->inst = formats().createPluginInstance (*types[0], a->sr, a->bs, e);
+            if (*a->inst == nullptr) *a->err = e.isNotEmpty() ? e : "That plugin did not open";
+            return nullptr;
+        }, &job);
+        if (inst == nullptr) { Log::get().add ("Could not open " + file.getFileName() + ": " + err); sendJson (reply (req, false, err)); return; }
+
+        auto slot = std::make_unique<Slot>();
+        slot->instrument = desc.isInstrument;
+        // Stereo in and out where the plugin allows it; instruments get no input.
+        auto layout = inst->getBusesLayout();
+        if (layout.outputBuses.size() > 0) layout.outputBuses.getReference (0) = juce::AudioChannelSet::stereo();
+        if (layout.inputBuses.size() > 0) layout.inputBuses.getReference (0) = slot->instrument ? juce::AudioChannelSet::disabled() : juce::AudioChannelSet::stereo();
+        if (! inst->setBusesLayout (layout)) { /* keep the plugin's own layout */ }
+        inst->setPlayConfigDetails (inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels(), sr, bs);
+        inst->prepareToPlay (sr, bs);
+        slot->plugin = std::move (inst);
+        int id = nextSlot++;
+
+        auto r = reply (req, true);
+        auto* o = r.getDynamicObject();
+        o->setProperty ("slot", id);
+        o->setProperty ("name", slot->plugin->getName());
+        o->setProperty ("vendor", desc.manufacturerName);
+        o->setProperty ("instrument", slot->instrument);
+        o->setProperty ("inputs", slot->plugin->getTotalNumInputChannels());
+        o->setProperty ("outputs", slot->plugin->getTotalNumOutputChannels());
+        o->setProperty ("latency", slot->plugin->getLatencySamples());
+        o->setProperty ("hasEditor", slot->plugin->hasEditor());
+        juce::Array<juce::var> params;
+        auto& ps = slot->plugin->getParameters();
+        for (int i = 0; i < juce::jmin (ps.size(), 128); ++i)
+        {
+            juce::DynamicObject::Ptr p = new juce::DynamicObject();
+            p->setProperty ("index", i); p->setProperty ("name", ps[i]->getName (40)); p->setProperty ("value", ps[i]->getValue());
+            params.add (juce::var (p.get()));
+        }
+        o->setProperty ("params", params);
+        Log::get().add ("Opened " + slot->plugin->getName() + (slot->instrument ? " (instrument)" : " (effect)"));
+        slots[id] = std::move (slot);
+        auto st = req.getProperty ("state", {}).toString();
+        if (st.isNotEmpty()) { juce::MemoryBlock mb; mb.fromBase64Encoding (st); slots[id]->plugin->setStateInformation (mb.getData(), (int) mb.getSize()); }
+        sendJson (r);
+    }
+
+    // Binary audio block: "FMSP" slot seq frames inCh nMidi, midi[nMidi] {u32 offset, u8 status, u8 d1, u8 d2, u8 pad}, float32 planar input
+    void handleBinary (const juce::MemoryBlock& m)
+    {
+        auto* d = (const uint8_t*) m.getData(); size_t n = m.getSize();
+        if (n < 24 || memcmp (d, "FMSP", 4) != 0) return;
+        auto u32 = [&] (size_t at) { uint32_t v; memcpy (&v, d + at, 4); return v; };
+        int slotId = (int) u32 (4); uint32_t seq = u32 (8); int frames = (int) u32 (12); int inCh = (int) u32 (16); int nMidi = (int) u32 (20);
+        if (frames <= 0 || frames > 8192 || inCh < 0 || inCh > 8 || nMidi < 0 || nMidi > 4096) return;
+        size_t midiAt = 24, audioAt = midiAt + (size_t) nMidi * 8;
+        if (n < audioAt + (size_t) inCh * frames * 4) return;
+        auto it = slots.find (slotId);
+        int outCh = 2;
+        juce::MemoryBlock out (24 + (size_t) outCh * frames * 4, true);
+        auto* o = (uint8_t*) out.getData();
+        memcpy (o, "FMSR", 4);
+        auto put = [&] (size_t at, uint32_t v) { memcpy (o + at, &v, 4); };
+        put (4, (uint32_t) slotId); put (8, seq); put (12, (uint32_t) frames); put (16, (uint32_t) outCh); put (20, 0);
+        if (it != slots.end())
+        {
+            auto& s = *it->second;
+            const juce::ScopedLock sl (s.lock);
+            int ch = juce::jmax (s.plugin->getTotalNumInputChannels(), s.plugin->getTotalNumOutputChannels(), 2);
+            s.buffer.setSize (ch, frames, false, false, true);
+            s.buffer.clear();
+            for (int c = 0; c < juce::jmin (inCh, s.plugin->getTotalNumInputChannels()); ++c)
+                memcpy (s.buffer.getWritePointer (c), d + audioAt + (size_t) c * frames * 4, (size_t) frames * 4);
+            if (inCh == 1 && s.plugin->getTotalNumInputChannels() > 1) s.buffer.copyFrom (1, 0, s.buffer, 0, 0, frames);
+            s.midi.clear();
+            for (int i = 0; i < nMidi; ++i)
+            {
+                auto* e = d + midiAt + (size_t) i * 8;
+                uint32_t off; memcpy (&off, e, 4);
+                uint8_t bytes[3] = { e[4], e[5], e[6] };
+                int len = (bytes[0] & 0xf0) == 0xc0 || (bytes[0] & 0xf0) == 0xd0 ? 2 : 3;
+                s.midi.addEvent (bytes, len, (int) juce::jmin<uint32_t> (off, (uint32_t) frames - 1));
+            }
+            if (s.plugin->getPlayHead() == nullptr) {}
+            s.plugin->processBlock (s.buffer, s.midi);
+            for (int c = 0; c < outCh; ++c)
+            {
+                int src = juce::jmin (c, s.plugin->getTotalNumOutputChannels() - 1);
+                if (src >= 0) memcpy (o + 24 + (size_t) c * frames * 4, s.buffer.getReadPointer (src), (size_t) frames * 4);
+            }
+            put (20, (uint32_t) s.plugin->getLatencySamples());
+        }
+        sendFrame (2, out.getData(), out.getSize());
+    }
+
+    void closeAll()
+    {
+        for (auto& kv : slots)
+        {
+            auto* s = kv.second.release();
+            juce::MessageManager::callAsync ([s] { delete s; });
+        }
+        slots.clear();
+    }
+};
+
+//==============================================================================
+class Server : public juce::Thread
+{
+public:
+    Server() : Thread ("fm-server") {}
+    ~Server() override { listener.close(); stopThread (3000); }
+    bool start()
+    {
+        if (! listener.createListener (kPort, "127.0.0.1")) return false;
+        startThread(); return true;
+    }
+    void run() override
+    {
+        while (! threadShouldExit())
+        {
+            std::unique_ptr<juce::StreamingSocket> c (listener.waitForNextConnection());
+            if (c == nullptr) { if (threadShouldExit()) return; continue; }
+            auto* conn = new Connection (std::move (c));
+            { const juce::ScopedLock sl (lock); for (int i = conns.size(); --i >= 0;) if (! conns[i]->isThreadRunning()) conns.remove (i); conns.add (conn); }
+            conn->startThread();
+        }
+    }
+    juce::StreamingSocket listener;
+    juce::OwnedArray<Connection> conns;
+    juce::CriticalSection lock;
+};
+
+//==============================================================================
+class StatusComponent : public juce::Component, private juce::Timer
+{
+public:
+    StatusComponent (bool ok) : listening (ok) { setSize (520, 340); startTimerHz (2); }
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (juce::Colour (0xff0e0e12));
+        g.setColour (juce::Colour (0xff8aa82c));
+        g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
+        g.drawText ("FM Studio Helper " + juce::String (kVersion), 20, 16, getWidth() - 40, 28, juce::Justification::left);
+        g.setColour (juce::Colours::white.withAlpha (0.8f));
+        g.setFont (juce::FontOptions (13.0f));
+        g.drawText (listening ? "Running. FM Studio can use your VST3 plugins while this window is open."
+                              : "Another copy is already running, or port 47800 is busy. You can close this one.",
+                    20, 48, getWidth() - 40, 20, juce::Justification::left);
+        g.setColour (juce::Colours::white.withAlpha (0.45f));
+        g.setFont (juce::FontOptions (11.0f));
+        auto lines = Log::get().snapshot();
+        int y = 84;
+        for (int i = juce::jmax (0, lines.size() - 16); i < lines.size(); ++i) { g.drawText (lines[i], 20, y, getWidth() - 40, 15, juce::Justification::left); y += 15; }
+    }
+private:
+    void timerCallback() override { if (Log::get().version != seen) { seen = Log::get().version; repaint(); } }
+    bool listening; int seen = -1;
+};
+
+class MainWindow : public juce::DocumentWindow
+{
+public:
+    MainWindow (bool ok) : DocumentWindow ("FM Studio Helper", juce::Colour (0xff0e0e12), DocumentWindow::minimiseButton | DocumentWindow::closeButton)
+    {
+        setUsingNativeTitleBar (true);
+        setContentOwned (new StatusComponent (ok), true);
+        centreWithSize (getWidth(), getHeight());
+        setVisible (true);
+    }
+    void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
+};
+
+class HelperApp : public juce::JUCEApplication
+{
+public:
+    const juce::String getApplicationName() override { return "FM Studio Helper"; }
+    const juce::String getApplicationVersion() override { return kVersion; }
+    bool moreThanOneInstanceAllowed() override { return false; }
+    void initialise (const juce::String&) override
+    {
+        server = std::make_unique<Server>();
+        bool ok = server->start();
+        Log::get().add (ok ? "Listening on 127.0.0.1:" + juce::String (kPort) : "Port " + juce::String (kPort) + " is busy");
+        window = std::make_unique<MainWindow> (ok);
+    }
+    void shutdown() override { server = nullptr; window = nullptr; }
+    void systemRequestedQuit() override { quit(); }
+private:
+    std::unique_ptr<Server> server;
+    std::unique_ptr<MainWindow> window;
+};
+
+START_JUCE_APPLICATION (HelperApp)

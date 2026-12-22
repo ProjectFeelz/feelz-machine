@@ -323,9 +323,10 @@
 # [functions."weekly-wheel-spin"]
 #   schedule = "0 9 * * 0"
 
-# Sun 09:00, internal check
-[functions."paid-collab-reminder"]
-  schedule = "0 9 * * 0"
+# Paid Collaborations ended with Collab Roulette, so the Sunday reminder to
+# post one is off too.
+# [functions."paid-collab-reminder"]
+#   schedule = "0 9 * * 0"
 
 # Sun 18:00
 [functions."weekly-listener-recap"]

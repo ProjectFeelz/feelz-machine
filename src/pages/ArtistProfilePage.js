@@ -124,7 +124,12 @@ export default function ArtistProfilePage() {
   const [tracks, setTracks] = useState([]);
   const [episodes, setEpisodes] = useState([]);
   const [albums, setAlbums] = useState([]);
-  const [collabs, setCollabs] = useState([]);
+  const [, setCollabs] = useState([]);
+  // Releases this artist is on that another artist uploaded. A collaboration
+  // is a release for everyone on it, so these sit in Popular, New Music,
+  // Albums and Singles exactly like the artist's own uploads.
+  const [guestTracks, setGuestTracks] = useState([]);
+  const [guestAlbums, setGuestAlbums] = useState([]);
   const [isFollowing, setIsFollowing] = useState(false);
   const [followerCount, setFollowerCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -666,6 +671,28 @@ export default function ArtistProfilePage() {
           // this viewer by RLS cannot leak its existence through a credit.
           .filter(col => col.tracks && col.tracks.is_published);
           setCollabs(uniqueCollabs);
+
+          const guestIds = [...new Set(uniqueCollabs
+            .filter(c => c.direction === 'guest' && c.tracks.artist_id !== artistData.id)
+            .map(c => c.tracks.id))];
+          if (!guestIds.length) { setGuestTracks([]); setGuestAlbums([]); return; }
+          supabase
+            .from('tracks')
+            .select('*, albums(title, cover_artwork_url, price), artists(artist_name, slug), pay_what_you_want, minimum_price, is_preorder, release_date')
+            .in('id', guestIds)
+            .eq('is_published', true)
+            .then(({ data, error }) => {
+              if (error) { console.error('[profile] shared releases failed:', error.message); return; }
+              const shared = (data || []).filter(t => !t.is_podcast);
+              setGuestTracks(shared);
+              const albumIds = [...new Set(shared.map(t => t.album_id).filter(Boolean))];
+              if (!albumIds.length) { setGuestAlbums([]); return; }
+              supabase.from('albums').select('*').in('id', albumIds).eq('is_published', true)
+                .then(({ data: al, error: alErr }) => {
+                  if (alErr) console.error('[profile] shared albums failed:', alErr.message);
+                  setGuestAlbums(al || []);
+                });
+            });
         })
         .catch(err => console.error('[profile] collaborations failed:', err?.message));
 
@@ -1004,7 +1031,7 @@ export default function ArtistProfilePage() {
     setRadioLoading(true);
     try {
       // Start with this artist's tracks
-      const myTracks = tracks.map(t => ({ ...t, artist_name: artist.artist_name, artist_slug: artist.slug }));
+      const myTracks = releaseTracks.map(withOwner);
       
       // Competition covers are not radio. During a Sessions season the
       // catalogue fills with other people's versions of one song, and a
@@ -1259,34 +1286,38 @@ export default function ArtistProfilePage() {
     window.__feelz_play_source_at = Date.now();
     if (currentTrack?.id === track.id) { togglePlay(); return; }
     // A collaboration released by another artist keeps that artist's name in the player.
-    const owner = track.artists && track.artist_id !== artist.id ? track.artists : null;
-    playTrack(
-      { ...track, artist_name: owner ? owner.artist_name : artist.artist_name, artist_slug: owner ? owner.slug : artist.slug },
-      tracks.map(t => ({ ...t, artist_name: artist.artist_name, artist_slug: artist.slug }))
-    );
+    playTrack(withOwner(track), releaseTracks.map(withOwner));
   };
 
-  // Collaborations are releases for every artist on them, the way Spotify lists a
-  // feature in both discographies. Tracks this artist appears on (released by
-  // someone else) join their Singles, newest first, credited "with <owner>".
-  // Their own singles carry the names of the artists featured on them.
-  const releaseCredits = useMemo(() => {
-    const m = {};
-    collabs.filter(c => c.direction === 'host' && c.artists).forEach(c => {
-      (m[c.track_id || c.tracks?.id] = m[c.track_id || c.tracks?.id] || []).push(c.artists.artist_name);
-    });
-    return m;
-  }, [collabs]);
+  // Collaborations are releases for every artist on them. A shared track is
+  // listed on each artist's page the same way, in Popular, New Music, Albums
+  // and Singles, with no "with" label. Who is on it shows where the artists
+  // of a track are shown: its info and its credits.
+  const releaseTracks = useMemo(() => {
+    if (!guestTracks.length) return tracks;
+    const ids = new Set(tracks.map(t => t.id));
+    return [...tracks, ...guestTracks.filter(t => !ids.has(t.id))]
+      .sort((a, b) => (b.engagement_score || 0) - (a.engagement_score || 0));
+  }, [tracks, guestTracks]);
+  const releaseAlbums = useMemo(() => {
+    if (!guestAlbums.length) return albums;
+    const ids = new Set(albums.map(a => a.id));
+    const when = a => Date.parse(a.release_date || a.created_at || 0) || 0;
+    return [...albums, ...guestAlbums.filter(a => !ids.has(a.id))].sort((a, b) => when(b) - when(a));
+  }, [albums, guestAlbums]);
   const singleReleases = useMemo(() => {
     const own = tracks.filter(t => !t.album_id);
-    const seen = new Set(own.map(t => t.id));
-    const guest = collabs
-      .filter(c => c.direction === 'guest' && c.tracks && !seen.has(c.tracks.id) && (seen.add(c.tracks.id), true))
-      .map(c => ({ ...c.tracks, _guestOf: c.tracks.artists?.artist_name || null }));
+    const ids = new Set(own.map(t => t.id));
+    const shared = guestTracks.filter(t => !t.album_id && !ids.has(t.id));
+    if (!shared.length) return own;
     const when = t => Date.parse(t.release_date || t.created_at || 0) || 0;
-    if (!guest.length) return own;
-    return [...own, ...guest].sort((a, b) => when(b) - when(a));
-  }, [tracks, collabs]);
+    return [...own, ...shared].sort((a, b) => when(b) - when(a));
+  }, [tracks, guestTracks]);
+  // Player name for a track: the artist who uploaded it.
+  const withOwner = (t) => {
+    const owner = t.artists && t.artist_id !== artist.id ? t.artists : null;
+    return { ...t, artist_name: owner ? owner.artist_name : artist.artist_name, artist_slug: owner ? owner.slug : artist.slug };
+  };
 
   const themeStyles = useMemo(() => {
     if (!theme) return {};
@@ -1347,11 +1378,11 @@ export default function ArtistProfilePage() {
   // whole catalogue here would contradict the heading. Since the list now
   // scrolls sideways on desktop, all ten are reachable without an expand
   // control, so the "see all" toggle is gone.
-  const topTen = tracks.slice(0, 10);
+  const topTen = releaseTracks.slice(0, 10);
   const visibleTracks = highlightedTrackId && !topTen.some(t => t.id === highlightedTrackId)
-    ? [...topTen, ...tracks.filter(t => t.id === highlightedTrackId)]
+    ? [...topTen, ...releaseTracks.filter(t => t.id === highlightedTrackId)]
     : topTen;
-  const totalVisible   = Math.min(tracks.length, 10);
+  const totalVisible   = Math.min(releaseTracks.length, 10);
   const isProfileOwner = user && myArtist && myArtist.id === artist.id;
   const isBeatmakerProfile = artist?.role === 'beatmaker';
   const pageUrl        = `${BASE_URL}/artist/${slug}`;
@@ -1531,7 +1562,7 @@ export default function ArtistProfilePage() {
   style={{ color: `${textColor}80`, fontSize: '0.875rem' }}>
   {formatNumber(followerCount)} followers{isProfileOwner ? ' ↗' : ''}
 </button>
-          <span className="text-sm" style={{ color: `${textColor}80` }}>{tracks.length} track{tracks.length !== 1 ? 's' : ''}</span>
+          <span className="text-sm" style={{ color: `${textColor}80` }}>{releaseTracks.length} track{releaseTracks.length !== 1 ? 's' : ''}</span>
           <span className="text-sm" style={{ color: `${textColor}80` }}>{formatNumber(artist.total_streams)} streams</span>
           {xpData?.total_xp > 0 && (
             <button onClick={() => setShowXPModal(true)}
@@ -1590,9 +1621,9 @@ export default function ArtistProfilePage() {
               </button>
             );
           })()}
-          {tracks.length > 0 && (
+          {releaseTracks.length > 0 && (
             <>
-              <button onClick={() => handlePlayTrack(tracks[0])}
+              <button onClick={() => handlePlayTrack(releaseTracks[0])}
                 className="flex items-center space-x-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-all active:scale-95"
                 style={{ backgroundColor: secondaryColor, color: textColor }}>
                 <Play className="w-3.5 h-3.5" fill={textColor} />
@@ -1898,7 +1929,7 @@ export default function ArtistProfilePage() {
         </div>
       )}
 
-      {tracks.length > 0 && (
+      {releaseTracks.length > 0 && (
         <div className="mb-8">
           <h2 className="text-lg font-bold mb-3 px-6 text-white" style={{ fontFamily: `"${headingFont}", sans-serif`, opacity: 1 }}>{isBeatmakerProfile ? "Beats" : "Popular"}</h2>
 
@@ -1939,9 +1970,9 @@ export default function ArtistProfilePage() {
             ))}
           </div>
 
-          {tracks.length > 10 && (
+          {releaseTracks.length > 10 && (
             <p className="mt-3 px-6 text-sm" style={{ color: `${textColor}40` }}>
-              Top 10 of {tracks.length} tracks
+              Top 10 of {releaseTracks.length} tracks
             </p>
           )}
         </div>
@@ -1952,7 +1983,7 @@ export default function ArtistProfilePage() {
           platform talking over the artist. */}
 
       {/* ── New Music row, artist's latest drops ── */}
-      {tracks.length > 0 && (() => {
+      {releaseTracks.length > 0 && (() => {
         // NEW MUSIC CARRIES ALBUMS TOO.
         //
         // It was tracks only, so an artist who had just put out a project saw
@@ -1970,8 +2001,8 @@ export default function ArtistProfilePage() {
         // list to keep in step.
         const recentDate = (i) => new Date(i._isAlbum ? (i.release_date || i.created_at) : i.created_at);
         const recent = [
-          ...tracks,
-          ...albums.map(al => ({ ...al, _isAlbum: true })),
+          ...releaseTracks,
+          ...releaseAlbums.map(al => ({ ...al, _isAlbum: true })),
         ]
           .sort((a, b) => recentDate(b) - recentDate(a))
           .slice(0, 8);
@@ -2141,18 +2172,18 @@ export default function ArtistProfilePage() {
           horizontal rail like everything else. Each card opens its own page,
           the way a Spotify discography entry does. On mobile they stack,
           which is the same as before. */}
-      {(albums.length > 0 || singleReleases.length > 0) && (
+      {(releaseAlbums.length > 0 || singleReleases.length > 0) && (
         <div className="px-6 mb-10 grid grid-cols-1 lg:grid-cols-2 gap-6">
 
-          {albums.length > 0 && (
+          {releaseAlbums.length > 0 && (
             <div className="rounded-2xl p-5"
               style={{ background: `linear-gradient(135deg, rgba(88,28,135,0.18) 0%, rgba(30,27,75,0.35) 100%)`, border: `1px solid rgba(139,92,246,0.15)` }}>
               <div className="flex items-baseline justify-between mb-3">
                 <h2 className="text-lg font-bold" style={{ fontFamily: `"${headingFont}", sans-serif` }}>Albums</h2>
-                <span className="text-xs" style={{ color: `${textColor}40` }}>{albums.length}</span>
+                <span className="text-xs" style={{ color: `${textColor}40` }}>{releaseAlbums.length}</span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {albums.slice(0, 6).map(album => (
+                {releaseAlbums.slice(0, 6).map(album => (
                   <div key={album.id} className="cursor-pointer group"
                     /* `/album/:id` is a ONE-segment route (AppRouter.js:364). This
                        built a TWO-segment path, so it matched no route, fell through
@@ -2173,10 +2204,10 @@ export default function ArtistProfilePage() {
                   </div>
                 ))}
               </div>
-              {albums.length > 6 && (
+              {releaseAlbums.length > 6 && (
                 <button onClick={() => navigate(`/artist/${artist.slug}/albums`)}
                   className="text-xs font-semibold mt-3" style={{ color: primaryColor }}>
-                  See all {albums.length} albums
+                  See all {releaseAlbums.length} albums
                 </button>
               )}
             </div>
@@ -2201,7 +2232,7 @@ export default function ArtistProfilePage() {
                     </div>
                     <p className="text-sm font-medium truncate" style={{ color: textColor }}>{track.title}</p>
                     <p className="text-xs truncate" style={{ color: `${textColor}50` }}>
-                      {track._guestOf ? `Single \u00b7 with ${track._guestOf}` : releaseCredits[track.id]?.length ? `Single \u00b7 with ${releaseCredits[track.id].join(', ')}` : 'Single'}
+                      Single
                     </p>
                   </div>
                 ))}
@@ -2284,7 +2315,7 @@ export default function ArtistProfilePage() {
       )}
 
       {/* Collaborations are no longer a separate row: they are releases in Singles above. */}
-      {tracks.length === 0 && albums.length === 0 && singleReleases.length === 0 && (
+      {releaseTracks.length === 0 && releaseAlbums.length === 0 && singleReleases.length === 0 && (
         <div className="px-6 py-12 text-center">
           <Music className="w-12 h-12 mx-auto mb-3" style={{ color: `${textColor}15` }} />
           <p className="text-sm" style={{ color: `${textColor}40` }}>No music published yet. Stay tuned!</p>
