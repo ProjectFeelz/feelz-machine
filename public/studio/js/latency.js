@@ -208,4 +208,37 @@ function wireLatency() {
   if (typeof arm === 'function') window.armRecording = function (on) { const r = arm.apply(this, arguments); if (on) latRefreshDevice().then(() => { latChip(); latPrompt(); }); return r; };
 
   latRefreshDevice().then(latChip);
+  wireToolsMenu();
+}
+
+/* ---------- One Tools button for the extras next to the transport ----------
+   REF, CATCH, the FLkey chip and the sound delay chip live in a list under one button. */
+const TOOL_IDS = ['refBtn', 'catchBtn', 'flkChip', 'latChip'];
+const TOOL_LABEL = { refBtn: 'Reference song (A/B)', catchBtn: 'Catch: what you just played', flkChip: 'FLkey', latChip: 'Sound delay' };
+function wireToolsMenu() {
+  const top = document.querySelector('.transport-group'); if (!top || $('extrasBtn')) return;
+  const wrap = document.createElement('div'); wrap.className = 'xtra-wrap';
+  wrap.innerHTML = '<button class="icon-btn xtra-btn" id="extrasBtn" title="REF, Catch, FLkey and sound delay" aria-haspopup="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span class="xtra-dot" hidden></span></button><div class="xtra-pop" id="extrasPop" hidden></div>';
+  top.appendChild(wrap);
+  const pop = wrap.querySelector('#extrasPop'), btn = wrap.querySelector('#extrasBtn');
+  const adopt = () => {
+    TOOL_IDS.forEach(id => {
+      const el = $(id); if (!el || el.closest('#extrasPop')) return;
+      const row = document.createElement('div'); row.className = 'xtra-row'; row.dataset.for = id;
+      row.innerHTML = '<span class="xtra-lbl">' + TOOL_LABEL[id] + '</span>';
+      row.appendChild(el); pop.appendChild(row);
+      const rows = [...pop.children], sorted = rows.slice().sort((a, b) => TOOL_IDS.indexOf(a.dataset.for) - TOOL_IDS.indexOf(b.dataset.for));
+      if (sorted.some((r, i) => r !== rows[i])) sorted.forEach(r => pop.appendChild(r));
+    });
+    // Only touch what changed, so the watcher below never reacts to its own edits.
+    pop.querySelectorAll('.xtra-row').forEach(r => { const el = $(r.dataset.for), h = !el || el.hidden; if (r.hidden !== h) r.hidden = h; });
+    const need = !!($('latChip') && $('latChip').classList.contains('lat-need')), dot = wrap.querySelector('.xtra-dot');
+    if (dot.hidden !== !need) dot.hidden = !need;
+  };
+  adopt();
+  let queued = false;
+  new MutationObserver(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; adopt(); }); })
+    .observe(top, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] });
+  btn.onclick = ev => { ev.stopPropagation(); adopt(); pop.hidden = !pop.hidden; btn.classList.toggle('on', !pop.hidden); };
+  document.addEventListener('pointerdown', ev => { if (!pop.hidden && !wrap.contains(ev.target)) { pop.hidden = true; btn.classList.remove('on'); } });
 }
