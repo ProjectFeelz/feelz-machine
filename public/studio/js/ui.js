@@ -82,7 +82,7 @@ function clipHtml(tr, c, ci, highlight) {
   }
   return '<div class="pl-clip' + (sel ? ' selected' : '') + (highlight ? ' pulse-new' : '') + (missing ? ' missing' : '') + '" data-ti="' + tr.id + '" data-ci="' + ci + '" style="left:' + (c.start * BAR_W) + 'px;width:' + (c.len * BAR_W - 2) + 'px;">' +
     '<div class="pl-clip-head"><span style="overflow:hidden;text-overflow:ellipsis;" title="Double-click to edit, right-click to remove">' + esc(label) + ' \u2022 ' + fmtClock(clipLenSecs(c)).replace(/\.\d+$/, '') + (missing ? ' \u2022 audio not loaded' : '') + '</span>' +
-    '<span><button class="pl-clip-del" data-act="split" title="Split at the cursor" aria-label="Split clip">&#9986;</button><button class="pl-clip-del" data-act="delclip" title="Remove clip" aria-label="Remove clip">&#10005;</button></span></div>' +
+    '<span><button class="pl-clip-del" data-act="split" title="Split at the cursor" aria-label="Split clip">&#9986;</button><button class="pl-clip-del pl-clip-more" data-act="clipmore" title="More: bounce, quantize, export and more" aria-label="More for this clip">&#8942;</button><button class="pl-clip-del" data-act="delclip" title="Remove clip" aria-label="Remove clip">&#10005;</button></span></div>' +
     inner + (c.kind === 'audio' ? fadeOverlay(c) + '<i class="fade-h in" title="Drag to fade in"></i><i class="fade-h out" title="Drag to fade out"></i>' : '') + '<span class="rz l"></span><span class="rz r"></span></div>';
 }
 
@@ -231,6 +231,7 @@ function wireClip(el, tr) {
     ev.stopPropagation();
     if (b.dataset.act === 'delclip') { commit(); tr.clips.splice(ci, 1); state.selClip = null; renderAll(); }
     else if (b.dataset.act === 'split') splitClip(tr, ci);
+    else if (b.dataset.act === 'clipmore') { const r = b.getBoundingClientRect(); openClipMenu(tr, ci, r.left, r.bottom + 4); }
   });
   el.addEventListener('pointerdown', ev => {
     if (ev.target.closest('[data-act]') || ev.target.classList.contains('fade-h') || ev.button !== 0) return;

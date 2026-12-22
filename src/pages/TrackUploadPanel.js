@@ -1566,7 +1566,19 @@ export default function TrackUploadPanel() {
         store.delete('latest');
         const file = new File([rec.blob], rec.name || 'FM Studio bounce.wav', { type: 'audio/wav' });
         setTrackForm(prev => ({ ...prev, audio_file: file, title: prev.title || rec.title || '' }));
-        setMessage({ type: 'info', text: 'Your FM Studio bounce is ready. Add artwork and publish.' });
+        // Producers credited on the FM Studio project come with it and can't be taken off
+        // here: their credit is kept by FM Studio. Roles and splits are still the artist's call.
+        const credits = Array.isArray(rec.credits) ? rec.credits.filter(c => c && c.artist_id && c.artist_id !== artist?.id) : [];
+        if (credits.length) {
+          setCollaborators(prev => {
+            const have = new Set(prev.map(c => c.artist_id));
+            return prev.map(c => credits.some(k => k.artist_id === c.artist_id) ? { ...c, locked: true } : c)
+              .concat(credits.filter(c => !have.has(c.artist_id)).map(c => ({ ...c, locked: true })));
+          });
+        }
+        setMessage({ type: 'info', text: credits.length
+          ? 'Your FM Studio bounce is ready, with the ' + credits.length + ' producer' + (credits.length > 1 ? 's' : '') + ' who made it with you. Add artwork and publish.'
+          : 'Your FM Studio bounce is ready. Add artwork and publish.' });
       };
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps

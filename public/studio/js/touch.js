@@ -147,12 +147,7 @@ function wireTouchGestures() {
 function clipMenuAt(el, x, y) {
   const row = el.closest('.track-row'), tr = row && trackById(row.dataset.id), ci = +el.dataset.ci, c = tr && tr.clips[ci];
   if (!c) return;
-  state.selClip = { trackId: tr.id, index: ci }; state.selected = tr.id;
-  const items = [{ label: 'Open', run: () => el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })) }];
-  if (c.kind === 'audio') items.push({ label: 'Edit audio', run: () => showDock('audio') });
-  items.push({ label: 'Duplicate', run: () => { state.selClip = { trackId: tr.id, index: ci }; duplicateClip(); } });
-  items.push({ label: 'Delete', run: () => { commit(); tr.clips.splice(ci, 1); state.selClip = null; state.sel = null; renderAll(); } });
-  openCtxMenu(x, y, items);
+  openClipMenu(tr, ci, x, y);
 }
 function clearPress() { if (TOUCH.press) { clearTimeout(TOUCH.press.timer); TOUCH.press = null; } }
 function startPinch(p, target) {

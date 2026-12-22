@@ -32,9 +32,10 @@ async function syncPush() {
 /* Pick up where you left off: the project you saved most recently, on any device. */
 async function offerContinue() {
   if (!state.access || !state.access.signed_in || state.cloudId || state.dirty) return;
-  if (new URLSearchParams(location.search).get('p')) return;
+  if (typeof TEAM !== 'undefined' && (TEAM.role || TEAM.forkCode)) return;
+  const q = new URLSearchParams(location.search); if (q.get('p') || q.get('team') || q.get('share')) return;
   try {
-    const { data } = await fmDb.from('fm_studio_projects').select('id,title,updated_at').order('updated_at', { ascending: false }).limit(1);
+    const { data } = await fmDb.from('fm_studio_projects').select('id,title,updated_at').eq('user_id', session.user.id).order('updated_at', { ascending: false }).limit(1);
     const p = data && data[0]; if (!p || state.cloudId || state.dirty) return;
     const mins = Math.round((Date.now() - new Date(p.updated_at)) / 60000);
     const ago = mins < 60 ? mins + ' min ago' : mins < 1440 ? Math.round(mins / 60) + ' h ago' : Math.round(mins / 1440) + ' days ago';

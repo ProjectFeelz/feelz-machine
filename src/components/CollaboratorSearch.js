@@ -82,8 +82,9 @@ export default function CollaboratorSearch({ collaborators, setCollaborators, cu
     setShowDropdown(false);
   };
 
+  // Producers credited in FM Studio arrive locked: their credit is kept by FM Studio.
   const removeCollaborator = (artistId) => {
-    setCollaborators(collaborators.filter(c => c.artist_id !== artistId));
+    setCollaborators(collaborators.filter(c => c.artist_id !== artistId || c.locked));
   };
 
   const updateCollaborator = (artistId, field, value) => {
@@ -181,6 +182,12 @@ export default function CollaboratorSearch({ collaborators, setCollaborators, cu
                     </p>
                   </div>
                 </div>
+                {collab.locked ? (
+                  <span title="Made this song with you in FM Studio. Their credit stays."
+                    className="text-[10px] px-2 py-1 rounded-full bg-[#8AA82C]/15 text-[#8AA82C] font-semibold uppercase tracking-wider">
+                    FM Studio credit
+                  </span>
+                ) : (
                 <button
                   type="button"
                   onClick={() => removeCollaborator(collab.artist_id)}
@@ -188,6 +195,7 @@ export default function CollaboratorSearch({ collaborators, setCollaborators, cu
                 >
                   <X className="w-3.5 h-3.5 text-red-400" />
                 </button>
+                )}
               </div>
 
               {/* Role + Split Row */}

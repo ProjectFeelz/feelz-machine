@@ -595,8 +595,9 @@ function scheduleAudioClips(e, tr, bar, step, time, run) {
     const src = e.ctx.createBufferSource(), g = e.ctx.createGain();
     src.buffer = buf;
     if (c.rate && c.rate !== 1) src.playbackRate.value = c.rate;
-    if (c.semis) src.detune.value = c.semis * 100;
-    const gain = c.gain == null ? 1 : c.gain;
+    if (c.semis || c.cents) src.detune.value = (c.semis || 0) * 100 + (c.cents || 0);
+    // Gain, with the polarity flipped when the clip asks for it.
+    const gain = (c.gain == null ? 1 : c.gain) * (c.invert ? -1 : 1);
     // Fades: seconds at each end of the clip, drawn with the handles on the clip corners.
     const fi = Math.max(0, (c.fadeIn || 0) - elapsed), fo = Math.min(dur, c.fadeOut || 0);
     g.gain.setValueAtTime(fi > 0 ? 0.0001 : gain, at);

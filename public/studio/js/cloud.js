@@ -202,10 +202,12 @@ async function openProjects(tab) {
   }
   if (!state.access.signed_in) { body.innerHTML = '<div class="upgrade-card"><p>Sign in to Feelz Machine to keep your projects in the cloud and open them on any device. It is free.</p><button class="action-btn primary" data-signin="1" style="justify-content:center;">Sign in</button></div>'; return; }
   body.innerHTML = '<div class="fx-note">Loading your projects...</div>';
-  const { data, error } = await fmDb.from('fm_studio_projects').select('id,title,bpm,updated_at,is_public').order('updated_at', { ascending: false }).limit(60);
+  const { data, error } = await fmDb.from('fm_studio_projects').select('id,title,bpm,updated_at,is_public,origin_owner_name').eq('user_id', session.user.id).order('updated_at', { ascending: false }).limit(60);
   if (error) { body.innerHTML = '<div class="fx-note">Your projects could not be loaded right now.</div>'; return; }
-  if (!data.length) { body.innerHTML = '<div class="fx-note">No cloud projects yet. Press Ctrl+S or choose Save to cloud from the Project menu.</div>'; return; }
-  body.innerHTML = '<div class="proj-list">' + data.map(p => '<div class="proj-item"><div><b>' + esc(p.title) + '</b><div class="meta">' + (p.bpm || '') + ' BPM &bull; ' + new Date(p.updated_at).toLocaleString() + (p.is_public ? ' &bull; shared' : '') + '</div></div><div style="display:flex;gap:6px;"><button class="action-btn" data-open="' + p.id + '">Open</button><button class="mini-btn" data-del="' + p.id + '">Delete</button></div></div>').join('') + '</div>';
+  const { data: team } = await fmDb.rpc('fm_studio_my_team_projects');
+  if (!data.length && !(team || []).length) { body.innerHTML = '<div class="fx-note">No cloud projects yet. Press Ctrl+S or choose Save to cloud from the Project menu.</div>'; return; }
+  body.innerHTML = '<div class="proj-list">' + data.map(p => '<div class="proj-item"><div><b>' + esc(p.title) + '</b><div class="meta">' + (p.bpm || '') + ' BPM &bull; ' + new Date(p.updated_at).toLocaleString() + (p.is_public ? ' &bull; shared' : '') + (p.origin_owner_name ? ' &bull; &#127793; from ' + esc(p.origin_owner_name) : '') + '</div></div><div style="display:flex;gap:6px;"><button class="action-btn" data-open="' + p.id + '">Open</button><button class="mini-btn" data-del="' + p.id + '">Delete</button></div></div>').join('') +
+    ((team || []).length ? '<div class="tm-sub">Beats you work on with other producers</div>' + team.map(p => '<div class="proj-item tm-proj" style="--c:' + (p.my_color || '#8AA82C') + '"><div><b>' + esc(p.title) + '</b><div class="meta">' + esc(p.owner_name) + '\'s project &bull; ' + (p.bpm || '') + ' BPM &bull; ' + new Date(p.updated_at).toLocaleString() + '</div></div><div style="display:flex;gap:6px;"><button class="action-btn" data-open="' + p.id + '">Open my version</button></div></div>').join('') : '') + '</div>';
   body.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => { if (!confirmDiscard()) return; $('projectsModal').classList.remove('open'); openCloudProject(b.dataset.open); }));
   body.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', async () => {
     if (!confirm('Delete this project from the cloud?')) return;
@@ -580,7 +582,7 @@ async function tryBuild(id) {
 ============================================================ */
 (async function boot() {
   wireUI(); wirePianoRoll(); wireFxPanel(); wireTempo(); wireHelp(); wireFaces(); wireExplorer(); wireMidi(); wirePro(); wireDock(); wireCloudUI();
-  wireAutomationMenus(); wireRollPresets(); wireResize(); wirePads(); wireRouting(); wireAudioSettings(); wireStretch(); wireRollTools(); wireWorkflow(); wireHelper(); wireAnalytics(); wireMobile(); wireSync(); wireVstHost(); wireBeyond(); wireBeyond2(); wireAudioPanel(); wireTouch(); wireCoop(); wireTooltips();
+  wireAutomationMenus(); wireRollPresets(); wireResize(); wirePads(); wireRouting(); wireAudioSettings(); wireStretch(); wireRollTools(); wireWorkflow(); wireHelper(); wireAnalytics(); wireMobile(); wireSync(); wireVstHost(); wireBeyond(); wireBeyond2(); wireAudioPanel(); wireTouch(); wireCoop(); wireTeam(); wireEditMore(); wireAudio2(); wireTooltips();
   const rb = $('roadmapBtn'); if (rb) rb.addEventListener('click', () => openInApp('/studio/roadmap.html', 'Public roadmap')); wireLocalFiles(); wirePerformance(); loadPacks();
   setProject(TEMPLATES.starter.build());
   renderPads(); renderKnobs(); syncHeaderFromProject(); renderSamples();

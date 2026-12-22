@@ -17,6 +17,8 @@ function jamModal() {
 }
 function openJam() {
   if (!requireSignIn('jam with other producers')) return;
+  // Jam runs live on our servers while it is open, so it is part of Pro (starting and joining).
+  if (!JAM.ch && !state.access.pro) { openUpgrade('jam', 'Jam runs live on our servers, so it is part of Pro. Team projects stay free: invite producers from the Team button and they send you their changes.'); return; }
   const m = jamModal(), box = m.querySelector('.modal');
   const inJam = !!JAM.ch;
   box.innerHTML = '<div class="modal-head"><h3>Jam</h3><button class="mini-btn" data-x title="Close" aria-label="Close">&#10005;</button></div>' +
@@ -43,6 +45,7 @@ function openJam() {
 
 async function startJam(code) {
   if (!fmDb || !session) return;
+  if (!state.access.pro) { openJam(); return; }
   const host = !code;
   code = code || Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random() * 24)]).join('');
   JAM.me = session.user.id; JAM.host = host; JAM.code = code;
@@ -116,7 +119,7 @@ function wireCoop() {
   window.startTransport = function (mode) { st.apply(this, arguments); if (JAM.ch && JAM.host) JAM.ch.send({ type: 'broadcast', event: 'transport', payload: { playing: true, mode, bar: state.cursorBar } }); };
   window.stopTransport = function () { sp.apply(this, arguments); if (JAM.ch && JAM.host) JAM.ch.send({ type: 'broadcast', event: 'transport', payload: { playing: false } }); };
   const qs = new URLSearchParams(location.search).get('jam');
-  if (qs) setTimeout(() => { if (state.access.signed_in) startJam(qs.toUpperCase().slice(0, 6)); else openJam(); }, 2500);
+  if (qs) setTimeout(() => { if (state.access.signed_in && state.access.pro) startJam(qs.toUpperCase().slice(0, 6)); else openJam(); }, 2500);
   const b = $('jamBtn'); if (b) b.addEventListener('click', openJam);
 }
 
