@@ -109,12 +109,14 @@ function renderPlaylist(highlightId) {
         '<div class="th-top"><button class="arm-btn' + (tr.arm ? ' on' : '') + '" data-act="arm" title="' + (tr.type === 'synth' ? 'Arm to record MIDI from your keyboard' : tr.type === 'audio' ? 'Arm to record your microphone or interface' : 'Arm to record pad hits') + '" aria-label="Record arm"></button>' +
           (tr.lanes.length ? '<button class="lanes-tog' + (tr.lanesOpen === false ? '' : ' open') + '" data-act="lanes" title="Show or hide this track\'s automation" aria-label="Toggle automation">&#9656;</button>' : '') +
           '<span class="th-name" title="Double-click to rename"><span class="type-chip">' + typeLbl + '</span>' + tr.num + ' ' + esc(tr.name) + '</span>' +
+          routePillHtml(tr) +
           '<div class="th-actions">' +
             '<button class="mini-btn mute' + (tr.muted ? ' active' : '') + '" data-act="mute" title="Mute">M</button>' +
             '<button class="mini-btn solo' + (tr.solo ? ' active' : '') + '" data-act="solo" title="Solo">S</button>' +
             '<button class="mini-btn fx' + (tr.fx ? ' active' : '') + '" data-act="fx" title="FX chain">FX</button>' +
             '<button class="mini-btn auto' + (tr.lanes.length ? ' active' : '') + '" data-act="auto" title="Add automation (or right-click any knob)">A' + (tr.lanes.length ? '<small>' + tr.lanes.length + '</small>' : '') + '</button>' +
-            '<button class="mini-btn" data-act="more" title="More">&#8942;</button>' +
+            '<button class="mini-btn more-btn" data-act="more" title="More" aria-label="More"><i></i><i></i><i></i></button>' +
+            sendPillHtml(tr) +
           '</div></div>' +
         '<div class="th-controls"><span>Vol</span><input type="range" min="0" max="1.2" step="0.01" value="' + tr.vol + '" data-act="vol" data-vol-for="' + tr.id + '" data-auto="' + autoAttr(tr.id, 'mix', 'vol') + '" aria-label="Volume" title="Right-click to automate" />' +
           '<span style="font-family:var(--font-mono);min-width:26px;" data-vol-lbl="' + tr.id + '">' + Math.round(tr.vol * 100) + '%</span></div>' +
@@ -179,6 +181,7 @@ function wireTrackRow(row, tr) {
     else if (act === 'lanes') { tr.lanesOpen = tr.lanesOpen === false; renderPlaylist(); }
     else if (act === 'arm') { ev.stopPropagation(); toggleArm(tr); }
     else if (act === 'more') { ev.stopPropagation(); openTrackMenu(tr, el); }
+    else if (act === 'route') { ev.stopPropagation(); openRouteMenu(tr, el); }
   });
   row.querySelector('.th-name').addEventListener('dblclick', () => renameTrack(tr));
   const vol = row.querySelector('[data-act="vol"]');

@@ -1558,7 +1558,7 @@ function roadCap(x, z, R, y, mat) {
 // (up to R metres from the corner, never more than a little under half of either stretch).
 // A finely drawn line (a point every 2 m) is thinned to its real corners first (points within 0.25 m of a straight
 // line between their neighbours go), or each corner was a string of tiny turns too short to round.
-function thinLine(points, tol = 0.25) {
+function thinLine(points, tol = 0.04) {   // fine enough to keep a drawn curve round (the map maker's rounded corners)
   if (!points || points.length < 3) return points;
   const keep = new Uint8Array(points.length); keep[0] = keep[points.length - 1] = 1;
   const st = [[0, points.length - 1]];
@@ -11425,6 +11425,8 @@ const HOVER = 0.42;   // how high a car floats: low enough that its underglow li
 // No plain greys: a grey car reads as an unfinished model, so silver is the palest it gets.
 const CAR_PAINTS = ["#e8d6a8", "#d9c08a", "#b9c4d0", "#b3121c", "#e0452b", "#1e3a8a", "#2f6fd6",
   "#0f5132", "#2e7d32", "#f2b544", "#ffd84d", "#6b2b7a", "#d1c3a1", "#7d1d2c", "#38bdf8", "#ff7a1a", "#5c3d2e", "#ff5d8f", "#14b8a6"];
+// cars Meshy made in plain grey metal (no colour in the paint to swap): painted on their body panels instead
+const GREY_BODY = new Set(["v-corolla"]);
 const WARM_WHITES = ["#f3ead6", "#efe2c6", "#f6efe0", "#e9dcc0", "#f1e6cf"];
 function paintCar(m, kind, paint) {
   const taxiWhite = !paint && kind.m === "v-quantum" && Math.random() < 0.6;
@@ -11438,16 +11440,16 @@ function paintCar(m, kind, paint) {
   // The remade cars: Meshy's own paint, shine and bumps. A colour you choose goes on the painted body only (the
   // seats, trim and glass-less frames stay as made), and the lamps Meshy painted on light up after dark: white at
   // the front, red at the back.
-  const U = { uRel: { value: new THREE.Matrix4() }, uHalf: { value: kind.len / 2 }, uOn: { value: 0 }, uBrake: { value: 0 }, uPaint: { value: new THREE.Color(paint || "#ffffff") }, uPaintOn: { value: paint ? 1 : 0 }, uH: { value: 1.4 }, uW: { value: 0.9 }, uY0: { value: 0 }, uBlL: { value: 0 }, uBlR: { value: 0 }, uWarm: { value: new THREE.Color(WARM_WHITES[Math.floor(Math.random() * WARM_WHITES.length)]) } };
+  const U = { uRel: { value: new THREE.Matrix4() }, uHalf: { value: kind.len / 2 }, uOn: { value: 0 }, uBrake: { value: 0 }, uPaint: { value: new THREE.Color(paint || "#ffffff") }, uPaintOn: { value: paint ? 1 : 0 }, uGrey: { value: GREY_BODY.has(kind.m) ? 1 : 0 }, uH: { value: 1.4 }, uW: { value: 0.9 }, uY0: { value: 0 }, uBlL: { value: 0 }, uBlR: { value: 0 }, uWarm: { value: new THREE.Color(WARM_WHITES[Math.floor(Math.random() * WARM_WHITES.length)]) } };
   m.userData.lampU = U;
-  const natural = mt => { const t = mt.clone(); t.envMapIntensity = 1; t.side = THREE.DoubleSide;
+  const natural = mt => { const t = mt.clone(); t.envMapIntensity = 1; if (GREY_BODY.has(kind.m)) { t.metalness = 0.3; t.metalnessMap = null; }   // its scan is all metal, which reads as black: painted instead t.side = THREE.DoubleSide;
     t.onBeforeCompile = sh => { Object.assign(sh.uniforms, U);
       sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nuniform mat4 uRel;\nvarying vec3 vBody;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvBody = (uRel * vec4(position, 1.0)).xyz;");
-      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uHalf, uOn, uBrake, uPaintOn, uH, uW, uY0, uBlL, uBlR; uniform vec3 uPaint, uWarm; varying vec3 vBody;")
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uHalf, uOn, uBrake, uPaintOn, uGrey, uH, uW, uY0, uBlL, uBlR; uniform vec3 uPaint, uWarm; varying vec3 vBody;")
         .replace("#include <map_fragment>", `#include <map_fragment>
           float cMx = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), cMn = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)), cSat = (cMx - cMn) / max(cMx, 0.001), cL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
           diffuseColor.rgb *= mix(vec3(1.0), uWarm, smoothstep(0.55, 0.75, cL) * (1.0 - smoothstep(0.08, 0.2, cSat)));   // no stark white bodies: cream, ivory, beige
-          if (uPaintOn > 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, uPaint * (0.35 + 1.1 * cL), smoothstep(0.28, 0.45, cSat) * 0.9);
+          if (uPaintOn > 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, uPaint * (0.35 + 1.1 * cL), max(smoothstep(0.28, 0.45, cSat), uGrey * (1.0 - smoothstep(0.12, 0.25, cSat)) * smoothstep(0.16, 0.26, cL) * (1.0 - smoothstep(0.85, 0.95, cL))) * 0.9);
           float cFront = smoothstep(uHalf - 0.45, uHalf - 0.15, vBody.z), cRear = smoothstep(-uHalf + 0.45, -uHalf + 0.15, vBody.z);
           float cHy = (vBody.y - uY0) / max(0.1, uH - uY0), cBand = smoothstep(0.3, 0.38, cHy) * (1.0 - smoothstep(0.58, 0.66, cHy)) * smoothstep(0.35, 0.55, abs(vBody.x) / uW);
           vec3 lampGlow = vec3(1.0, 0.93, 0.78) * cFront * cBand * max(smoothstep(0.62, 0.85, cL), 1.0 - smoothstep(0.12, 0.3, cL)) * (1.0 - smoothstep(0.25, 0.5, cSat)) * uOn * 3.0

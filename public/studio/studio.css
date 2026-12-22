@@ -2008,6 +2008,8 @@
 
       /* Playlist: slim track names, taller lanes you can hit with a thumb */
       :root { --head-w: 112px !important; }
+      .track-header .route-pill.sends { display: none !important; }
+      .track-header .route-pill.out { margin-left: 0; max-width: 100%; height: 22px; }
       .track-row { min-height: 84px !important; }
       .track-row.collapsed { min-height: 40px !important; }
       .track-header { padding: 6px 6px 6px 10px !important; gap: 4px !important; justify-content: center; }
@@ -2340,3 +2342,19 @@
     .sg-planned { background: rgba(0,229,255,0.14); color: #7beeff; } .sg-shipped { background: rgba(138,168,44,0.2); color: #c8e07a; } .sg-not_now { background: #1b1b1f; color: #77777d; }
     .sg-me { background: rgba(168,85,247,0.16); color: #d2a8ff; }
     .sg-admin { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+
+    /* Track header: bigger buttons, bold names, Out and Sends pills */
+    .track-row[data-id] .th-name { font-size: 13px; font-weight: 800; color: #fff; letter-spacing: 0.1px; }
+    .track-row[data-id] .th-actions { gap: 4px; align-items: center; }
+    .track-row[data-id] .th-actions .mini-btn { min-width: 28px; height: 26px; font-size: 12px; font-weight: 800; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; }
+    .mini-btn.more-btn { flex-direction: column; gap: 3px; padding: 0 !important; color: #fff; }
+    .mini-btn.more-btn i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; display: block; }
+    .route-pill { margin-left: auto; flex-shrink: 0; height: 24px; max-width: 132px; padding: 0 10px; border-radius: 99px; border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-secondary); font-size: 11px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+    .route-pill span { font-size: 9px; color: var(--text-muted); letter-spacing: 0.4px; }
+    .route-pill:hover { border-color: #A855F7; color: #fff; }
+    .route-pill.out.on { border-color: #A855F7; background: rgba(168,85,247,0.16); color: #E2C6FF; }
+    .route-pill.sends.on { border-color: #14B8A6; background: rgba(20,184,166,0.16); color: #8FF0E3; }
+    .route-pill.sends { height: 26px; max-width: 84px; padding: 0 8px; }
+    .track-row[data-id] .track-header { overflow: hidden; }
+    .route-menu .rt-head { font-size: 10px !important; font-weight: 800 !important; letter-spacing: 0.6px; color: var(--text-muted) !important; cursor: default !important; background: transparent !important; text-transform: uppercase; }
+    .track-row.collapsed .route-pill.out { display: none; }

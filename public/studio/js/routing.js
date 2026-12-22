@@ -71,6 +71,34 @@ function wireRoutingStrip(d, tr) {
   if (dk) dk.addEventListener('change', ev => { commit(); tr.duck = ev.target.value ? { from: ev.target.value, amount: (tr.duck && tr.duck.amount) || 0.6, release: 0.18 } : null; renderMixer(); showToast(tr.duck ? tr.name + ' now dips under ' + trackById(tr.duck.from).name : 'Duck off'); });
 }
 
+/* Track header pills: where the track goes (Out) and what it feeds (Sends).
+   Both open one menu listing every bus and send channel to link to. */
+function routePillHtml(tr) {
+  const b = tr.out && busesOf('bus').find(x => x.id === tr.out);
+  return '<button class="route-pill out' + (b ? ' on' : '') + '" data-act="route" title="Send this track to a bus or a send channel">' +
+    '<span>OUT</span>' + esc(b ? b.name : 'Master') + '</button>';
+}
+function sendPillHtml(tr) {
+  const n = Object.keys(tr.sends || {}).filter(id => busesOf('send').some(s => s.id === id)).length;
+  return '<button class="route-pill sends' + (n ? ' on' : '') + '" data-act="route" title="Link this track to buses and send channels">' +
+    (n ? 'SENDS ' + n : '+ SEND') + '</button>';
+}
+function openRouteMenu(tr, anchor) {
+  const r = anchor.getBoundingClientRect();
+  const tick = on => on ? '\u2713  ' : '\u00a0\u00a0\u00a0 ';
+  const items = [{ label: 'OUT: where this track goes', cls: 'rt-head', run: () => {} },
+    { label: tick(!tr.out) + 'Master', run: () => setOut(tr, null) }];
+  busesOf('bus').filter(b => b !== tr).forEach(b => items.push({ label: tick(tr.out === b.id) + b.name, run: () => setOut(tr, b.id) }));
+  items.push({ label: '+ New bus', run: () => { addBus('bus'); const nb = busesOf('bus').slice(-1)[0]; if (nb) setOut(tr, nb.id); } });
+  items.push({ sep: true }, { label: 'SENDS: shared reverb, delay', cls: 'rt-head', run: () => {} });
+  busesOf('send').forEach(s => { const on = tr.sends && tr.sends[s.id] != null;
+    items.push({ label: tick(on) + s.name, title: on ? 'Stop sending to ' + s.name : 'Send to ' + s.name, run: () => { on ? unlinkSend(tr, s.id) : linkSend(tr, s.id); renderPlaylist(); } }); });
+  items.push({ label: '+ New send channel', run: () => { addBus('send'); const ns = busesOf('send').slice(-1)[0]; if (ns) { linkSend(tr, ns.id); renderPlaylist(); } } });
+  items.push({ sep: true }, { label: 'Set send amounts in the Mixer', run: () => toggleMixer() });
+  const m = openCtxMenu(r.left, r.bottom + 4, items);
+  m.classList.add('route-menu');
+}
+
 /* ---------- Mixer presets ---------- */
 const channelState = tr => ({ vol: tr.vol, pan: tr.pan, sendRev: tr.sendRev, sendDel: tr.sendDel, fx: tr.fx, chain: JSON.parse(JSON.stringify(tr.chain)) });
 async function saveChannelPreset(tr) {
