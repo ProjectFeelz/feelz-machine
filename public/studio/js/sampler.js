@@ -11,7 +11,7 @@
 /* ---------- Sample channels ---------- */
 function playDrum(e, tr, vel, when, pm) {
   const buf = tr.sample && runtime.buffers[tr.sample];
-  if (!buf) { voice(e, tr.sound || 'kick', vel, when, stripDest(e, tr), pm); return; }
+  if (!buf) { voice(e, tr.sound || 'kick', vel, when, stripDest(e, tr), (pm || 1) * Math.pow(2, (tr.tune || 0) / 12)); return; }
   const src = e.ctx.createBufferSource(), g = e.ctx.createGain();
   src.buffer = buf;
   src.playbackRate.value = (tr.rate || 1) * Math.pow(2, (tr.tune || 0) / 12) * (pm || 1);

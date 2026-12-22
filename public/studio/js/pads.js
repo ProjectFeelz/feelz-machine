@@ -16,10 +16,19 @@ function padTrack(i) { const id = project.pads && project.pads[i]; return id ? t
 function padName(i) { const t = padTrack(i); return t ? t.name : padDef(i).name; }
 
 /* Every pad press goes through here: keyboard, mouse, touch and MIDI pads. */
+/* Each pad's own Volume, Pitch and Glitch, kept with the project. */
+function padTweak(i) { return Object.assign({ vol: 1, pitch: 0, glitch: 0 }, (project.padTweaks || {})[i]); }
+function setPadTweak(i, k, v) { project.padTweaks = project.padTweaks || {}; project.padTweaks[i] = Object.assign(padTweak(i), { [k]: v }); markDirty(); }
 function hitPad(i, vel) {
   if (i < 0 || i >= PAD_TOTAL) return;
-  const tr = padTrack(i), e = ensureAudio(), d = padDef(i);
-  if (tr) playDrum(e, tr, vel || 0.85, e.ctx.currentTime, 1); else if (d.sound) firePad(d.sound);
+  const tr = padTrack(i), e = ensureAudio(), d = padDef(i), tw = padTweak(i);
+  // Glitch repeats the hit in quick 1/32 bursts, each a little quieter.
+  const reps = Math.round((tw.glitch || 0) * 6), gap = 60 / project.bpm / 8, now = e.ctx.currentTime;
+  for (let k = 0; k <= reps; k++) {
+    const at = now + k * gap, v = (vel || 0.85) * Math.pow(0.78, k);
+    if (tr) playDrum(e, tr, v, at, 1);
+    else if (d.sound) voice(e, d.sound, v * tw.vol, at, e.master, pitchMult() * Math.pow(2, (tw.pitch || 0) / 12));
+  }
   document.querySelectorAll('.pad[data-pi="' + i + '"]' + (i < 16 ? ', .pad[data-key="' + d.key.toLowerCase() + '"]' : '')).forEach(b => { b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 130); });
   if (padUi.rec && state.isPlaying) recordPadHit(i);
   if (isPanelOpen('padsPanel') && padUi.sel !== i) { padUi.sel = i; renderPadSide(); markSelPad(); }
@@ -29,7 +38,8 @@ function hitPad(i, vel) {
 function ensurePadChannel(i) {
   let tr = padTrack(i); if (tr) return tr;
   const d = padDef(i), n = project.tracks.length + 1;
-  tr = newTrack({ num: String(n).padStart(2, '0'), name: d.name, group: 'Drums', type: 'drum', sound: d.sound, color: d.color, steps: mkSteps([]), bars: project.patBars });
+  const tw = padTweak(i);
+  tr = newTrack({ num: String(n).padStart(2, '0'), name: d.name, group: 'Drums', type: 'drum', sound: d.sound, color: d.color, steps: mkSteps([]), bars: project.patBars, vol: clamp(0.8 * tw.vol, 0, 1.2), tune: tw.pitch || 0 });
   project.tracks.push(tr); project.pads = project.pads || []; project.pads[i] = tr.id;
   if (live) buildStrip(live.e, tr);
   return tr;
@@ -74,15 +84,45 @@ function renderPadsPanel() {
 function markSelPad() { document.querySelectorAll('#padsBig .pad').forEach(b => b.classList.toggle('sel', +b.dataset.pi === padUi.sel)); }
 
 /* The knobs on the right are the linked channel's own controls. */
+/* Set MIDI key: the next key, pad or button you press on your controller plays this pad. */
+function padMidiKeyName(i) {
+  const slot = i % 16, names = [];
+  Object.keys(MIDI_MAPS).forEach(dk => { const m = MIDI_MAPS[dk]; Object.keys(m.pads || {}).forEach(k => { if (m.pads[k] === slot) { const [t, , n] = k.split(':'); names.push((t === 'cc' ? 'Button ' + n : noteName(+n))); } }); });
+  return names[0] || '';
+}
+function noteName(n) { return ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'][n % 12] + (Math.floor(n / 12) - 1); }
+function padMidiBtn(i) {
+  const listening = midiLearn.on && midiLearn.single === i, now = padMidiKeyName(i);
+  return '<button class="action-btn ghost ps-midi' + (listening ? ' listening' : '') + '" id="psMidiKey" title="Press a key or pad on your MIDI controller to play this pad">' +
+    (listening ? 'Press a key or pad now...' : 'Set MIDI key' + (now ? ' <b>' + now + '</b>' : '')) + '</button>';
+}
+function wirePadMidiBtn(i) {
+  const b = $('psMidiKey'); if (!b) return;
+  b.onclick = () => {
+    if (midiLearn.on && midiLearn.single === i) { midiLearn.on = false; midiLearn.single = null; renderPadSide(); return; }
+    if (!midiIn && typeof connectMidi === 'function') connectMidi(true);
+    midiLearn.on = true; midiLearn.single = i; midiLearn.step = 99; renderPadSide();
+  };
+}
 function renderPadSide() {
   const side = $('padSide'); if (!side) return;
   const i = padUi.sel, tr = padTrack(i), d = padDef(i);
   side.style.setProperty('--trk-color', tr ? tr.color : d.color);
   if (!tr) {
-    side.innerHTML = '<div class="ps-name">' + esc(d.name) + '<small>Pad ' + d.key + '</small></div><p class="fx-note">This pad plays a built-in sound. Link it to a channel to give it its own volume, pan, effects and automation.</p>' +
-      '<button class="action-btn primary" id="psLink" title="Make a channel for this pad">Give this pad a channel</button><button class="action-btn ghost" id="psChop" title="Open the Chopper to load a slice">Load a slice</button>';
+    const tw = padTweak(i);
+    side.innerHTML = '<div class="ps-name">' + esc(d.name) + '<small>Pad ' + d.key + '</small></div>' +
+      '<div class="ps-knobs" id="psKnobs"></div>' +
+      '<button class="action-btn primary" id="psLink" title="Make a channel for this pad: pan, effects and automation">Give this pad a channel</button><button class="action-btn ghost" id="psChop" title="Open the Chopper to load a slice">Load a slice</button>' + padMidiBtn(i);
+    const box = $('psKnobs');
+    const tk = (label, key, min, max, def, round) => { const w = document.createElement('div'); w.className = 'ps-k';
+      w.appendChild(miniKnob({ value: tw[key], min, max, def, title: label, onStart: commit, onInput: v => { setPadTweak(i, key, round ? Math.round(v) : v); } }));
+      w.insertAdjacentHTML('beforeend', '<span>' + label + '</span>'); box.appendChild(w); };
+    tk('Volume', 'vol', 0, 1.5, 1); tk('Pitch', 'pitch', -12, 12, 0, true); tk('Glitch', 'glitch', 0, 1, 0);
+    // Let go of a knob and you hear the pad as it is now.
+    box.addEventListener('pointerup', () => hitPad(i));
     $('psLink').onclick = () => { commit(); ensurePadChannel(i); renderAll(); renderPadsPanel(); };
     $('psChop').onclick = () => showDock('chop');
+    wirePadMidiBtn(i);
     return;
   }
   side.innerHTML = '<div class="ps-name">' + esc(tr.name) + '<small>Pad ' + d.key + ' &bull; TRK ' + tr.num + '</small></div><div class="ps-knobs" id="psKnobs"></div><div class="ps-fx" id="psFx"></div>' +
@@ -93,6 +133,7 @@ function renderPadSide() {
   knob('Pan', tr.pan, -1, 1, 0, autoAttr(tr.id, 'mix', 'pan'), v => { tr.pan = v; if (live) applyStripMix(live.e, tr); });
   knob('Tune', tr.tune || 0, -12, 12, 0, '', v => { tr.tune = Math.round(v); });
   knob('Space', tr.sendRev, 0, 1, 0.3, autoAttr(tr.id, 'mix', 'sendRev'), v => { tr.sendRev = v; if (live) applyStripMix(live.e, tr); });
+  knob('Glitch', padTweak(i).glitch, 0, 1, 0, '', v => setPadTweak(i, 'glitch', v));
   // Every effect on the channel shows its first knobs here, live-linked to the plugin itself.
   const fxBox = $('psFx');
   tr.chain.forEach((item, idx) => {
@@ -112,6 +153,7 @@ function renderPadSide() {
   $('psFxBtn').onclick = ev => openAddFxMenu(tr, ev.currentTarget);
   $('psMixer').onclick = () => { mixer.sel = tr.id; showDock('mixer'); };
   $('psUnlink').onclick = () => { commit(); project.pads[i] = null; renderPadsPanel(); };
+  side.insertAdjacentHTML('beforeend', padMidiBtn(i)); wirePadMidiBtn(i);
 }
 
 /* Slices are dragged from the Chopper onto a pad. */

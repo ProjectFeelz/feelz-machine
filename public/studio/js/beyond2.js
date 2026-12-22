@@ -265,8 +265,8 @@ function openMidiImport(file) {
     try { mid = parseMidi(buf); } catch (err) { showToast(err.message || 'That MIDI file could not be read'); return; }
     if (!mid.tracks.length) { showToast('That MIDI file has no notes'); return; }
     MIDI_UI.mid = mid; MIDI_UI.file = file.name.replace(/\.midi?$/i, '');
-    let m = $('midiModal');
-    if (!m) { m = document.createElement('div'); m.id = 'midiModal'; m.className = 'modal-backdrop'; document.body.appendChild(m); }
+    let m = $('midiFileModal');
+    if (!m) { m = document.createElement('div'); m.id = 'midiFileModal'; m.className = 'modal-backdrop'; document.body.appendChild(m); }
     const bars = part => Math.ceil((Math.max(...part.notes.map(n => n.t + n.d)) / mid.ppq) / project.beats);
     m.innerHTML = '<div class="modal midi-modal"><div class="modal-head"><h3>' + esc(MIDI_UI.file) + '</h3><button class="mini-btn" data-mi="close">✕</button></div>' +
       '<p class="fx-note">Each part becomes its own instrument track. Press ▶ to hear the first bars of a part.' + (mid.tempo ? ' This file is at ' + Math.round(mid.tempo) + ' BPM.' : '') + '</p>' +
@@ -543,6 +543,26 @@ function openSampleMap() {
   smapDraw(); smapAnalyse();
 }
 
+/* ---- Piano roll zoom ---- */
+function rollZoom(cmd, ev) {
+  const wrap = $('rollWrap'), oldW = ROLL.colW, oldH = ROLL.rowH;
+  // Keep the spot under the mouse (or the middle) where it is.
+  const r = wrap.getBoundingClientRect(), ax = ev ? ev.clientX - r.left : wrap.clientWidth / 2, ay = ev ? ev.clientY - r.top : wrap.clientHeight / 2;
+  const col = (wrap.scrollLeft + ax - ROLL.keysW) / oldW, row = (wrap.scrollTop + ay) / oldH;
+  if (cmd === 'fit') {
+    const tr = trackById(state.pianoTrack), ns = tr && tr.notes || [];
+    const span = ns.length ? Math.max(...ns.map(n => n.p)) - Math.min(...ns.map(n => n.p)) + 4 : 24;
+    ROLL.zx = clamp((wrap.clientWidth - ROLL.keysW) / (patSteps() * 22), 0.3, 4); ROLL.zy = clamp(wrap.clientHeight / (span * 14), 0.5, 3);
+  } else {
+    const k = cmd[1] === '+' ? 1.2 : 1 / 1.2;
+    if (cmd[0] === 'x') ROLL.zx = clamp((ROLL.zx || 1) * k, 0.3, 4); else ROLL.zy = clamp((ROLL.zy || 1) * k, 0.5, 3);
+  }
+  try { localStorage.setItem('fm-roll-zoom', JSON.stringify({ x: ROLL.zx, y: ROLL.zy })); } catch (e) {}
+  renderPianoRoll();
+  if (cmd === 'fit') { const tr = trackById(state.pianoTrack), ns = tr && tr.notes || []; wrap.scrollLeft = 0; if (ns.length) wrap.scrollTop = Math.max(0, (ROLL.hi - Math.max(...ns.map(n => n.p)) - 2) * ROLL.rowH); return; }
+  wrap.scrollLeft = col * ROLL.colW + ROLL.keysW - ax; wrap.scrollTop = row * ROLL.rowH - ay;
+}
+
 /* ============================================================ */
 function wireBeyond2() {
   if (window.__beyond2) return; window.__beyond2 = true;
@@ -552,7 +572,7 @@ function wireBeyond2() {
     '.keys-modal,.midi-modal{max-width:520px}.keys-row,.midi-row{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--border-subtle)}.keys-row span,.midi-row span{flex:1}' +
     '.keys-box{min-width:120px;font-family:var(--font-mono)}.keys-box.listening{background:#8AA82C;color:#0E1115}.keys-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}' +
     '.midi-row small{opacity:.6;font-family:var(--font-mono)}' +
-    '.sm-scopes{display:flex;gap:4px;flex-wrap:wrap;margin:0 10px;flex:1}.sm-scopes .active{background:#8AA82C;color:#0E1115}.sm-dot{position:absolute;transform:translate(-50%,-50%);background:none;border:0;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:grab;color:var(--text-secondary);font-size:10px;padding:2px}.sm-dot i{width:11px;height:11px;border-radius:50%;background:var(--c);box-shadow:0 0 8px var(--c)}.sm-dot.yours i{outline:2px solid #00E5FF;outline-offset:1px}.sm-dot:hover i,.sm-dot.on i{width:17px;height:17px;outline:2px solid #fff}.sm-dot span{white-space:nowrap;max-width:110px;overflow:hidden;text-overflow:ellipsis}.sm-dot:hover{z-index:3}.sm-foot{display:flex;justify-content:space-between;gap:10px}.sm-now{font-weight:600;color:#8AA82C}.sm-legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;margin:6px 0}.sm-legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}#smapModal.dragging{opacity:.15;pointer-events:none}.smap-pill{color:#8AA82C}#rtOneKey.active{background:#8AA82C;color:#0E1115}.map-modal{max-width:820px;width:92vw}.pm-wrap{position:relative;height:min(62vh,520px);border:1px solid var(--border);border-radius:10px;background:radial-gradient(circle at 30% 30%,rgba(138,168,44,.08),transparent 60%),var(--bg-app);margin:6px 0 10px}' +
+    '.rt-zoom{display:inline-flex;align-items:center;gap:3px;margin-left:6px}.rt-zoom b{font-size:10px;opacity:.6;font-weight:600;margin:0 2px}.sm-scopes{display:flex;gap:4px;flex-wrap:wrap;margin:0 10px;flex:1}.sm-scopes .active{background:#8AA82C;color:#0E1115}.sm-dot{position:absolute;transform:translate(-50%,-50%);background:none;border:0;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:grab;color:var(--text-secondary);font-size:10px;padding:2px}.sm-dot i{width:11px;height:11px;border-radius:50%;background:var(--c);box-shadow:0 0 8px var(--c)}.sm-dot.yours i{outline:2px solid #00E5FF;outline-offset:1px}.sm-dot:hover i,.sm-dot.on i{width:17px;height:17px;outline:2px solid #fff}.sm-dot span{white-space:nowrap;max-width:110px;overflow:hidden;text-overflow:ellipsis}.sm-dot:hover{z-index:3}.sm-foot{display:flex;justify-content:space-between;gap:10px}.sm-now{font-weight:600;color:#8AA82C}.sm-legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;margin:6px 0}.sm-legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}#smapModal.dragging{opacity:.15;pointer-events:none}.smap-pill{color:#8AA82C}#rtOneKey.active{background:#8AA82C;color:#0E1115}.map-modal{max-width:820px;width:92vw}.pm-wrap{position:relative;height:min(62vh,520px);border:1px solid var(--border);border-radius:10px;background:radial-gradient(circle at 30% 30%,rgba(138,168,44,.08),transparent 60%),var(--bg-app);margin:6px 0 10px}' +
     '.pm-ax{position:absolute;font-size:10px;letter-spacing:.08em;text-transform:uppercase;opacity:.5}.pm-l{left:8px;top:50%}.pm-r{right:8px;top:50%}.pm-t{top:6px;left:50%;transform:translateX(-50%)}.pm-b{bottom:6px;left:50%;transform:translateX(-50%)}' +
     '.pm-dot{position:absolute;transform:translate(-50%,-50%);background:none;border:0;display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer;color:var(--text-secondary);font-size:10px}' +
     '.pm-dot i{width:14px;height:14px;border-radius:50%;background:var(--c);box-shadow:0 0 10px var(--c)}.pm-dot:hover i,.pm-dot.on i{width:20px;height:20px;outline:2px solid #fff}.pm-dot span{white-space:nowrap}';
@@ -567,6 +587,15 @@ function wireBeyond2() {
   window.liveNoteOff = function () { const r = off.apply(this, arguments); showHeldChord(); return r; };
   const host = $('rollTools');
   if (host) {
+    // Zoom: width and height, remembered on this device.
+    try { const z = JSON.parse(localStorage.getItem('fm-roll-zoom') || '{}'); ROLL.zx = z.x || 1; ROLL.zy = z.y || 1; } catch (e) {}
+    host.insertAdjacentHTML('beforeend', '<span class="rt-zoom" title="Zoom. Ctrl+scroll for width, Ctrl+Shift+scroll for height."><button class="mini-btn" data-rz="x-">&minus;</button><b>Width</b><button class="mini-btn" data-rz="x+">+</button><button class="mini-btn" data-rz="y-">&minus;</button><b>Height</b><button class="mini-btn" data-rz="y+">+</button><button class="mini-btn" data-rz="fit" title="Fit the notes in view">Fit</button></span>');
+    host.querySelector('.rt-zoom').addEventListener('click', ev => { const b = ev.target.closest('[data-rz]'); if (b) rollZoom(b.dataset.rz); });
+    const wrap = $('rollWrap');
+    if (wrap) wrap.addEventListener('wheel', ev => {
+      if (!ev.ctrlKey) return; ev.preventDefault();
+      const d = ev.deltaY || ev.deltaX; rollZoom((ev.shiftKey ? 'y' : 'x') + (d < 0 ? '+' : '-'), ev);
+    }, { passive: false });
     host.insertAdjacentHTML('beforeend', '<button class="mini-btn" id="rtOneKey" title="White keys play whole chords in your key. No chord knowledge needed.">One-key chords</button><button class="mini-btn" id="rtProg" title="Write a chord progression in your key across the pattern">Progression</button><button class="mini-btn" id="rtMap" title="Every preset on a map by sound">Preset map</button><span id="rtChordNow" title="The chord you are holding"></span>');
     $('rtProg').addEventListener('click', ev => openProgressions(ev.currentTarget));
     $('rtOneKey').addEventListener('click', () => setOneKey(!ONEKEY.on));

@@ -45,8 +45,12 @@ function renderPianoRoll(scrollToNotes) {
   syncRollControls(tr);
   const cv = $('rollCanvas'), cols = patSteps(), rows = ROLL.hi - ROLL.lo + 1;
   // On a phone: fat rows and columns you can hit with a thumb (8 steps across, scroll for more).
-  ROLL.rowH = isMobile() ? 26 : 14; ROLL.keysW = isMobile() ? 40 : 46;
-  ROLL.colW = isMobile() ? Math.max(34, Math.floor((window.innerWidth - ROLL.keysW) / Math.min(cols, 8))) : 22;
+  // Pinch on a touch screen sets ROLL.zoom (touch.js).
+  // Zoom: ROLL.zx widens the steps, ROLL.zy makes the rows taller (beyond2.js buttons,
+  // Ctrl+scroll); a pinch sets ROLL.zoom (touch.js).
+  const z = ROLL.zoom || 1, zx = z * (ROLL.zx || 1), zy = z * (ROLL.zy || 1);
+  ROLL.rowH = Math.max(6, Math.round((isMobile() ? 26 : 14) * zy)); ROLL.keysW = isMobile() ? 40 : 46;
+  ROLL.colW = Math.max(6, Math.round((isMobile() ? Math.max(34, Math.floor((window.innerWidth - ROLL.keysW) / Math.min(cols, 8))) : 22) * zx));
   const W = ROLL.keysW + cols * ROLL.colW, H = rows * ROLL.rowH;
   const dpr = window.devicePixelRatio || 1;
   cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';
@@ -184,6 +188,16 @@ function devKey(input) { return (input && input.name || 'MIDI').replace(/\s*(MID
 function midiEventKey(cmd, ch, d1) { return (cmd === 0xb0 ? 'cc' : 'n') + ':' + ch + ':' + d1; }
 function learnMidi(cmd, ch, d1, input) {
   const dk = devKey(input), map = MIDI_MAPS[dk] = MIDI_MAPS[dk] || { pads: {} }, key = midiEventKey(cmd, ch, d1);
+  // One pad at a time: the Set MIDI key button on a pad (pads.js).
+  if (midiLearn.single != null) {
+    const slot = midiLearn.single % 16;
+    Object.keys(map.pads).forEach(k => { if (map.pads[k] === slot) delete map.pads[k]; });
+    map.pads[key] = slot; midiLearn.single = null; midiLearn.on = false; midiLearn.device = dk; saveMidiMaps();
+    hitPad(padUi.page * 16 + slot, 0.8);
+    showToast('Pad ' + (slot + 1) + ' plays from ' + (cmd === 0xb0 ? 'knob or button ' : 'key ') + d1 + ' on ' + dk);
+    if (typeof renderPadSide === 'function') renderPadSide();
+    return;
+  }
   if (midiLearn.step < 16) { Object.keys(map.pads).forEach(k => { if (map.pads[k] === midiLearn.step) delete map.pads[k]; }); map.pads[key] = midiLearn.step; hitPad(padUi.page * 16 + midiLearn.step, 0.8); midiLearn.step++; }
   else if (midiLearn.step === 16) { map.next = key; midiLearn.step++; }
   else if (midiLearn.step === 17) { map.prev = key; midiLearn.step++; }

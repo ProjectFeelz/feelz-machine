@@ -1385,12 +1385,12 @@
     :root { --dock-h: 360px; }
     @media (min-width: 901px) {
       .bottom-deck { display: none !important; }
-      #channelRackPanel, #rollPanel, #mixerPanel, #padsPanel, #chopPanel {
+      #channelRackPanel, #rollPanel, #mixerPanel, #padsPanel, #chopPanel, #audioPanel {
         position: fixed !important; top: auto !important; bottom: 0 !important; left: 0 !important; right: var(--side-w) !important;
         width: auto !important; height: var(--dock-h) !important; max-height: none !important; transform: none !important;
         border-radius: 12px 12px 0 0; border: 1px solid color-mix(in srgb, var(--fm-lime) 50%, transparent); border-bottom: none;
         box-shadow: 0 -10px 30px rgba(0,0,0,0.55), 0 0 0 1px rgba(0,0,0,0.6), inset 0 1px 0 color-mix(in srgb, var(--fm-lime) 25%, transparent); z-index: 40; }
-      .workspace.explorer-left ~ #channelRackPanel, .workspace.explorer-left ~ #rollPanel, .workspace.explorer-left ~ #mixerPanel, .workspace.explorer-left ~ #padsPanel, .workspace.explorer-left ~ #chopPanel { left: var(--side-w) !important; right: 0 !important; }
+      .workspace.explorer-left ~ #channelRackPanel, .workspace.explorer-left ~ #rollPanel, .workspace.explorer-left ~ #mixerPanel, .workspace.explorer-left ~ #padsPanel, .workspace.explorer-left ~ #chopPanel, .workspace.explorer-left ~ #audioPanel { left: var(--side-w) !important; right: 0 !important; }
       body.pads-full #padsPanel { top: var(--top-h, 54px) !important; height: auto !important; z-index: 70; }
       .timeline-area { margin-bottom: 36px; }
       body.dock-open .timeline-area { margin-bottom: var(--dock-h); }
@@ -1404,8 +1404,8 @@
     }
     @media (max-width: 900px) { .dock-bar { display: none; } }
     /* No scrollbars showing in the panels; they still scroll with the wheel, trackpad and touch */
-    #channelRackPanel *, #rollPanel *, #mixerPanel *, #padsPanel *, #chopPanel *, .sidebar *, .tl-scroll, #timelineScroll { scrollbar-width: none; }
-    #channelRackPanel *::-webkit-scrollbar, #rollPanel *::-webkit-scrollbar, #mixerPanel *::-webkit-scrollbar, #padsPanel *::-webkit-scrollbar, #chopPanel *::-webkit-scrollbar, .sidebar *::-webkit-scrollbar, #timelineScroll::-webkit-scrollbar { display: none; }
+    #channelRackPanel *, #rollPanel *, #mixerPanel *, #padsPanel *, #chopPanel *, #audioPanel *, .sidebar *, .tl-scroll, #timelineScroll { scrollbar-width: none; }
+    #channelRackPanel *::-webkit-scrollbar, #rollPanel *::-webkit-scrollbar, #mixerPanel *::-webkit-scrollbar, #padsPanel *::-webkit-scrollbar, #chopPanel *::-webkit-scrollbar, #audioPanel *::-webkit-scrollbar, .sidebar *::-webkit-scrollbar, #timelineScroll::-webkit-scrollbar { display: none; }
     /* Headers keep the close button pinned top right */
     .cr-header, .fp-head { flex-wrap: nowrap !important; align-items: center; }
     .cr-controls, .fp-head .ctl { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; align-items: center; }
@@ -1972,18 +1972,18 @@
       .transport-group > * { flex: none; }
 
       /* Panels open under the playlist, the playlist stays in view above */
-      #channelRackPanel, #rollPanel, #mixerPanel, #padsPanel, #chopPanel, .fx-panel {
+      #channelRackPanel, #rollPanel, #mixerPanel, #padsPanel, #chopPanel, #audioPanel, .fx-panel {
         top: var(--m-split, 50vh) !important; bottom: var(--m-nav, 56px) !important; height: auto !important; max-height: none !important;
         left: 0 !important; right: 0 !important; width: 100vw !important; transform: none !important; border-radius: 14px 14px 0 0 !important; }
       .m-split-grab { position: fixed; left: 0; right: 0; top: calc(var(--m-split, 50vh) - 14px); height: 22px; z-index: 600; touch-action: none; align-items: center; justify-content: center; cursor: ns-resize; }
       body:has(#channelRackPanel:not(.hidden)) .m-split-grab, body:has(#rollPanel.open) .m-split-grab, body:has(#mixerPanel.open) .m-split-grab,
-      body:has(#padsPanel.open) .m-split-grab, body:has(#chopPanel.open) .m-split-grab { display: flex; }
+      body:has(#padsPanel.open) .m-split-grab, body:has(#chopPanel.open) .m-split-grab, body:has(#audioPanel.open) .m-split-grab { display: flex; }
       .m-split-grab i { width: 44px; height: 5px; border-radius: 3px; background: rgba(255,255,255,.35); box-shadow: 0 0 0 4px rgba(0,0,0,.35); }
       body:has(#channelRackPanel:not(.hidden)) .timeline-area, body:has(#rollPanel.open) .timeline-area, body:has(#mixerPanel.open) .timeline-area,
-      body:has(#padsPanel.open) .timeline-area, body:has(#chopPanel.open) .timeline-area { display: flex !important; max-height: calc(var(--m-split, 50vh) - var(--top-h, 120px)); margin-bottom: 0 !important; }
+      body:has(#padsPanel.open) .timeline-area, body:has(#chopPanel.open) .timeline-area, body:has(#audioPanel.open) .timeline-area { display: flex !important; max-height: calc(var(--m-split, 50vh) - var(--top-h, 120px)); margin-bottom: 0 !important; }
 
       /* Panel headers: one tidy row that scrolls, no wrapping into tall blocks */
-      .cr-header, #rollPanel .fp-head, #mixerPanel .fp-head, #padsPanel .fp-head, #chopPanel .fp-head { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; gap: 6px !important; padding: 8px !important; min-height: 0 !important; }
+      .cr-header, #rollPanel .fp-head, #mixerPanel .fp-head, #padsPanel .fp-head, #chopPanel .fp-head, #audioPanel .fp-head { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; gap: 6px !important; padding: 8px !important; min-height: 0 !important; }
       .cr-header::-webkit-scrollbar { display: none; }
       .cr-header > *, .cr-controls > * { flex: none; }
       .cr-controls { flex-wrap: nowrap !important; gap: 6px !important; }
@@ -2070,3 +2070,24 @@
     .vst-face h3 { margin: 4px 0 0; font-size: 20px; color: #fff; }
     .vst-face p { margin: 0; color: var(--text-secondary); font-size: 13px; max-width: 420px; }
     .vst-face .action-btn { font-size: 14px; padding: 12px 22px; }
+
+    /* How a stream runs, as cards */
+    .rs2-strip { display: flex; height: 26px; border-radius: 8px; overflow: hidden; gap: 2px; margin: 4px 0 2px; }
+    .rs2-strip i { display: flex; align-items: center; justify-content: center; min-width: 6px; }
+    .rs2-strip i b { font: 800 9px var(--font-mono); color: #0E1115; background: rgba(255,255,255,0.85); padding: 1px 4px; border-radius: 3px; }
+    .rs2-ticks { position: relative; height: 16px; margin-bottom: 12px; }
+    .rs2-ticks span { position: absolute; transform: translateX(-50%); font: 10px var(--font-mono); color: var(--text-muted); }
+    .rs2-ticks span:first-child { transform: none; } .rs2-ticks span:last-child { transform: translateX(-100%); }
+    .rs2-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+    .rs2-card { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: 14px; background: linear-gradient(160deg, color-mix(in srgb, var(--c) 22%, var(--bg-surface)), var(--bg-surface) 70%); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); min-height: 168px; }
+    .rs2-card.ai { box-shadow: 0 0 18px color-mix(in srgb, var(--c) 45%, transparent); }
+    .rs2-top { display: flex; align-items: center; gap: 6px; }
+    .rs2-n { width: 22px; height: 22px; border-radius: 50%; background: var(--c); color: #0E1115; font: 800 11px var(--font-mono); display: flex; align-items: center; justify-content: center; }
+    .rs2-time { font: 600 11px var(--font-mono); color: var(--text-secondary); margin-right: auto; }
+    .rs2-ico { width: 46px; height: 46px; color: var(--c); margin: 6px 0 2px; } .rs2-ico svg { width: 100%; height: 100%; }
+    .rs2-ico.sm { width: 26px; height: 26px; margin: 0; color: var(--fm-lime); flex: none; }
+    .rs2-card b { font-size: 14px; line-height: 1.2; } .rs2-card > span { font-size: 12px; color: var(--text-secondary); }
+    .rs2-card em { margin-top: auto; font: 600 10px var(--font-mono); font-style: normal; color: var(--text-muted); }
+    .rs2-rules { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin-top: 14px; }
+    .rs2-rule { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-secondary); }
+    .bt-only { font: 800 8px var(--font-mono); letter-spacing: .06em; padding: 1px 5px; border-radius: 3px; background: rgba(255,255,255,0.1); margin-left: 4px; vertical-align: middle; }

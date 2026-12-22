@@ -3,18 +3,33 @@
 'use strict';
 
 const RUNSHEET = [
-  { from: 0, to: 15, title: 'Open', color: '#64748B', ai: false, text: 'Recap last week, read the vote, name today\'s drop. Built with AI, debugged by a human.' },
-  { from: 15, to: 45, title: 'Spec with chat', color: '#00E5FF', ai: false, text: 'Knobs, ranges, the sound it should make and the presets, written on screen with chat.' },
-  { from: 45, to: 85, title: 'Design the wallpaper', color: '#A855F7', ai: false, text: 'Face wallpaper in Canva at 1440 x 840, saved as face.png in the drop folder.' },
-  { from: 85, to: 100, title: 'The prompt', color: '#8AA82C', ai: true, text: 'One complete request: engine, face, presets, tests, live check and deploy, all from the spec.' },
-  { from: 100, to: 130, title: 'Beat challenge while it builds', color: '#334155', ai: false, text: 'Chat makes beats while the AI builds and tests the whole drop.' },
-  { from: 130, to: 190, title: 'Tune and debug by ear', color: '#3B82F6', ai: false, text: 'Hands on: listen, push it to breaking point, move knobs in the face editor, log every bug and tweak.' },
-  { from: 190, to: 230, title: 'Chat tests it live', color: '#00E5FF', ai: false, text: 'FM Studio opens to everyone while the stream is live. Chat makes beats and reports bugs.' },
-  { from: 230, to: 245, title: 'Bug sweep (if needed)', color: '#8AA82C', ai: true, text: 'Every bug in one list, fixed in one pass. Only when bugs remain.' },
-  { from: 245, to: 265, title: 'Verify on the live site', color: '#FF9F0A', ai: false, text: 'Check every fix on feelzmachine.com, on PC and phone. Nothing ships on trust.' },
-  { from: 265, to: 285, title: 'Drop it', color: '#EF4444', ai: false, text: 'Push. Chat taps Load it now as soon as Netlify publishes. Nobody loses their beat.' },
-  { from: 285, to: 300, title: 'Wrap', color: '#64748B', ai: false, text: 'Mark it Dropped: hours and cost fill in, the next drop is picked from the vote.' }
+  { from: 0, to: 15, title: 'Open', cap: 'Recap and today\'s drop', icon: 'mic', color: '#64748B', ai: false, text: 'Recap last week, read the vote, name today\'s drop. Built with AI, debugged by a human.' },
+  { from: 15, to: 45, title: 'Spec with chat', cap: 'Plan the knobs with chat', icon: 'chat', color: '#00E5FF', ai: false, text: 'Knobs, ranges, the sound it should make and the presets, written on screen with chat.' },
+  { from: 45, to: 85, title: 'Design the wallpaper', cap: 'Make the face in Canva', icon: 'brush', color: '#A855F7', ai: false, text: 'Face wallpaper in Canva at 1440 x 840, saved as face.png in the drop folder.' },
+  { from: 85, to: 100, title: 'The prompt', cap: 'AI builds the drop', icon: 'spark', color: '#8AA82C', ai: true, text: 'One complete request: engine, face, presets, tests, live check and deploy, all from the spec.' },
+  { from: 100, to: 130, title: 'Beat challenge while it builds', cap: 'Chat makes beats', icon: 'beat', color: '#334155', ai: false, text: 'Chat makes beats while the AI builds and tests the whole drop.' },
+  { from: 130, to: 190, title: 'Tune and debug by ear', cap: 'Play it, break it, fix it', icon: 'ear', color: '#3B82F6', ai: false, text: 'Hands on: listen, push it to breaking point, move knobs in the face editor, log every bug and tweak.' },
+  { from: 190, to: 230, title: 'Chat tests it live', cap: 'Everyone tries it', icon: 'people', color: '#00E5FF', ai: false, text: 'FM Studio opens to everyone while the stream is live. Chat makes beats and reports bugs.' },
+  { from: 230, to: 245, title: 'Bug sweep (if needed)', cap: 'AI fixes the bug list', icon: 'bug', color: '#8AA82C', ai: true, text: 'Every bug in one list, fixed in one pass. Only when bugs remain.' },
+  { from: 245, to: 265, title: 'Verify on the live site', cap: 'Check on PC and phone', icon: 'check', color: '#FF9F0A', ai: false, text: 'Check every fix on feelzmachine.com, on PC and phone. Nothing ships on trust.' },
+  { from: 265, to: 285, title: 'Drop it', cap: 'It goes live', icon: 'rocket', color: '#EF4444', ai: false, text: 'Push. Chat taps Load it now as soon as Netlify publishes. Nobody loses their beat.' },
+  { from: 285, to: 300, title: 'Wrap', cap: 'Hours and cost logged', icon: 'flag', color: '#64748B', ai: false, text: 'Mark it Dropped: hours and cost fill in, the next drop is picked from the vote.' }
 ];
+const RS_ICONS = {
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  chat: '<path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
+  brush: '<path d="M14 4l6 6-8 8H6v-6z"/><path d="M4 20c2 0 3-1 3-3"/>',
+  spark: '<path d="M12 3v5M12 16v5M3 12h5M16 12h5M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/>',
+  beat: '<rect x="3" y="4" width="5" height="5" rx="1"/><rect x="10" y="4" width="5" height="5" rx="1"/><rect x="17" y="4" width="4" height="5" rx="1"/><rect x="3" y="12" width="5" height="5" rx="1"/><rect x="10" y="12" width="5" height="5" rx="1"/>',
+  ear: '<path d="M7 10a5 5 0 0 1 10 0c0 4-4 4-4 8a3 3 0 0 1-6 0"/><path d="M10 10a2 2 0 0 1 4 0"/>',
+  people: '<circle cx="8" cy="8" r="3"/><circle cx="16" cy="8" r="3"/><path d="M2 20c0-3 3-5 6-5s6 2 6 5M12 20c0-3 2-5 5-5s5 2 5 5"/>',
+  bug: '<rect x="8" y="7" width="8" height="12" rx="4"/><path d="M12 7V4M4 12h4M16 12h4M5 7l3 2M19 7l-3 2M5 18l3-2M19 18l-3-2"/>',
+  check: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 10l3 3 5-5M9 20h6"/>',
+  rocket: '<path d="M12 3c4 2 6 6 6 11l-3 3H9l-3-3c0-5 2-9 6-11z"/><circle cx="12" cy="10" r="2"/><path d="M9 17l-2 4M15 17l2 4"/>',
+  flag: '<path d="M5 21V4M5 4h12l-2 4 2 4H5"/>',
+  folder: '<path d="M3 6h7l2 2h9v11H3z"/>'
+};
+function rsIcon(k) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (RS_ICONS[k] || RS_ICONS.spark) + '</svg>'; }
 const RUNSHEET_RULES = [
   'One build prompt per stream that covers the whole drop. A bug sweep only when bugs remain, always batched.',
   'Spec before prompting, tune and debug by hand after. The thinking happens on stream.',
@@ -81,15 +96,27 @@ async function renderTracker(container, opts) {
   };
 
   const hm = m => Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0');
-  const runsheet = '<p class="rs-intro">Every drop is built in one 5-hour live stream. This is the order it runs in. Steps marked <span class="rs-ai">AI</span> are the only times the AI is asked to build: one prompt for the whole drop, and a bug sweep only if bugs remain. Everything else is done by hand, on screen.</p>' +
-    '<div class="rs-time">' + RUNSHEET.map(s => '<div class="rs-step' + (s.ai ? ' ai' : '') + '" style="--c:' + s.color + '"><span class="rs-clock">' + hm(s.from) + '</span><span class="rs-bar" style="height:' + Math.max(28, (s.to - s.from) * 1.1) + 'px"></span><div class="rs-txt"><b>' + esc(s.title) + (s.ai ? ' <span class="rs-ai">AI</span>' : '') + '</b><span>' + esc(s.text) + '</span></div></div>').join('') + '<div class="rs-step end"><span class="rs-clock">5:00</span></div></div>' +
-    '<div class="rs-rules">' + RUNSHEET_RULES.map(r => '<div><span class="rs-dot" style="background:var(--fm-lime)"></span>' + esc(r) + '</div>').join('') + '</div>';
+  // Cards, not paragraphs: a strip that shows the 5 hours at a glance, then one card
+  // per step with a picture, its start time and a few words. The full sentence is on hover.
+  const total = 300;
+  const runsheet =
+    '<div class="rs2-strip">' + RUNSHEET.map(s => '<i style="flex:' + (s.to - s.from) + ';background:' + s.color + '" title="' + esc(hm(s.from) + ' ' + s.title) + '">' + (s.ai ? '<b>AI</b>' : '') + '</i>').join('') + '</div>' +
+    '<div class="rs2-ticks">' + [0, 60, 120, 180, 240, 300].map(m => '<span style="left:' + (m / total * 100) + '%">' + hm(m) + '</span>').join('') + '</div>' +
+    '<div class="rs2-grid">' + RUNSHEET.map((s, i) => '<div class="rs2-card' + (s.ai ? ' ai' : '') + '" style="--c:' + s.color + '" title="' + esc(s.text) + '">' +
+      '<div class="rs2-top"><span class="rs2-n">' + (i + 1) + '</span><span class="rs2-time">' + hm(s.from) + '</span>' + (s.ai ? '<span class="rs-ai">AI</span>' : '') + '</div>' +
+      '<div class="rs2-ico">' + rsIcon(s.icon) + '</div><b>' + esc(s.title) + '</b><span>' + esc(s.cap || '') + '</span>' +
+      '<em>' + Math.round(s.to - s.from) + ' min</em></div>').join('') + '</div>' +
+    '<div class="rs2-rules">' + RUNSHEET_RULES.map((r, i) => '<div class="rs2-rule" title="' + esc(r) + '"><div class="rs2-ico sm">' + rsIcon(['spark', 'ear', 'folder', 'check', 'flag', 'chat'][i % 6]) + '</div><span>' + esc(r) + '</span></div>').join('') + '</div>';
 
   const budgetRows = data.budget.map((b, i) => '<div class="budget-row"><span>' + esc(b.label) + '</span>' + (admin ? '<input type="number" data-budget="' + i + '" value="' + (b.zar_month == null ? '' : b.zar_month) + '" placeholder="Rand per month" title="What the AI plan costs you each month, in rand" />' : '<b>' + (b.zar_month == null ? 'to be added' : fmtR(b.zar_month) + ' / month') + '</b>') + '</div>').join('');
   // Everything still to come, most voted first, so the next stream never sits alone.
   const upcoming = drops.filter(b => b !== next && b.status !== 'shipped').sort((x, y) => (data.counts[y.id] || 0) - (data.counts[x.id] || 0) || x.sort - y.sort);
-  const tabs = [['overview', 'Overview'], ['drops', 'Plugin drops'], ['plan', 'How a stream runs'], ['core', 'Core features'], ['cost', 'AI cost']];
-  const tab = opts.tab || trackerTab || 'overview';
+  // The public sees the roadmap and the drops. How a stream runs, the core features
+  // list and the AI cost are yours only.
+  const PRIVATE = ['plan', 'core', 'cost'];
+  const tabs = [['overview', 'Overview'], ['drops', 'Plugin drops'], ['plan', 'How a stream runs'], ['core', 'Core features'], ['cost', 'AI cost']].filter(([k]) => admin || !PRIVATE.includes(k));
+  let tab = opts.tab || trackerTab || 'overview';
+  if (!tabs.some(([k]) => k === tab)) tab = 'overview';
 
   const panes = {
     overview: '<div class="bt-stats">' +
@@ -97,8 +124,8 @@ async function renderTracker(container, opts) {
         '<div class="bt-stat"><b>' + bugs + '</b><span>Bugs found and fixed</span></div>' +
         '<div class="bt-stat"><b>' + core.filter(b => b.status === 'shipped').length + '/' + core.length + '</b><span>Core features shipped</span></div>' +
         '<div class="bt-stat"><b>' + (hours ? hours.toFixed(hours % 1 ? 1 : 0) : 0) + ' h</b><span>Hours on stream</span></div>' +
-        '<div class="bt-stat"><b>' + fmtR(cost) + '</b><span>AI cost so far</span></div>' +
-        '<div class="bt-stat"><b>' + prompts + '</b><span>AI prompts used</span></div>' +
+        (admin ? '<div class="bt-stat"><b>' + fmtR(cost) + '</b><span>AI cost so far</span></div>' +
+        '<div class="bt-stat"><b>' + prompts + '</b><span>AI prompts used</span></div>' : '') +
       '</div>' +
       '<div class="bt-next">' + (next ? '<div><div class="bt-h"><span>Next stream</span></div>' + card(next) + '</div>' : '') +
         '<div class="bt-queue"><div class="bt-h"><span>Coming up</span><span class="fx-note">Vote to move one up' + (access.signed_in ? '' : ' (sign in first)') + '</span></div>' +
@@ -111,7 +138,7 @@ async function renderTracker(container, opts) {
   };
   container.innerHTML = '<div class="bt-wrap">' +
     '<div class="bt-hero"><b>Built with AI. Debugged by a human, live on stream.</b><span>One free plugin drop a week, each a free alternative to a plugin producers already love.</span></div>' +
-    '<div class="bt-tabs" role="tablist">' + tabs.map(([k, l]) => '<button role="tab" data-tab="' + k + '" class="' + (k === tab ? 'on' : '') + '">' + l + '</button>').join('') + '</div>' +
+    '<div class="bt-tabs" role="tablist">' + tabs.map(([k, l]) => '<button role="tab" data-tab="' + k + '" class="' + (k === tab ? 'on' : '') + '"' + (PRIVATE.includes(k) ? ' title="Only you see this tab"' : '') + '>' + l + (PRIVATE.includes(k) ? ' <span class="bt-only">ONLY YOU</span>' : '') + '</button>').join('') + '</div>' +
     '<div class="bt-pane">' + panes[tab] + '</div>' +
   '</div>';
   container.querySelectorAll('[data-tab]').forEach(t => t.addEventListener('click', () => { trackerTab = t.dataset.tab; renderTracker(container, Object.assign({}, opts, { tab: trackerTab })); }));
