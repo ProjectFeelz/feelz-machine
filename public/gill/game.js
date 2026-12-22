@@ -129,6 +129,65 @@ for (const z of WD.zones) {
   const q = S.quadrants.find(k => k.id === z.id);
   if (q) Object.assign(q, { x0: z.x, z0: z.z, w: z.w, d: z.d, elev: z.elev, district: z.district, region: z.region, about: z.about, name: z.name });
 }
+/* ---------- the missions on the Gauteng map ----------
+   Each song plays out in one part of Gauteng, so its four places are a short drive apart, and the album travels:
+   home in Monte Sole, out to Soweto where the Veil broke, up to Jozi, Fourways and Midrand, and the end at Old Ridge
+   Tower in Pitori. A place is a block on the map maker's sheets, named "Block@Town" (or "=block id|Name" where a town
+   has two blocks of that name, with the name the game calls it). The twelve story places keep their names (q01 to q12); every other place a song needs
+   becomes a place of its own (q13 on), with its own words for the map. Rules (tweak here): SONG_PLACES, PLACE_ABOUT. */
+const SONG_PLACES = {
+  "Hold Me Down":      ["City centre@Monte Sole", "Hillside Flats@Monte Sole", "Crater Park@Monte Sole", "Industrial@Monte Sole"],
+  "Selina":            ["Crater View Flats@Monte Sole", "Eastgate Flats@Monte Sole", "Shops and market@Monte Sole", "=MS-b195u"],
+  "Put It On Me":      ["Vilakazi Street@Soweto", "Orlando@Soweto", "Cosmos City@Soweto", "Soweto market@Soweto"],
+  "Free ride":         ["Randburg@Jozi", "Park Station@Jozi", "Maboneng@Jozi", "Fifty Tower@Jozi"],
+  "Where You Dey":     ["Fourways Gardens@Fourways", "Village Square@Fourways", "Services@Fourways", "Monte Sole Services@Monte Sole"],
+  "Baddest":           ["Hillbrow@Jozi", "Township@Jozi", "Industrial@Jozi", "Fifty Tower@Jozi"],
+  "To My Angels":      ["Vilakazi Street@Soweto", "Meadowlands@Soweto", "Thokoza Park@Soweto", "Bara Taxi Market@Soweto"],
+  "Not at All":        ["Suburb@Jozi", "Services@Jozi", "Park@Jozi", "Township@Jozi"],
+  "Can't Copy You":    ["Mall of the Sun@Midrand", "Midrand Estates@Midrand", "Services@Midrand", "Halfway House@Midrand"],
+  "That Juice":        ["Industria@Soweto", "Diepkloof@Soweto", "The Twin Stacks@Soweto", "Dobsonville Shops@Soweto"],
+  "Thinking of You":   ["=MS-b1v96|The Riverbank", "=MS-b2ad1|East Riverbank", "Eastgate Flats@Monte Sole", "Monte Sole Services@Monte Sole"],
+  "Run":               ["Hatfield@Pitori", "Arcadia@Pitori", "Union Buildings@Pitori", "Old Ridge Tower@Pitori"],
+  "Against The Storm": ["Orlando@Soweto", "The Twin Stacks@Soweto", "Cosmos City@Soweto", "Meadowlands@Soweto"],
+  "Get Out The Way":   ["Randburg@Jozi", "Park Station@Jozi", "Hillbrow@Jozi", "Industrial@Jozi"],
+  "Ghetto Gospel":     ["Vilakazi Street@Soweto", "Kliptown Farm@Soweto", "Dobsonville Shops@Soweto", "Soweto market@Soweto"],
+  "Blessings":         ["Union Buildings@Pitori", "Hatfield@Pitori", "Suburb@Pitori", "Services@Pitori"],
+  "Chemistry":         ["Maboneng@Jozi", "Fifty Tower@Jozi", "Suburb@Jozi", "Park@Jozi"],
+  "God is My Woman":   ["Mall of the Sun@Midrand", "Halfway House@Midrand", "Midrand Estates@Midrand", "Services@Midrand"],
+  "Close to My Heart": ["Hillside Flats@Monte Sole", "Crater View Flats@Monte Sole", "Ghost House HQ@Monte Sole", "Eastgate Flats@Monte Sole"],
+  "Patience":          ["Fourways Gardens@Fourways", "Village Square@Fourways", "Services@Fourways", "Industrial@Monte Sole"],
+  "Head's Up":         ["Township@Jozi", "Randburg@Jozi", "Hillbrow@Jozi", "Park Station@Jozi"],
+  "I Pray":            ["Old Ridge Tower@Pitori", "Township@Pitori", "Union Buildings@Pitori", "Arcadia@Pitori"],
+  "Letting off Steam": ["Industria@Soweto", "Diepkloof@Soweto", "Bara Taxi Market@Soweto", "Industrial@Soweto"],
+  "My Brothers":       ["Vilakazi Street@Soweto", "The Twin Stacks@Soweto", "Orlando@Soweto", "Services@Soweto"],
+  "Roses & Butterflies": ["Crater Park@Monte Sole", "Shops and market@Monte Sole", "City centre@Monte Sole", "Hillside Flats@Monte Sole"],
+  "Shine Olive Gem":   ["Arcadia@Pitori", "Hatfield@Pitori", "Suburb@Pitori", "Union Buildings@Pitori"],
+  "Thugs in Love":     ["Halfway House@Midrand", "Midrand Estates@Midrand", "Mall of the Sun@Midrand", "Services@Midrand"]
+};
+// what the map says about a new place (the twelve story places have theirs in world.js)
+const PLACE_ABOUT = { cbd: "Office towers and busy pavements in the middle of town.", market: "Shops, stalls and taxis: the busiest corner of the area.",
+  flats: "Blocks of flats with washing on the balconies and kids in the courtyards.", township: "Rows of homes, spaza shops on the corners, neighbours who know your name.",
+  industrial: "Warehouses, yards and loading bays, quiet until the trucks come.", suburb: "Leafy streets, garden walls and big trees.", park: "Open green space, paths and benches.",
+  base: "Ghost House HQ and its grounds: home base.", services: "The clinic, the school and the fire station: the people who keep the place running.", farm: "Fields and animals on the edge of town." };
+function ggMissionPlaces() {
+  if (!GG || !WD.gauteng || ggMissionPlaces.done) return; ggMissionPlaces.done = true;
+  const PDIST = { cbd: "mc", market: "mc", flats: "mc", township: "lc", industrial: "lc", suburb: "rc", park: "uc", base: "uc", services: "mc", farm: "rc" };
+  const PTINT = { lc: 0x6b5a48, mc: 0x5a5f6e, uc: 0x5a486e, rc: 0x5e6b4f, de: 0x6b3f3f };
+  const findBlock = ref => { if (ref[0] === "=") { const [bid, nm] = ref.slice(1).split("|"); for (const t of GG.towns) { const b = t.blocks.find(b => b.id === bid); if (b) return { t, b, nm }; } return null; }
+    const [bn, tn] = ref.split("@"); for (const t of GG.towns) { if (tn && t.name !== tn) continue; const b = t.blocks.find(b => b.name.toLowerCase() === bn.toLowerCase()); if (b) return { t, b }; } return null; };
+  let next = 13; const byBlock = new Map(S.quadrants.filter(q => q.w).map(q => [(WD.zones.find(z => z.id === q.id) || {}).block, q.id]));
+  const placeId = ref => { const f = findBlock(ref); if (!f) return null; if (byBlock.has(f.b.id)) return byBlock.get(f.b.id);
+    const id = "q" + next++, district = PDIST[f.b.type] || "mc", plain = /^(Township|Suburb|Services|Industrial|Park|Shops and market)$/.test(f.b.name);
+    S.quadrants.push({ id, name: f.nm ? `${f.nm}, ${f.t.name}` : plain ? `${f.b.name}, ${f.t.name}` : f.b.name, grid: [0, 0], focus: "explore", tint: PTINT[district], district,
+      x0: f.b.x, z0: f.b.z, w: f.b.w, d: f.b.d, elev: 0, region: f.t.name, about: PLACE_ABOUT[f.b.type] || "", block: f.b.id, extra: true });
+    // a stop on the way-there network too, joined to the nearest road point, so the guide can lead you to it
+    if (RN.nodes.length) { const q = S.quadrants[S.quadrants.length - 1], cx = q.x0 + q.w / 2, cz = q.z0 + q.d / 2; let best = -1, bd = 1e9;
+      RN.nodes.forEach((n, i) => { if (n.zone) return; const d = Math.hypot(n.x - cx, n.z - cz); if (d < bd) { bd = d; best = i; } });
+      RN.nodes.push({ x: cx, z: cz, zone: q }); RN.edges.push([]); if (best >= 0) { const j = RN.nodes.length - 1; RN.edges[j].push([best, bd]); RN.edges[best].push([j, bd]); } }
+    byBlock.set(f.b.id, id); return id; };
+  for (const def of S.missions) { const want = SONG_PLACES[def.song]; if (!want) continue;
+    const ids = want.map(placeId); if (ids.every(Boolean) && new Set(ids).size === ids.length) def.quadrants = ids; else console.warn("mission places not found", def.song, want); }
+}
 // A real map's streets can come in pieces (a lane that stops short of the next street). Join each
 // loose piece to the rest by a short lane from its nearest point, so every street in a place can
 // be driven to: the Union Buildings' terraces, the inner lanes of the townships.
@@ -1509,6 +1568,9 @@ function roadJoins(r) {
     // the road this end runs on into: one whose surface it ends on, running the same way
     let along = null, across = null;
     for (const o of others) { const q = nearOn(o, E[0], E[1]); if (q.d > o.width / 2 + 1) continue; if (Math.abs(q.ux * dx + q.uz * dz) > 0.9) { if (!along || q.d < along.q.d) along = { o, q }; } else if (!across || q.d < across.q.d) across = { o, q }; }
+    // carrying on as another road right where a cross street meets them both: a junction, where each road keeps its own
+    // width and the junction's rounded corners meet each one (a narrowing strip there left green spikes beside the corners)
+    if (along && across) continue;
     if (along) {
       const w = along.o.width;
       if (w < r.width - 0.4) {
@@ -4298,7 +4360,7 @@ async function startMission(i, { showIntro = true } = {}) {
     quads: def.quadrants.map((id, k) => ({ q: Q(id), k, partName: names[k % names.length], done: false, seen: false, spawned: false, orb: null })),
     stats: { kos: 0, takedowns: 0, seenCount: 0, hurt: 0, onBeat: 0 }, order: [], finished: false
   };
-  mission.quads.forEach((qd, k) => { qd.focus = focusOf(mission, k); pads[qd.q.id].mat.emissive.setHex(PART_COLOURS[k]).multiplyScalar(0.08); });
+  mission.quads.forEach((qd, k) => { qd.focus = focusOf(mission, k); if (pads[qd.q.id]) pads[qd.q.id].mat.emissive.setHex(PART_COLOURS[k]).multiplyScalar(0.08); });   // the places a song adds on the Gauteng map have no ground of their own to light
   health = 5; drawHearts(); drawMixer();
   $("hud").classList.remove("hidden");
   if (phone) $("touch").classList.remove("hidden");
@@ -5228,7 +5290,7 @@ function unlockPart(qd) {
   qd.done = true;
   if (qd.orb) { scene.remove(qd.orb); qd.orb = null; }
   mission.order.push(qd.partName);
-  pads[qd.q.id].mat.emissive.setHex(0x000000);
+  if (pads[qd.q.id]) pads[qd.q.id].mat.emissive.setHex(0x000000);
   partIn(qd.k);
   drawMixer();
   const unseen = !qd.seen;
@@ -6585,7 +6647,7 @@ function buildRoadNet() {
 }
 // The stop to start from: the place he's in, or the nearest road point he can walk to.
 function nearestStop(x, z) {
-  const q = zoneAt(x, z); if (q) return RN.nodes.findIndex(n => n.zone === q);
+  const q = zoneAt(x, z); if (q) { const i = RN.nodes.findIndex(n => n.zone === q); if (i >= 0) return i; }
   let best = 0, bd = 1e9;
   RN.nodes.forEach((n, i) => { if (n.zone) return; const d = Math.hypot(n.x - x, n.z - z); if (d < bd) { bd = d; best = i; } });
   return best;
@@ -6696,6 +6758,7 @@ function drawMinimap() {
   for (const q of S.quadrants) {
     const o = zoneOrigin(q);
     const qd = mission && mission.quads.find(x => x.q === q);
+    if (q.extra && !qd) continue;
     const col = qd ? "#" + PART_COLOURS[qd.k].toString(16).padStart(6, "0") : null;
     mm.fillStyle = qd ? (qd.done ? "rgba(255,255,255,.18)" : col + "88") : "rgba(255,255,255,.06)";
     mm.fillRect(ox + o.x * k, oz + o.y * k, q.w * k, q.d * k);
@@ -6739,6 +6802,7 @@ function drawRadar(dt) {
   if (GG) { rc.globalAlpha = 0.85; rc.drawImage(ggMapImage(), 0, 0, WORLD_W, WORLD_H); rc.globalAlpha = 1; }
   for (const q of S.quadrants) {
     const o = zoneOrigin(q), qd = mission && mission.quads.find(x => x.q === q);
+    if (q.extra && !qd) continue;
     rc.fillStyle = qd ? (qd.done ? "rgba(255,255,255,.10)" : hexCol(PART_COLOURS[qd.k]) + "44") : "rgba(255,255,255,.05)";
     rc.fillRect(o.x, o.y, q.w, q.d);
   }
@@ -6958,6 +7022,7 @@ function drawBigMap() {
   }
   for (const q of S.quadrants) {
     const c = zoneCenter(q), qd = mission && mission.quads.find(x => x.q === q);
+    if (q.extra && !qd) continue;
     g.font = `900 ${fs}px Inter, sans-serif`; g.lineWidth = 4 * dpr; g.strokeStyle = "rgba(0,0,0,.85)";
     g.fillStyle = qd ? "#fff" : "rgba(255,255,255,.7)";
     g.strokeText(q.name.toUpperCase(), X(c.x), Z(c.y) - (qd ? fs * 0.8 : 0)); g.fillText(q.name.toUpperCase(), X(c.x), Z(c.y) - (qd ? fs * 0.8 : 0));
@@ -9893,6 +9958,7 @@ function showRoomButtons() {
   BOOTLOG("boot: buildAwnings"); buildAwnings();
   BOOTLOG("boot: buildNav"); buildNav();
   BOOTLOG("boot: buildRoadNet"); buildRoadNet();
+  BOOTLOG("boot: missionPlaces"); try { ggMissionPlaces(); } catch (e) { console.warn("mission places", e); }
   $("loading").textContent = "Adding the city's own pieces…";
   BOOTLOG("boot: applyGone"); applyGone();
   BOOTLOG("boot: loadPieces"); await loadPieces();
@@ -17241,7 +17307,20 @@ function mayEnter(h) {
 }
 /* ---------- the room ---------- */
 function buildRoom(h) {
-  const K = INT_KIND[INT_OF[h.type] || "office"], W = K.w, D = K.d, H = 3.3, cx = h.x, cz = h.z, y0 = INT_Y;
+  // The room is the building's own size: as wide as its front and as deep as it goes back (less the walls), so a
+  // corner shop is snug and a supermarket is big, the way it looks from the street. The layout for that kind of room
+  // is spread or drawn in to fit, within ROOM_FIT of its usual size so nothing ends up in a wall or lost in space.
+  // A layout the player arranged themselves stays where they put it. Rules (tweak here): ROOM_FIT.
+  const K0 = INT_KIND[INT_OF[h.type] || "office"], ROOM_FIT = [0.75, 1.6];
+  let W = K0.w, D = K0.d;
+  try { const b = h.made, P = b && intPads(h);
+    if (b && P && isFinite(b.minX)) { const side = Math.abs(Math.sin(P.yaw || 0)) > 0.5, fw = side ? b.maxZ - b.minZ : b.maxX - b.minX, dp = side ? b.maxX - b.minX : b.maxZ - b.minZ;
+      W = Math.round(clamp(fw - 0.6, K0.w * ROOM_FIT[0], K0.w * ROOM_FIT[1]) * 2) / 2; D = Math.round(clamp(dp - 0.6, K0.d * ROOM_FIT[0], K0.d * ROOM_FIT[1]) * 2) / 2; } } catch (e) { }
+  const sx = W / K0.w, sz = D / K0.d, K = Object.assign({}, K0, { w: W, d: D, items: K0.items.map(it => { const c = it.slice(); c[1] *= sx; c[2] *= sz; return c; }) });
+  // inside, the walls are the colour the building is painted outside (lighter, as plaster indoors is)
+  try { const paint = PAINTABLE.has(h.type) && typeof housePaintFor === "function" ? housePaintFor(h.type, h.x, h.z) : null;
+    const col = paint && (paint.wall || paint.color || paint); if (col && typeof col === "string" && /^#|^rgb/.test(col)) K.wall = new THREE.Color(col).lerp(new THREE.Color(0xffffff), 0.35).getHex(); } catch (e) { }
+  const H = 3.3, cx = h.x, cz = h.z, y0 = INT_Y;
   const g = new THREE.Group(), room = { h, g, blocks: [], items: [], K, W, D, cx, cz, y0, lights: [] };
   // walls and ceiling face inward only: from inside they're solid; from the camera above, you look in over them
   const wallMat = new THREE.MeshStandardMaterial({ color: K.wall, roughness: 0.92, side: THREE.BackSide });
@@ -17271,7 +17350,8 @@ function buildRoom(h) {
   // posters on the walls
   intPosters(room, H);
   // the furniture, as it was left (an old shop layout with a kitchen fridge gets the shop's own coolers)
-  let lay = intLayout(h); if (/shop|grocer|supermarket/.test(INT_OF[h.type]) && lay.some(it => it[0] === "fridge")) lay = K.items.map(it => it.slice());
+  let lay = intLayout(h); if (lay.length === K0.items.length && lay.every((it, i) => it[0] === K0.items[i][0] && it[1] === K0.items[i][1] && it[2] === K0.items[i][2])) lay = K.items.map(it => it.slice());   // the usual layout, fitted to this room
+  if (/shop|grocer|supermarket/.test(INT_OF[h.type]) && lay.some(it => it[0] === "fridge")) lay = K.items.map(it => it.slice());
   for (const it of lay) placeItem(room, it);
   return room;
 }
