@@ -213,8 +213,8 @@ function wireLatency() {
 
 /* ---------- One Tools button for the extras next to the transport ----------
    REF, CATCH, the FLkey chip and the sound delay chip live in a list under one button. */
-const TOOL_IDS = ['refBtn', 'catchBtn', 'flkChip', 'latChip'];
-const TOOL_LABEL = { refBtn: 'Reference song (A/B)', catchBtn: 'Catch: what you just played', flkChip: 'FLkey', latChip: 'Sound delay' };
+const TOOL_IDS = ['refBtn', 'catchBtn', 'flkChip', 'kbBtn', 'latChip'];
+const TOOL_LABEL = { refBtn: 'Reference song (A/B)', catchBtn: 'Catch: what you just played', flkChip: 'Keyboard', kbBtn: 'Keyboard knobs', latChip: 'Sound delay' };
 function wireToolsMenu() {
   const top = document.querySelector('.transport-group'); if (!top || $('extrasBtn')) return;
   const wrap = document.createElement('div'); wrap.className = 'xtra-wrap';

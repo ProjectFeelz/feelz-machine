@@ -13,6 +13,7 @@
    Plus, for any keyboard: right-click any knob in FM Studio, Link to controller, move a knob. */
 'use strict';
 
+const NOVA_RE = /FLkey|Launchkey/i;
 const FLK = { in: null, out: null, midiIn: null, on: false, shift: false, mode: 'song', bank: 0, encBank: 0, seqPage: 0, lit: {}, score: [], held: {} };
 
 /* What each control on the FLkey 2 37 sends in DAW mode (DAW port), read off a real FLkey 2 37.
@@ -43,7 +44,8 @@ async function flkConnect() {
   let acc; try { acc = await navigator.requestMIDIAccess({ sysex: false }); } catch (e) { return; }
   const pick = () => {
     const ins = Array.from(acc.inputs.values()), outs = Array.from(acc.outputs.values());
-    const din = ins.find(i => /FLkey/i.test(i.name) && /MIDIIN2|DAW/i.test(i.name)), dout = outs.find(o => /FLkey/i.test(o.name) && /MIDIOUT2|DAW/i.test(o.name));
+    // FLkey and Launchkey (MK3, Mini MK3) share Novation's DAW protocol and codes.
+    const din = ins.find(i => NOVA_RE.test(i.name) && /MIDIIN2|DAW/i.test(i.name)), dout = outs.find(o => NOVA_RE.test(o.name) && /MIDIOUT2|DAW/i.test(o.name));
     if (din === FLK.in && dout === FLK.out) return;
     if (FLK.in) FLK.in.onmidimessage = null;
     FLK.in = din || null; FLK.out = dout || null; FLK.on = !!(din && dout);
@@ -51,7 +53,8 @@ async function flkConnect() {
       FLK.in.onmidimessage = flkMessage;
       FLK.out.send([0x9F, 0x0C, 0x7F]);   // DAW mode on, the way FL Studio does it
       setTimeout(flkLightPads, 300);
-      showToast('FLkey connected: its buttons, knobs and pads control FM Studio');
+      FLK.name = (/Launchkey Mini/i.test(din.name) ? 'Launchkey Mini' : /Launchkey/i.test(din.name) ? 'Launchkey' : /FLkey Mini/i.test(din.name) ? 'FLkey Mini' : 'FLkey');
+      showToast(FLK.name + ' connected: its buttons, knobs and pads control FM Studio');
     }
     flkChip();
   };
@@ -63,7 +66,7 @@ function flkChip() {
   let c = $('flkChip');
   if (!c) { c = document.createElement('span'); c.id = 'flkChip'; c.className = 'flk-chip'; const t = document.querySelector('.transport-group'); if (t) t.appendChild(c); }
   c.hidden = !FLK.on;
-  c.innerHTML = 'FLkey <b>' + (FLK.mode === 'pattern' ? 'PAT' : 'SONG') + '</b>'; c.title = 'Your FLkey is controlling FM Studio';
+  c.innerHTML = esc(FLK.name || 'FLkey') + ' <b>' + (FLK.mode === 'pattern' ? 'PAT' : 'SONG') + '</b>'; c.title = 'Your ' + (FLK.name || 'FLkey') + ' is controlling FM Studio';
 }
 
 /* ---------- Messages from the FLkey's DAW port ---------- */
@@ -268,7 +271,8 @@ function wireFlkey() {
   window.onMidi = function (msg, input) {
     const [st, d1, d2] = msg.data, cmd = st & 0xF0, ch = (st & 0x0F) + 1;
     // The FLkey's DAW port is handled above, never as keyboard notes or knobs.
-    if (input && /FLkey/i.test(input.name || '') && /MIDIIN2|DAW/i.test(input.name || '')) return;
+    if (input && NOVA_RE.test(input.name || '') && /MIDIIN2|DAW/i.test(input.name || '')) return;
+    if (cmd === 0xB0 && typeof kbKnob === 'function' && kbKnob(input, ch, d1, d2)) return;
     if (cmd === 0xB0 && CTL.pending) { ctlLearn(ch, d1, 'midi'); return; }
     if (cmd === 0xB0 && ctlLinked(ch, d1, 'midi')) { ctlMove(ch, d1, d2, 'midi'); return; }
     return om.apply(this, arguments);

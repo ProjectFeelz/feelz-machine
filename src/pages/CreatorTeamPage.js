@@ -54,9 +54,9 @@ function Card({ n, title, children }) {
 function Chip({ on, onClick, icon: Icon, children }) {
   return (
     <button type="button" onClick={onClick}
-      className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border text-sm font-semibold transition
+      className={`flex items-center justify-start gap-2 min-h-[52px] px-3 py-2.5 rounded-xl border text-left text-sm font-semibold leading-tight transition
         ${on ? 'bg-lime-500/20 border-lime-400/60 text-lime-200' : 'bg-white/[0.04] border-white/[0.08] text-white/70'}`}>
-      {Icon && <Icon className="w-4 h-4" />}{children}{on && <Check className="w-4 h-4 ml-auto" />}
+      {Icon && <Icon className="w-4 h-4 shrink-0" />}<span className="flex-1 min-w-0">{children}</span>{on && <Check className="w-4 h-4 shrink-0" />}
     </button>
   );
 }

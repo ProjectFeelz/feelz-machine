@@ -2307,3 +2307,36 @@
     .xtra-lbl { font-size: 13px; font-weight: 700; color: #d8d8dc; }
     .xtra-pop #refBtn, .xtra-pop #catchBtn { display: inline-flex !important; }
     @media (max-width: 600px) { .xtra-wrap { display: none; } }
+    /* Keyboard knob setup card */
+    .kb-card { position: fixed; z-index: 310; right: 18px; bottom: 18px; width: min(380px, calc(100vw - 24px)); padding: 16px; border-radius: 16px; background: #0c0c0e; border: 1px solid #8AA82C; box-shadow: 0 18px 50px rgba(0,0,0,0.6); display: flex; flex-direction: column; gap: 10px; }
+    .kb-h { font-size: 12px; font-weight: 800; letter-spacing: .12em; color: #8AA82C; text-transform: uppercase; }
+    .kb-row { font-size: 14px; color: #e6e6ea; }
+    .kb-big { font-size: 22px; font-weight: 800; color: #fff; }
+    .kb-big b { color: #c8e07a; }
+    .kb-dots { display: flex; flex-wrap: wrap; gap: 8px; }
+    .kb-dot { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 13px; color: #8a8a8f; border: 2px solid #2a2a2e; }
+    .kb-dot.now { border-color: #8AA82C; color: #c8e07a; animation: latPulse 1.4s ease-in-out infinite; }
+    .kb-dot.done { background: #8AA82C; border-color: #8AA82C; color: #0a0a0a; }
+    .kb-acts { display: flex; gap: 8px; }
+    .xtra-pop #kbBtn { display: inline-flex !important; }
+    @media (max-width: 600px) { .kb-card { left: 12px; right: 12px; bottom: 76px; width: auto; } }
+    /* Roadmap: Suggest tab */
+    .sg-wrap { display: flex; flex-direction: column; gap: 14px; }
+    .sg-form { display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 14px; background: #111113; border: 1px solid #26262a; }
+    .sg-form input, .sg-form textarea { width: 100%; padding: 10px 12px; border-radius: 10px; background: #0a0a0b; border: 1px solid #2a2a2e; color: #f2f2f4; font: inherit; font-size: 14px; }
+    .sg-form #sgSend { align-self: flex-start; }
+    .sg-kinds { display: flex; gap: 6px; flex-wrap: wrap; }
+    .sg-kinds button, .sg-admin button { padding: 7px 12px; border-radius: 99px; border: 1px solid #2a2a2e; background: #151518; color: #cfcfd4; font-weight: 700; font-size: 13px; cursor: pointer; }
+    .sg-kinds button.on, .sg-admin button.on { border-color: #8AA82C; background: rgba(138,168,44,0.16); color: #c8e07a; }
+    .sg-list { display: flex; flex-direction: column; gap: 8px; }
+    .sg-row { display: flex; gap: 12px; padding: 12px; border-radius: 14px; background: #111113; border: 1px solid #1f1f23; }
+    .sg-vote { flex: 0 0 56px; height: 60px; border-radius: 12px; border: 1px solid #2a2a2e; background: #151518; color: #d8d8dc; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; }
+    .sg-vote b { font-size: 18px; } .sg-vote span { font-size: 11px; color: #8a8a8f; }
+    .sg-vote.mine { border-color: #8AA82C; background: rgba(138,168,44,0.16); color: #c8e07a; }
+    .sg-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .sg-body b { font-size: 15px; color: #fff; } .sg-body small { color: #9a9aa0; font-size: 12px; } .sg-body p { margin: 0; color: #bdbdc2; font-size: 13px; }
+    .sg-top { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .sg-k, .sg-st, .sg-me { font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 99px; background: #1b1b1f; color: #bdbdc2; }
+    .sg-planned { background: rgba(0,229,255,0.14); color: #7beeff; } .sg-shipped { background: rgba(138,168,44,0.2); color: #c8e07a; } .sg-not_now { background: #1b1b1f; color: #77777d; }
+    .sg-me { background: rgba(168,85,247,0.16); color: #d2a8ff; }
+    .sg-admin { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }

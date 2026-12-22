@@ -114,7 +114,7 @@ async function renderTracker(container, opts) {
   // The public sees the roadmap and the drops. How a stream runs, the core features
   // list and the AI cost are yours only.
   const PRIVATE = ['plan', 'core', 'cost'];
-  const tabs = [['overview', 'Overview'], ['drops', 'Plugin drops'], ['plan', 'How a stream runs'], ['core', 'Core features'], ['cost', 'AI cost']].filter(([k]) => admin || !PRIVATE.includes(k));
+  const tabs = [['overview', 'Overview'], ['drops', 'Plugin drops'], ['suggest', 'Suggest'], ['plan', 'How a stream runs'], ['core', 'Core features'], ['cost', 'AI cost']].filter(([k]) => admin || !PRIVATE.includes(k));
   let tab = opts.tab || trackerTab || 'overview';
   if (!tabs.some(([k]) => k === tab)) tab = 'overview';
 
@@ -131,6 +131,7 @@ async function renderTracker(container, opts) {
         '<div class="bt-queue"><div class="bt-h"><span>Coming up</span><span class="fx-note">Vote to move one up' + (access.signed_in ? '' : ' (sign in first)') + '</span></div>' +
         '<div class="bt-qlist">' + upcoming.map((b, i) => '<div class="bt-q" data-id="' + esc(b.id) + '"><span class="bt-qn">' + (i + 2) + '</span><img src="' + trackerThumb(b.id) + '" alt="" loading="lazy" /><div><b>' + esc(b.title) + '</b><small>' + esc(b.alternative_to ? 'Free alternative to ' + b.alternative_to : b.summary || '') + '</small></div><span class="fx-note">' + (data.counts[b.id] || 0) + ' votes</span><button data-vote="' + esc(b.id) + '" class="' + (data.myVote === b.id ? 'mine' : '') + '">' + (data.myVote === b.id ? 'Your vote' : 'Vote') + '</button></div>').join('') + '</div></div></div>',
     drops: '<div class="bt-grid">' + drops.map(card).join('') + '</div>',
+    suggest: '<div class="sg-wrap" id="sgWrap"><div class="fx-note">Loading ideas...</div></div>',
     plan: runsheet,
     core: '<div class="bt-grid">' + core.map(card).join('') + '</div>',
     cost: '<p class="rs-intro">The only running cost shown here is the AI that builds FM Studio. Each drop\'s cost is the AI plan for the week it was built.</p><div class="budget-list">' + budgetRows + '</div>' +
@@ -142,6 +143,7 @@ async function renderTracker(container, opts) {
     '<div class="bt-pane">' + panes[tab] + '</div>' +
   '</div>';
   container.querySelectorAll('[data-tab]').forEach(t => t.addEventListener('click', () => { trackerTab = t.dataset.tab; renderTracker(container, Object.assign({}, opts, { tab: trackerTab })); }));
+  if (tab === 'suggest') renderSuggest(container.querySelector('#sgWrap'), db, access, opts, admin);
   container.querySelectorAll('[data-loadbuild]').forEach(btn => btn.addEventListener('click', () => opts.onLoadBuild(btn.dataset.loadbuild)));
   container.querySelectorAll('[data-vote]').forEach(b => b.addEventListener('click', async () => {
     if (!access.signed_in) { if (opts.onSignIn) opts.onSignIn(); return; }
@@ -221,4 +223,52 @@ function openStreamPrompts(b, db, opts) {
     openStreamPrompts(b, db, opts);
   });
   document.getElementById('promptsModal').classList.add('open');
+}
+
+/* ---------- Suggest: ideas from producers, with +1 votes ---------- */
+const SG_KIND = { plugin: ['🎛️', 'Plugin'], feature: ['✨', 'Feature'], fix: ['🛠️', 'Fix'] };
+const SG_STATUS = { new: 'New', planned: 'Planned', not_now: 'Not now', shipped: 'Shipped' };
+async function renderSuggest(box, db, access, opts, admin) {
+  if (!box) return;
+  const toast = opts.toast || (() => {});
+  let list = [];
+  try { const { data, error } = await db.rpc('fm_studio_suggestions_list'); if (error) throw error; list = data || []; } catch (e) { box.innerHTML = '<div class="fx-note">Ideas could not load. Try again soon.</div>'; return; }
+  let kind = 'plugin';
+  const form = access.signed_in
+    ? '<div class="sg-form"><div class="sg-kinds">' + Object.keys(SG_KIND).map(k => '<button data-sgk="' + k + '" class="' + (k === kind ? 'on' : '') + '">' + SG_KIND[k][0] + ' ' + SG_KIND[k][1] + '</button>').join('') + '</div>' +
+      '<input id="sgTitle" maxlength="120" placeholder="Your idea, in a few words" />' +
+      '<input id="sgAlt" maxlength="80" placeholder="Free alternative to which plugin? (optional)" />' +
+      '<textarea id="sgDetail" maxlength="600" rows="2" placeholder="Anything else? (optional)"></textarea>' +
+      '<button class="action-btn primary" id="sgSend">Send idea</button></div>'
+    : '<div class="sg-form"><div class="fx-note">Sign in to send an idea and vote.</div></div>';
+  const row = s => '<div class="sg-row" data-id="' + s.id + '">' +
+    '<button class="sg-vote' + (s.mine ? ' mine' : '') + '" data-sgv="' + s.id + '" title="' + (s.mine ? 'Take your +1 back' : 'Want this too') + '"><b>' + s.votes + '</b><span>+1</span></button>' +
+    '<div class="sg-body"><div class="sg-top"><span class="sg-k">' + SG_KIND[s.kind][0] + ' ' + SG_KIND[s.kind][1] + '</span>' + (s.status !== 'new' ? '<span class="sg-st sg-' + s.status + '">' + SG_STATUS[s.status] + '</span>' : '') + (s.by_me ? '<span class="sg-me">Yours</span>' : '') + '</div>' +
+    '<b>' + esc(s.title) + '</b>' + (s.alternative_to ? '<small>Free alternative to ' + esc(s.alternative_to) + '</small>' : '') + (s.detail ? '<p>' + esc(s.detail) + '</p>' : '') +
+    (admin ? '<div class="sg-admin">' + Object.keys(SG_STATUS).map(k => '<button data-sgs="' + k + '" class="' + (s.status === k ? 'on' : '') + '">' + SG_STATUS[k] + '</button>').join('') + '</div>' : '') +
+    '</div></div>';
+  box.innerHTML = form + '<div class="sg-list">' + (list.length ? list.map(row).join('') : '<div class="fx-note">No ideas yet. Be the first.</div>') + '</div>';
+  box.querySelectorAll('[data-sgk]').forEach(b => b.onclick = () => { kind = b.dataset.sgk; box.querySelectorAll('[data-sgk]').forEach(x => x.classList.toggle('on', x === b)); });
+  const send = box.querySelector('#sgSend');
+  if (send) send.onclick = async () => {
+    const title = box.querySelector('#sgTitle').value.trim();
+    if (title.length < 3) { toast('Write your idea first'); return; }
+    send.disabled = true;
+    const { error } = await db.from('fm_studio_suggestions').insert({ kind, title, alternative_to: box.querySelector('#sgAlt').value.trim() || null, detail: box.querySelector('#sgDetail').value.trim() || null });
+    send.disabled = false;
+    if (error) { toast(/five a day/.test(error.message) ? 'That is five ideas today. Send more tomorrow.' : 'Your idea did not send. Try again.'); return; }
+    toast('Idea sent. Thank you!'); renderSuggest(box, db, access, opts, admin);
+  };
+  box.querySelectorAll('[data-sgv]').forEach(b => b.onclick = async () => {
+    if (!access.signed_in) { if (opts.onSignIn) opts.onSignIn(); return; }
+    const s = list.find(x => x.id === b.dataset.sgv);
+    const q = s.mine ? db.from('fm_studio_suggestion_votes').delete().eq('suggestion_id', s.id).eq('user_id', access.user_id) : db.from('fm_studio_suggestion_votes').insert({ suggestion_id: s.id });
+    const { error } = await q; if (error) { toast('That did not go through'); return; }
+    renderSuggest(box, db, access, opts, admin);
+  });
+  if (admin) box.querySelectorAll('[data-sgs]').forEach(b => b.onclick = async () => {
+    const id = b.closest('.sg-row').dataset.id;
+    const { error } = await db.from('fm_studio_suggestions').update({ status: b.dataset.sgs }).eq('id', id);
+    toast(error ? 'Not saved' : 'Saved'); if (!error) renderSuggest(box, db, access, opts, admin);
+  });
 }

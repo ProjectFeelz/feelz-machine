@@ -218,6 +218,7 @@ function itemText(it) {
 }
 function itemActions(it) {
   if (it.kind === 'preset') return '<button class="xa" data-x="preset" title="Add a track with this instrument">+TRK</button>';
+  if (it.kind === 'comm' && isMidiPath(it.s.path)) return '<button class="xa" data-x="midi" title="Open the MIDI: hear each part and add it as instruments">OPEN MIDI</button>';
   if (it.kind === 'local' || it.kind === 'comm') return '<button class="xa" data-x="chop" title="Chop it onto the pads">CHOP</button><button class="xa" data-x="chan" title="Load into a channel">+CH</button><button class="xa" data-x="trk" title="Add to the playlist at the cursor">+TRK</button>';
   if (it.kind === 'sound') return '<button class="xa" data-x="chan" title="Add as a channel">+CH</button>';
   if (it.kind === 'audio') return '<button class="xa" data-x="chop" title="Chop it onto the pads">CHOP</button><button class="xa" data-x="trk" title="Add to the playlist at the cursor">+TRK</button>';
@@ -232,6 +233,7 @@ async function itemPrimary(it, row) {
   if (it.kind === 'sound') firePad(it.s.sound);
   else if (it.kind === 'preset') previewPackPreset(it.pk, it.pr);
   else if (it.kind === 'local') previewLocal(it);
+  else if (it.kind === 'comm' && isMidiPath(it.s.path)) openPackMidi(it);
   else if (it.kind === 'comm') { try { previewBuffer(await decodeToBuffer(await (await communityBlob(it.s)).arrayBuffer())); } catch (e) { showToast('That sound could not play'); } }
   else if (it.kind === 'loop') { showToast('Previewing ' + it.l.name); previewBuffer(await renderLoop(it.l)); }
   else if (it.kind === 'mine') previewMySound(it.s);
@@ -239,6 +241,7 @@ async function itemPrimary(it, row) {
   else if (it.kind === 'plugin' || it.kind === 'chain' || it.kind === 'inst') itemAction(it, it.kind === 'inst' ? 'inst' : 'fx');
 }
 async function itemAction(it, x) {
+  if (x === 'midi') { openPackMidi(it); return; }
   if (x === 'preset') { addPackPresetTrack(it.pk, it.pr); return; }
   if (x === 'chop') {
     try {
@@ -489,4 +492,13 @@ function wireExPreview() {
   const box = $('exPreview'); if (!box) return;
   box.addEventListener('dragstart', ev => { if (!exPrev.it) { ev.preventDefault(); return; } const k = 'i' + (window.__xi = (window.__xi || 0) + 1); itemRefs[k] = exPrev.it; ev.dataTransfer.setData('text/fm-item', k); ev.dataTransfer.effectAllowed = 'copy'; });
   renderExPreview();
+}
+
+/* MIDI files in packs: open them in the MIDI import window (hear each part, add as instruments). */
+function isMidiPath(p) { return /\.midi?$/i.test(p || ''); }
+async function openPackMidi(it) {
+  try {
+    const blob = await communityBlob(it.s);
+    openMidiImport(new File([blob], (it.s.name || 'Pack MIDI') + '.mid', { type: 'audio/midi' }));
+  } catch (e) { showToast('That MIDI file could not be opened'); }
 }

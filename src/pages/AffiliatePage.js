@@ -4,10 +4,11 @@ import { useNavigate } from 'react-router-dom';
 import useGoBack from '../hooks/useGoBack';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../contexts/AuthContext';
+import { VideoIdeas, MyVideos } from '../components/AffiliateVideos';
 import {
   ChevronLeft, Copy, Check, TrendingUp, Users, DollarSign,
   Star, Gift, Link, Loader, AlertCircle, ExternalLink,
-  BarChart2, Clock, CheckCircle, Zap
+  BarChart2, Clock, CheckCircle, Zap, Video, Film
 } from 'lucide-react';
 
 const BASE_URL = 'https://www.feelzmachine.com';
@@ -61,7 +62,7 @@ export default function AffiliatePage() {
   const [loading, setLoading]         = useState(true);
   const [applying, setApplying]       = useState(false);
   const [copied, setCopied]           = useState(false);
-  const [activeTab, setActiveTab]     = useState('overview');
+  const [activeTab, setActiveTab]     = useState(() => { const t = new URLSearchParams(window.location.search).get('tab'); return ['ideas', 'videos', 'campaigns', 'conversions', 'payout'].includes(t) ? t : 'overview'; });
   const [payoutAmount, setPayoutAmount] = useState('');
   const [payoutMethod, setPayoutMethod] = useState('paypal');
   const [requestingPayout, setRequestingPayout] = useState(false);
@@ -337,6 +338,8 @@ export default function AffiliatePage() {
   const tabs = [
     { key: 'overview',     label: 'My stats',    icon: BarChart2 },
     { key: 'campaigns',    label: 'Share this',  icon: Zap },
+    { key: 'ideas',        label: 'Video ideas', icon: Video },
+    { key: 'videos',       label: 'My videos',   icon: Film },
     { key: 'conversions',  label: 'Money in',    icon: DollarSign },
     { key: 'payout',       label: 'Get paid',    icon: Gift },
   ];
@@ -480,10 +483,10 @@ export default function AffiliatePage() {
           </div>
 
           {/* Tab bar */}
-          <div className="flex space-x-1 mx-4 mt-4 bg-white/[0.03] rounded-lg p-1">
+          <div className="flex space-x-1 mx-4 mt-4 bg-white/[0.03] rounded-lg p-1 overflow-x-auto">
             {tabs.map(({ key, label, icon: Icon }) => (
               <button key={key} onClick={() => setActiveTab(key)}
-                className={`flex-1 flex items-center justify-center space-x-1 py-2 rounded-md text-xs font-medium transition ${
+                className={`flex-1 shrink-0 min-w-[84px] flex items-center justify-center space-x-1 py-2 px-2 rounded-md text-xs font-medium transition whitespace-nowrap ${
                   activeTab === key ? 'bg-white text-black' : 'text-white/40 hover:text-white/60'
                 }`}>
                 <Icon className="w-3.5 h-3.5" />
@@ -534,6 +537,9 @@ export default function AffiliatePage() {
             )}
 
             {/* ── CAMPAIGNS ── */}
+            {activeTab === 'ideas' && <VideoIdeas onPosted={() => setActiveTab('videos')} />}
+            {activeTab === 'videos' && <MyVideos />}
+
             {activeTab === 'campaigns' && (
               <div className="space-y-3">
                 <p className="text-xs text-white/40">Share these to earn extra.</p>

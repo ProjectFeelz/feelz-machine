@@ -3,7 +3,8 @@
 // see everyone's answers with their stats screenshots.
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../supabaseClient';
-import { Mail, Send, Eye, Check, Video, Users, X } from 'lucide-react';
+import { Mail, Send, Eye, Check, Video, Users, X, Sparkles } from 'lucide-react';
+import AdminCreatorIdeas from '../components/AdminCreatorIdeas';
 
 const PL = { tiktok: 'TikTok', youtube: 'YT Shorts', instagram: 'Reels', facebook: 'FB Reels' };
 
@@ -24,6 +25,7 @@ export default function AdminCreators() {
   const [msg, setMsg] = useState('');
   const [apps, setApps] = useState([]);
   const [shot, setShot] = useState(null);
+  const [view, setView] = useState('ideas');
 
   const load = async () => {
     const { data } = await supabase.from('creator_applications').select('*').order('created_at', { ascending: false });
@@ -47,6 +49,13 @@ export default function AdminCreators() {
   return (
     <div className="min-h-screen bg-black text-white p-4 md:p-8 space-y-6 max-w-5xl mx-auto">
       <div className="flex items-center gap-3"><Video className="w-7 h-7 text-lime-300" /><h1 className="text-2xl font-black">Media team</h1></div>
+      <div className="flex gap-2">
+        {[['ideas', 'Video ideas', Sparkles], ['team', 'Invite and answers', Users]].map(([k, l, I]) => (
+          <button key={k} onClick={() => setView(k)} className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm ${view === k ? 'bg-lime-500 text-black' : 'bg-white/10'}`}><I className="w-4 h-4" />{l}</button>
+        ))}
+      </div>
+      {view === 'ideas' && <AdminCreatorIdeas />}
+      {view === 'team' && <>
 
       <div className="rounded-2xl border border-white/10 p-5 space-y-4">
         <div className="flex items-center gap-2 font-bold"><Mail className="w-5 h-5 text-lime-300" />Invite email</div>
@@ -95,6 +104,8 @@ export default function AdminCreators() {
           </div>
         ))}
       </div>
+
+      </>}
 
       {shot && (
         <div className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4" onClick={() => setShot(null)}>
