@@ -205,6 +205,20 @@ function ExportButton({ artist, trackId, exportType, days = 30, label, small = f
   );
 }
 
+// Tracks this artist is on that another artist uploaded. A shared release is a
+// release for everyone on it, so its plays, likes and comments count here too.
+// Sales, downloads and tips stay with the uploader: that money moves through splits.
+async function sharedTracks(artistId) {
+  const { data } = await supabase
+    .from('collaborations')
+    .select('track_id, tracks(id, title, cover_artwork_url, stream_count, download_count, artist_id, is_published)')
+    .eq('artist_id', artistId)
+    .eq('status', 'accepted');
+  const seen = new Set();
+  return (data || []).map(c => c.tracks)
+    .filter(t => t && t.is_published && t.artist_id !== artistId && !seen.has(t.id) && seen.add(t.id));
+}
+
 // ─── GrowthSnapshot ───────────────────────────────────────────────────────────
 function GrowthSnapshot({ artist }) {
   const [data, setData] = React.useState(null);
@@ -216,8 +230,11 @@ function GrowthSnapshot({ artist }) {
       const week1from = new Date(now - 7  * 86400000).toISOString();
       const week2from = new Date(now - 14 * 86400000).toISOString();
 
-      const { data: tracks } = await supabase.from('tracks').select('id').eq('artist_id', artist.id);
-      const ids = (tracks || []).map(t => t.id);
+      const [{ data: tracks }, shared] = await Promise.all([
+        supabase.from('tracks').select('id').eq('artist_id', artist.id),
+        sharedTracks(artist.id),
+      ]);
+      const ids = (tracks || []).map(t => t.id).concat(shared.map(t => t.id));
       if (!ids.length) return;
 
       const [
@@ -669,11 +686,14 @@ export default function ArtistDashboard({ defaultTab = 'analytics' }) {
       // the same rows fetched twice, in series, to get two columns. On a
       // connection where each round trip is 300ms that is 300ms of pure wait
       // for nothing.
-      const { data: artistTracks } = await supabase
-        .from('tracks').select('id, download_count').eq('artist_id', artist.id);
-      const trackIds = (artistTracks || []).map(t => t.id);
+      const [{ data: artistTracks }, shared] = await Promise.all([
+        supabase.from('tracks').select('id, download_count').eq('artist_id', artist.id),
+        sharedTracks(artist.id),
+      ]);
+      const ownIds = (artistTracks || []).map(t => t.id);
+      const trackIds = ownIds.concat(shared.map(t => t.id));
 
-      const streamCount = artist.total_streams || 0;
+      const streamCount = (artist.total_streams || 0) + shared.reduce((s, t) => s + (t.stream_count || 0), 0);
       const dlCount = (artistTracks || []).reduce((s, t) => s + (t.download_count || 0), 0);
 
       // Run all counts in parallel for speed
@@ -692,7 +712,7 @@ export default function ArtistDashboard({ defaultTab = 'analytics' }) {
         trackIds.length ? supabase.from('track_comments').select('*', { count: 'exact', head: true }).in('track_id', trackIds) : Promise.resolve({ count: 0 }),
         trackIds.length ? supabase.from('track_presaves').select('*', { count: 'exact', head: true }).in('track_id', trackIds) : Promise.resolve({ count: 0 }),
         supabase.from('collaborations').select('*', { count: 'exact', head: true }).eq('status', 'accepted').or(`artist_id.eq.${artist.id},invited_by.eq.${artist.id}`),
-        trackIds.length ? supabase.from('beat_purchases').select('*', { count: 'exact', head: true }).in('track_id', trackIds).eq('status', 'completed') : Promise.resolve({ count: 0 }),
+        ownIds.length ? supabase.from('beat_purchases').select('*', { count: 'exact', head: true }).in('track_id', ownIds).eq('status', 'completed') : Promise.resolve({ count: 0 }),
         supabase.from('tips').select('amount').eq('artist_id', artist.id),
         supabase.from('artist_posts').select('id', { count: 'exact', head: true }).eq('artist_id', artist.id),
       ]);
@@ -713,12 +733,15 @@ export default function ArtistDashboard({ defaultTab = 'analytics' }) {
         posts:        postData     || 0,
       });
 
-      const { data: tracks } = await supabase
+      const { data: ownTop } = await supabase
         .from('tracks')
         .select('id, title, cover_artwork_url, stream_count, download_count')
         .eq('artist_id', artist.id)
         .order('stream_count', { ascending: false })
         .limit(20);
+      const tracks = (ownTop || []).concat(shared)
+        .sort((a, b) => (b.stream_count || 0) - (a.stream_count || 0))
+        .slice(0, 20);
 
       if (tracks?.length) {
         // One query, not twenty.
@@ -958,6 +981,17 @@ export default function ArtistDashboard({ defaultTab = 'analytics' }) {
         {/* Under 18 and no verified guardian consent. Renders nothing for
             everyone else, including accounts with no date of birth on file. */}
         <GuardianConsentBanner artistId={artist?.id} />
+
+        {/* An artist who never chose a name still has the one made from their
+            email (name-x7k2p9), and that is what listeners see on their music. */}
+        {artist?.artist_name && artist.artist_name === artist.slug && /^[a-z0-9]+-[a-z0-9]{6}$/.test(artist.artist_name) && (
+          <button
+            onClick={() => navigate('/profile')}
+            className="w-full mb-4 text-left rounded-2xl p-4 bg-[#8AA82C]/10 border border-[#8AA82C]/30 hover:bg-[#8AA82C]/15 transition">
+            <p className="text-sm font-bold text-white">Choose your artist name</p>
+            <p className="text-xs text-white/60 mt-1">Your music shows as {artist.artist_name}. Set the name listeners will know you by, and your @link follows it.</p>
+          </button>
+        )}
 
         {/* ── Tab Bar ── */}
         <div className="flex space-x-1 bg-white/[0.03] rounded-lg p-1 mb-6">

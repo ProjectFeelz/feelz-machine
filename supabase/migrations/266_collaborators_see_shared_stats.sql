@@ -1,0 +1,12 @@
+-- 266
+-- Applied 2026-12-22 through the Supabase connector as
+-- collaborators_see_shared_track_stats and collaborators_read_streams_of_shared_tracks.
+--
+-- A collaboration is a release for every artist on it, so each artist on an
+-- accepted collaboration sees that track's stats:
+--   is_track_collaborator(track_id): true when the signed-in user's artist has an
+--     accepted collaboration on the track.
+--   artist_track_timeline and artist_track_behavior now let the uploader, an
+--     admin, or a collaborator through (they used to refuse anyone but the uploader).
+--   streams: a SELECT policy "Collaborators can read streams of shared tracks".
+-- Sales, downloads and tips stay with the uploader; that money moves through splits.

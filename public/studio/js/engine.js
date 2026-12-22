@@ -114,6 +114,8 @@ function buildStrip(e, tr) {
   const s = { input: ctx.createGain(), pan: ctx.createStereoPanner(), post: ctx.createGain(), sendRev: ctx.createGain(), sendDel: ctx.createGain(), meter: ctx.createAnalyser(), insts: [] };
   s.meter.fftSize = 512;
   const frozen = tr.off || (tr.frozen && !e.unfrozen);
+  // Mono: the strip sums left and right into one channel before the pan.
+  if (tr.mono) { s.input.channelCount = 1; s.input.channelCountMode = 'explicit'; s.input.channelInterpretation = 'speakers'; }
   if (tr.type === 'synth' && !frozen) {
     const def = FMStudio.getInstrument(tr.instrument) || FMStudio.getInstrument('fm-synth');
     const params = def.id === 'fm-synth' ? tr.synth : (tr.instParams = Object.assign(FMStudio.defaults(def), tr.instParams));
@@ -593,6 +595,7 @@ function scheduleAudioClips(e, tr, bar, step, time, run) {
     const src = e.ctx.createBufferSource(), g = e.ctx.createGain();
     src.buffer = buf;
     if (c.rate && c.rate !== 1) src.playbackRate.value = c.rate;
+    if (c.semis) src.detune.value = c.semis * 100;
     const gain = c.gain == null ? 1 : c.gain;
     // Fades: seconds at each end of the clip, drawn with the handles on the clip corners.
     const fi = Math.max(0, (c.fadeIn || 0) - elapsed), fo = Math.min(dur, c.fadeOut || 0);
