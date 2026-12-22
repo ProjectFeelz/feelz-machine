@@ -336,6 +336,9 @@ function openTrackMenu(tr, anchor) {
   const items = [['rename', 'Rename'], ['height', 'Change height'], ['hide', 'Hide this track'], ['color', 'Colour'], ['dup', 'Duplicate track'], ['render', 'Render to audio track'], ['stem', 'Export this stem'], ['clearauto', 'Clear all automation']];
   if (tr.type === 'synth') items.unshift(['roll', 'Open piano roll']);
   if (tr.type === 'audio') items.unshift(['arm', tr.arm ? 'Disarm recording' : 'Arm for recording']);
+  items.push(['folder', tr.folder ? 'Folder...' : 'Put in a folder']);
+  if (tr.type !== 'audio') items.push(['freeze', tr.frozen ? 'Unfreeze' : 'Freeze (saves CPU)']);
+  items.push(['off', tr.off ? 'Turn back on' : 'Turn off completely']);
   items.push(['delete', 'Delete track']);
   m.innerHTML = items.map(([k, l]) => '<button data-k="' + k + '">' + l + '</button>').join('');
   m.addEventListener('click', ev => {
@@ -351,6 +354,9 @@ function openTrackMenu(tr, anchor) {
     else if (k === 'stem') exportStems([tr.id]);
     else if (k === 'roll') openPianoRoll(tr.id);
     else if (k === 'arm') toggleArm(tr);
+    else if (k === 'folder') openFolderPicker(tr, anchor);
+    else if (k === 'freeze') { if (tr.frozen) unfreezeTrack(tr); else freezeTrack(tr); }
+    else if (k === 'off') toggleTrackOff(tr);
     else if (k === 'delete') { if (confirm('Delete ' + tr.name + '?')) { commit(); project.tracks = project.tracks.filter(t => t !== tr); if (live && live.e.strips[tr.id]) { disposeStrip(live.e.strips[tr.id]); delete live.e.strips[tr.id]; } renumber(); renderAll(); } }
   });
   document.body.appendChild(m);

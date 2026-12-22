@@ -8,7 +8,7 @@ const isOffline = ctx => typeof OfflineAudioContext !== 'undefined' && ctx insta
 const pitchMult = () => Math.pow(2, (project.master.pitch - 0.5) * 2 * 0.5);
 const anySolo = () => project.tracks.some(t => t.solo);
 let renderOnly = null; // a set of track ids while stems or a track render are being made
-const audible = tr => (renderOnly ? renderOnly.has(tr.id) : anySolo() ? tr.solo : !tr.muted);
+const audible = tr => (renderOnly ? renderOnly.has(tr.id) : (typeof folderGate !== 'function' || folderGate(tr)) && (anySolo() ? tr.solo : !tr.muted));
 
 function makeNoise(ctx) {
   const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate), d = buf.getChannelData(0);
@@ -113,7 +113,8 @@ function buildStrip(e, tr) {
   const ctx = e.ctx;
   const s = { input: ctx.createGain(), pan: ctx.createStereoPanner(), post: ctx.createGain(), sendRev: ctx.createGain(), sendDel: ctx.createGain(), meter: ctx.createAnalyser(), insts: [] };
   s.meter.fftSize = 512;
-  if (tr.type === 'synth') {
+  const frozen = tr.off || (tr.frozen && !e.unfrozen);
+  if (tr.type === 'synth' && !frozen) {
     const def = FMStudio.getInstrument(tr.instrument) || FMStudio.getInstrument('fm-synth');
     const params = def.id === 'fm-synth' ? tr.synth : (tr.instParams = Object.assign(FMStudio.defaults(def), tr.instParams));
     if (defReady(def, ctx, () => { if (e.strips[tr.id] === s) buildStrip(e, tr); })) {
@@ -126,7 +127,9 @@ function buildStrip(e, tr) {
   s.input.connect(s.pan).connect(s.crush).connect(s.sat).connect(s.satGain).connect(s.tone);
   setStripColour(s, 'crush', tr.crush || 0); setStripColour(s, 'sat', tr.sat || 0); setStripColour(s, 'feel', tr.feel || 0);
   let last = s.tone;
-  if (tr.fx) {
+  // A frozen track's render already holds its colour and effects, so it skips them.
+  if (frozen) { s.input.disconnect(); s.input.connect(s.pan); s.pan.disconnect(); s.pan.connect(s.post); last = null; }
+  if (tr.fx && !frozen) {
     tr.chain.forEach(item => {
       if (item.enabled === false) return;
       const def = FMStudio.getPlugin(item.plugin);
@@ -139,7 +142,7 @@ function buildStrip(e, tr) {
       } catch (err) { console.warn('[FM Studio] plugin failed:', item.plugin, err); }
     });
   }
-  last.connect(s.post);
+  if (last) last.connect(s.post);
   // Routing: out to the master or a bus, plus the sends; the duck gain sits last for sidechain.
   s.duck = ctx.createGain();
   const busOut = tr.out && e.strips[tr.out];
@@ -318,7 +321,10 @@ function synthVoice(e, sy, midi, t, vel, dest) {
     g2.gain.value = sy.osc2Mix * 0.34; o2.connect(g2).connect(mix); oscs.push(o2); voiceOscs.push(o2);
   }
   if (vib) voiceOscs.forEach(o => vib.connect(o.detune));
-  if (sy.sub > 0) { const s = ctx.createOscillator(), g = ctx.createGain(); s.type = 'sine'; s.frequency.setValueAtTime(f / 2, t); g.gain.value = sy.sub * 0.45; s.connect(g).connect(mix); oscs.push(s); }
+  if (sy.sub > 0) { const s = ctx.createOscillator(), g = ctx.createGain(); s.type = 'sine'; s.frequency.setValueAtTime(f / 2, t); g.gain.value = sy.sub * 0.45; s.connect(g).connect(mix); oscs.push(s); voiceOscs.push(s); }
+  // One bend for the whole voice (note slides, pitch wheel and MPE) in cents.
+  const bendSrc = ctx.createConstantSource ? ctx.createConstantSource() : null;
+  if (bendSrc) { bendSrc.offset.value = 0; voiceOscs.forEach(o => bendSrc.connect(o.detune)); oscs.push(bendSrc); }
   if (sy.noise > 0 && e.noise !== undefined) {
     const n = ctx.createBufferSource(), g = ctx.createGain();
     n.buffer = e.noise || (e.noise = makeNoise(ctx)); n.loop = true; g.gain.value = sy.noise * 0.3; n.connect(g).connect(mix); oscs.push(n);
@@ -341,9 +347,19 @@ function synthVoice(e, sy, midi, t, vel, dest) {
     for (let i = 0; i < n; i++) { const x = i * 2 / n - 1; c[i] = Math.tanh(k * x) / Math.tanh(k); }
     sh.curve = c; last.connect(sh); last = sh;
   }
-  last.connect(filt).connect(amp).connect(dest);
+  const press = ctx.createGain(); press.gain.value = 1;
+  last.connect(filt).connect(amp).connect(press).connect(dest);
   oscs.forEach(o => o.start(t));
   return {
+    // Glide to a pitch (semitones from the note) by a given time.
+    bend(semis, at, glide) {
+      if (!bendSrc) return;
+      const p = bendSrc.offset, a = Math.max(at, t);
+      p.cancelScheduledValues(a); p.setValueAtTime(p.value, a);
+      if (glide > 0.002) p.linearRampToValueAtTime(semis * 100, a + glide); else p.setValueAtTime(semis * 100, a);
+    },
+    // Key pressure (MPE or channel aftertouch) swells the note.
+    pressure(v, at) { press.gain.setTargetAtTime(0.7 + v * 0.6, Math.max(at, t), 0.02); },
     stop(at) {
       const when = Math.max(at, t + 0.003);
       amp.gain.cancelScheduledValues(when);
@@ -353,11 +369,13 @@ function synthVoice(e, sy, midi, t, vel, dest) {
     }
   };
 }
-function synthNote(e, tr, midi, t, dur, vel) {
+function synthNote(e, tr, midi, t, dur, vel, note) {
   let s = e.strips[tr.id];
   if (!s) s = buildStrip(e, tr);
   if (!s.instr) return;
   const v = s.instr.noteOn(midi, vel, t);
+  // A slide note glides to its target pitch over the first part of the note.
+  if (v && v.bend && note && note.slide) v.bend(note.slide, t + dur * (note.slideAt == null ? 0.15 : note.slideAt), Math.max(0.03, dur * 0.45));
   if (v && v.stop) v.stop(t + dur);
 }
 
@@ -475,12 +493,16 @@ function synthFxChain(ctx, out) {
 /* ---- Pads and live playing ---- */
 function firePad(sound) { const e = ensureAudio(); voice(e, sound, 0.85, e.ctx.currentTime, e.master, pitchMult()); }
 const heldNotes = new Map();
-function liveNoteOn(tr, midi, vel) {
+function liveNoteOn(tr, midi, vel, ch) {
   if (!tr || tr.type !== 'synth') return;
   const e = ensureAudio();
   liveNoteOff(midi);
   const s = e.strips[tr.id] || buildStrip(e, tr);
-  if (s.instr) heldNotes.set(midi, s.instr.noteOn(midi, vel || 0.8, e.ctx.currentTime));
+  if (s.instr) {
+    const v = s.instr.noteOn(midi, vel || 0.8, e.ctx.currentTime);
+    if (v) { v.midiCh = ch || 0; const b = (typeof liveBend !== 'undefined') && liveBend[v.midiCh]; if (b && v.bend) v.bend(b, e.ctx.currentTime, 0); }
+    heldNotes.set(midi, v);
+  }
 }
 function liveNoteOff(midi) { const v = heldNotes.get(midi); if (v && live) { if (v.stop) v.stop(live.ctx.currentTime); heldNotes.delete(midi); } }
 
@@ -584,6 +606,14 @@ function scheduleAudioClips(e, tr, bar, step, time, run) {
   });
 }
 
+/* A frozen track plays its render as one audio clip from bar 1. */
+function scheduleFrozen(e, tr, bar, step, time, run) {
+  const f = tr.frozen; if (!f || !runtime.buffers[f.sample]) return;
+  const saved = tr.clips;
+  tr.clips = [{ kind: 'audio', sample: f.sample, start: 0, len: f.len, offset: 0 }];
+  try { scheduleAudioClips(e, tr, bar, step, time, run); } finally { tr.clips = saved; }
+}
+
 function scheduleStep(e, bar, step, time, mode, run) {
   const spb = stepsPerBar();
   const sd = mode === 'song' ? stepDurAt(bar) : 60 / project.bpm / 4;
@@ -593,13 +623,14 @@ function scheduleStep(e, bar, step, time, mode, run) {
   if (mode === 'song') applyLanes(e, bar + step / spb, time);
   if (state.click && !(typeof OfflineAudioContext !== 'undefined' && e.ctx instanceof OfflineAudioContext) && step % 4 === 0) clickAt(e, time, step === 0);
   project.tracks.forEach(tr => {
-    if (!audible(tr)) return;
+    if (!audible(tr) || tr.off) return;
+    if (tr.frozen && !e.unfrozen) { if (mode === 'song') scheduleFrozen(e, tr, bar, step, time, run); return; }
     if (tr.type === 'audio') { if (mode === 'song') scheduleAudioClips(e, tr, bar, step, time, run); return; }
     const hitAt = patternHit(tr, bar, step, mode);
     if (!hitAt) return;
     const ps = hitAt.ps, lag = hitAt.lag * sd;
     let fired = false;
-    if (tr.type === 'synth') tr.notes.forEach(nt => { if (nt.s === ps) { fired = true; synthNote(e, tr, nt.p, when + lag, nt.l * sd, nt.v || 0.8, stripDest(e, tr)); } });
+    if (tr.type === 'synth') tr.notes.forEach(nt => { if (nt.s === ps) { fired = true; synthNote(e, tr, nt.p, when + lag, nt.l * sd, nt.v || 0.8, nt); } });
     else if (tr.steps[ps]) { fired = true; playDrum(e, tr, 0.9, when + lag, pm); }
     if (fired) duckFrom(e, tr.id, when + lag);
   });

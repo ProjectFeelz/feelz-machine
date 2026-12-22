@@ -203,6 +203,7 @@ async function connectMidi(auto) {
 }
 function onMidi(msg, input) {
   const [st, d1, d2] = msg.data, cmd = st & 0xf0, ch = st & 0x0f;
+  if ((cmd === 0xe0 || cmd === 0xd0 || cmd === 0xa0) && typeof midiExpression === 'function') { midiExpression(cmd, ch, d1, d2); return; }
   if (cmd !== 0x80 && cmd !== 0x90 && cmd !== 0xb0) return;
   const press = (cmd === 0x90 && d2 > 0) || (cmd === 0xb0 && d2 > 0);
   if (midiLearn.on) { if (press) learnMidi(cmd, ch, d1, input); return; }
@@ -220,7 +221,7 @@ function onMidi(msg, input) {
   }
   if (input && midiIn && input !== midiIn && (cmd === 0x90 || cmd === 0x80)) { /* keys come from the picked keyboard; other devices still play their own notes */ }
   const tr = armedSynth() || trackById(state.pianoTrack) || (trackById(state.selected) && trackById(state.selected).type === 'synth' ? trackById(state.selected) : synthTracks()[0]);
-  if (cmd === 0x90 && d2 > 0) { liveNoteOn(tr, d1, d2 / 127); recordLiveNote(d1, d2 / 127); }
+  if (cmd === 0x90 && d2 > 0) { liveNoteOn(tr, d1, d2 / 127, ch); recordLiveNote(d1, d2 / 127); }
   else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) { liveNoteOff(d1); recordLiveNoteOff(d1); }
   else if (cmd === 0xb0 && isPanelOpen('facePanel') && !faceState.editing) {
     const info = faceTargetInfo(faceState.target); if (!info) return;
