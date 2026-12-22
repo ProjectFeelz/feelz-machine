@@ -18,13 +18,20 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Get JUCE
         run: git clone --depth 1 https://github.com/juce-framework/JUCE.git C:\JUCE
 
+      - name: Show the tools on this machine
+        shell: pwsh
+        run: |
+          cmake --version
+          & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property displayName
+
       - name: Configure
-        run: cmake -S tools/fm-studio-host -B build -G "Visual Studio 17 2022" -A x64 -DJUCE_DIR=C:/JUCE
+        # No fixed Visual Studio version: CMake uses the newest one installed
+        run: cmake -S tools/fm-studio-host -B build -A x64 -DJUCE_DIR=C:/JUCE
 
       - name: Build
         run: cmake --build build --config Release --parallel
@@ -38,7 +45,7 @@ jobs:
           Get-Item public/studio/helper/FMStudioHelper.exe | Format-List Name, Length
 
       - name: Keep a copy on this run
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: FMStudioHelper
           path: public/studio/helper/FMStudioHelper.exe
