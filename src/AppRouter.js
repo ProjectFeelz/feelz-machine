@@ -100,6 +100,8 @@ const AlbumDetailPage = React.lazy(() => import('./pages/AlbumDetailPage'));
 const TrackDetailPage = React.lazy(() => import('./pages/TrackDetailPage'));
 const AffiliatePage = React.lazy(() => import('./pages/AffiliatePage'));
 const AdminAffiliates = React.lazy(() => import('./pages/AdminAffiliates'));
+const CreatorTeamPage = React.lazy(() => import('./pages/CreatorTeamPage'));
+const AdminCreators = React.lazy(() => import('./pages/AdminCreators'));
 const AdminPeople = React.lazy(() => import('./pages/AdminPeople'));
 const AdminIntelligence = React.lazy(() => import('./pages/AdminIntelligence'));
 const AdminContent = React.lazy(() => import('./pages/AdminContent'));
@@ -740,9 +742,11 @@ export default function AppRouter() {
                 <Route path="/album/:artistSlug/:id" element={<AlbumDetailPage />} />
                 {/* TrackDetailPage consolidated into TrackPage below */}
                 <Route path="/affiliates" element={<AffiliatePage />} />
+                <Route path="/creators" element={<CreatorTeamPage />} />
                 <Route path="/payment/success" element={<PaymentSuccess />} />
                 <Route path="/payment/cancel" element={<PaymentCancel />} />
                 <Route path="/admin/affiliates"   element={<RequireAdmin><AdminAffiliates /></RequireAdmin>} />
+                <Route path="/admin/creators"     element={<RequireAdmin><AdminCreators /></RequireAdmin>} />
                 <Route path="/admin/people"       element={<RequireAdmin><AdminPeople /></RequireAdmin>} />
                 <Route path="/admin/intelligence" element={<RequireAdmin><AdminIntelligence /></RequireAdmin>} />
                 <Route path="/admin/content"      element={<RequireAdmin><AdminContent /></RequireAdmin>} />

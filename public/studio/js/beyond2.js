@@ -462,7 +462,7 @@ function smapCollect(scope) {
   if (scope === 'loops' || scope === 'all') (pick('Loops').children || []).forEach(ch => walk(ch, ch.id));
   if (scope === 'shots' || scope === 'all') (pick('Sounds').children || []).forEach(ch => walk(ch, ch.id));
   if (scope === 'pc' || scope === 'all') walk(pick('On this PC'), 'On this PC');
-  if (scope === 'community' || scope === 'all') walk(pick('Community Packs'), 'Community');
+  if (scope === 'community' || scope === 'all') { walk(pick('Feelz Packs'), 'Feelz Packs'); walk(pick('Community Packs'), 'Community'); }
   if (scope === 'mine' || scope === 'all') walk(pick('My Sounds'), 'My Sounds');
   return out.filter(x => x.it.kind !== 'local' || /\.(wav|mp3|ogg|flac|aiff?|m4a)$/i.test(x.it.f.path)).slice(0, 300);
 }

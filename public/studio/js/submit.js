@@ -144,7 +144,7 @@ async function openReview() {
 async function loadCommunityPacks() {
   if (!fmDb) return;
   try {
-    const { data } = await fmDb.from('fm_studio_packs').select('id,title,author_name,cover_path,fm_studio_pack_sounds(id,name,path,folder,duration,kind,bpm,music_key)').eq('status', 'approved').order('reviewed_at', { ascending: false }).limit(60);
+    const { data } = await fmDb.from('fm_studio_packs').select('id,title,author_name,cover_path,is_official,sort,fm_studio_pack_sounds(id,name,path,folder,duration,kind,bpm,music_key)').eq('status', 'approved').order('is_official', { ascending: false }).order('sort', { ascending: true, nullsFirst: false }).order('reviewed_at', { ascending: false }).limit(80);
     COMMUNITY.packs = data || [];
     const covers = COMMUNITY.packs.map(p => p.cover_path).filter(Boolean);
     if (covers.length) { const { data: urls } = await fmDb.storage.from('fm-studio-community').createSignedUrls(covers, 3600); (urls || []).forEach(u => { if (u.signedUrl) COMMUNITY.urls[u.path] = u.signedUrl; }); }

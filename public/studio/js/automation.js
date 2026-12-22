@@ -260,6 +260,7 @@ function wireAutomationMenus() {
     const info = targetInfo(owner, tg); if (!info) return;
     const items = [{ label: 'Create automation: ' + info.label, run: () => createLane(ownerId, tg) }];
     if (el.dataset.press) items.push({ label: 'Open ' + el.dataset.pressLabel, run: () => pressIn(el) });
+    if (typeof startCtlLink === 'function') items.push(hasCtlLink(ownerId, tg) ? { label: 'Remove controller link', run: () => removeCtlLink(ownerId, tg) } : { label: 'Link to controller: move a knob on your keyboard', run: () => startCtlLink(ownerId, tg, info.label) });
     openCtxMenu(ev.clientX, ev.clientY, items);
   });
 }

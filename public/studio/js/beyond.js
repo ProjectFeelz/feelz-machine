@@ -79,7 +79,22 @@ function wireSlides() {
    note on its own channel, so every finger bends and presses its own note (48 semitones).
 ============================================================ */
 var liveBend = {};
+/* The mod wheel: vibrato on every held note, deeper as the wheel goes up (like most hardware synths). */
+const MODW = { node: null, depth: null, ctx: null, val: 0 };
+function modWheelNode(ctx) {
+  if (MODW.ctx !== ctx) { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = 5.6; g.gain.value = MODW.val * 45; o.connect(g); o.start(); MODW.node = g; MODW.depth = g; MODW.ctx = ctx; }
+  return MODW.node;
+}
+function setModWheel(v) { MODW.val = v; if (MODW.depth && MODW.ctx) MODW.depth.gain.setTargetAtTime(v * 45, MODW.ctx.currentTime, 0.03); }
+/* VST instruments get the wheels as real MIDI, so the plugin's own pitch-bend range and mod routing apply. */
+function forwardToVst(b0, b1, b2) {
+  const tr = typeof armedSynth === 'function' && (armedSynth() || trackById(state.pianoTrack) || trackById(state.selected));
+  const s = tr && live && live.e.strips[tr.id];
+  if (s && s.instr && s.instr.vst && s.instr.vst.node) { s.instr.vst.node.port.postMessage({ type: 'midi', frame: 0, b0, b1, b2 }); return true; }
+  return false;
+}
 function midiExpression(cmd, ch, d1, d2) {
+  if (cmd === 0xe0) forwardToVst(0xe0 | ch, d1, d2);
   if (cmd === 0xe0) {
     const amt = (((d2 << 7) | d1) - 8192) / 8192;
     const range = ch === 0 ? 2 : 48;

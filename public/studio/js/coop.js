@@ -17,8 +17,7 @@ function jamModal() {
 }
 function openJam() {
   if (!requireSignIn('jam with other producers')) return;
-  // Jam runs live on our servers while it is open, so it is part of Pro (starting and joining).
-  if (!JAM.ch && !state.access.pro) { openUpgrade('jam', 'Jam runs live on our servers, so it is part of Pro. Team projects stay free: invite producers from the Team button and they send you their changes.'); return; }
+  // Starting a Jam is Pro. Anyone signed in can join a jam a Pro producer invites them to.
   const m = jamModal(), box = m.querySelector('.modal');
   const inJam = !!JAM.ch;
   box.innerHTML = '<div class="modal-head"><h3>Jam</h3><button class="mini-btn" data-x title="Close" aria-label="Close">&#10005;</button></div>' +
@@ -30,12 +29,15 @@ function openJam() {
       '<div class="jam-acts"><button class="action-btn ' + (JAM.voice ? 'primary' : '') + '" id="jamVoice" title="Talk to the producers in this jam">' + (JAM.voice ? 'Voice on' : 'Turn voice on') + '</button><button class="action-btn ghost" id="jamLeave">Leave the jam</button></div>'
     :
       '<p class="fx-note">Make a beat with up to 3 other producers at the same time. Everything you change shows up for everyone, and you can talk while you work.</p>' +
-      '<div class="jam-acts"><button class="action-btn primary" id="jamStart" title="Start a jam with this project">Start a jam with this project</button></div>' +
+      (state.access.pro
+        ? '<div class="jam-acts"><button class="action-btn primary" id="jamStart" title="Start a jam with this project">Start a jam with this project</button></div>'
+        : '<div class="jam-acts"><button class="action-btn primary" id="jamGoPro" title="Starting a jam is part of Pro">Start a jam (Pro)</button></div><p class="fx-note">Got a code from a Pro producer? Join free below.</p>') +
       '<div class="jam-join"><input id="jamCodeIn" maxlength="6" placeholder="Code" title="The 6 letter code from the host"><button class="action-btn" id="jamJoin">Join</button></div>');
   m.classList.add('open');
   box.querySelector('[data-x]').onclick = () => m.classList.remove('open');
   const q = id => box.querySelector(id);
   if (q('#jamStart')) q('#jamStart').onclick = () => startJam(null);
+  if (q('#jamGoPro')) q('#jamGoPro').onclick = () => { m.classList.remove('open'); openUpgrade('jam', 'Starting a jam is part of Pro. Anyone you invite can join free.'); };
   if (q('#jamJoin')) q('#jamJoin').onclick = () => { const c = q('#jamCodeIn').value.trim().toUpperCase(); if (c.length === 6) startJam(c); else showToast('Codes are 6 letters'); };
   if (q('#jamCopy')) q('#jamCopy').onclick = async () => { const link = location.origin + '/studio/?jam=' + JAM.code; try { await navigator.clipboard.writeText(link); showToast('Invite link copied'); } catch (e) { prompt('Copy this link', link); } };
   if (q('#jam18')) q('#jam18').onchange = ev => { try { localStorage.setItem('fm-voice-18', ev.target.checked ? 'yes' : 'no'); } catch (e) {} };
@@ -45,8 +47,8 @@ function openJam() {
 
 async function startJam(code) {
   if (!fmDb || !session) return;
-  if (!state.access.pro) { openJam(); return; }
   const host = !code;
+  if (host && !state.access.pro) { openJam(); return; }
   code = code || Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random() * 24)]).join('');
   JAM.me = session.user.id; JAM.host = host; JAM.code = code;
   const { data: ar } = await fmDb.from('artists').select('artist_name').eq('user_id', JAM.me).maybeSingle();
@@ -55,12 +57,22 @@ async function startJam(code) {
   ch.on('presence', { event: 'sync' }, () => onPresence(ch));
   ch.on('broadcast', { event: 'project' }, ({ payload }) => applyRemoteProject(payload));
   ch.on('broadcast', { event: 'transport' }, ({ payload }) => applyRemoteTransport(payload));
-  ch.on('broadcast', { event: 'hello' }, () => { if (JAM.host) sendProject(true); });
+  ch.on('broadcast', { event: 'hello' }, () => { if (JAM.host) sendProject(true); jamShareAudio(true); });
+  ch.on('broadcast', { event: 'audio' }, ({ payload }) => jamGotAudio(payload));
   ch.on('broadcast', { event: 'rtc' }, ({ payload }) => onSignal(payload));
   ch.subscribe(async status => {
     if (status !== 'SUBSCRIBED') return;
     const count = Object.keys(ch.presenceState()).length;
     if (count >= JAM.max) { showToast('That jam is full: 4 producers is the most'); fmDb.removeChannel(ch); JAM.ch = null; return; }
+    if (!host && !state.access.pro) {
+      // A free account joins only a jam run by a Pro producer. The host's plan is checked on our server.
+      const findHost = () => Object.keys(ch.presenceState()).find(k => (ch.presenceState()[k] || []).some(p => p.host));
+      for (let i = 0; i < 20 && !findHost(); i++) await new Promise(r => setTimeout(r, 150));   // presence arrives just after joining
+      const hostKey = findHost();
+      let ok = false;
+      if (hostKey) { const { data } = await fmDb.rpc('fm_studio_jam_host_ok', { p_host: hostKey }); ok = data === true; }
+      if (!ok) { showToast(hostKey ? 'That jam needs a Pro host' : 'No jam with that code is running'); fmDb.removeChannel(ch); JAM.ch = null; return; }
+    }
     await ch.track({ name: JAM.name, host, voice: false, at: Date.now() });
     if (!host) ch.send({ type: 'broadcast', event: 'hello', payload: {} });
     showToast(host ? 'Jam started. Code ' + code : 'Joined the jam');
@@ -74,7 +86,7 @@ function leaveJam() {
   if (JAM.mic) { JAM.mic.getTracks().forEach(t => t.stop()); JAM.mic = null; }
   JAM.voice = false;
   if (JAM.ch) { fmDb.removeChannel(JAM.ch); JAM.ch = null; }
-  JAM.members = []; JAM.code = null; syncJamChip();
+  JAM.members = []; JAM.code = null; JAM.shared = {}; JAM.got = {}; syncJamChip();
 }
 function onPresence(ch) {
   const st = ch.presenceState(), colors = ['#00E5FF', '#A855F7', '#8AA82C', '#FF9F0A'];
@@ -95,7 +107,57 @@ function syncJamChip() {
 function sendProject(now) {
   if (!JAM.ch || JAM.applying) return;
   clearTimeout(JAM.sendT);
-  JAM.sendT = setTimeout(() => { JAM.rev++; JAM.ch.send({ type: 'broadcast', event: 'project', payload: { from: JAM.me, rev: JAM.rev, at: Date.now(), data: snapshot() } }); }, now ? 0 : 350);
+  JAM.sendT = setTimeout(() => { JAM.rev++; JAM.ch.send({ type: 'broadcast', event: 'project', payload: { from: JAM.me, rev: JAM.rev, at: Date.now(), data: snapshot() } }); jamShareAudio(); }, now ? 0 : 350);
+}
+
+/* ---- Audio in a jam: a take recorded on one computer or phone reaches everyone ----
+   New audio (a vocal take, an imported file) is uploaded to the recorder's own folder,
+   and the jam gets a private link to it that works for a day. */
+async function jamShareAudio(resendAll) {
+  if (!JAM.ch || !fmDb || !session) return;
+  JAM.shared = JAM.shared || {};
+  if (resendAll) { Object.keys(JAM.shared).forEach(id => JAM.ch.send({ type: 'broadcast', event: 'audio', payload: JAM.shared[id] })); return; }
+  if (JAM.sharing) { JAM.shareAgain = true; return; }
+  JAM.sharing = true;
+  try {
+    const refs = JSON.stringify(Object.assign({}, project, { samples: null }));
+    for (const id of Object.keys(project.samples)) {
+      if (JAM.shared[id] || (JAM.got && JAM.got[id]) || refs.indexOf('"' + id + '"') < 0) continue;
+      const s = project.samples[id];
+      let blob = runtime.blobs[id];
+      if (!blob && runtime.buffers[id] && typeof encodeWav24 === 'function') blob = encodeWav24(runtime.buffers[id]);
+      if (!blob && !s.path) continue;
+      let path = s.path;
+      if (!path) {
+        if (blob.size > 45 * 1048576) { showToast('That take is too long to share live. Split it into shorter parts.'); JAM.shared[id] = { skip: true }; continue; }
+        path = session.user.id + '/jam-' + JAM.code + '/' + id + '.' + extFor(blob.type || s.type || '');
+        const { error } = await fmDb.storage.from('fm-studio').upload(path, blob, { upsert: true, contentType: blob.type || 'audio/wav' });
+        if (error) { console.warn('[jam] audio upload', error); continue; }
+      }
+      const { data: su } = await fmDb.storage.from('fm-studio').createSignedUrl(path, 86400);
+      if (!su || !su.signedUrl) continue;
+      JAM.shared[id] = { from: JAM.me, id, url: su.signedUrl, meta: Object.assign({}, s, { path: null }) };
+      JAM.ch.send({ type: 'broadcast', event: 'audio', payload: JAM.shared[id] });
+    }
+  } finally {
+    JAM.sharing = false;
+    if (JAM.shareAgain) { JAM.shareAgain = false; setTimeout(() => jamShareAudio(), 200); }
+  }
+}
+async function jamGotAudio(msg) {
+  if (!msg || !msg.url || msg.from === JAM.me) return;
+  JAM.got = JAM.got || {};
+  if (JAM.got[msg.id] || runtime.buffers[msg.id]) { JAM.got[msg.id] = true; return; }
+  JAM.got[msg.id] = true;
+  try {
+    const res = await fetch(msg.url); if (!res.ok) throw new Error(res.status);
+    const blob = await res.blob();
+    const buf = await decodeToBuffer(await blob.arrayBuffer());
+    if (!project.samples[msg.id]) project.samples[msg.id] = msg.meta || { name: 'Jam take' };
+    runtime.blobs[msg.id] = blob; runtime.buffers[msg.id] = buf; runtime.peaks[msg.id] = computePeaks(buf);
+    renderPlaylist(); renderSamples();
+    showToast('New audio from the jam: ' + ((msg.meta && msg.meta.name) || 'take'));
+  } catch (e) { JAM.got[msg.id] = false; console.warn('[jam] audio fetch', e); }
 }
 function applyRemoteProject(msg) {
   if (!msg || !msg.data || msg.from === JAM.me) return;
@@ -119,7 +181,7 @@ function wireCoop() {
   window.startTransport = function (mode) { st.apply(this, arguments); if (JAM.ch && JAM.host) JAM.ch.send({ type: 'broadcast', event: 'transport', payload: { playing: true, mode, bar: state.cursorBar } }); };
   window.stopTransport = function () { sp.apply(this, arguments); if (JAM.ch && JAM.host) JAM.ch.send({ type: 'broadcast', event: 'transport', payload: { playing: false } }); };
   const qs = new URLSearchParams(location.search).get('jam');
-  if (qs) setTimeout(() => { if (state.access.signed_in && state.access.pro) startJam(qs.toUpperCase().slice(0, 6)); else openJam(); }, 2500);
+  if (qs) setTimeout(() => { if (state.access.signed_in) startJam(qs.toUpperCase().slice(0, 6)); else openJam(); }, 2500);
   const b = $('jamBtn'); if (b) b.addEventListener('click', openJam);
 }
 

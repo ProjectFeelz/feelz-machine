@@ -90,7 +90,7 @@ async function openUpgrade(kind, extra) {
       row('WAV export', no, yes, yes) +
       row('Project files on your device', no, yes, yes) +
       row('Team projects with credits', yes, yes, yes) +
-      row('Jam live with up to 4 producers, with voice', no, yes, yes) +
+      row('Start a Jam: up to 4 producers live, with voice (anyone you invite joins free)', no, yes, yes) +
       row('Your own sounds in the cloud', '100 MB', '2 GB', '10 GB') +
       row('Submit your sounds to the FM Studio library', no, yes, yes) +
       row('Design your own plugin faces', no, yes, yes) +

@@ -208,7 +208,8 @@ function ensureAudio() {
   if (live) { if (live.ctx.state === 'suspended') live.ctx.resume(); return live.e; }
   const AC = window.AudioContext || window.webkitAudioContext;
   const lh = typeof AUDIO_SET !== 'undefined' ? AUDIO_SET.latency : 'interactive';
-  const opts = { latencyHint: isMobile() && (lh === 'interactive' || !isNaN(+lh)) ? 'balanced' : (!isNaN(+lh) ? +lh : lh) };
+  // Lowest delay on every device, phones included. Safe and Balanced stay in Audio settings for slow devices.
+  const opts = { latencyHint: !isNaN(+lh) ? +lh : lh };
   if (typeof AUDIO_SET !== 'undefined' && AUDIO_SET.rate) opts.sampleRate = AUDIO_SET.rate;
   let ctx; try { ctx = new AC(opts); } catch (e) { ctx = new AC({ latencyHint: 'interactive' }); }
   const e = buildEngine(ctx);
@@ -501,8 +502,20 @@ function liveNoteOn(tr, midi, vel, ch) {
   liveNoteOff(midi);
   const s = e.strips[tr.id] || buildStrip(e, tr);
   if (s.instr) {
-    const v = s.instr.noteOn(midi, vel || 0.8, e.ctx.currentTime);
-    if (v) { v.midiCh = ch || 0; const b = (typeof liveBend !== 'undefined') && liveBend[v.midiCh]; if (b && v.bend) v.bend(b, e.ctx.currentTime, 0); }
+    // Every instrument bends: whatever oscillators and samples a note starts are caught here,
+    // so the pitch wheel and the mod wheel reach Sound Packs, the Log Drum and every drop too.
+    const caught = [], ctx = e.ctx, oo = ctx.createOscillator, ob = ctx.createBufferSource;
+    ctx.createOscillator = function () { const n = oo.apply(this, arguments); caught.push(n); return n; };
+    ctx.createBufferSource = function () { const n = ob.apply(this, arguments); caught.push(n); return n; };
+    let v;
+    try { v = s.instr.noteOn(midi, vel || 0.8, ctx.currentTime); } finally { ctx.createOscillator = oo; ctx.createBufferSource = ob; }
+    if (v) {
+      v.midiCh = ch || 0;
+      const nodes = caught.filter(n => n.detune), base = nodes.map(n => n.detune.value);
+      if (!v.bend && nodes.length) v.bend = (semis, at, glide) => nodes.forEach((n, i) => { try { n.detune.cancelScheduledValues(at); n.detune.setTargetAtTime(base[i] + semis * 100, at, Math.max(0.004, (glide || 0) / 3)); } catch (er) {} });
+      if (nodes.length && typeof modWheelNode === 'function') { const mw = modWheelNode(ctx); nodes.forEach(n => { try { mw.connect(n.detune); } catch (er) {} }); const st = v.stop; v.stop = function (at) { setTimeout(() => nodes.forEach(n => { try { mw.disconnect(n.detune); } catch (er) {} }), Math.max(0, (at - ctx.currentTime) * 1000) + 3000); return st.apply(this, arguments); }; }
+      const b = (typeof liveBend !== 'undefined') && liveBend[v.midiCh]; if (b && v.bend) v.bend(b, ctx.currentTime, 0);
+    }
     heldNotes.set(midi, v);
   }
 }
@@ -667,7 +680,9 @@ function uiLoop() {
   if (!state.isPlaying) return;
   const ctx = live.ctx;
   let latest = null;
-  while (sched.queue.length && sched.queue[0].time <= ctx.currentTime) {
+  // Draw the playhead where you hear it, not where the engine is.
+  const heardAt = ctx.currentTime - (typeof heardDelay === 'function' ? heardDelay() : 0);
+  while (sched.queue.length && (sched.queue[0].stop ? sched.queue[0].time <= ctx.currentTime : sched.queue[0].time <= heardAt)) {
     const q = sched.queue.shift();
     if (q.stop) { stopTransport(); return; }
     latest = q;
@@ -737,7 +752,7 @@ async function finishRecording() {
     const tr = trackById(rec.trackId); if (!tr) return;
     commit();
     const id = await addSampleFromBlob(blob, tr.name + ' take');
-    const latency = live ? (live.ctx.outputLatency || 0) + (live.ctx.baseLatency || 0) : 0;
+    const latency = (typeof measuredRoundTrip === 'function' && measuredRoundTrip()) || (live ? (live.ctx.outputLatency || 0) + (live.ctx.baseLatency || 0) : 0);
     const bars = Math.max(1, Math.ceil((project.samples[id].dur - latency) / secondsBetween(rec.startBar, rec.startBar + 1)));
     placeAudioClip(tr, rec.startBar, id, bars, latency);
     renderAll(); showToast('Take added to ' + tr.name);

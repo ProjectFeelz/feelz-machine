@@ -219,6 +219,11 @@ function onMidi(msg, input) {
   const [st, d1, d2] = msg.data, cmd = st & 0xf0, ch = st & 0x0f;
   if ((cmd === 0xe0 || cmd === 0xd0 || cmd === 0xa0) && typeof midiExpression === 'function') { midiExpression(cmd, ch, d1, d2); return; }
   if (cmd !== 0x80 && cmd !== 0x90 && cmd !== 0xb0) return;
+  // Mod wheel (CC 1) and sustain (CC 64) behave like on any keyboard, unless you linked CC 1 to something.
+  if (cmd === 0xb0 && !midiLearn.on && typeof setModWheel === 'function' && (d1 === 1 || d1 === 64) && !(typeof ctlLinked === 'function' && ctlLinked(ch + 1, d1, 'midi'))) {
+    if (d1 === 1) { setModWheel(d2 / 127); if (typeof forwardToVst === 'function') forwardToVst(0xb0 | ch, 1, d2); return; }
+    if (d1 === 64) { if (typeof forwardToVst === 'function' && forwardToVst(0xb0 | ch, 64, d2)) return; if (typeof setSustain === 'function') { setSustain(d2 >= 64); return; } }
+  }
   const press = (cmd === 0x90 && d2 > 0) || (cmd === 0xb0 && d2 > 0);
   if (midiLearn.on) { if (press) learnMidi(cmd, ch, d1, input); return; }
   const map = MIDI_MAPS[devKey(input)], key = midiEventKey(cmd, ch, d1);

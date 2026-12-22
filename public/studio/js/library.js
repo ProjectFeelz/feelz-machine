@@ -163,7 +163,13 @@ function explorerTree() {
   const pcNodes = pcNodesAll;
   return [
     { id: 'Sound Packs', pill: 'SOUNDS', children: packs, packs: true, empty: 'Loading packs...' },
-    { id: 'Community Packs', pill: 'SOUNDS', children: COMMUNITY.packs.map(pk => ({ id: 'cpack:' + pk.id, label: pk.title, pack: { name: pk.title, by: pk.author_name || 'Producer', color: '#8AA82C', coverUrl: COMMUNITY.urls[pk.cover_path] }, items: pk.fm_studio_pack_sounds.map(snd => ({ kind: 'comm', s: snd, pk })) })), empty: 'Approved producer packs show up here. Pro producers can submit theirs from the Project menu.' },
+    { id: 'Feelz Packs', pill: 'SOUNDS', children: COMMUNITY.packs.filter(pk => pk.is_official).map(pk => {
+        // Each official pack opens into its own folders (Kicks, Hats, Loops...).
+        const byF = {}; pk.fm_studio_pack_sounds.forEach(snd => { const f = snd.folder || 'Sounds'; (byF[f] = byF[f] || []).push({ kind: 'comm', s: snd, pk }); });
+        const names = Object.keys(byF).sort((a, b) => LOCAL_SORT.compare(a, b));
+        return { id: 'fpack:' + pk.id, label: pk.title, pack: { name: pk.title, by: 'Feelz Machine', color: '#8AA82C', coverUrl: COMMUNITY.urls[pk.cover_path] }, children: names.length > 1 ? names.map(f => ({ id: 'fpack:' + pk.id + ':' + f, label: f, items: byF[f].sort((a, b) => LOCAL_SORT.compare(a.s.name, b.s.name)) })) : undefined, items: names.length > 1 ? [] : (byF[names[0]] || []) };
+      }), empty: 'Loading the Feelz packs...' },
+    { id: 'Community Packs', pill: 'SOUNDS', children: COMMUNITY.packs.filter(pk => !pk.is_official).map(pk => ({ id: 'cpack:' + pk.id, label: pk.title, pack: { name: pk.title, by: pk.author_name || 'Producer', color: '#8AA82C', coverUrl: COMMUNITY.urls[pk.cover_path] }, items: pk.fm_studio_pack_sounds.map(snd => ({ kind: 'comm', s: snd, pk })) })), empty: 'Approved producer packs show up here. Pro producers can submit theirs from the Project menu.' },
     { id: 'On this PC', pill: 'MINE', pc: true, children: pcNodes },
     { id: 'Sounds', pill: 'SOUNDS', children: merge('sounds', sf, 'sound') },
     { id: 'Loops', pill: 'LOOPS', note: 'Loops play at your BPM', children: merge('loops', lf, 'loop') },
@@ -309,17 +315,20 @@ function renderSamples() {
         inner += '<button class="folder sub" data-f="' + esc(ch.id) + '"><span>' + (o ? '&#9662;' : '&#9656;') + ' ' + esc(ch.label) + '</span><span>' + ch.total + ' <span class="xa" role="button" data-unlink="' + r.id + '" title="Unlink this folder">&#10005;</span></span></button>' + (o ? sub : '');
       });
     } else if (node.children) node.children.forEach(ch => {
-      const sub = itemsHtml(ch.items, 2); if (q && !sub) return;
+      // A pack can open into its own folders (Kicks, Hats, Loops...).
+      const kids = (ch.children || []).map(k => { const ks = itemsHtml(k.items, 3); if (q && !ks) return ''; const ko = q || openFolders.has(k.id); return '<button class="folder sub" style="margin-left:20px" data-f="' + esc(k.id) + '"><span>' + (ko ? '&#9662;' : '&#9656;') + ' ' + esc(k.label) + '</span><span>' + k.items.length + '</span></button>' + (ko ? ks : ''); }).join('');
+      ch.items = ch.items || [];
+      const sub = kids + itemsHtml(ch.items, 2); if (q && !sub) return;
       const o = q || openFolders.has(ch.id);
       const cu = ch.pack && (ch.pack.coverUrl || (ch.pack.cover ? 'library/' + ch.pack.dir + '/' + ch.pack.cover : ''));
       const cover = ch.pack ? '<span class="pack-cov" style="--pc:' + (ch.pack.color || '#8AA82C') + (cu ? ';background-image:url(\'' + cu.replace(/'/g, '%27') + '\')' : '') + '">' + (cu ? '' : esc(ch.pack.name.slice(0, 2).toUpperCase())) + '</span>' : '';
-      inner += '<button class="folder sub' + (ch.pack ? ' pack' : '') + '" data-f="' + esc(ch.id) + '"><span>' + cover + (o ? '&#9662;' : '&#9656;') + ' ' + esc(ch.label || ch.id) + (ch.pack ? '<em>' + esc(ch.pack.by || '') + '</em>' : '') + '</span><span>' + ch.items.length + '</span></button>' + (o ? sub : '');
+      inner += '<button class="folder sub' + (ch.pack ? ' pack' : '') + '" data-f="' + esc(ch.id) + '"><span>' + cover + (o ? '&#9662;' : '&#9656;') + ' ' + esc(ch.label || ch.id) + (ch.pack ? '<em>' + esc(ch.pack.by || '') + '</em>' : '') + '</span><span>' + (ch.items.length + (ch.children || []).reduce((a, k) => a + k.items.length, 0)) + '</span></button>' + (o ? sub : '');
     });
     if (node.items) { const sub = itemsHtml(node.items, 1); inner += sub || (!q && node.empty ? '<div class="list-empty" style="margin-left:10px">' + esc(node.empty) + '</div>' : ''); }
     if (node.id === 'Plugins' || node.id === 'Instruments') inner += '<div style="margin-left:10px">' + pgButtonHtml(node.id === 'Plugins' ? 'Find more plugins on Plugin Gallery' : 'Find instruments on Plugin Gallery', '') + '</div>';
     if (q && !inner) return;
     if (node.id === 'Project Audio' && !node.items.length) return;
-    const total = node.pc ? node.children.reduce((a, c) => a + c.total, 0) : node.children ? node.children.reduce((a, c) => a + c.items.length, 0) : node.items.length;
+    const total = node.pc ? node.children.reduce((a, c) => a + c.total, 0) : node.children ? node.children.reduce((a, c) => a + (c.items || []).length + (c.children || []).reduce((b, k) => b + k.items.length, 0), 0) : node.items.length;
     if (node.pc && !LOCAL.canLink && !node.children.length && pill === 'ALL' && !q) { html += '<button class="folder" data-link="1"><span>&#9656; ' + esc(node.id) + '</span><span>+</span></button>'; return; }
     html += '<button class="folder" data-f="' + esc(node.id) + '"><span>' + (open ? '&#9662;' : '&#9656;') + ' ' + esc(node.id) + (node.note && open ? ' <em>' + esc(node.note) + '</em>' : '') + '</span><span>' + total + '</span></button>' + (open ? inner : '');
   });

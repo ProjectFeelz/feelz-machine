@@ -61,7 +61,8 @@ async function finishTake() {
   if (!blocks.length) return;
   const ctx = REC.ctx, sr = ctx.sampleRate;
   // What you sang at clock time T was heard by you as the beat at T minus the round trip.
-  const lat = inputLatency() + (ctx.baseLatency || 0) + (ctx.outputLatency || 0);
+  // The measured round trip for this device when there is one; the browser's guess otherwise.
+  const lat = (typeof measuredRoundTrip === 'function' && measuredRoundTrip()) || (inputLatency() + (ctx.baseLatency || 0) + (ctx.outputLatency || 0));
   const from = REC.t0 + lat;
   const chs = blocks[0].ch.length, pick = AUDIO_SET.inputChannel;
   const useCh = pick === 'both' || pick == null || chs === 1 ? null : Math.min(chs - 1, +pick);
