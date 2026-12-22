@@ -18,7 +18,8 @@ const SUBJECT = 'Want to be on the Feelz media team?';
 function esc(s) { return String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
 function buildEmail(name) {
-  const link = `${SITE}/creators?ref=creator-invite`;
+  // Through /affiliates: an older saved copy of the site knows that page, the new one forwards to /creators.
+  const link = `${SITE}/affiliates?go=creators`;
   const hi = name ? `Hey ${esc(name)},` : 'Hey,';
   const row = (icon, text) => `<tr><td style="padding:8px 0;font-size:22px;width:40px;vertical-align:top;">${icon}</td><td style="padding:8px 0;font-size:15px;color:#e5e5e5;line-height:1.45;">${text}</td></tr>`;
   const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${SUBJECT}</title></head>

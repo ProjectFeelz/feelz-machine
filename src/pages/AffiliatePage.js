@@ -47,6 +47,11 @@ export default function AffiliatePage() {
   // this page IS the first history entry, which is every shared link and
   // every tapped push notification. See src/hooks/useGoBack.js.
   const goBack = useGoBack('/hub');
+  // Emails link here with ?go=creators: an older saved copy of the site still knows
+  // this page, and the fresh one passes people straight on to the media team form.
+  React.useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('go') === 'creators') navigate('/creators?ref=creator-invite', { replace: true });
+  }, [navigate]);
   const { user, artist } = useAuth();
 
   const [affiliate, setAffiliate]     = useState(null);
