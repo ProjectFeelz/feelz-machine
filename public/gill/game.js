@@ -86,6 +86,35 @@ function zoneAt(x, z) {
    falls between places; inside a place the ground is flat at its own height. */
 const WD = window.GILL_WORLD;
 const WORLD_W = WD.size[0], WORLD_H = WD.size[1];
+// A SHORT LINK THAT JOGS SIDEWAYS. A few streets run on into the next one through a short link (under 30 m) that
+// steps a few metres sideways on the way, so the kerb takes a little step where it joins. Its far end is moved to
+// where the street it carries on from would have met the road ahead, so the link runs straight and the kerb with it.
+(function straightenJogs() {
+  if (!WD || !WD.roads) return; const R = WD.roads, ok = r => r && r.points && r.points.length >= 2 && r.cls !== "driveway" && r.cls !== "gravel" && (r.level || "ground") === "ground" && !r.tunnel;
+  const near = (p, q, d) => Math.abs(p[0] - q[0]) < d && Math.abs(p[1] - q[1]) < d;
+  for (const r of R) { if (!ok(r) || r.points.length > 4) continue;
+    let run = 0; for (let k = 1; k < r.points.length; k++) run += Math.hypot(r.points[k][0] - r.points[k - 1][0], r.points[k][1] - r.points[k - 1][1]); if (run > 30) continue;
+    const n0 = r.points[0], n1 = r.points[r.points.length - 1], L = Math.hypot(n1[0] - n0[0], n1[1] - n0[1]); if (L < 3) continue;
+    for (const e of [0, 1]) { const P = e ? n1 : n0, Q = e ? n0 : n1;
+      // the street it carries on from ends where it starts
+      const vx = (Q[0] - P[0]) / L, vz = (Q[1] - P[1]) / L; let A = null, ux = 0, uz = 0, cos = -2;
+      for (const o of R) { if (o === r || !ok(o)) continue; const s0 = near(o.points[0], P, 0.6), s1 = near(o.points[o.points.length - 1], P, 0.6); if (!s0 && !s1) continue;
+        const Ap = s0 ? o.points[1] : o.points[o.points.length - 2], ul = Math.hypot(P[0] - Ap[0], P[1] - Ap[1]); if (ul < 1) continue;
+        const c = ((P[0] - Ap[0]) * vx + (P[1] - Ap[1]) * vz) / ul; if (c > cos) { cos = c; A = o; ux = (P[0] - Ap[0]) / ul; uz = (P[1] - Ap[1]) / ul; } }
+      if (!A || cos < 0.9 || cos > 0.9995) continue;   // carries straight on, but stepped a little sideways
+      if (R.some(o => o !== r && o !== A && ok(o) && (near(o.points[0], Q, 0.6) || near(o.points[o.points.length - 1], Q, 0.6)))) continue;   // another street ends there too: leave it
+      // the road it runs into, met part way along
+      let best = null;
+      for (const B of R) { if (B === r || B === A || !ok(B)) continue;
+        for (let k = 0; k + 1 < B.points.length; k++) { const [bx, bz] = B.points[k], [cx, cz] = B.points[k + 1], wx = cx - bx, wz = cz - bz, wl = Math.hypot(wx, wz); if (wl < 1) continue;
+          const t = ((Q[0] - bx) * wx + (Q[1] - bz) * wz) / (wl * wl); if (t < 0 || t > 1) continue;
+          if (Math.hypot(bx + wx * t - Q[0], bz + wz * t - Q[1]) > 0.6) continue;
+          const den = ux * wz - uz * wx; if (Math.abs(den) < 0.2) continue;
+          const s = ((bx - P[0]) * wz - (bz - P[1]) * wx) / den, X = [P[0] + ux * s, P[1] + uz * s];
+          const tt = ((X[0] - bx) * wx + (X[1] - bz) * wz) / (wl * wl);
+          if (s > 3 && tt > 0.02 && tt < 0.98 && Math.hypot(X[0] - Q[0], X[1] - Q[1]) < 8) best = X; } }
+      if (best) { r.points = e ? [[best[0], best[1]], [P[0], P[1]]] : [[P[0], P[1]], [best[0], best[1]]]; break; } } }
+})();
 // The map maker's world (public/gill/world/gauteng.js), when the game is built from it: towns, roads,
 // every house with its address, plots for sale, spawns, safe places and water, all from one file.
 const GG = window.GILL_GAUTENG || null;
@@ -10876,6 +10905,7 @@ async function updateWalkers(dt) {
     a.root.visible = d < 80;
     // further than 60 m: moved every third frame (with the time that passed), which frees time for busier streets
     w.dtAcc = (w.dtAcc || 0) + dt0; if (d > 60 && ((FAR_FRAME + wi) % 3)) continue; const dt = w.dtAcc; w.dtAcc = 0;
+    if (w.knock) continue;   // diving clear of a car or shaking a fist at one: moved by crashTick till they walk on
     if (w.wait > 0) { w.wait -= dt; a.play("idle"); a.update(dt); continue; }
     // Along the pavement beside the road, round its bends; at the end of the road, turn back.
     w.s += w.dir * w.speed * pace * dt;
@@ -10887,7 +10917,8 @@ async function updateWalkers(dt) {
     // Something in the way (a stall, a crate, a wall) or another street crossing here: turn round.
     // ...or the pavement runs out onto another road's tar: people keep off the street and turn back at the kerb
     if (blocked(px, pz, 0.35) || onRoad(px, pz, 0.2)) { w.dir = -w.dir; w.wait = 0.8 + Math.random() * 2; a.update(dt); continue; }
-    a.pos.set(px, floorAt(px, pz), pz);
+    if (w.rejoin > 0) { w.rejoin -= dt; const k = Math.min(1, dt * 3); a.pos.set(a.pos.x + (px - a.pos.x) * k, floorAt(px, pz), a.pos.z + (pz - a.pos.z) * k); }   // back onto the pavement after diving clear
+    else a.pos.set(px, floorAt(px, pz), pz);
     a.face(Math.atan2(seg.ux * w.dir, seg.uz * w.dir), Math.min(1, dt * 4)); a.play("walk");
     if (Math.random() < dt * 0.04) w.wait = 2 + Math.random() * 4;   // stop for a moment, look about
     a.update(dt);
@@ -12468,7 +12499,9 @@ async function updateTraffic(dt) {
       else if (near < 12) want = Math.min(want, 3); }
     // you, in your car or on foot: in front of it, or right beside it on a turn, it stops and waits (never drives through you)
     if (koda) { const ox = koda.pos.x - cx, oz = koda.pos.z - cz, a = ox * fx + oz * fz, sd = Math.abs(ox * fz - oz * fx), d = Math.hypot(ox, oz);
-      if ((a > -0.5 && a < 7.5 && sd < (driving ? 3.4 : 2.4)) || (!driving && d < 2.6) || (driving && a > -1 && d < 3.2)) want = 0; else if (a > 0 && a < 14 && sd < 3.4) want = Math.min(want, 2.5); }
+      if ((a > -0.5 && a < 7.5 && sd < (driving ? 3.4 : 2.4)) || (!driving && d < 2.6) || (driving && a > -1 && d < 3.2)) want = 0; else if (a > 0 && a < 14 && sd < 3.4) want = Math.min(want, 2.5);
+      // you on foot in its way while it's moving: it brakes hard and hoots at you
+      if (!driving && a > 0 && a < 16 && sd < 2.6 && (c.v || 0) > 2.5) { c.v = Math.max(0, (c.v || 0) - dtc * 14); if (!(c.hootNext > performance.now())) { carHorn(c); c.hootNext = performance.now() + 4000 + Math.random() * 3000; } } }
     // stuck behind you in your car: a couple of seconds, then the driver hoots (and again if you still don't move)
     if (driving && koda) { const ox = koda.pos.x - cx, oz = koda.pos.z - cz, a = ox * fx + oz * fz, sd = Math.abs(ox * fz - oz * fx);
       const stuck = a > 0 && a < 16 && sd < 2.8 && Math.abs(driving.v || 0) < 1 && (c.v || 0) < 0.6;
@@ -18422,42 +18455,72 @@ const KIT_MAT = new THREE.MeshStandardMaterial({ color: 0x15151a, roughness: 0.3
 // when you get in, your kit goes on; when you get out, the car keeps it while you're near (and loses it when it goes back to the city)
 { let last = null; setInterval(() => { const d = GILL_CARS.driving; if (d !== last) { if (d) applyKit(d); last = d; } }, 300); }
 
-/* ---------- crashes ---------- */
-// Hitting someone at speed throws them: they fly with the car's push, tumble, land, lie a moment, then get up
-// shaken and walk on. The car shudders and loses speed, and a hard hit (a person, a car, a wall) dents its front.
-const KNOCKED = [];
+/* ---------- people and your car ----------
+   Nobody gets run over. Someone in the way of your car sees it coming and dives out of it with a roll and a shout
+   ("Haibo!"). Too late to dive, they spin round on the spot, shake a fist at you (and say so), and walk on unhurt.
+   Traffic does the same for you on foot: a car brakes hard and hoots. Rules (tweak here): DODGE. */
+const DODGE = { SEE: 0.95, SIDE: 1.3, TIME: 0.5, SPIN: 0.7, FIST: 1.4,
+  SHOUTS: ["Haibo!", "Eish!", "Yoh!", "Watch it!", "Hey!", "Slow down!", "Aowa!"], FISTS: ["Hey! Watch where you're going!", "Haibo! Slow down!", "Eish! Learn to drive!", "Yoh! My shoes!"] };
+const KNOCKED = [];   // people diving clear or spinning round, moved here until they walk on
+function shoutAt(a, text) {
+  // a word above their head, rising and fading
+  const cv = document.createElement("canvas"); cv.width = 512; cv.height = 128; const g = cv.getContext("2d");
+  g.font = "900 64px Inter, system-ui, sans-serif"; const w = Math.min(500, g.measureText(text).width + 56);
+  g.fillStyle = "rgba(15,12,26,.82)"; g.beginPath(); g.roundRect((512 - w) / 2, 14, w, 92, 46); g.fill();
+  g.fillStyle = "#ffffff"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, 256, 62);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, fog: false }));
+  sp.scale.set(2.6, 0.65, 1); sp.renderOrder = 9; scene.add(sp);
+  const t0 = performance.now(), go = () => { const k = (performance.now() - t0) / 1600;
+    if (k >= 1 || !a.root.parent) { scene.remove(sp); sp.material.dispose(); tex.dispose(); return; }
+    sp.position.set(a.pos.x, a.pos.y + 2.25 + k * 0.5, a.pos.z); sp.material.opacity = k < 0.75 ? 1 : 1 - (k - 0.75) / 0.25; requestAnimationFrame(go); };
+  go();
+  // and a voice: a quick rising call from where they stand
+  if (typeof callVoice === "function" && koda) { const d = Math.hypot(a.pos.x - koda.pos.x, a.pos.z - koda.pos.z), near = Math.max(0.15, 1 - d / 30), hi = 180 + Math.random() * 120;
+    callVoice({ dur: 0.28, type: "sawtooth", pitch: [hi, hi * 1.45, hi * 1.2], ft: "bandpass", fq: 900 + Math.random() * 300, q: 3, vol: 0.16, near }); }
+}
 function crashTick(dt) {
   const c = typeof GILL_CARS !== "undefined" && GILL_CARS.driving;
-  if (c && !c.kind.ride && Math.abs(CAR.v) > 3) {
-    const f = { x: Math.sin(c.yaw), z: Math.cos(c.yaw) }, half = c.kind.len / 2 + 0.3, wide = Math.max(1.0, c.kind.len * 0.21) + 0.35;
+  if (c && !c.kind.ride && Math.abs(CAR.v) > 2.5) {
+    const sp = Math.abs(CAR.v), dir = Math.sign(CAR.v) || 1, f = { x: Math.sin(c.yaw) * dir, z: Math.cos(c.yaw) * dir }, half = c.kind.len / 2 + 0.3, wide = Math.max(1.0, c.kind.len * 0.21) + 0.35;
     for (const w of WALKERS) {
       if (w.knock || !w.a.root.visible) continue;
-      const dx = w.a.pos.x - c.g.position.x, dz = w.a.pos.z - c.g.position.z, along = dx * f.x + dz * f.z, side = -dx * f.z + dz * f.x;
-      if (Math.abs(along) > half || Math.abs(side) > wide) continue;
-      const sp = Math.abs(CAR.v), dir = Math.sign(CAR.v) || 1;
-      w.knock = { vx: f.x * sp * 0.85 * dir + (Math.random() - 0.5) * 2, vz: f.z * sp * 0.85 * dir + (Math.random() - 0.5) * 2, vy: 3 + sp * 0.18, spin: (Math.random() < 0.5 ? -1 : 1) * (5 + sp * 0.3), t: 0, down: false };
-      w.wait = 1e9; if (w.a.has && w.a.has("hurt")) w.a.play("hurt"); KNOCKED.push(w);
-      CAR.v *= 0.62; c.pitch -= 0.05; c.roll += (Math.random() - 0.5) * 0.08;
-      if (typeof sfxHit === "function") sfxHit(true);
-      dentCar(c, along > 0 ? 1 : -1, Math.min(1, sp / 25) * 0.5);
-      popText("OUCH");
+      const a = w.a, dx = a.pos.x - c.g.position.x, dz = a.pos.z - c.g.position.z, along = dx * f.x + dz * f.z, side = -dx * f.z + dz * f.x;
+      if (along < -half || Math.abs(side) > wide + 0.6) continue;
+      const hit = along < half, soon = !hit && (along - half) / sp < DODGE.SEE;
+      if (!hit && !soon) continue;
+      // which way out: away from the car's line, to whichever side is clear
+      let sd = Math.sign(side) || (Math.random() < 0.5 ? -1 : 1);
+      const need = wide + 0.7 - Math.abs(side), dist = Math.max(DODGE.SIDE, need), px = -f.z, pz = f.x;   // across the car's way
+      const clear = s2 => { const tx = a.pos.x + px * s2 * dist, tz = a.pos.z + pz * s2 * dist; return !blocked(tx, tz, 0.35, floorAt(tx, tz)); };
+      if (!clear(sd)) sd = clear(-sd) ? -sd : 0;
+      if (soon && sd) {   // seen in time: a dive and a roll clear of it
+        w.knock = { kind: "dive", t: 0, vx: px * sd * dist / DODGE.TIME, vz: pz * sd * dist / DODGE.TIME, from: a.pos.y };
+        a.face(Math.atan2(px * sd, pz * sd), 1); a.play(a.has && a.has("roll") ? "roll" : "run", { once: true });
+        shoutAt(a, DODGE.SHOUTS[Math.floor(Math.random() * DODGE.SHOUTS.length)]);
+      } else {   // too late: spun round where they stand, pushed just clear, then a fist shaken at you
+        w.knock = { kind: "spin", t: 0, vx: px * (sd || 1) * 1.4 / DODGE.SPIN, vz: pz * (sd || 1) * 1.4 / DODGE.SPIN, yaw: a.root.rotation.y, from: a.pos.y };
+        if (a.has && a.has("hurt")) a.play("hurt", { once: true });
+        CAR.v *= 0.85; c.roll += (Math.random() - 0.5) * 0.04;
+        if (typeof sfxHit === "function") sfxHit(false);
+      }
+      w.wait = 1e9; KNOCKED.push(w);
     }
   }
   for (let i = KNOCKED.length - 1; i >= 0; i--) {
     const w = KNOCKED[i], K = w.knock, a = w.a; K.t += dt;
-    if (!K.down) {
-      K.vy -= 18 * dt; a.pos.x += K.vx * dt; a.pos.z += K.vz * dt; a.pos.y += K.vy * dt;
-      a.root.rotation.x += K.spin * dt;
-      const g = floorAt(a.pos.x, a.pos.z);
-      if (a.pos.y <= g && K.vy < 0) { if (Math.abs(K.vy) > 4) { K.vy *= -0.3; K.vx *= 0.5; K.vz *= 0.5; } else { a.pos.y = g; K.down = true; K.lie = 0; a.root.rotation.x = -Math.PI / 2; if (a.has && a.has("ko")) a.play("ko", { once: true }); } }
+    if (K.kind === "dive") {
+      if (K.t < DODGE.TIME) { const nx = a.pos.x + K.vx * dt, nz = a.pos.z + K.vz * dt; if (!blocked(nx, nz, 0.3, floorAt(nx, nz))) { a.pos.x = nx; a.pos.z = nz; }
+        a.pos.y = floorAt(a.pos.x, a.pos.z) + Math.sin(Math.PI * K.t / DODGE.TIME) * 0.35; }
+      else if (K.t < DODGE.TIME + 0.6) { a.pos.y = floorAt(a.pos.x, a.pos.z); a.play("idle"); }
+      else { w.knock = null; w.wait = 0; w.rejoin = 1; KNOCKED.splice(i, 1); }
     } else {
-      // sliding to a stop on the ground, then lying still, then up again
-      K.vx *= Math.max(0, 1 - dt * 4); K.vz *= Math.max(0, 1 - dt * 4); a.pos.x += K.vx * dt; a.pos.z += K.vz * dt; a.pos.y = floorAt(a.pos.x, a.pos.z);
-      K.lie += dt;
-      if (K.lie > 3.2) {
-        a.root.rotation.x = 0; a.play("idle"); w.knock = null; KNOCKED.splice(i, 1);
-        const s = pavementNear(a.pos.x, a.pos.z, 0, 25); if (s) seatWalker(w, s); w.wait = 1.5;
-      }
+      if (K.t < DODGE.SPIN) { const k = K.t / DODGE.SPIN, nx = a.pos.x + K.vx * dt, nz = a.pos.z + K.vz * dt; if (!blocked(nx, nz, 0.3, floorAt(nx, nz))) { a.pos.x = nx; a.pos.z = nz; }
+        a.root.rotation.y = K.yaw + k * Math.PI * 2; a.pos.y = floorAt(a.pos.x, a.pos.z) + Math.sin(Math.PI * k) * 0.25; }
+      else if (!K.fist) { K.fist = true; a.pos.y = floorAt(a.pos.x, a.pos.z); a.root.rotation.y = K.yaw;
+        const cc = typeof GILL_CARS !== "undefined" && GILL_CARS.driving; if (cc) a.face(Math.atan2(cc.g.position.x - a.pos.x, cc.g.position.z - a.pos.z), 1);
+        a.play(a.has && a.has("talk") ? "talk" : "idle"); shoutAt(a, DODGE.FISTS[Math.floor(Math.random() * DODGE.FISTS.length)]); }
+      else if (K.t > DODGE.SPIN + DODGE.FIST) { a.play("idle"); w.knock = null; w.wait = 0; w.rejoin = 1; KNOCKED.splice(i, 1); }
     }
     a.update(dt);
   }
@@ -19615,6 +19678,15 @@ const streetOf = h => h.town + "|" + String(h.address || "").replace(/^\d+[a-z]?
   const _um = ggUnmake;
   ggUnmake = function (h) { h.shown = undefined; h.batch = null; return _um.apply(this, arguments); };
 }
+// Teach the graphics card a set of things before they're drawn, without holding up the frame where it can help it.
+// (three's own compileAsync trips over a material it skipped and then never finishes, so the waiting is done here:
+// each new program is asked whether it's ready, and one that never got made counts as ready.)
+function learnAsync(obj) {
+  return new Promise(res => { let mats; try { mats = renderer.compile(obj, camera, scene); } catch (e) { return res(); }
+    const poll = () => { for (const m of mats) { const pr = renderer.properties.get(m).currentProgram; if (!pr || !pr.isReady || pr.isReady()) mats.delete(m); }
+      if (mats.size) setTimeout(poll, 16); else res(); };
+    poll(); });
+}
 function cityReveal(batch) {
   // Every street fades in over its pictures. Both ways its buildings are drawn (see-through as they arrive, solid for
   // good) are learned by the graphics card before it's shown, so the end of the fade costs nothing.
@@ -19637,7 +19709,9 @@ function cityReveal(batch) {
   // only the street's own buildings are learned (lit as the city is), not the whole scene again, and in the
   // background on every device, so a street arriving never stops the frame
   const own = new THREE.Object3D(); own.children = batch.ready.filter(h => h.made && h.made.mesh).map(h => h.made.mesh);
-  const learn = () => renderer.compileAsync(own, camera, scene);
+  // (three's own wait trips over a material it skipped, so the waiting is done here: each new program is asked
+  // whether it's ready, and one that never got made counts as ready)
+  const learn = () => learnAsync(own);
   try { learn().then(() => { if (!fade || done) return go();
       prep(); if (done) return;
       // the see-through form too, before it is shown
@@ -19646,15 +19720,18 @@ function cityReveal(batch) {
 // ANYTHING NEW, LEARNED BEFORE IT IS DRAWN. A street warms itself up as it arrives, but a car, a person, the
 // weather or the inside of a room can still bring a material the graphics card has never seen, and the first
 // frame it is drawn stops dead. Every few seconds of play, whatever is in the scene that the card has not
-// learned yet is learned in the background. Everything it already knows is skipped, so this costs a walk of
-// the scene and nothing more.
+// learned yet is learned in the background. Only things carrying a material it hasn't been shown are handed to the
+// card (the whole city each time held a frame up for a tenth of a second, every four seconds).
 if (GG && typeof renderer !== "undefined" && renderer.compileAsync) {
-  let warming = false, wasPlay = false;
+  let warming = false, wasPlay = false; const known = new WeakSet();
   const warmNow = () => {
     if (warming || document.hidden) return;
+    const fresh = []; scene.traverse(o => { if (!o.material) return; let nw = false; for (const m of [].concat(o.material)) if (m && !known.has(m)) { known.add(m); nw = true; } if (nw) fresh.push(o); });
+    if (!fresh.length) return;
     warming = true;
     const done = () => { warming = false; };
-    try { renderer.compileAsync(scene, camera).then(done, done); } catch (e) { done(); }
+    const box = new THREE.Object3D(); box.children = fresh;   // just these, lit as the city is (nothing is moved)
+    try { learnAsync(box).then(done, done); } catch (e) { done(); }
   };
   setInterval(() => { if (state === "play") warmNow(); }, 4000);
   // the moment play starts is the moment most of it arrives, and waiting four seconds for the first sweep
