@@ -210,3 +210,5 @@ export default function AdminCreatorIdeas() {
     </div>
   );
 }
+
+export { NewIdea };
