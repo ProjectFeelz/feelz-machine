@@ -1,7 +1,7 @@
 # FM Studio Helper 2 (plugin host). Built on Windows by
 # .github/workflows/build-fm-studio-helper.yml; you never need to build it yourself.
 cmake_minimum_required(VERSION 3.22)
-project(FMStudioHelper VERSION 2.2.1)
+project(FMStudioHelper VERSION 2.2.2)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -13,7 +13,7 @@ juce_add_gui_app(FMStudioHelper
     COMPANY_NAME "Project Feelz"
     ICON_BIG ${CMAKE_CURRENT_SOURCE_DIR}/helper-1024.png
     ICON_SMALL ${CMAKE_CURRENT_SOURCE_DIR}/helper-256.png
-    VERSION 2.2.1)
+    VERSION 2.2.2)
 
 target_sources(FMStudioHelper PRIVATE Main.cpp)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/JuceHeader.h "#pragma once\n#include <juce_core/juce_core.h>\n#include <juce_events/juce_events.h>\n#include <juce_data_structures/juce_data_structures.h>\n#include <juce_graphics/juce_graphics.h>\n#include <juce_gui_basics/juce_gui_basics.h>\n#include <juce_audio_basics/juce_audio_basics.h>\n#include <juce_audio_processors/juce_audio_processors.h>\n")

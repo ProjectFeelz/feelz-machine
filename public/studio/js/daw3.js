@@ -997,6 +997,8 @@ function wireSpeed() {
    WIRING
 ============================================================ */
 function wireDaw3() {
+  try { wireDockResize(); } catch (e) { console.warn('[dock resize]', e); }
+  try { wireFxSlots(); } catch (e) { console.warn('[fx slots]', e); }
   const css = document.createElement('style');
   css.textContent =
     '.d3-ctx{display:flex;align-items:center;gap:6px;padding:4px 10px;min-height:30px;border-top:1px solid var(--border);background:linear-gradient(180deg,var(--bg-surface),var(--bg-panel));overflow-x:auto;scrollbar-width:none;white-space:nowrap}.d3-ctx:empty{display:none}' +
@@ -1094,4 +1096,140 @@ function wireDaw3() {
   }, 6000);
 
   if (project) { project.tracks.forEach(t => D3.seen.add(t.id)); D3.boot = project; d3Tools(); }
+}
+
+// ── Dock resize: every panel, visible grip, drag from the tab bar ──────
+function d3DockResize(el, ev) {
+  if (isMobile()) return;
+  ev.preventDefault(); document.body.classList.add('resizing');
+  const sy = ev.clientY, h0 = el.getBoundingClientRect().height, tab = currentDock();
+  const mv = e2 => { setLayoutVar('--dock-h', clamp(h0 + (sy - e2.clientY), 180, window.innerHeight - 140)); if (tab && tab.id === 'roll') renderPianoRoll(); if (tab && tab.id === 'chop' && typeof drawChop === 'function' && chop.buf) drawChop(); };
+  const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); document.body.classList.remove('resizing'); try { localStorage.setItem('fm-dock-h', String(Math.round(el.getBoundingClientRect().height))); } catch (e) {} if (typeof drawWaves === 'function') drawWaves(); if (tab && tab.id === 'audio' && typeof renderAudioPanel === 'function') renderAudioPanel(); };
+  window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+}
+function wireDockResize() {
+  const css = document.createElement('style');
+  css.textContent = '.dock-rz{height:12px;top:-6px}.dock-rz::after{content:"";position:absolute;left:50%;top:4px;width:44px;height:4px;margin-left:-22px;border-radius:3px;background:rgba(138,168,44,.45)}.dock-rz:hover::after{background:#8AA82C}' +
+    '.dock-tabs{cursor:ns-resize}.dock-tabs .dock-tab{cursor:pointer}.float-panel.dock .fp-head,#channelRackPanel .fp-head,#rollPanel .fp-head,#audioPanel .fp-head,#padsPanel .fp-head,#chopPanel .fp-head,#mixerPanel .fp-head{cursor:ns-resize}';
+  document.head.appendChild(css);
+  const addHandles = () => DOCK_TABS.forEach(t => {
+    const el = $(t.el); if (!el || el.querySelector(':scope > .dock-rz')) return;
+    const h = document.createElement('div'); h.className = 'dock-rz'; h.title = 'Drag to make the panel taller or shorter'; el.appendChild(h);
+    h.addEventListener('pointerdown', ev => d3DockResize(el, ev));
+  });
+  addHandles(); setTimeout(addHandles, 1500);
+  // Empty space on the tab bar (or the panel's title row) drags too.
+  document.addEventListener('pointerdown', ev => {
+    if (ev.button !== 0) return;
+    const bar = ev.target.closest('.dock-tabs, .ttl, .fp-head'); if (!bar) return;
+    if (ev.target.closest('button, input, select, textarea, a, [data-act], [contenteditable]')) return;
+    const t = DOCK_TABS.find(x => { const el = $(x.el); return el && el.contains(bar); }); if (!t) return;
+    d3DockResize($(t.el), ev);
+  }, true);
+}
+
+// ── Mixer effect slots: replace, drag to reorder, drag to another channel to copy ──
+const FXS = { drag: null };
+function fxsCopyItem(it, done) {
+  const copy = JSON.parse(JSON.stringify(it)); copy.uid = uid('f');
+  const vst = String(it.plugin).startsWith('vst:');
+  if (vst) copy.params.__iid = uid('vi');
+  if (!vst || typeof VSTH === 'undefined' || !VSTH.up) return done(copy);
+  // Take the original's current settings, not the last 8 second snapshot.
+  const src = [...VSTH.slots.values()].find(x => x.params && x.params.__iid === it.params.__iid && x.slot);
+  if (!src) return done(copy);
+  vstCall({ op: 'getState', slot: src.slot }).then(r => { if (r && r.state) copy.params.__state = r.state; done(copy); }).catch(() => done(copy));
+}
+function fxsAfter(trs) {
+  trs.forEach(t => { t.fx = t.chain.length > 0; refreshStrip(t); });
+  renderMixer(); renderPlaylist(); markDirty();
+  if (typeof isOpenFx === 'function' && isOpenFx()) renderFxPanel();
+}
+function fxsMove(tr, from, to) {
+  if (from === to || from < 0 || to < 0 || from >= tr.chain.length) return;
+  commit(); const [it] = tr.chain.splice(from, 1); tr.chain.splice(Math.min(to, tr.chain.length), 0, it); fxsAfter([tr]);
+}
+function fxsCopyTo(srcTr, i, dstTr, at) {
+  const it = srcTr.chain[i]; if (!it || !dstTr || dstTr === srcTr) return;
+  fxsCopyItem(it, copy => {
+    commit(); dstTr.chain.splice(at == null ? dstTr.chain.length : at, 0, copy); fxsAfter([dstTr]);
+    const def = FMStudio.getPlugin(it.plugin); showToast('Copied ' + (def ? def.name : 'the effect') + ' to TRK ' + dstTr.num + ' with its settings');
+  });
+}
+function fxsReplace(tr, i, anchor) {
+  const before = tr.chain.length, old = tr.chain[i];
+  openEffectPicker(tr, anchor);
+  const pk = $('d2Picker'); if (!pk) return;
+  const ob = new MutationObserver(() => {
+    if (document.body.contains(pk)) return; ob.disconnect();
+    const swap = () => {
+      if (tr.chain.length !== before + 1 || tr.chain[i] !== old) return false;
+      const fresh = tr.chain.pop(); tr.chain.splice(i, 1, fresh);
+      if (typeof faceState !== 'undefined' && faceState.target && faceState.target.trackId === tr.id) faceState.target.index = i;
+      fxsAfter([tr]);
+      if (document.querySelector('#facePanel.open') && !String(fresh.plugin).startsWith('vst:')) openFace({ kind: 'fx', trackId: tr.id, index: i });
+      return true;
+    };
+    if (!swap()) setTimeout(swap, 0);
+  });
+  ob.observe(document.body, { childList: true });
+}
+function fxsMenu(tr, i, x, y, anchor) {
+  const it = tr.chain[i]; if (!it) return;
+  const others = project.tracks.concat(project.buses || []).filter(t => t !== tr && t.type !== 'master');
+  openCtxMenu(x, y, [
+    { label: 'Replace with...', run: () => fxsReplace(tr, i, anchor) },
+    { label: 'Open', run: () => anchor.querySelector('[data-open]') ? anchor.querySelector('[data-open]').click() : openFace({ kind: 'fx', trackId: tr.id, index: i }) },
+    { label: it.enabled === false ? 'Turn on' : 'Bypass', run: () => { commit(); it.enabled = it.enabled === false; fxsAfter([tr]); } },
+    { label: 'Move up', run: () => fxsMove(tr, i, i - 1) },
+    { label: 'Move down', run: () => fxsMove(tr, i, i + 1) },
+    { label: 'Duplicate', run: () => fxsCopyItem(it, c => { commit(); tr.chain.splice(i + 1, 0, c); fxsAfter([tr]); }) },
+    { label: 'Copy to channel...', run: () => openCtxMenu(x + 20, y, others.slice(0, 40).map(t => ({ label: t.num + ' ' + t.name, run: () => fxsCopyTo(tr, i, t) }))).classList.add('scroll') },
+    { sep: true },
+    { label: 'Remove', run: () => { commit(); tr.chain.splice(i, 1); fxsAfter([tr]); } },
+  ]);
+}
+function wireFxSlots() {
+  const css = document.createElement('style');
+  css.textContent = '.mx2-slot{cursor:grab;position:relative}.mx2-slot.fxs-drag{opacity:.4}.mx2-slot.fxs-before::before,.mx2-slot.fxs-after::after{content:"";position:absolute;left:2px;right:2px;height:3px;border-radius:2px;background:#8AA82C;box-shadow:0 0 6px #8AA82C}' +
+    '.mx2-slot.fxs-before::before{top:-3px}.mx2-slot.fxs-after::after{bottom:-3px}.mx2.fxs-target{outline:2px dashed #8AA82C;outline-offset:-3px}.fxs-ghost{position:fixed;z-index:9999;pointer-events:none;padding:4px 10px;border-radius:7px;background:#8AA82C;color:#0b0d11;font:700 11px Inter,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.5)}';
+  document.head.appendChild(css);
+  const stripTr = el => { const st = el && el.closest('.mx2[data-id]'); return st && st.dataset.id !== 'master' ? trackById(st.dataset.id) : null; };
+  const clear = () => document.querySelectorAll('.fxs-before,.fxs-after,.fxs-target,.fxs-drag').forEach(x => x.classList.remove('fxs-before', 'fxs-after', 'fxs-target', 'fxs-drag'));
+  // Right-click a slot
+  document.addEventListener('contextmenu', ev => {
+    const sl = ev.target.closest('.mx2-slot[data-slot]'), tr = sl && stripTr(sl); if (!tr) return;
+    ev.preventDefault(); ev.stopPropagation(); fxsMenu(tr, +sl.dataset.slot, ev.clientX, ev.clientY, sl);
+  }, true);
+  // Drag: up and down in the same strip moves it, onto another strip copies it
+  document.addEventListener('pointerdown', ev => {
+    if (ev.button !== 0 || isMobile()) return;
+    const sl = ev.target.closest('.mx2-slot[data-slot]'), tr = sl && stripTr(sl); if (!tr || ev.target.closest('button')) return;
+    const sx = ev.clientX, sy = ev.clientY, from = +sl.dataset.slot;
+    let ghost = null, drop = null;
+    const mv = e2 => {
+      if (!ghost) {
+        if (Math.hypot(e2.clientX - sx, e2.clientY - sy) < 6) return;
+        ghost = document.createElement('div'); ghost.className = 'fxs-ghost'; ghost.textContent = sl.textContent.replace('\u2715', '').trim(); document.body.appendChild(ghost); sl.classList.add('fxs-drag');
+      }
+      ghost.style.left = (e2.clientX + 12) + 'px'; ghost.style.top = (e2.clientY + 8) + 'px';
+      document.querySelectorAll('.fxs-before,.fxs-after,.fxs-target').forEach(x => x.classList.remove('fxs-before', 'fxs-after', 'fxs-target'));
+      const el = document.elementFromPoint(e2.clientX, e2.clientY), dt = stripTr(el); drop = null; if (!dt) return;
+      const target = el.closest('.mx2-slot[data-slot]');
+      let at = dt.chain.length;
+      if (target) { const r = target.getBoundingClientRect(), before = e2.clientY < r.top + r.height / 2; at = +target.dataset.slot + (before ? 0 : 1); target.classList.add(before ? 'fxs-before' : 'fxs-after'); }
+      if (dt !== tr) el.closest('.mx2').classList.add('fxs-target');
+      drop = { dt, at };
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
+      if (ghost) { ghost.remove(); clear(); FXS.justDragged = Date.now(); }
+      if (!ghost || !drop) return;
+      if (drop.dt === tr) fxsMove(tr, from, drop.at > from ? drop.at - 1 : drop.at);
+      else fxsCopyTo(tr, from, drop.dt, drop.at);
+    };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+  }, true);
+  // A drag must not also open the plugin
+  document.addEventListener('click', ev => { if (FXS.justDragged && Date.now() - FXS.justDragged < 300 && ev.target.closest('.mx2-slot')) { ev.stopPropagation(); ev.preventDefault(); } }, true);
 }

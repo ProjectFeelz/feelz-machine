@@ -62,12 +62,28 @@ function vstWant() {
 function vstStatus() { const el = $('vstFaceStatus'); if (el) el.textContent = VSTH.up ? 'Running in the FM Studio Helper' : 'Start the FM Studio Helper on this PC to hear this plugin'; }
 
 /* ---------- one running plugin ---------- */
+/* Where the song is at a given audio frame. */
+const VSTT = { t0: 0, bar0: 0 };
+function vstTransportAt(frame) {
+  const sr = live ? live.ctx.sampleRate : 48000, bpm = (project && project.bpm) || 120, barSec = 240 / bpm;
+  if (!state.isPlaying) return { playing: false, pos: Math.max(0, (state.cursorBar || 0) * barSec * sr), bpm };
+  return { playing: true, pos: Math.max(0, (VSTT.bar0 * barSec + (frame / sr - VSTT.t0)) * sr), bpm };
+}
+(function () {
+  const st = window.startTransport;
+  if (typeof st === 'function') window.startTransport = function (mode) { const r = st.apply(this, arguments); if (live) VSTT.t0 = live.ctx.currentTime + 0.06; VSTT.bar0 = mode === 'song' ? Math.min(state.cursorBar || 0, Math.max(0, songBars() - 1)) : 0; return r; };
+})();
 function vstSendBlock(s, m) {
   if (!VSTH.up || !s.slot || VSTH.ws.bufferedAmount > 1 << 20) return;
   s.frames.set(m.seq, m.frame);
   if (s.frames.size > 256) { const k = s.frames.keys().next().value; s.frames.delete(k); }
   const ch = m.ch, frames = m.frames, nm = m.midi.length;
-  const buf = new ArrayBuffer(24 + nm * 8 + ch * frames * 4), dv = new DataView(buf);
+  const audioEnd = 24 + nm * 8 + ch * frames * 4;
+  const buf = new ArrayBuffer(audioEnd + 24), dv = new DataView(buf);
+  // Song position for plugins that follow the timeline (WaveTune, tempo-synced delays): "FMTP" flags pos bpm
+  const tp = vstTransportAt(m.frame);
+  dv.setUint32(audioEnd, 0x50544d46, true); dv.setUint32(audioEnd + 4, tp.playing ? 1 : 0, true);
+  dv.setFloat64(audioEnd + 8, tp.pos, true); dv.setFloat64(audioEnd + 16, tp.bpm, true);
   dv.setUint32(0, 0x50534d46, true); // "FMSP"
   dv.setUint32(4, s.slot, true); dv.setUint32(8, m.seq, true); dv.setUint32(12, frames, true); dv.setUint32(16, ch, true); dv.setUint32(20, nm, true);
   m.midi.forEach((e, i) => { const o = 24 + i * 8; dv.setUint32(o, e[0], true); dv.setUint8(o + 4, e[1]); dv.setUint8(o + 5, e[2]); dv.setUint8(o + 6, e[3]); });

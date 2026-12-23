@@ -6,7 +6,7 @@
 #include <map>
 #include <atomic>
 
-static const char* kVersion = "2.2.1";
+static const char* kVersion = "2.2.2";
 static const int kPort = 47800;
 
 //==============================================================================
@@ -237,8 +237,41 @@ public:
     void closeButtonPressed() override { if (onClose) onClose(); else setVisible (false); }
 };
 
+// Gives plugins a running song position. Some (Waves among them) work harder or glitch without one.
+struct SlotPlayHead : public juce::AudioPlayHead
+{
+    juce::int64 pos = 0; double sr = 48000.0, bpm = 120.0; bool playing = true, fromStudio = false;
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo p;
+        p.setTimeInSamples (pos); p.setTimeInSeconds ((double) pos / sr); p.setBpm (bpm);
+        p.setTimeSignature (TimeSignature { 4, 4 });
+        p.setPpqPosition ((double) pos / sr * bpm / 60.0);
+        p.setIsPlaying (playing);
+        return p;
+    }
+};
+
+// Windows "Pro Audio" scheduling for the thread that runs plugin sound, as DAWs do.
+static void makeAudioThread()
+{
+    static thread_local bool done = false;
+    if (done) return;
+    done = true;
+   #if JUCE_WINDOWS
+    static juce::DynamicLibrary avrt;
+    if (avrt.getNativeHandle() != nullptr || avrt.open ("avrt.dll"))
+    {
+        using Fn = void* (__stdcall*) (const wchar_t*, unsigned long*);
+        if (auto f = (Fn) avrt.getFunction ("AvSetMmThreadCharacteristicsW")) { unsigned long idx = 0; f (L"Pro Audio", &idx); }
+    }
+   #endif
+}
+
 struct Slot
 {
+    SlotPlayHead playHead;
+    double slowMs = 0; int slowCount = 0; juce::uint32 slowLogged = 0;
     std::unique_ptr<juce::AudioPluginInstance> plugin;
     std::unique_ptr<PluginWindow> window;
     juce::AudioBuffer<float> buffer;
@@ -660,8 +693,22 @@ private:
         auto layout = inst->getBusesLayout();
         if (layout.outputBuses.size() > 0) layout.outputBuses.getReference (0) = juce::AudioChannelSet::stereo();
         if (layout.inputBuses.size() > 0) layout.inputBuses.getReference (0) = slot->instrument ? juce::AudioChannelSet::disabled() : juce::AudioChannelSet::stereo();
-        if (! inst->setBusesLayout (layout)) { /* keep the plugin's own layout */ }
+        if (! inst->setBusesLayout (layout) && ! slot->instrument)
+        {
+            // Mono plugins (WaveTune Mono and the like): mono in with stereo out, else mono in and out.
+            auto mono = inst->getBusesLayout();
+            if (mono.inputBuses.size() > 0) mono.inputBuses.getReference (0) = juce::AudioChannelSet::mono();
+            if (mono.outputBuses.size() > 0) mono.outputBuses.getReference (0) = juce::AudioChannelSet::stereo();
+            if (! inst->setBusesLayout (mono))
+            {
+                if (mono.outputBuses.size() > 0) mono.outputBuses.getReference (0) = juce::AudioChannelSet::mono();
+                inst->setBusesLayout (mono);
+            }
+        }
         inst->setPlayConfigDetails (inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels(), sr, bs);
+        slot->playHead.sr = sr;
+        inst->setPlayHead (&slot->playHead);
+        inst->setNonRealtime (false);
         inst->prepareToPlay (sr, bs);
         slot->plugin = std::move (inst);
         int id = nextSlot++;
@@ -695,6 +742,8 @@ private:
     // Binary audio block: "FMSP" slot seq frames inCh nMidi, midi[nMidi] {u32 offset, u8 status, u8 d1, u8 d2, u8 pad}, float32 planar input
     void handleBinary (const juce::MemoryBlock& m)
     {
+        juce::ScopedNoDenormals noDenormals;
+        makeAudioThread();
         auto* d = (const uint8_t*) m.getData(); size_t n = m.getSize();
         if (n < 24 || memcmp (d, "FMSP", 4) != 0) return;
         auto u32 = [&] (size_t at) { uint32_t v; memcpy (&v, d + at, 4); return v; };
@@ -702,6 +751,11 @@ private:
         if (frames <= 0 || frames > 8192 || inCh < 0 || inCh > 8 || nMidi < 0 || nMidi > 4096) return;
         size_t midiAt = 24, audioAt = midiAt + (size_t) nMidi * 8;
         if (n < audioAt + (size_t) inCh * frames * 4) return;
+        // Optional song position after the audio: "FMTP" flags f64 pos f64 bpm
+        const size_t audioEnd = audioAt + (size_t) inCh * frames * 4;
+        bool hasTp = n >= audioEnd + 24 && memcmp (d + audioEnd, "FMTP", 4) == 0;
+        uint32_t tpFlags = 0; double tpPos = 0, tpBpm = 120;
+        if (hasTp) { memcpy (&tpFlags, d + audioEnd + 4, 4); memcpy (&tpPos, d + audioEnd + 8, 8); memcpy (&tpBpm, d + audioEnd + 16, 8); }
         auto it = slots.find (slotId);
         int outCh = 2;
         juce::MemoryBlock out (24 + (size_t) outCh * frames * 4, true);
@@ -719,6 +773,12 @@ private:
             for (int c = 0; c < juce::jmin (inCh, s.plugin->getTotalNumInputChannels()); ++c)
                 memcpy (s.buffer.getWritePointer (c), d + audioAt + (size_t) c * frames * 4, (size_t) frames * 4);
             if (inCh == 1 && s.plugin->getTotalNumInputChannels() > 1) s.buffer.copyFrom (1, 0, s.buffer, 0, 0, frames);
+            // A one-input plugin hears both sides, not only the left.
+            if (inCh >= 2 && s.plugin->getTotalNumInputChannels() == 1)
+            {
+                auto* l = s.buffer.getWritePointer (0); auto* r = (const float*) (d + audioAt + (size_t) frames * 4);
+                for (int i = 0; i < frames; ++i) { float rv; memcpy (&rv, r + i, 4); l[i] = 0.5f * (l[i] + rv); }
+            }
             s.midi.clear();
             for (int i = 0; i < nMidi; ++i)
             {
@@ -729,7 +789,19 @@ private:
                 s.midi.addEvent (bytes, len, (int) juce::jmin<uint32_t> (off, (uint32_t) frames - 1));
             }
             if (s.plugin->getPlayHead() == nullptr) {}
+            if (hasTp) { s.playHead.fromStudio = true; s.playHead.playing = (tpFlags & 1) != 0; s.playHead.pos = (juce::int64) tpPos; if (tpBpm > 20 && tpBpm < 999) s.playHead.bpm = tpBpm; }
+            const double t0 = juce::Time::getMillisecondCounterHiRes();
             s.plugin->processBlock (s.buffer, s.midi);
+            if (! s.playHead.fromStudio) s.playHead.pos += frames;
+            // Tell the log when a plugin needs more time than the sound it makes.
+            const double took = juce::Time::getMillisecondCounterHiRes() - t0, budget = 1000.0 * frames / juce::jmax (1.0, sampleRate);
+            if (took > budget * 0.8) { ++s.slowCount; s.slowMs = juce::jmax (s.slowMs, took); }
+            auto nowMs = juce::Time::getMillisecondCounter();
+            if (s.slowCount > 0 && nowMs - s.slowLogged > 5000)
+            {
+                Log::get().add (s.plugin->getName() + " is heavy: " + juce::String (s.slowMs, 1) + " ms for " + juce::String (budget, 1) + " ms of sound (" + juce::String (s.slowCount) + " times)");
+                s.slowLogged = nowMs; s.slowCount = 0; s.slowMs = 0;
+            }
             for (int c = 0; c < outCh; ++c)
             {
                 int src = juce::jmin (c, s.plugin->getTotalNumOutputChannels() - 1);
@@ -770,7 +842,7 @@ public:
             if (c == nullptr) { if (threadShouldExit()) return; continue; }
             auto* conn = new Connection (std::move (c));
             { const juce::ScopedLock sl (lock); for (int i = conns.size(); --i >= 0;) if (! conns[i]->isThreadRunning()) conns.remove (i); conns.add (conn); }
-            conn->startThread();
+            conn->startThread (juce::Thread::Priority::highest);
         }
     }
     juce::StreamingSocket listener;

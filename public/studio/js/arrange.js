@@ -128,7 +128,7 @@ function wireClipExtras(el, tr) {
   el.addEventListener('dblclick', ev => {
     if (ev.target.closest('[data-act]')) return;
     const c = tr.clips[ci]; if (!c) return;
-    if (c.kind === 'audio') openChopper(tr.id, ci);
+    if (c.kind === 'audio') { state.selClip = { trackId: tr.id, index: ci }; if (typeof AP !== 'undefined') { AP.trackId = tr.id; AP.start = c.start; } if (typeof showDock === 'function' && typeof DOCK_TABS !== 'undefined' && DOCK_TABS.some(t => t.id === 'audio')) showDock('audio', tr.id); else openChopper(tr.id, ci); }
     else if (tr.type === 'synth') { if (typeof showDock === 'function') showDock('roll', tr.id); else openPianoRoll(tr.id); }
     else { state.selected = tr.id; if (typeof showDock === 'function') showDock('rack'); else setRackOpen(true); renderChannelRack(); }
   });
