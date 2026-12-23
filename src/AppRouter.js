@@ -44,6 +44,7 @@ const SplitsPage = React.lazy(() => import('./pages/SplitsPage'));
 const AdminAppUsage = React.lazy(() => import('./pages/AdminAppUsage'));
 const GamesPage = React.lazy(() => import('./pages/GamesPage'));
 const AppsPage = React.lazy(() => import('./pages/AppsPage'));
+const ComingSoonPage = React.lazy(() => import('./pages/ComingSoonPage'));
 const LoginPage = React.lazy(() => import('./pages/LoginPage'));
 const ResetPasswordPage = React.lazy(() => import('./pages/ResetPasswordPage'));
 const LibraryPage = React.lazy(() => import('./pages/LibraryPage'));
@@ -799,6 +800,8 @@ export default function AppRouter() {
                 <Route path="/splits" element={<SplitsPage />} />
                 <Route path="/games" element={<GamesPage />} />
                 <Route path="/apps" element={<AppsPage />} />
+                <Route path="/studio-soon" element={<ComingSoonPage app="studio" />} />
+                <Route path="/retail-soon" element={<ComingSoonPage app="retail" />} />
                 <Route path="/admin/app-usage" element={<RequireAdmin><AdminAppUsage /></RequireAdmin>} />
                 <Route path="/admin/home-hero" element={<RequireAdmin><AdminHomeHero /></RequireAdmin>} />
                 <Route path="/admin/news" element={<RequireAdmin><AdminNews /></RequireAdmin>} />

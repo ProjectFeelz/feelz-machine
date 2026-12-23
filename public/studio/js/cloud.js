@@ -577,6 +577,37 @@ async function tryBuild(id) {
   if (ok) { openFolders.add('Stream Drops'); renderSamples(); }
 }
 
+/* Before launch: Coming soon, with the waiting list (join_app_waitlist).
+   Early-access accounts sign in from the quiet link underneath. */
+function showComingSoon(msg, link) {
+  const form = $('fmGateForm'), input = $('fmGateEmail'), btn = $('fmGateBtn'), done = $('fmGateDone');
+  $('fmGateSoon').hidden = false;
+  msg.textContent = 'A free DAW in your browser. Make beats, record and release on Feelz Machine. Get an email on launch day.';
+  let joined = false;
+  try { joined = !!localStorage.getItem('fm-studio-waitlist'); } catch (e) {}
+  if (joined) { done.hidden = false; msg.hidden = true; }
+  else {
+    form.hidden = false;
+    if (fmDb) fmDb.auth.getSession().then(({ data }) => { const em = data && data.session && data.session.user && data.session.user.email; if (em && !input.value) input.value = em; }).catch(() => {});
+    form.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      btn.disabled = true; btn.textContent = '...';
+      const src = (new URLSearchParams(location.search).get('ref') || 'studio').replace(/[^a-z0-9_-]/gi, '').slice(0, 30);
+      const { error } = fmDb ? await fmDb.rpc('join_app_waitlist', { p_app: 'studio', p_email: input.value, p_source: src === 'studio' ? 'studio' : 'studio_' + src }) : { error: { message: 'offline' } };
+      btn.disabled = false; btn.textContent = 'Notify me';
+      if (error) { msg.textContent = /valid email/i.test(error.message) ? 'Enter a valid email address.' : 'That did not go through. Try again in a moment.'; return; }
+      try { localStorage.setItem('fm-studio-waitlist', '1'); } catch (e) {}
+      form.hidden = true; msg.hidden = true; done.hidden = false;
+    });
+  }
+  link.hidden = false; link.className = 'fm-gate-quiet';
+  if (state.access.signed_in) { link.textContent = 'Back to Feelz Machine'; link.href = '/'; }
+  else {
+    link.textContent = 'Have early access? Sign in'; link.href = FM_CONFIG.loginUrl;
+    link.addEventListener('click', ev => { ev.preventDefault(); signInPopup(() => location.reload()); });
+  }
+}
+
 /* ============================================================
    START-UP
 ============================================================ */
@@ -603,14 +634,7 @@ async function tryBuild(id) {
     link.hidden = false; link.textContent = 'Back to Feelz Machine'; link.href = '/';
     return;
   }
-  if (!state.access.open) {
-    msg.textContent = state.access.signed_in
-      ? 'FM Studio is in private preview and opens to everyone at launch.'
-      : 'FM Studio is in private preview. Sign in to Feelz Machine in this browser, then reload this page.';
-    link.hidden = false; link.textContent = state.access.signed_in ? 'Back to Feelz Machine' : 'Sign in to Feelz Machine'; link.href = state.access.signed_in ? '/' : FM_CONFIG.loginUrl;
-    if (!state.access.signed_in) link.addEventListener('click', ev => { ev.preventDefault(); signInPopup(() => location.reload()); });
-    return;
-  }
+  if (!state.access.open) { showComingSoon(msg, link); return; }
   document.documentElement.classList.remove('fm-locked');
   applyAccessUI();
   loadMySounds();

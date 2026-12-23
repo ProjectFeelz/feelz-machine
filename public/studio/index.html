@@ -18,8 +18,15 @@
 </head>
 <body>
   <div class="fm-gate" id="fmGate">
+    <img src="/studio-icon-192.png" alt="" width="72" height="72" style="border-radius:20px" />
     <h1>FM STUDIO</h1>
+    <span class="fm-gate-pill" id="fmGateSoon" hidden>Coming soon · Mon 4 January</span>
     <p id="fmGateMsg">Checking access...</p>
+    <form id="fmGateForm" class="fm-gate-form" hidden>
+      <input id="fmGateEmail" type="email" required placeholder="you@email.com" autocomplete="email" />
+      <button type="submit" id="fmGateBtn">Notify me</button>
+    </form>
+    <p id="fmGateDone" class="fm-gate-done" hidden>You are on the list. We will email you the moment FM Studio opens.</p>
     <a id="fmGateLink" href="/" hidden>Go to Feelz Machine</a>
   </div>
 

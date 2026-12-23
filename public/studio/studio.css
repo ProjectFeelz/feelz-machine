@@ -5,6 +5,14 @@
     .fm-gate h1 { font-size: 20px; font-weight: 800; letter-spacing: 0.04em; }
     .fm-gate p { font-size: 13px; color: #94A3B8; max-width: 360px; line-height: 1.6; }
     .fm-gate a { color: #0E1115; background: #8AA82C; font-weight: 800; font-size: 12px; padding: 9px 16px; border-radius: 8px; text-decoration: none; }
+    .fm-gate-pill { background: #8AA82C; color: #0E1115; font-size: 11px; font-weight: 800; padding: 4px 12px; border-radius: 999px; }
+    .fm-gate-form { display: flex; gap: 8px; width: 100%; max-width: 360px; }
+    .fm-gate-form[hidden], .fm-gate-pill[hidden], .fm-gate-done[hidden] { display: none; }
+    .fm-gate-form input { flex: 1; min-width: 0; background: #161A20; border: 1px solid #2A303A; color: #F1F5F9; border-radius: 8px; padding: 10px 12px; font: inherit; font-size: 13px; }
+    .fm-gate-form button { background: #8AA82C; color: #0E1115; border: 0; border-radius: 8px; padding: 10px 16px; font: inherit; font-size: 12px; font-weight: 800; cursor: pointer; }
+    .fm-gate-form button:disabled { opacity: .6; }
+    .fm-gate p.fm-gate-done { color: #B5D14A; font-weight: 600; }
+    .fm-gate a.fm-gate-quiet { background: none; color: #94A3B8; font-weight: 600; text-decoration: underline; }
     /* ============================================================
        DESIGN TOKENS (Dark charcoal default / light toggle)
     ============================================================ */

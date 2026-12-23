@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Home, Search, Library, Sparkles, Plus, Gamepad2, SlidersHorizontal } from 'lucide-react';
+import { Home, Search, Library, Sparkles, Plus, SlidersHorizontal } from 'lucide-react';
 import useStudioAccess, { STUDIO_URL } from '../../hooks/useStudioAccess';
 import { useAuth } from '../../contexts/AuthContext';
 import { useHaptics } from '../../hooks/useHaptics';
@@ -35,7 +35,8 @@ export default function MobileNav({ onOpenCreateMenu }) {
     tap();
     if (path === '/library' && !user) { navigate('/login'); return; }
     // FM Studio is its own app outside the React router, so it opens with a full page load.
-    if (path === STUDIO_URL) { window.location.assign(STUDIO_URL); return; }
+    // Before launch, anyone it is not open to yet gets the Coming soon page.
+    if (path === STUDIO_URL) { if (studioOpen) window.location.assign(STUDIO_URL); else navigate('/studio-soon'); return; }
     navigate(path);
   };
 
@@ -49,12 +50,10 @@ export default function MobileNav({ onOpenCreateMenu }) {
     // listeners see different menus (handled at render time below)
     { special: 'plus', tourKey: 'nav-create' },
     { path: '/library',      icon: Library,         label: 'Library',   tourKey: 'nav-library'  },
-    // FM Studio takes the fifth spot for anyone it is open to (admins until
-    // launch, everyone after). Games is in the create menu behind the plus for
-    // everyone, and keeps this spot for people FM Studio is not open to yet.
-    studioOpen
-      ? { path: STUDIO_URL, icon: SlidersHorizontal, label: 'Studio', tourKey: 'nav-studio' }
-      : { path: '/games', icon: Gamepad2, label: 'Games', tourKey: 'nav-games' },
+    // FM Studio takes the fifth spot for everyone. Before launch it opens the
+    // Coming soon page for anyone it is not open to yet. Games is in the
+    // create menu behind the plus.
+    { path: STUDIO_URL, icon: SlidersHorizontal, label: 'Studio', tourKey: 'nav-studio' },
   ];
 
   return (
@@ -87,7 +86,8 @@ export default function MobileNav({ onOpenCreateMenu }) {
           const { path, icon: Icon, label, tourKey } = item;
           const isActive = location.pathname === path ||
             (path !== '/' && location.pathname.startsWith(path)) ||
-            (path === '/' && location.pathname === '/for-you');
+            (path === '/' && location.pathname === '/for-you') ||
+            (path === STUDIO_URL && location.pathname === '/studio-soon');
           return (
             <button
               key={path}
@@ -110,4 +110,4 @@ export default function MobileNav({ onOpenCreateMenu }) {
       </div>
     </nav>
   );
-}
+}

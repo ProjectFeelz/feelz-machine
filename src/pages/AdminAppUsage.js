@@ -23,7 +23,7 @@
 import React from 'react';
 import { Helmet } from 'react-helmet-async';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Loader, Eye, MousePointerClick, TrendingDown, Clock } from 'lucide-react';
+import { ArrowLeft, Loader, Eye, MousePointerClick, TrendingDown, Clock, Gamepad2, SlidersHorizontal } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../supabaseClient';
 import { screen } from '../utils/track';
@@ -121,6 +121,8 @@ export default function AdminAppUsage() {
   const [screens, setScreens] = React.useState([]);
   const [taps, setTaps] = React.useState([]);
   const [funnels, setFunnels] = React.useState({});
+  const [games, setGames] = React.useState(null);
+  const [waitlist, setWaitlist] = React.useState(null);
 
   React.useEffect(() => screen('admin_app_usage'), []);
 
@@ -136,6 +138,15 @@ export default function AdminAppUsage() {
       if (dead) return;
       setScreens(s.data || []);
       setTaps(t.data || []);
+
+      // Games and the FM Studio waiting list: shown when their reports answer.
+      const [g, w] = await Promise.all([
+        supabase.rpc('admin_games_report', { p_days: Math.max(days, 7) }),
+        supabase.rpc('app_waitlist_stats'),
+      ]);
+      if (dead) return;
+      setGames(g.error ? null : g.data);
+      setWaitlist(w.error ? null : (w.data || []));
 
       const f = {};
       for (const fn of FUNNELS) {
@@ -295,6 +306,71 @@ export default function AdminAppUsage() {
                 })}
               </div>
             </Card>
+
+
+            {games && (
+              <Card title="Feelz Games" icon={Gamepad2}
+                blurb={`Last ${Math.max(days, 7)} days. Feelz Run and G.I.L.L., and how people reach the Games page.`}>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 mb-4">
+                  {[
+                    ['Games page opened', games.page_opens, `${games.from_pjf} from Plugin Gallery`],
+                    ['Signed-in visitors', games.signed_in, 'opened the Games page'],
+                    ['Feelz Run runs', games.run_runs, `${games.run_players} players · ${games.run_players_all} ever`],
+                    ['G.I.L.L. players', games.gill_people, `${games.gill_saves} saved games`],
+                  ].map(([k, v, sub]) => (
+                    <div key={k} className="rounded-xl bg-white/[0.04] p-3">
+                      <p className="text-2xl font-black text-white tabular-nums">{Number(v || 0).toLocaleString()}</p>
+                      <p className="text-[11px] font-semibold text-white/70 mt-0.5">{k}</p>
+                      <p className="text-[10px] text-white/35">{sub}</p>
+                    </div>
+                  ))}
+                </div>
+                {Array.isArray(games.by_day) && games.by_day.length > 1 && (() => {
+                  const top = Math.max(1, ...games.by_day.map(d => Number(d.opens) + Number(d.runs) + Number(d.gill)));
+                  return (
+                    <div>
+                      <div className="flex items-end gap-[2px] h-20">
+                        {games.by_day.map(d => (
+                          <div key={d.d} className="flex-1 h-full flex flex-col justify-end min-w-0" title={`${d.d}: ${d.opens} page opens, ${d.runs} runs, ${d.gill} G.I.L.L. players`}>
+                            <div className="bg-lime-400/40" style={{ height: `${(Number(d.gill) / top) * 100}%` }} />
+                            <div className="bg-amber-400/80" style={{ height: `${(Number(d.runs) / top) * 100}%` }} />
+                            <div className="bg-white/25 rounded-t-sm" style={{ height: `${(Number(d.opens) / top) * 100}%` }} />
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap gap-3 mt-2 text-[10px] text-white/45">
+                        <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-sm bg-white/25" />Page opens</span>
+                        <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-sm bg-amber-400/80" />Feelz Run runs</span>
+                        <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-sm bg-lime-400/40" />G.I.L.L. players</span>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </Card>
+            )}
+
+            {waitlist && (
+              <Card title="Waiting lists" icon={SlidersHorizontal}
+                blurb="People to email when each app opens. FM Studio opens Mon 4 January 2027.">
+                <div className="space-y-5">
+                  {[['studio', 'FM Studio'], ['retail', 'Feelz Retail']].map(([key, label]) => {
+                    const w = waitlist.find(r => r.app === key) || { total: 0, last_7_days: 0, by_source: {} };
+                    return (
+                      <div key={key}>
+                        <p className="text-sm font-semibold text-white mb-1.5">{label}</p>
+                        <div className="flex items-end gap-6 mb-2">
+                          <div><p className="text-3xl font-black tabular-nums">{Number(w.total || 0).toLocaleString()}</p><p className="text-[11px] text-white/45">on the list</p></div>
+                          <div><p className="text-xl font-bold tabular-nums text-lime-400">+{Number(w.last_7_days || 0)}</p><p className="text-[11px] text-white/45">this week</p></div>
+                        </div>
+                        {Object.entries(w.by_source || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => (
+                          <Bar key={k} label={k} value={Number(v)} max={Math.max(1, Number(w.total))} right={`${v}`} />
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+              </Card>
+            )}
 
             <p className="text-[11px] text-white/25 leading-relaxed">
               Rows older than 90 days are deleted automatically. Nobody who has turned tracking
