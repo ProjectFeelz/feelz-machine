@@ -11375,6 +11375,18 @@ scene.add(grassWild, grassTiles);
 let grassTileKey = "", grassAt = null, GREENS = null;
 // A dense meadow round wherever you are, on the green places only: the tufts are laid out on a
 // fixed grid with a little jitter, so they stay put as you walk and the field moves with you.
+// Where grass must not grow even off the road: the marked parking bays (the tar under a parked car)
+const NO_GRASS = { n: -1, grid: new Map() };
+function noGrassAt(x, z) {
+  if (typeof STREET_PROPS === "undefined") return false;
+  if (STREET_PROPS.length !== NO_GRASS.n) { NO_GRASS.n = STREET_PROPS.length; NO_GRASS.grid.clear();
+    for (const sp of STREET_PROPS) { if (sp.name !== "parkbay" || sp.gone) continue; const k = Math.floor(sp.x / 10) + "," + Math.floor(sp.z / 10); const l = NO_GRASS.grid.get(k); if (l) l.push(sp); else NO_GRASS.grid.set(k, [sp]); } }
+  const i = Math.floor(x / 10), j = Math.floor(z / 10);
+  for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) { const l = NO_GRASS.grid.get(a + "," + b); if (!l) continue;
+    for (const sp of l) { const c = Math.cos(sp.yaw || 0), s2 = Math.sin(sp.yaw || 0), dx = x - sp.x, dz = z - sp.z, u = dx * c - dz * s2, v = dx * s2 + dz * c;
+      if (Math.abs(u) < (sp.w || 2.6) / 2 + 0.4 && Math.abs(v) < (sp.d || 5.4) / 2 + 0.4) return true; } }
+  return false;
+}
 function plantGrass() {
   const REALS = window.GILL_REAL || {};
   if (!GREENS) {
@@ -11399,7 +11411,7 @@ function plantGrass() {
     const hsh = Math.sin(gx * 127.1 + gz * 311.7) * 43758.5453, f = hsh - Math.floor(hsh), f2 = (f * 7.13) % 1, f3 = (f * 13.7) % 1;
     const x = gx * step + (f - 0.5) * step, z = gz * step + (f2 - 0.5) * step;
     if (Math.hypot(x - c.x, z - c.z) > R || !near.some(q => x > q.x0 && x < q.x0 + q.w && z > q.z0 && z < q.z0 + q.d)) continue;
-    if (onRd(x, z) || blocked(x, z, 0.3) || onRiver(x, z, 1.5)) continue;
+    if (onRd(x, z) || blocked(x, z, 0.3) || onRiver(x, z, 1.5) || noGrassAt(x, z)) continue;
     const s = 0.3 + f3 * 0.38;
     _v.set(x, terrainAt(x, z) + 0.02, z); _q.setFromAxisAngle(_s.set(0, 1, 0), f * 6.28); _s.set(s * 1.3, s * (0.8 + f2 * 0.6), s * 1.3);
     _m4.compose(_v, _q, _s); grassWild.setMatrixAt(n++, _m4);
@@ -16271,13 +16283,13 @@ function forestGround(cx, cz) {
       // out past the real grass: fewer, a little bigger, pictures of the same kinds
       const n = g === "f" ? 5 : 1;   // a thick forest floor
       for (let q = 0; q < n; q++) { const rq = forestHash(i, j, 20 + q), gx = x + (rq - 0.5) * 7, gz = z + (forestHash(i, j, 30 + q) - 0.5) * 7, pick = rq < 0.55 ? 0 : rq < 0.75 ? 1 : rq < 0.85 ? 2 : rq < 0.93 ? 3 : rq < 0.97 ? 4 : 5, f = FOREST.grassFar[pick];
-        if (!f || f.n >= f.im.instanceMatrix.count) continue; const h = (pick < 3 ? 0.35 + forestHash(i, j, 40 + q) * 1.1 : 0.6 + forestHash(i, j, 40 + q) * 0.8) * 1.3;
+        if (!f || f.n >= f.im.instanceMatrix.count || onRoad(gx, gz, 0.6) || noGrassAt(gx, gz)) continue; const h = (pick < 3 ? 0.35 + forestHash(i, j, 40 + q) * 1.1 : 0.6 + forestHash(i, j, 40 + q) * 0.8) * 1.3;
         _fQ.setFromAxisAngle(_fUp, rq * 40); _fS.set(h * 1.3, h, h * 1.3); _fP.set(gx, terrainAt(gx, gz) - 0.03, gz); f.im.setMatrixAt(f.n++, _fM.compose(_fP, _fQ, _fS)); }
     }
     if (d < GR + FADE.B && (g === "f" || g === "h" || g === "v")) {
       const n = g === "f" ? 6 : 2;
       for (let q = 0; q < n; q++) { const rq = forestHash(i, j, 20 + q), gx = x + (rq - 0.5) * 7, gz = z + (forestHash(i, j, 30 + q) - 0.5) * 7, pick = rq < 0.55 ? 0 : rq < 0.75 ? 1 : rq < 0.85 ? 2 : rq < 0.93 ? 3 : rq < 0.97 ? 4 : 5;
-        const h = pick < 3 ? 0.35 + forestHash(i, j, 40 + q) * 1.1 : 0.6 + forestHash(i, j, 40 + q) * 0.8; put(FOREST.grass[pick], gx, terrainAt(gx, gz) - 0.03, gz, h * 1.2, h, rq * 40); }
+        if (onRoad(gx, gz, 0.6) || noGrassAt(gx, gz)) continue; const h = pick < 3 ? 0.35 + forestHash(i, j, 40 + q) * 1.1 : 0.6 + forestHash(i, j, 40 + q) * 0.8; put(FOREST.grass[pick], gx, terrainAt(gx, gz) - 0.03, gz, h * 1.2, h, rq * 40); }
     }
     if (d < RR && (g === "m" || (g === "h" && r < 0.15)) && r < (g === "m" ? 0.22 : 1)) { const big = 1.4 + forestHash(i, j, 14) * (g === "m" ? 4.5 : 2); put(FOREST.rocks[0], x, y - big * 0.2, z, big * 1.3, big, r * 50); }
   }
@@ -22863,13 +22875,42 @@ function gapCells(parts, G) {
   return fill;
 }
 function gapDraw(parts, fill) {
-  const C = GAP.cell;
-  // each filled cell is drawn as a small round patch of tar, with a wider one of kerb under it, so a filled gap
-  // has a smooth edge and the kerb line carries on round it
-  const S = 8; for (const [key, R, y] of [["kerb", C * 0.75 + GAP.kerb, 0.03], ["road", C * 0.75, 0.05]]) { const Q = parts[key];
-    for (const [x, z] of fill) { const base = Q.pos.length / 3; Q.pos.push(x, terrainAt(x, z) + y, z); Q.uv.push(x / 8, z / 8);
-      for (let i = 0; i < S; i++) { const a = i / S * Math.PI * 2, px = x + Math.cos(a) * R, pz = z + Math.sin(a) * R; Q.pos.push(px, terrainAt(px, pz) + y, pz); Q.uv.push(px / 8, pz / 8); }
-      for (let i = 0; i < S; i++) Q.idx.push(base, base + 1 + i, base + 1 + (i + 1) % S); } }
+  // Each filled gap is drawn as one smooth shape: its outline is traced round the filled cells, the steps are rounded
+  // off, and it is laid as one piece of tar with one even line of kerb round it (a patch per cell left a ragged,
+  // crumbly edge where a fill met the verge).
+  const C = GAP.cell, K = (i, j) => i * 100000 + j, cells = new Set();
+  for (const [x, z] of fill) cells.add(K(Math.round(x / C - 0.5), Math.round(z / C - 0.5)));
+  const seen = new Set();
+  for (const k0 of cells) { if (seen.has(k0)) continue;
+    // one gap: every cell joined to this one
+    const comp = [], st = [k0]; seen.add(k0);
+    while (st.length) { const k = st.pop(); comp.push(k); const i = Math.round(k / 100000), j = k - i * 100000;
+      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const q = K(i + a, j + b); if (cells.has(q) && !seen.has(q)) { seen.add(q); st.push(q); } } }
+    // its edge, as a loop round the outside of the cells
+    const out = new Map(), V = (i, j) => i + "," + j;
+    for (const k of comp) { const i = Math.round(k / 100000), j = k - i * 100000, has = (a, b) => cells.has(K(i + a, j + b));
+      const add = (a, b) => { const l = out.get(V(...a)); if (l) l.push(b); else out.set(V(...a), [b]); };
+      if (!has(0, -1)) add([i, j], [i + 1, j]); if (!has(1, 0)) add([i + 1, j], [i + 1, j + 1]);
+      if (!has(0, 1)) add([i + 1, j + 1], [i, j + 1]); if (!has(-1, 0)) add([i, j + 1], [i, j]); }
+    const loops = [];
+    for (const [sk] of out) { let l = out.get(sk); if (!l || !l.length) continue; const loop = []; let cur = sk.split(",").map(Number);
+      for (let g = 0; g < 100000; g++) { const L = out.get(V(...cur)); if (!L || !L.length) break; const nx = L.pop(); loop.push(cur); cur = nx; if (V(...cur) === sk) break; }
+      if (loop.length >= 4) loops.push(loop.map(([i, j]) => [i * C, j * C])); }
+    for (let P of loops) {
+      let area = 0; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; area += a[0] * b[1] - b[0] * a[1]; }
+      if (area <= 0) continue;   // a hole in a gap is road already
+      // round the steps off (twice), then push it back out a little so the rounding never uncovers the verge it fills
+      for (let it = 0; it < 2; it++) { const Q = []; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; Q.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]); } P = Q; }
+      const grow = (P, d) => P.map((a, i) => { const p0 = P[(i - 1 + P.length) % P.length], p1 = P[(i + 1) % P.length];
+        let ex = a[0] - p0[0], ez = a[1] - p0[1], l = Math.hypot(ex, ez) || 1; const n1 = [ez / l, -ex / l]; ex = p1[0] - a[0]; ez = p1[1] - a[1]; l = Math.hypot(ex, ez) || 1; const n2 = [ez / l, -ex / l];
+        let nx = n1[0] + n2[0], nz = n1[1] + n2[1]; const nl = Math.hypot(nx, nz) || 1; nx /= nl; nz /= nl; const c = Math.max(0.5, nx * n1[0] + nz * n1[1]); return [a[0] + nx * d / c, a[1] + nz * d / c]; });
+      const road = grow(P, C * 0.3), kerb = grow(P, C * 0.3 + GAP.kerb);
+      for (const [key, R, y] of [["kerb", kerb, 0.03], ["road", road, 0.05]]) {
+        let tri; try { tri = THREE.ShapeUtils.triangulateShape(R.map(([x, z]) => new THREE.Vector2(x, z)), []); } catch (e) { continue; }
+        const Q = parts[key], base = Q.pos.length / 3;
+        for (const [x, z] of R) { Q.pos.push(x, terrainAt(x, z) + y, z); Q.uv.push(x / 8, z / 8); }
+        for (const t of tri) Q.idx.push(base + t[0], base + t[1], base + t[2]); }
+    } }
   GAP.filled = fill.length;
 }
 function cornersBuild() {
