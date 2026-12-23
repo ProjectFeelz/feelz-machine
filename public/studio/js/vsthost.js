@@ -40,6 +40,7 @@ function vstConnect() {
     if (dv.getUint32(0, true) !== 0x52534d46) return; // "FMSR"
     const slot = dv.getUint32(4, true), frames = dv.getUint32(12, true), ch = dv.getUint32(16, true);
     const s = [...VSTH.slots.values()].find(x => x.slot === slot); if (!s || !s.node) return;
+    s.plat = dv.getUint32(20, true);
     const f0 = s.frames.get(dv.getUint32(8, true)); s.frames.delete(dv.getUint32(8, true));
     if (f0 == null) return;
     const data = []; for (let c = 0; c < 2; c++) data.push(new Float32Array(ev.data.slice(24 + Math.min(c, ch - 1) * frames * 4, 24 + (Math.min(c, ch - 1) + 1) * frames * 4)));

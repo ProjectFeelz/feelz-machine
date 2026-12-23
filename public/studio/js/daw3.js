@@ -205,7 +205,7 @@ function d3Tools() {
   } else {
     html += b('fills', 'Fills and beats &#9662;') + b('drum', 'Drum Roll') + b('copy', 'Copy pattern') + (D2.clip ? b('paste', 'Paste') : '') + b('loose', 'Loosen');
   }
-  html += '<span class="d3-sep"></span>' + b('fx', 'FX') + b('auto', 'Automate &#9662;') + '<button class="d3-tb d3-write' + (D3.write ? ' on' : '') + '" id="d3Write" title="Write: record knob and fader moves while the song plays">&#9679; Write</button>' + b('find', 'Find (Tab)', 'Search and add anything');
+  html += '<span class="d3-sep"></span>' + b('folder', (FOLD.multi.size > 1 ? 'Folder (' + FOLD.multi.size + ')' : tr.folder ? 'In ' + esc((folderById(tr.folder) || {}).name || 'folder') : 'Folder') + ' &#9662;', 'Put this track in a folder. Ctrl or Shift-click track names to pick several.') + b('fx', 'FX') + b('auto', 'Automate &#9662;') + '<button class="d3-tb d3-write' + (D3.write ? ' on' : '') + '" id="d3Write" title="Write: record knob and fader moves while the song plays">&#9679; Write</button>' + b('find', 'Find (Tab)', 'Search and add anything');
   bar.innerHTML = html;
 }
 function d3ToolClick(t, btn) {
@@ -213,6 +213,7 @@ function d3ToolClick(t, btn) {
   const sc = state.selClip && trackById(state.selClip.trackId);
   const ci = sc && sc.id === tr.id ? state.selClip.index : tr.clips.findIndex(c => c.kind === 'audio');
   const c = tr && tr.clips[ci];
+  if (t === 'folder') return foldMenu(tr, btn);
   if (t === 'chop') openChopper(tr.id, Math.max(0, ci));
   else if (t === 'audio') openEditorFor(tr);
   else if (t === 'rev' && c) { reverseClip(tr, c); renderPlaylist(); }
@@ -999,6 +1000,12 @@ function wireSpeed() {
 function wireDaw3() {
   try { wireDockResize(); } catch (e) { console.warn('[dock resize]', e); }
   try { wireFxSlots(); } catch (e) { console.warn('[fx slots]', e); }
+  try { wirePdc(); } catch (e) { console.warn('[pdc]', e); }
+  try { wireSteadyScreen(); } catch (e) { console.warn('[steady]', e); }
+  try { wireFolderGroups(); } catch (e) { console.warn('[folders]', e); }
+  try { wirePreCount(); } catch (e) { console.warn('[precount]', e); }
+  try { wireChannelPresets(); } catch (e) { console.warn('[channel presets]', e); }
+  try { wireLiveProject(); } catch (e) { console.warn('[live project]', e); }
   const css = document.createElement('style');
   css.textContent =
     '.d3-ctx{display:flex;align-items:center;gap:6px;padding:4px 10px;min-height:30px;border-top:1px solid var(--border);background:linear-gradient(180deg,var(--bg-surface),var(--bg-panel));overflow-x:auto;scrollbar-width:none;white-space:nowrap}.d3-ctx:empty{display:none}' +
@@ -1232,4 +1239,351 @@ function wireFxSlots() {
   }, true);
   // A drag must not also open the plugin
   document.addEventListener('click', ev => { if (FXS.justDragged && Date.now() - FXS.justDragged < 300 && ev.target.closest('.mx2-slot')) { ev.stopPropagation(); ev.preventDefault(); } }, true);
+}
+
+// ── Plugin delay compensation (PDC) ────────────────────────────────────
+// A VST comes back late (the bridge plus the plugin's own latency). Every other
+// path waits the same amount, so all tracks stay in time with each other.
+const PDC = { on: true, last: '' };
+function pdcSlotLat(iid) {
+  if (!iid || typeof VSTH === 'undefined') return 0;
+  const s = [...VSTH.slots.values()].find(x => x.params && x.params.__iid === iid && x.ctx === (live && live.ctx));
+  return s ? VSTH.latency + (s.plat || 0) : 0;
+}
+function pdcOwnLat(tr) {
+  let n = 0;
+  (tr.chain || []).forEach(it => { if (it.enabled !== false && String(it.plugin).startsWith('vst:')) n += pdcSlotLat(it.params && it.params.__iid); });
+  if (tr.type === 'synth' && String(tr.instrument || '').startsWith('vst:')) n += pdcSlotLat(tr.instParams && tr.instParams.__iid);
+  return n;
+}
+function pdcUpdate() {
+  if (!live || !project) return;
+  const e = live.e, sr = live.ctx.sampleRate, all = project.tracks.concat(project.buses || []);
+  const path = {};
+  project.tracks.forEach(tr => { const bus = tr.out && all.find(b => b.id === tr.out); path[tr.id] = pdcOwnLat(tr) + (bus ? pdcOwnLat(bus) : 0); });
+  const max = PDC.on ? Math.max(0, ...Object.values(path)) : 0;
+  const sig = JSON.stringify(path) + max;
+  if (sig === PDC.last) return; PDC.last = sig;
+  project.tracks.forEach(tr => {
+    const st = e.strips[tr.id]; if (!st || !st.pdc) return;
+    const d = Math.max(0, (max - path[tr.id]) / sr);
+    if (Math.abs(st.pdc.delayTime.value - d) > 0.0005) { st.pdc.delayTime.cancelScheduledValues(0); st.pdc.delayTime.value = d; }
+  });
+  PDC.ms = Math.round(max / sr * 1000);
+}
+function wirePdc() {
+  const _bs = window.buildStrip;
+  window.buildStrip = function (e, tr) {
+    const r = _bs.apply(this, arguments);
+    const s = e && e.strips && tr && e.strips[tr.id];
+    if (s && s.input && s.pan && !s.pdc && tr.type !== 'bus' && tr.type !== 'send') {
+      try {
+        s.pdc = e.ctx.createDelay(1.0);
+        s.input.disconnect(); s.input.connect(s.pdc).connect(s.pan);
+      } catch (err) { s.pdc = null; }
+    }
+    PDC.last = ''; setTimeout(pdcUpdate, 0);
+    return r;
+  };
+  const _ds = window.disposeStrip;
+  window.disposeStrip = function (s) { try { s && s.pdc && s.pdc.disconnect(); } catch (e) {} return _ds.apply(this, arguments); };
+  setInterval(pdcUpdate, 1000);
+}
+
+// ── Steady screen on phones, tablets and PC ────────────────────────────
+// The playlist moves, the frame never does. Touching the view pauses
+// follow-the-playhead so the two never fight. Taps can buzz.
+const FEEL = { userAt: 0, head: null };
+function feelHaptics() { try { return localStorage.getItem('fm-haptics') !== '0'; } catch (e) { return true; } }
+function feelBuzz(ms) { if (feelHaptics() && navigator.vibrate) try { navigator.vibrate(ms || 8); } catch (e) {} }
+function wireSteadyScreen() {
+  const css = document.createElement('style');
+  css.textContent = 'html,body{overscroll-behavior:none}#timelineScroll,#rollWrap,.dock-body,.mx2-wrap{overscroll-behavior:contain}' +
+    '@media (pointer: coarse){.track-header{touch-action:pan-y}.topbar,.toolbar,.m-nav,.dock-tabs,.fp-head,.d3-ctx,.zoom-bar{touch-action:manipulation}}';
+  document.head.appendChild(css);
+  const sc = $('timelineScroll');
+  // 1. A tap on a track's name panel keeps the view where it is
+  document.addEventListener('pointerdown', ev => {
+    if (!sc || !ev.target.closest || !ev.target.closest('#tracksContainer .track-header, #tracksContainer .th-name')) return;
+    FEEL.head = { sl: sc.scrollLeft, t: performance.now() };
+  }, true);
+  if (sc) sc.addEventListener('scroll', () => {
+    const h = FEEL.head; if (!h) return;
+    if (performance.now() - h.t > 600) { FEEL.head = null; return; }
+    if (Math.abs(sc.scrollLeft - h.sl) > 1) sc.scrollLeft = h.sl;
+  }, { passive: true });
+  document.addEventListener('focusin', ev => {
+    const h = FEEL.head; if (!h || !sc || !ev.target.closest('#tracksContainer')) return;
+    if (sc.scrollLeft !== h.sl) sc.scrollLeft = h.sl;
+    requestAnimationFrame(() => { if (FEEL.head && sc.scrollLeft !== h.sl) sc.scrollLeft = h.sl; });
+  }, true);
+  // 2. Touching or scrolling the view pauses follow for 3 seconds
+  const touched = () => { FEEL.userAt = performance.now(); };
+  ['#timelineScroll', '#rollWrap'].forEach(q => { const el = document.querySelector(q); if (!el) return; ['touchstart', 'wheel', 'pointerdown'].forEach(t => el.addEventListener(t, touched, { passive: true, capture: true })); });
+  const _uph = window.updatePlayheadUI;
+  window.updatePlayheadUI = function (follow) { if (follow && performance.now() - FEEL.userAt < 3000) follow = false; return _uph.call(this, follow); };
+  // 3. The app frame never scrolls; only real scrolling areas do
+  const real = el => { const cs = getComputedStyle(el); return /(auto|scroll)/.test(cs.overflowX + cs.overflowY); };
+  document.addEventListener('scroll', ev => {
+    const el = ev.target;
+    if (el === document || el === document.documentElement || el === document.body) { if (window.scrollX || window.scrollY) window.scrollTo(0, 0); return; }
+    if (!(el instanceof Element) || real(el)) return;
+    if (el.scrollLeft || el.scrollTop) { el.scrollLeft = 0; el.scrollTop = 0; }
+  }, true);
+  // 4. A short buzz when you touch a control (Android phones; iPhones have no web vibration)
+  document.addEventListener('pointerdown', ev => {
+    if (ev.pointerType !== 'touch') return;
+    const c = ev.target.closest && ev.target.closest('button, .mini-btn, .dock-tab, .step, .pad, .mk, .knob-unit, .mx2-fader, .pf-ctl, [role="tab"], select, input[type="range"]');
+    if (c) feelBuzz(c.matches('.pad, .step') ? 12 : 7);
+  }, { capture: true, passive: true });
+}
+
+// ── Folders as groups: pick several, folder button, drag onto a folder, folder volume ──
+const FOLD = { multi: new Set(), drag: null };
+function foldPicked(tr) { const ids = FOLD.multi.size > 1 ? [...FOLD.multi] : [tr.id]; return ids.map(trackById).filter(Boolean); }
+function foldAskName(anchor, def, done) {
+  const old = $('foldName'); if (old) old.remove();
+  const r = anchor.getBoundingClientRect(), box = document.createElement('div'); box.id = 'foldName'; box.className = 'fold-name';
+  box.style.left = Math.min(window.innerWidth - 250, Math.max(8, r.left)) + 'px'; box.style.top = (r.bottom + 6) + 'px';
+  box.innerHTML = '<input maxlength="32" value="' + esc(def) + '"><button class="d3-tb on">Make folder</button>';
+  document.body.appendChild(box);
+  const inp = box.querySelector('input'); inp.focus({ preventScroll: true }); inp.select();
+  const go = () => { const v = inp.value.trim(); box.remove(); if (v) done(v); };
+  box.querySelector('button').onclick = go;
+  inp.onkeydown = ev => { if (ev.key === 'Enter') go(); if (ev.key === 'Escape') box.remove(); ev.stopPropagation(); };
+  setTimeout(() => document.addEventListener('pointerdown', function off(ev) { if (!box.contains(ev.target)) { box.remove(); document.removeEventListener('pointerdown', off, true); } }, true), 0);
+}
+function foldMenu(tr, btn) {
+  const picked = foldPicked(tr), n = picked.length;
+  const put = fid => { commit(); picked.forEach(t => { t.folder = fid; }); if (fid) gatherFolder(folderChain(fid).pop().id); FOLD.multi.clear(); applyMixAll(); renderAll(); };
+  const items = folders().map(f => ({ label: '  '.repeat(folderDepth(f)) + 'Into ' + f.name, run: () => put(f.id) }));
+  items.push({ label: 'New folder' + (n > 1 ? ' with these ' + n + ' tracks' : '') + '...', run: () => foldAskName(btn, tr.group || 'Vocals', name => { const f = newFolder(name); put(f.id); showToast(name + ': ' + n + ' track' + (n > 1 ? 's' : '') + ' grouped. M, S and the folder slider work on all of them.'); }) });
+  if (picked.some(t => t.folder)) items.push({ label: 'Take out of the folder', run: () => put(null) });
+  const r = btn.getBoundingClientRect(); openCtxMenu(r.left, r.bottom + 4, items);
+}
+function foldGain(tr) { let g = 1; if (tr.folder) folderChain(tr.folder).forEach(f => { g *= f.vol == null ? 1 : f.vol; }); return g; }
+function wireFolderGroups() {
+  const css = document.createElement('style');
+  css.textContent = '.track-row.multi-sel>.track-header{box-shadow:inset 3px 0 0 #8AA82C,inset 0 0 0 1px rgba(138,168,44,.5)}.track-row.fold-drop>.track-header,.track-row.fold-drop>.track-lane{background:rgba(138,168,44,.18)!important}' +
+    '.folder-row{min-height:58px!important}.folder-row>.track-header .th-top{flex-wrap:wrap;row-gap:4px}.folder-row>.track-header .th-name{flex:1 1 calc(100% - 30px);min-width:0;display:block!important}.folder-row>.track-header .th-actions{flex:1 1 100%;display:flex;align-items:center;gap:4px}' +
+    '.fold-vol{flex:1 1 auto;min-width:50px;max-width:110px;accent-color:#8AA82C;margin:0 4px 0 0}.fold-name{position:fixed;z-index:9999;display:flex;gap:6px;padding:8px;border-radius:10px;background:var(--bg-panel,#15171c);border:1px solid var(--border);box-shadow:0 10px 30px rgba(0,0,0,.5)}.fold-name input{width:150px;background:var(--bg-input,#0b0d11);border:1px solid var(--border);color:#fff;border-radius:6px;padding:4px 8px;font:600 12px Inter,sans-serif}';
+  document.head.appendChild(css);
+  // Group volume
+  const _asm = window.applyStripMix;
+  window.applyStripMix = function (e, tr, immediate) {
+    const r = _asm.apply(this, arguments);
+    const s = e && e.strips[tr.id], fg = tr && tr.folder ? foldGain(tr) : 1;
+    if (s && fg !== 1) { const g = (audible(tr) ? tr.vol : 0) * fg; if (immediate || isOffline(e.ctx)) s.input.gain.value = g; else s.input.gain.setTargetAtTime(g, e.ctx.currentTime, 0.03); }
+    return r;
+  };
+  const _fr = window.folderRow;
+  window.folderRow = function (f) {
+    const row = _fr.apply(this, arguments);
+    const acts = row.querySelector('.th-actions');
+    if (acts) {
+      const v = document.createElement('input'); v.type = 'range'; v.className = 'fold-vol'; v.min = 0; v.max = 1.2; v.step = 0.01; v.value = f.vol == null ? 1 : f.vol;
+      v.title = 'Folder volume: turns every track in it up or down together';
+      v.addEventListener('pointerdown', ev => { ev.stopPropagation(); commit(); });
+      v.addEventListener('input', () => { f.vol = +v.value; if (live) folderTracks(f.id).forEach(t => applyStripMix(live.e, t)); markDirty(); });
+      acts.insertBefore(v, acts.firstChild);
+    }
+    return row;
+  };
+  // Ctrl or Shift-click track names to pick several
+  document.addEventListener('click', ev => {
+    const head = ev.target.closest('#tracksContainer .track-row[data-id] > .track-header'); if (!head || ev.target.closest('button, input, select')) return;
+    const id = head.parentElement.dataset.id;
+    if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+      if (state.selected && !FOLD.multi.size) FOLD.multi.add(state.selected);
+      FOLD.multi.has(id) ? FOLD.multi.delete(id) : FOLD.multi.add(id);
+    } else FOLD.multi.clear();
+    document.querySelectorAll('#tracksContainer .track-row[data-id]').forEach(r => r.classList.toggle('multi-sel', FOLD.multi.has(r.dataset.id)));
+    setTimeout(() => { if (typeof d3Tools === 'function') d3Tools(); }, 0);
+  }, true);
+  // Drag a track's grip onto a folder row to put it in
+  document.addEventListener('pointerdown', ev => { const g = ev.target.closest('#tracksContainer .track-row[data-id] .d2-grip'); FOLD.drag = g ? g.closest('.track-row').dataset.id : null; }, true);
+  window.addEventListener('pointermove', ev => {
+    if (!FOLD.drag) return;
+    document.querySelectorAll('.fold-drop').forEach(x => x.classList.remove('fold-drop'));
+    const el = document.elementFromPoint(ev.clientX, ev.clientY), fr = el && el.closest('.folder-row'); if (fr) fr.classList.add('fold-drop');
+  }, true);
+  window.addEventListener('pointerup', ev => {
+    const id = FOLD.drag; FOLD.drag = null; if (!id) return;
+    document.querySelectorAll('.fold-drop').forEach(x => x.classList.remove('fold-drop'));
+    const el = document.elementFromPoint(ev.clientX, ev.clientY), fr = el && el.closest('.folder-row'); if (!fr) return;
+    setTimeout(() => { const tr = trackById(id); if (tr) { putInFolder(tr, fr.dataset.folder); showToast(tr.name + ' is in ' + (folderById(fr.dataset.folder) || {}).name); } }, 30);
+  }, true);
+}
+
+// ── Pre-count: one or two bars of clicks, big 4 3 2 1, then recording starts ──
+const PRE = { timers: [], counting: false };
+function preBars() { try { const v = localStorage.getItem('fm-precount'); return v == null ? 1 : +v; } catch (e) { return 1; } }
+function preCancel() { PRE.timers.forEach(clearTimeout); PRE.timers = []; PRE.counting = false; const o = $('preCount'); if (o) o.remove(); }
+function wirePreCount() {
+  const css = document.createElement('style');
+  css.textContent = '#preCount{position:fixed;inset:0;z-index:9000;display:flex;align-items:center;justify-content:center;pointer-events:none}' +
+    '#preCount b{font:900 min(34vw,220px)/1 Inter,sans-serif;color:#fff;text-shadow:0 0 40px rgba(239,68,68,.8);animation:prePop .32s ease-out}#preCount b.one{color:#ef4444}' +
+    '#preCount small{position:absolute;bottom:22%;font:700 14px Inter,sans-serif;letter-spacing:.12em;color:#ef4444;text-transform:uppercase}@keyframes prePop{from{transform:scale(1.5);opacity:0}to{transform:scale(1);opacity:1}}';
+  document.head.appendChild(css);
+  const _st = window.startTransport;
+  window.startTransport = function (mode) {
+    const bars = preBars();
+    if (PRE.counting) return;
+    if (!(state.armed && mode === 'song' && bars > 0) || PRE.skip) return _st.apply(this, arguments);
+    const e = ensureAudio(), args = arguments, self = this, ctx = live.ctx;
+    const bpm = project.bpm || 120, beat = 60 / bpm, n = Math.round(bars * 4), t0 = ctx.currentTime + 0.12;
+    PRE.counting = true;
+    const o = document.createElement('div'); o.id = 'preCount'; o.innerHTML = '<b></b><small>Recording in</small>'; document.body.appendChild(o);
+    for (let i = 0; i < n; i++) {
+      clickAt(live.e, t0 + i * beat, i % 4 === 0);
+      PRE.timers.push(setTimeout(() => { const b = o.querySelector('b'); if (!b) return; const left = n - i; b.textContent = left > 4 ? String(((left - 1) % 4) + 1) : String(left); b.className = left === 1 ? 'one' : ''; b.style.animation = 'none'; void b.offsetWidth; b.style.animation = ''; feelBuzz(left === 1 ? 20 : 8); }, Math.max(0, (t0 + i * beat - ctx.currentTime) * 1000)));
+    }
+    // Start so the first bar lands right after the last count
+    PRE.timers.push(setTimeout(() => { preCancel(); _st.apply(self, args); }, Math.max(0, (t0 + n * beat - 0.06 - ctx.currentTime) * 1000)));
+  };
+  const _stop = window.stopTransport;
+  window.stopTransport = function () { if (PRE.counting) preCancel(); return _stop.apply(this, arguments); };
+  // Right-click (or long-press) the record button to choose the count
+  const rb = $('btnRec');
+  if (rb) {
+    rb.title = (rb.title ? rb.title + '. ' : '') + 'Right-click for the count-in';
+    rb.addEventListener('contextmenu', ev => {
+      ev.preventDefault(); const r = rb.getBoundingClientRect(), cur = preBars();
+      openCtxMenu(r.left, r.bottom + 4, [[0, 'No count-in'], [1, '1 bar count-in'], [2, '2 bar count-in']].map(([v, l]) => ({ label: (cur === v ? '\u2713 ' : '') + l, run: () => { try { localStorage.setItem('fm-precount', String(v)); } catch (e) {} showToast(l); } })));
+    });
+  }
+  const _arm = window.armRecording;
+  window.armRecording = async function (on) {
+    const r = await _arm.apply(this, arguments);
+    if (on && state.armed) { const b = preBars(); showToast('Armed. Press play: ' + (b ? b + ' bar count-in, then it records.' : 'it records straight away.') + ' Right-click record to change the count.'); }
+    return r;
+  };
+}
+
+// ── Channel presets: effects plus the sends and bus they feed, in one click ──
+const CHP = { local: 'fm-channel-presets', list: [] };
+function chpCloneChain(chain) { return (chain || []).map(it => { const c = JSON.parse(JSON.stringify(it)); c.uid = uid('f'); if (String(c.plugin).startsWith('vst:')) c.params.__iid = uid('vi'); return c; }); }
+async function chpFreshChain(chain) {
+  const out = [];
+  for (const it of chain || []) { await new Promise(res => fxsCopyItem(it, c => { out.push(c); res(); })); }
+  return out;
+}
+async function chpCapture(tr) {
+  const all = project.buses || [], route = { sends: [], out: null, mix: { pan: tr.pan, sendRev: tr.sendRev, sendDel: tr.sendDel } };
+  for (const [id, amt] of Object.entries(tr.sends || {})) { const b = all.find(x => x.id === id); if (b) route.sends.push({ name: b.name, type: b.type, color: b.color, vol: b.vol, amount: amt, chain: await chpFreshChain(b.chain) }); }
+  const ob = tr.out && all.find(x => x.id === tr.out);
+  if (ob) route.out = { name: ob.name, type: ob.type, color: ob.color, vol: ob.vol, chain: await chpFreshChain(ob.chain) };
+  return { steps: await chpFreshChain(tr.chain), routing: route };
+}
+function chpBus(def) {
+  project.buses = project.buses || [];
+  let b = project.buses.find(x => x.type === def.type && x.name === def.name);
+  if (!b) {
+    b = newTrack({ id: uid(def.type === 'bus' ? 'b' : 's'), name: def.name, type: def.type, group: 'Mix', color: def.color || SEND_COLOR, sound: null, vol: def.vol == null ? 0.8 : def.vol, sendRev: 0, sendDel: 0, clips: [] });
+    b.num = (def.type === 'bus' ? 'B' : 'S') + (busesOf(def.type).length + 1); b.chain = chpCloneChain(def.chain); b.fx = b.chain.length > 0;
+    project.buses.push(b); if (live) buildStrip(live.e, b);
+  }
+  return b;
+}
+function chpApply(tr, p) {
+  commit();
+  tr.chain = chpCloneChain(p.steps); tr.fx = tr.chain.length > 0;
+  const r = p.routing || {};
+  if (r.mix) { if (r.mix.pan != null) tr.pan = r.mix.pan; if (r.mix.sendRev != null) tr.sendRev = r.mix.sendRev; if (r.mix.sendDel != null) tr.sendDel = r.mix.sendDel; }
+  if (r.out) tr.out = chpBus(r.out).id;
+  (r.sends || []).forEach(sd => { const b = chpBus(sd); tr.sends = tr.sends || {}; tr.sends[b.id] = sd.amount == null ? 0.3 : sd.amount; });
+  refreshStrip(tr); renderAll(); if (isPanelOpen('mixerPanel')) renderMixer();
+  const extra = (r.sends || []).length + (r.out ? 1 : 0);
+  showToast('"' + p.name + '" on ' + tr.name + (extra ? ', with ' + extra + ' send' + (extra > 1 ? 's and buses' : '') + ' wired up' : ''));
+}
+function chpLocal() { try { return JSON.parse(localStorage.getItem(CHP.local) || '[]'); } catch (e) { return []; } }
+async function chpLoadList() {
+  let rows = chpLocal().map(x => Object.assign({ mine: true, local: true }, x));
+  if (typeof fmDb !== 'undefined' && fmDb) {
+    const me = session && session.user ? session.user.id : null;
+    const { data, error } = await fmDb.from('fm_studio_chains').select('id,name,author_name,steps,routing,user_id,is_public,kind').eq('kind', 'channel').order('uses', { ascending: false }).limit(80);
+    if (!error && data) rows = rows.concat(data.map(d => ({ id: d.id, name: d.name, author: d.author_name, steps: d.steps || [], routing: d.routing || {}, mine: d.user_id === me, shared: d.is_public })));
+  }
+  CHP.list = rows; return rows;
+}
+async function chpSave(tr, name, share) {
+  const cap = await chpCapture(tr), row = { name: name.slice(0, 60), steps: cap.steps, routing: cap.routing };
+  if (typeof fmDb !== 'undefined' && fmDb && session) {
+    if (!authorName) { const { data } = await fmDb.from('artists').select('artist_name').eq('user_id', session.user.id).maybeSingle(); authorName = (data && data.artist_name) || 'FM Studio producer'; }
+    const { error } = await fmDb.from('fm_studio_chains').insert(Object.assign({ author_name: authorName, is_public: !!share, kind: 'channel' }, row));
+    if (!error) { showToast('Saved "' + name + '"' + (share ? ' and shared it with everyone' : ' to your channel presets')); return; }
+  }
+  const l = chpLocal(); l.unshift(Object.assign({ id: uid('cp') }, row)); try { localStorage.setItem(CHP.local, JSON.stringify(l.slice(0, 60))); } catch (e) {}
+  showToast('Saved "' + name + '" on this device' + (share ? '. Sign in to share it.' : ''));
+}
+function chpAskName(anchor, def, done) {
+  const old = $('foldName'); if (old) old.remove();
+  const r = anchor.getBoundingClientRect(), box = document.createElement('div'); box.id = 'foldName'; box.className = 'fold-name';
+  box.style.left = Math.min(window.innerWidth - 330, Math.max(8, r.left)) + 'px'; box.style.top = Math.min(window.innerHeight - 60, r.bottom + 6) + 'px';
+  box.innerHTML = '<input maxlength="60" value="' + esc(def) + '"><label class="chp-share"><input type="checkbox"> Share</label><button class="d3-tb on">Save</button>';
+  document.body.appendChild(box);
+  const inp = box.querySelector('input'); inp.focus({ preventScroll: true }); inp.select();
+  const go = () => { const v = inp.value.trim(), sh = box.querySelector('.chp-share input').checked; box.remove(); if (v) done(v, sh); };
+  box.querySelector('button').onclick = go;
+  inp.onkeydown = ev => { if (ev.key === 'Enter') go(); if (ev.key === 'Escape') box.remove(); ev.stopPropagation(); };
+}
+async function chpMenu(tr, anchor, x, y) {
+  const list = await chpLoadList();
+  const items = [{ label: 'Save this channel as a preset...', run: () => chpAskName(anchor, tr.name + ' chain', (n, sh) => chpSave(tr, n, sh)) }];
+  if (list.length) items.push({ sep: true });
+  list.slice(0, 40).forEach(p => items.push({ label: (p.mine ? '' : '\u2605 ') + p.name + ((p.routing && ((p.routing.sends || []).length || p.routing.out)) ? '  + sends' : '') + (p.mine ? '' : '  (' + (p.author || 'Community') + ')'), run: () => chpApply(tr, p) }));
+  openCtxMenu(x, y, items).classList.add('scroll');
+}
+function wireChannelPresets() {
+  const css = document.createElement('style');
+  css.textContent = '.chp-share{display:flex;align-items:center;gap:4px;font:600 11px Inter,sans-serif;color:#cfd3da}';
+  document.head.appendChild(css);
+  document.addEventListener('contextmenu', ev => {
+    const nm = ev.target.closest('.mx2[data-id] .mx2-name'); if (!nm) return;
+    const st = nm.closest('.mx2'), tr = st.dataset.id !== 'master' && trackById(st.dataset.id); if (!tr || tr.type === 'bus' || tr.type === 'send') return;
+    ev.preventDefault(); ev.stopPropagation(); chpMenu(tr, nm, ev.clientX, ev.clientY);
+  }, true);
+  document.addEventListener('pointerdown', ev => {
+    const nm = ev.target.closest('.mx2[data-id] .mx2-name'); if (!nm || ev.pointerType !== 'touch') return;
+    const t = setTimeout(() => { const st = nm.closest('.mx2'), tr = trackById(st.dataset.id); if (tr && tr.type !== 'bus' && tr.type !== 'send') { feelBuzz(15); chpMenu(tr, nm, ev.clientX, ev.clientY); } }, 500);
+    const clear = () => { clearTimeout(t); window.removeEventListener('pointerup', clear, true); window.removeEventListener('pointermove', clear, true); };
+    window.addEventListener('pointerup', clear, true); window.addEventListener('pointermove', clear, true);
+  }, true);
+  const nm = document.querySelector('.mx2-name'); if (nm) nm.title = 'Right-click (or hold) for channel presets';
+}
+
+// ── Same project on every device: picks up saves from your other devices ──
+const LIVEP = { busy: false, offered: 0 };
+async function liveProjectCheck(reason) {
+  if (LIVEP.busy || !state.cloudId || !PROJ.stamp || typeof fmDb === 'undefined' || !fmDb || document.hidden) return;
+  if ((typeof TEAM !== 'undefined' && TEAM.role) || (typeof JAM !== 'undefined' && JAM.ch)) return;
+  LIVEP.busy = true;
+  try {
+    const { data } = await fmDb.from('fm_studio_projects').select('updated_at').eq('id', state.cloudId).single();
+    const remote = data ? new Date(data.updated_at).getTime() : 0;
+    if (remote <= PROJ.stamp + 2000) return;
+    if (state.isPlaying || state.recording || PRE.counting) return; // waits until you stop
+    if (!state.dirty) {
+      const sc = $('timelineScroll'), sl = sc ? sc.scrollLeft : 0, st = sc ? sc.scrollTop : 0, dock = typeof currentDock === 'function' && currentDock();
+      await openCloudProject(state.cloudId);
+      if (sc) { sc.scrollLeft = sl; sc.scrollTop = st; }
+      if (dock && dock.id) try { showDock(dock.id); } catch (e) {}
+      showToast('Up to date with your other device');
+    } else if (Date.now() - LIVEP.offered > 60000) {
+      LIVEP.offered = Date.now();
+      d3Offer('You saved ' + project.title + ' on another device. Open that version here?', [
+        ['Open it', () => { state.dirty = false; openCloudProject(state.cloudId); }],
+        ['Keep working on this one', () => {}]
+      ]);
+    }
+  } catch (e) {} finally { LIVEP.busy = false; }
+}
+function wireLiveProject() {
+  setInterval(() => liveProjectCheck('timer'), 15000);
+  // Leaving the window saves straight away, so the other device gets the latest
+  const saveNow = () => { if (state.access && state.access.signed_in && state.dirty && state.cloudId && project && project.tracks.length && !(typeof saving !== 'undefined' && saving.busy)) saveToCloud(true); };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); else liveProjectCheck('back'); });
+  window.addEventListener('pagehide', saveNow);
+  window.addEventListener('focus', () => liveProjectCheck('focus'));
+  window.addEventListener('online', () => liveProjectCheck('online'));
 }

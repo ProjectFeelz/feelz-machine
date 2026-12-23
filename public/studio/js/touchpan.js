@@ -26,8 +26,17 @@ function touchPan(scroller, accept) {
   }, true);
   window.addEventListener('pointermove', ev => {
     if (!g || ev.pointerId !== g.id) return;
-    if (g.mode === 'wait' && Math.hypot(ev.clientX - g.x, ev.clientY - g.y) > TPAN.slop) { g.mode = 'pan'; clearTimeout(g.timer); }
-    if (g.mode === 'pan') { g.sc.scrollLeft = g.sl - (ev.clientX - g.x); g.sc.scrollTop = g.st - (ev.clientY - g.y); ev.preventDefault(); }
+    if (g.mode === 'wait' && Math.hypot(ev.clientX - g.x, ev.clientY - g.y) > TPAN.slop) {
+      g.mode = 'pan'; clearTimeout(g.timer);
+      // Lock to the direction the finger started in, so a sideways swipe does not also drift up or down
+      const ax = Math.abs(ev.clientX - g.x), ay = Math.abs(ev.clientY - g.y);
+      g.axis = ax > ay * 1.6 ? 'x' : ay > ax * 1.6 ? 'y' : 'xy';
+    }
+    if (g.mode === 'pan') {
+      if (g.axis !== 'y') g.sc.scrollLeft = g.sl - (ev.clientX - g.x);
+      if (g.axis !== 'x') g.sc.scrollTop = g.st - (ev.clientY - g.y);
+      ev.preventDefault();
+    }
   }, { passive: false });
   const end = ev => {
     if (!g || ev.pointerId !== g.id) return;
