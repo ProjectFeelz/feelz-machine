@@ -6,7 +6,7 @@
 #include <map>
 #include <atomic>
 
-static const char* kVersion = "2.2.0";
+static const char* kVersion = "2.2.1";
 static const int kPort = 47800;
 
 //==============================================================================
@@ -66,8 +66,12 @@ static juce::Array<juce::File> pluginFolders()
     // Extra folders: fm-helper-folders.json next to the exe, {"folders":["D:\\MyPlugins"]}
     auto cfg = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getSiblingFile ("fm-helper-folders.json");
     if (cfg.existsAsFile())
-        if (auto* arr = juce::JSON::parse (cfg).getProperty ("folders", {}).getArray())
+    {
+        auto parsed = juce::JSON::parse (cfg);
+        auto folders = parsed.getProperty ("folders", {});
+        if (auto* arr = folders.getArray())
             for (auto& v : *arr) list.add (juce::File (v.toString()));
+    }
     juce::Array<juce::File> out;
     for (auto& f : list) if (! out.contains (f)) out.add (f);
     return out;
@@ -94,6 +98,8 @@ struct TypeCache
         auto v = juce::JSON::parse (file());
         if (auto* b = v.getProperty ("bad", {}).getArray()) for (auto& x : *b) bad.addIfNotAlreadyThere (x.toString());
         auto scanning = v.getProperty ("scanning", {}).toString();
+        // A new helper version gives every skipped plugin another try.
+        if (v.getProperty ("version", {}).toString() != kVersion) { bad.clear(); scanning = {}; }
         if (scanning.isNotEmpty()) bad.addIfNotAlreadyThere (scanning);
         if (auto* fs = v.getProperty ("files", {}).getArray())
             for (auto& e : *fs)
@@ -117,7 +123,7 @@ struct TypeCache
             for (auto& t : kv.second.second) { juce::DynamicObject::Ptr o = new juce::DynamicObject(); o->setProperty ("name", t.name); o->setProperty ("vendor", t.vendor); o->setProperty ("instrument", t.instrument); ts.add (juce::var (o.get())); }
             e->setProperty ("types", ts); fs.add (juce::var (e.get()));
         }
-        root->setProperty ("files", fs);
+        root->setProperty ("files", fs); root->setProperty ("version", kVersion);
         juce::Array<juce::var> b; for (auto& x : bad) b.add (x); root->setProperty ("bad", b);
         if (scanning.isNotEmpty()) root->setProperty ("scanning", scanning);
         file().replaceWithText (juce::JSON::toString (juce::var (root.get()), true));
@@ -336,22 +342,35 @@ public:
         for (auto& root : pluginFolders())
             if (root.isDirectory())
                 for (auto& f : root.findChildFiles (juce::File::findFilesAndDirectories, true, "*.vst3"))
-                    if (tc.needs (f)) todo.add (f);
+                {
+                    // A .vst3 bundle holds another .vst3 file inside it: read the bundle only.
+                    bool inner = false;
+                    for (auto p = f.getParentDirectory(); p != root && p.getFullPathName().length() > root.getFullPathName().length(); p = p.getParentDirectory())
+                        if (p.getFileExtension().equalsIgnoreCase (".vst3")) { inner = true; break; }
+                    if (! inner && tc.needs (f)) todo.add (f);
+                }
         for (auto& f : todo)
         {
             if (threadShouldExit()) return;
             { const juce::ScopedLock sl (tc.lock); tc.saveLocked (f.getFullPathName()); }
-            struct Job { juce::File f; std::vector<TypeInfo> out; };
-            Job job { f, {} };
-            juce::MessageManager::getInstance()->callFunctionOnMessageThread ([] (void* ctx) -> void*
+            // Each plugin file is read by a short-lived copy of the helper, so a slow or
+            // crashing plugin (or a shell with hundreds inside) never freezes this one.
+            struct Job { std::vector<TypeInfo> out; };
+            Job job;
+            auto outFile = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("fm-helper-scan-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)) + ".json");
+            juce::ChildProcess cp;
+            juce::StringArray args { juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName(), "--scan", f.getFullPathName(), "--out", outFile.getFullPathName() };
+            bool ok = cp.start (args, 0);
+            if (ok && ! cp.waitForProcessToFinish (240000)) { cp.kill(); ok = false; Log::get().add ("Skipped " + f.getFileNameWithoutExtension() + " (took too long to read)"); }
+            bool got = ok && outFile.existsAsFile();
+            if (got)
             {
-                auto* j = (Job*) ctx;
-                juce::OwnedArray<juce::PluginDescription> types;
-                for (auto* fmt : formats().getFormats())
-                    fmt->findAllTypesForFile (types, j->f.getFullPathName());
-                for (auto* t : types) j->out.push_back ({ t->name, t->manufacturerName, t->isInstrument });
-                return nullptr;
-            }, &job);
+                auto v = juce::JSON::parse (outFile);
+                if (auto* arr = v.getArray())
+                    for (auto& t : *arr) job.out.push_back ({ t.getProperty ("name", {}).toString(), t.getProperty ("vendor", {}).toString(), (bool) t.getProperty ("instrument", false) });
+            }
+            outFile.deleteFile();
+            if (! got) { const juce::ScopedLock sl (tc.lock); tc.bad.addIfNotAlreadyThere (f.getFullPathName()); tc.saveLocked ({}); continue; }
             {
                 const juce::ScopedLock sl (tc.lock);
                 tc.files[f.getFullPathName()] = { f.getLastModificationTime().toMilliseconds() / 1000, job.out };
@@ -865,9 +884,25 @@ class HelperApp : public juce::JUCEApplication
 public:
     const juce::String getApplicationName() override { return "FM Studio Helper"; }
     const juce::String getApplicationVersion() override { return kVersion; }
-    bool moreThanOneInstanceAllowed() override { return false; }
+    bool moreThanOneInstanceAllowed() override { return true; }
     void initialise (const juce::String& cmd) override
     {
+        // Scan mode: read one plugin file, write what is inside it, and exit.
+        if (cmd.contains ("--scan"))
+        {
+            auto args = juce::StringArray::fromTokens (cmd, true);
+            juce::String path, out;
+            for (int i = 0; i < args.size(); ++i) { if (args[i] == "--scan") path = args[i + 1].unquoted(); if (args[i] == "--out") out = args[i + 1].unquoted(); }
+            juce::OwnedArray<juce::PluginDescription> types;
+            for (auto* f : formats().getFormats()) f->findAllTypesForFile (types, path);
+            juce::Array<juce::var> arr;
+            for (auto* t : types) { juce::DynamicObject::Ptr o = new juce::DynamicObject(); o->setProperty ("name", t->name); o->setProperty ("vendor", t->manufacturerName); o->setProperty ("instrument", t->isInstrument); arr.add (juce::var (o.get())); }
+            if (out.isNotEmpty()) juce::File (out).replaceWithText (juce::JSON::toString (juce::var (arr), true));
+            scanMode = true; quit(); return;
+        }
+        // One helper at a time.
+        single = std::make_unique<juce::InterProcessLock> ("FMStudioHelperMain");
+        if (! single->enter (0)) { scanMode = true; quit(); return; }
         WinHooks::registerLink();
         Updater::cleanOld();
         server = std::make_unique<Server>();
@@ -876,7 +911,7 @@ public:
         window = std::make_unique<MainWindow> (ok, cmd.contains ("--minimised"));
         scanner = std::make_unique<Scanner>(); scanner->startThread (juce::Thread::Priority::low);
     }
-    void shutdown() override { Updater::get().stopThread (3000); scanner = nullptr; server = nullptr; window = nullptr; }
+    void shutdown() override { if (scanMode) return; Updater::get().stopThread (3000); scanner = nullptr; server = nullptr; window = nullptr; }
     void systemRequestedQuit() override { quit(); }
     // FM Studio opened the fmhelper:// link while the helper is already running
     void anotherInstanceStarted (const juce::String&) override {}
@@ -884,6 +919,8 @@ private:
     std::unique_ptr<Server> server;
     std::unique_ptr<MainWindow> window;
     std::unique_ptr<Scanner> scanner;
+    std::unique_ptr<juce::InterProcessLock> single;
+    bool scanMode = false;
 };
 
 START_JUCE_APPLICATION (HelperApp)

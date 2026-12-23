@@ -675,6 +675,325 @@ function wireChopEnds() {
 }
 
 /* ============================================================
+   13. YOUR PROJECTS STAY YOURS
+   - A refresh or update opens the project you were in, not a blank one.
+   - Unsaved changes are kept on this computer until they reach the cloud.
+   - Two windows on one project never save over each other without asking.
+============================================================ */
+const PROJ = { stamp: 0, warned: false };
+function lastCloudSet(id) { try { if (id) localStorage.setItem('fm-last-cloud', id); } catch (e) {} }
+function wireProjectSafety() {
+  const _open = window.openCloudProject;
+  window.openCloudProject = async function (id) {
+    const r = await _open.apply(this, arguments);
+    if (state.cloudId === id) {
+      lastCloudSet(id); PROJ.warned = false;
+      try { const { data } = await fmDb.from('fm_studio_projects').select('updated_at').eq('id', id).single(); PROJ.stamp = data ? new Date(data.updated_at).getTime() : Date.now(); } catch (e) { PROJ.stamp = Date.now(); }
+    }
+    return r;
+  };
+  const _save = window.saveToCloud;
+  window.saveToCloud = async function (silent) {
+    if (state.cloudId && PROJ.stamp && !(typeof TEAM !== 'undefined' && TEAM.role)) {
+      try {
+        const { data } = await fmDb.from('fm_studio_projects').select('updated_at').eq('id', state.cloudId).single();
+        const remote = data ? new Date(data.updated_at).getTime() : 0;
+        if (remote > PROJ.stamp + 2000 && !PROJ.force) {
+          if (!PROJ.warned) {
+            PROJ.warned = true;
+            const when = new Date(remote).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            d3Offer(project.title + ' was saved in another window at ' + when + '. Which one do you keep?', [
+              ['Keep this one (save over it)', async () => { PROJ.force = true; await _save.call(this, false); PROJ.force = false; PROJ.stamp = Date.now(); PROJ.warned = false; }],
+              ['Save this one as a copy', () => { PROJ.warned = false; saveCopy(); }],
+              ['Open the newer one', () => { PROJ.warned = false; state.dirty = false; openCloudProject(state.cloudId); }]
+            ]);
+            clearTimeout(D3.offerT);
+          }
+          return false;
+        }
+      } catch (e) {}
+    }
+    const ok = await _save.apply(this, arguments);
+    if (ok) { PROJ.stamp = Date.now(); lastCloudSet(state.cloudId); try { localStorage.removeItem('fm-recover'); } catch (e) {} }
+    return ok;
+  };
+  // Unsaved changes also live on this computer (a closed window keeps them).
+  const _stash = window.stashRecovery;
+  window.stashRecovery = function () {
+    const r = _stash.apply(this, arguments);
+    if (state.dirty && project && project.tracks.length) { try { localStorage.setItem('fm-recover', JSON.stringify({ at: Date.now(), cloudId: state.cloudId, title: project.title, project: JSON.parse(snapshot()) })); } catch (e) {} }
+    return r;
+  };
+  // No project in the address and nothing open: open the one you were last in.
+  const _offer = window.offerContinue;
+  window.offerContinue = async function () {
+    const q = new URLSearchParams(location.search);
+    if (!state.access || !state.access.signed_in || state.cloudId || state.dirty || q.get('p') || q.get('team') || q.get('share') || (typeof TEAM !== 'undefined' && (TEAM.role || TEAM.forkCode))) return _offer.apply(this, arguments);
+    try {
+      const { data } = await fmDb.from('fm_studio_projects').select('id,title,updated_at').eq('user_id', session.user.id).order('updated_at', { ascending: false }).limit(1);
+      let id = data && data[0] && data[0].id, title = data && data[0] && data[0].title;
+      let last = null; try { last = localStorage.getItem('fm-last-cloud'); } catch (e) {}
+      if (last && last !== id) { const { data: d2 } = await fmDb.from('fm_studio_projects').select('id,title').eq('id', last).maybeSingle(); if (d2) { id = d2.id; title = d2.title; } }
+      if (!id || state.cloudId || state.dirty) return;
+      await openCloudProject(id);
+      showToast('Opened ' + title + ', where you left off. Start fresh from Project, New project.');
+
+    } catch (e) { return _offer.apply(this, arguments); }
+  };
+  // After opening a project: changes kept on this computer that are newer than the cloud copy
+  window.d3OfferLocal = async function (id) {
+    let rec = null; try { rec = JSON.parse(localStorage.getItem('fm-recover') || 'null'); } catch (e) {}
+    if (!rec || rec.cloudId !== id || !rec.project) return;
+    if (rec.at <= PROJ.stamp + 2000) { try { localStorage.removeItem('fm-recover'); } catch (e) {} return; }
+    const when = new Date(rec.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    d3Offer('This computer has changes to ' + (rec.title || 'this project') + ' from ' + when + ' that never reached the cloud.', [
+      ['Bring them back', () => { setProject(rec.project, { cloudId: rec.cloudId }); state.dirty = true; updateSaveState(); loadSampleAudio(); showToast('Your changes are back. Save to keep them.'); }],
+      ['Keep the cloud copy', () => { try { localStorage.removeItem('fm-recover'); } catch (e) {} }]
+    ]);
+    clearTimeout(D3.offerT);
+  };
+  const _oc2 = window.openCloudProject;
+  window.openCloudProject = async function (id) { const r = await _oc2.apply(this, arguments); if (state.cloudId === id && !state.dirty) d3OfferLocal(id); return r; };
+  const _new = window.newProject;
+  window.newProject = function () { const r = _new.apply(this, arguments); if (!state.cloudId) { PROJ.stamp = 0; try { localStorage.removeItem('fm-last-cloud'); } catch (e) {} } return r; };
+}
+
+/* ============================================================
+   14. SMALL THINGS FOUND ON THE LIVE SITE
+============================================================ */
+function wireLiveFixes() {
+  // Names that carry their number ("Kick 01") follow the number when tracks move.
+  const _ren = window.renumber;
+  window.renumber = function () {
+    const before = project.tracks.map(t => t.num);
+    const r = _ren.apply(this, arguments);
+    project.tracks.forEach((t, i) => { const old = before[i]; if (old && old !== t.num && t.name.endsWith(' ' + old)) t.name = t.name.slice(0, -old.length) + t.num; });
+    return r;
+  };
+  // The plugin list comes in as soon as the helper answers, and refreshes while it reads your plugins.
+  if (typeof HELPER !== 'undefined') {
+    const _get = window.helperGet;
+    window.helperGet = async function (path) {
+      if (!String(path).startsWith('/plugins')) return _get.apply(this, arguments);
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
+      try { const r = await fetch(HELPER.url + path, { signal: ctl.signal, cache: 'no-store' }); if (!r.ok) throw new Error(r.status); return await r.json(); } finally { clearTimeout(t); }
+    };
+    const _probe = window.helperProbe;
+    window.helperProbe = async function () {
+      const up = await _probe.apply(this, arguments);
+      if (up && !HELPER.list.length && !HELPER.scanning) { HELPER.scanning = true; helperScan().finally(() => { HELPER.scanning = false; if (typeof renderSamples === 'function') renderSamples(); }); }
+      return up;
+    };
+    let n = 0; const t = setInterval(() => { if (HELPER.up) { helperScan(); if (++n > 20) clearInterval(t); } }, 45000);
+    if (HELPER.up && !HELPER.list.length) helperScan();
+  }
+}
+
+/* ============================================================
+   15. JAM, FASTER AND SAFER
+   - Only what changed travels (one track, the order, the song settings),
+     not the whole project every time.
+   - Each part keeps a stamp (who and when), so every producer ends up with
+     the same beat even when two people change things at the same moment.
+   - An incoming change touches only what it changed: a step or a note never
+     rebuilds the mixer; only a new plugin or instrument rebuilds that channel.
+   - Play starts at the same moment for everyone: each producer measures the
+     delay to the host and starts on the host's clock.
+============================================================ */
+const JAM2 = { clock: 0, ver: {}, last: {}, renderT: 0, off: 0, rtt: 1e9, lead: 160, pingT: 0 };
+const jcmp = (a, b) => (a[0] - b[0]) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
+function jamParts() {
+  const parts = {};
+  project.tracks.forEach(t => {
+    // Steps travel one cell at a time, so two producers clicking the same drum never undo each other.
+    const st = t.steps; t.steps = undefined;
+    parts['t:' + t.id] = JSON.stringify(t);
+    t.steps = st;
+    for (let k = 0; k < st.length; k++) if (st[k]) parts['c:' + t.id + ':' + k] = JSON.stringify(st[k]);
+  });
+  parts.order = JSON.stringify(project.tracks.map(t => t.id));
+  const top = Object.assign({}, project); delete top.tracks; delete top.samples;
+  parts.top = JSON.stringify(top);
+  parts.samples = JSON.stringify(project.samples || {});
+  return parts;
+}
+function stripSig(t) {
+  return JSON.stringify([t.type, t.instrument, t.sound, t.sample, t.sliceStart, t.sliceEnd, t.rate, t.mono, t.off, t.frozen, t.out, t.duck,
+    Object.keys(t.sends || {}).sort(), (t.chain || []).map(c => [c.uid, c.plugin, c.enabled !== false]),
+    Object.keys(t.instParams || {}).filter(k => k.startsWith('__') || typeof t.instParams[k] === 'string').map(k => [k, t.instParams[k]])]);
+}
+function jamApplyTrack(old, obj) {
+  const sigChanged = !old || stripSig(old) !== stripSig(obj);
+  if (!old) { project.tracks.push(obj); if (live) buildStrip(live.e, obj); return; }
+  const prev = JSON.parse(JSON.stringify(old));
+  Object.keys(old).forEach(k => { if (!(k in obj)) delete old[k]; });
+  Object.assign(old, obj);
+  if (!live) return;
+  if (sigChanged) { refreshStrip(old); return; }
+  const e = live.e, s = e.strips[old.id]; if (!s) return;
+  if (prev.vol !== old.vol || prev.pan !== old.pan || prev.muted !== old.muted || prev.solo !== old.solo || prev.sendRev !== old.sendRev || prev.sendDel !== old.sendDel) applyMixAll();
+  ['feel', 'crush', 'sat'].forEach(k => { if ((prev[k] || 0) !== (old[k] || 0)) setStripColour(s, k, old[k] || 0); });
+  Object.keys(old.sends || {}).forEach(id => { if (prev.sends && prev.sends[id] !== old.sends[id] && s.sendGains && s.sendGains[id]) s.sendGains[id].gain.setTargetAtTime(old.sends[id], e.ctx.currentTime, 0.02); });
+  // Knob moves on effects and instruments go straight to the running plugin.
+  (old.chain || []).forEach(it => {
+    const was = (prev.chain || []).find(x => x.uid === it.uid); if (!was) return;
+    const hit = s.insts && s.insts.find(x => x.item && x.item.uid === it.uid); if (!hit || !hit.inst.set) return;
+    Object.keys(it.params || {}).forEach(k => { if (!k.startsWith('__') && was.params[k] !== it.params[k]) hit.inst.set(k, it.params[k]); });
+    hit.item.params = it.params;
+  });
+  if (s.instr && s.instr.set && old.instParams) Object.keys(old.instParams).forEach(k => { if (!k.startsWith('__') && prev.instParams && prev.instParams[k] !== old.instParams[k]) s.instr.set(k, old.instParams[k]); });
+}
+function jamRenderSoon() {
+  if (JAM2.renderT) return;
+  JAM2.renderT = setTimeout(() => { JAM2.renderT = 0; renderAll(); }, 150);
+}
+function wireJam2() {
+  if (typeof JAM === 'undefined') return;
+  // Clock and delay to the host, measured over the jam's own channel
+  const _channel = fmDb && fmDb.channel ? fmDb.channel.bind(fmDb) : null;
+  if (fmDb) fmDb.channel = function (name) {
+    const ch = (JAM2.chanBase || _channel).apply(this, arguments);
+    if (String(name).startsWith('fm-jam-')) {
+      JAM2.clock = 0; JAM2.ver = {}; JAM2.last = {}; JAM2.off = 0; JAM2.rtt = 1e9;
+      ch.on('broadcast', { event: 'tping' }, ({ payload }) => { if (JAM.host && payload && payload.from !== JAM.me) ch.send({ type: 'broadcast', event: 'tpong', payload: { to: payload.from, t0: payload.t0, th: Date.now() } }); });
+      ch.on('broadcast', { event: 'tpong' }, ({ payload }) => {
+        if (!payload || payload.to !== JAM.me) return;
+        const now = Date.now(), rtt = now - payload.t0;
+        if (rtt < JAM2.rtt * 1.5) { if (rtt < JAM2.rtt) JAM2.rtt = rtt; JAM2.off = payload.th + rtt / 2 - now; }
+      });
+    }
+    return ch;
+  };
+  const ping = () => { if (JAM.ch && !JAM.host) JAM.ch.send({ type: 'broadcast', event: 'tping', payload: { from: JAM.me, t0: Date.now() } }); };
+  setInterval(() => { if (JAM.ch && !JAM.host) { ping(); setTimeout(ping, 300); setTimeout(ping, 600); } }, 15000);
+  const _start = window.startJam;
+  window.startJam = async function () { const r = await _start.apply(this, arguments); [800, 1100, 1400, 1700, 2000].forEach(t => setTimeout(ping, t)); return r; };
+
+  // Sending: only the parts that changed
+  window.sendProject = function (now) {
+    if (!JAM.ch || JAM.applying) return;
+    clearTimeout(JAM.sendT);
+    JAM.sendT = setTimeout(() => {
+      const parts = jamParts(), out = {}, stamps = {}, removed = [];
+      let bumped = null;
+      Object.keys(parts).forEach(k => {
+        if (parts[k] !== JAM2.last[k]) { bumped = bumped || [++JAM2.clock, JAM.me]; JAM2.ver[k] = bumped; out[k] = parts[k]; stamps[k] = bumped; }
+        else if (now) { out[k] = parts[k]; stamps[k] = JAM2.ver[k] || [0, JAM.me]; }
+      });
+      Object.keys(JAM2.last).forEach(k => { if (!(k in parts)) { bumped = bumped || [++JAM2.clock, JAM.me]; JAM2.ver[k] = bumped; removed.push(k); } });
+      JAM2.last = parts;
+      if (!Object.keys(out).length && !removed.length) return;
+      JAM.rev++;
+      JAM.ch.send({ type: 'broadcast', event: 'project', payload: { from: JAM.me, v: 2, rev: JAM.rev, parts: out, stamps, removed, rstamp: bumped, full: !!now } });
+      jamShareAudio();
+    }, now ? 0 : 90);
+  };
+  // Receiving: apply each part only if it is newer than what we have
+  const _apply = window.applyRemoteProject;
+  window.applyRemoteProject = function (msg) {
+    if (!msg || msg.from === JAM.me) return;
+    if (msg.v !== 2) return _apply.apply(this, arguments);
+    JAM.applying = true;
+    try {
+      let order = null, rebuildAll = false, header = false, samples = false; const pendingCells = [];
+      const newer = (k, st) => { if (!st) return false; JAM2.clock = Math.max(JAM2.clock, st[0]); const cur = JAM2.ver[k]; if (cur && jcmp(st, cur) <= 0) return false; JAM2.ver[k] = st; return true; };
+      Object.keys(msg.parts || {}).forEach(k => {
+        if (!newer(k, msg.stamps[k])) return;
+        const v = msg.parts[k]; JAM2.last[k] = v;
+        if (k.startsWith('t:')) { const obj = JSON.parse(v), old = project.tracks.find(t => t.id === obj.id); obj.steps = old ? old.steps : mkSteps([]); jamApplyTrack(old, obj); }
+        else if (k.startsWith('c:')) { const [, id, ks] = k.split(':'), t = project.tracks.find(x => x.id === id); if (t) t.steps[+ks] = JSON.parse(v); else pendingCells.push([id, +ks, JSON.parse(v)]); }
+        else if (k === 'order') order = JSON.parse(v);
+        else if (k === 'top') {
+          const top = JSON.parse(v), was = JSON.stringify([project.buses, project.masterChain]);
+          const bpm = project.bpm;
+          Object.keys(project).forEach(x => { if (x !== 'tracks' && x !== 'samples' && !(x in top)) delete project[x]; });
+          Object.assign(project, top);
+          if (JSON.stringify([project.buses, project.masterChain]) !== was) rebuildAll = true;
+          else if (live) applyMaster(live.e);
+          if (bpm !== project.bpm) header = true;
+        }
+        else if (k === 'samples') { Object.assign(project.samples, JSON.parse(v)); samples = true; }
+      });
+      (msg.removed || []).forEach(k => {
+        if (!newer(k, msg.rstamp)) return; delete JAM2.last[k];
+        if (k.startsWith('c:')) { const [, id, ks] = k.split(':'), t = project.tracks.find(x => x.id === id); if (t) t.steps[+ks] = 0; return; }
+        if (k.startsWith('t:')) { const id = k.slice(2), i = project.tracks.findIndex(t => t.id === id); if (i >= 0) { project.tracks.splice(i, 1); if (live && live.e.strips[id]) { disposeStrip(live.e.strips[id]); delete live.e.strips[id]; } } }
+      });
+      // A full copy from the host also drops anything here that never came from the jam.
+      if (msg.full) project.tracks.forEach(t => t.steps.forEach((v, k) => { const key = 'c:' + t.id + ':' + k; if (v && !JAM2.ver[key] && !msg.parts[key]) t.steps[k] = 0; }));
+      if (msg.full) project.tracks.filter(t => !JAM2.ver['t:' + t.id] && !msg.parts['t:' + t.id]).forEach(t => { project.tracks.splice(project.tracks.indexOf(t), 1); if (live && live.e.strips[t.id]) { disposeStrip(live.e.strips[t.id]); delete live.e.strips[t.id]; } });
+      pendingCells.forEach(([id, k, v]) => { const t = project.tracks.find(x => x.id === id); if (t) t.steps[k] = v; });
+      if (order) { const pos = new Map(order.map((id, i) => [id, i])); project.tracks.sort((a, b) => (pos.has(a.id) ? pos.get(a.id) : 1e6) - (pos.has(b.id) ? pos.get(b.id) : 1e6)); }
+      if (rebuildAll) rebuildAllStrips();
+      if (header) syncHeaderFromProject();
+      if (samples && typeof loadSampleAudio === 'function') loadSampleAudio();
+      jamRenderSoon();
+    } finally { JAM.applying = false; }
+  };
+  // Play on the host's clock
+  const _st = window.startTransport;
+  window.startTransport = function (mode) {
+    if (JAM.ch && JAM.host && !JAM2.going) {
+      const at = Date.now() + JAM2.lead;
+      JAM.ch.send({ type: 'broadcast', event: 'transport', payload: { playing: true, mode, bar: state.cursorBar, at } });
+      JAM2.going = true;
+      setTimeout(() => { const h = JAM.host; JAM.host = false; try { _st.call(this, mode); } finally { JAM.host = h; JAM2.going = false; } }, Math.max(0, at - Date.now()));
+      return;
+    }
+    return _st.apply(this, arguments);
+  };
+  const _art = window.applyRemoteTransport;
+  window.applyRemoteTransport = function (t) {
+    if (!t || JAM.host || !t.playing || !t.at) return _art.apply(this, arguments);
+    const wait = t.at - (Date.now() + JAM2.off);
+    setTimeout(() => { state.cursorBar = t.bar || 0; window.startTransport(t.mode || 'song'); }, Math.max(0, wait));
+  };
+}
+
+/* ============================================================
+   16. SPEED: lighter playlist drawing, tighter plugin delay
+   - Pattern and note previews on clips are one shape each instead of one
+     element per hit, and the same clip is drawn once and reused.
+   - The delay to your own plugins tightens again by itself after a quiet spell.
+============================================================ */
+const CLIPCACHE = new Map();
+function patPathHtml(html) {
+  // <rect x="a" y="2" width="0.76" height="16" rx="0.3"/> ... becomes one path
+  return html.replace(/<g class="pl-pat-beats">([\s\S]*?)<\/g><g class="pl-pat-hits">([\s\S]*?)<\/g>/, (m, beats, hits) => {
+    const bx = [...beats.matchAll(/x="([\d.]+)"/g)].map(x => 'M' + x[1] + ' 0h0.06v20h-0.06z').join('');
+    const hx = [...hits.matchAll(/x="([\d.]+)"/g)].map(x => 'M' + x[1] + ' 2h0.76v16h-0.76z').join('');
+    return '<g class="pl-pat-beats"><path d="' + bx + '" fill="rgba(255,255,255,0.12)"/></g><g class="pl-pat-hits"><path d="' + hx + '" style="fill:var(--trk-color,var(--fm-lime))"/></g>';
+  });
+}
+function notesPathHtml(html) {
+  return html.replace(/<div class="notes-mini">([\s\S]*?)<\/div>/, (m, inner) => {
+    const d = [...inner.matchAll(/left:([\d.e-]+)%;width:([\d.e-]+)%;top:([\d.e-]+)%/g)].map(x => 'M' + (+x[1]).toFixed(2) + ' ' + (+x[3]).toFixed(2) + 'h' + (+x[2]).toFixed(2) + 'v2.4h-' + (+x[2]).toFixed(2) + 'z').join('');
+    return '<svg class="notes-mini" viewBox="0 0 100 102.4" preserveAspectRatio="none" aria-hidden="true" style="width:100%;flex:1"><path d="' + d + '" style="fill:var(--trk-color)"/></svg>';
+  });
+}
+function wireSpeed() {
+  const _clip = window.clipHtml;
+  window.clipHtml = function (tr, c, ci, highlight) {
+    if (c.kind === 'audio') return _clip.apply(this, arguments);
+    const key = tr.id + '|' + ci + '|' + c.start + '|' + c.len + '|' + (c.offset || 0) + '|' + (c.pat == null ? '' : c.pat) + '|' + BAR_W + '|' + !!highlight + '|' + tr.name + '|' + project.patBars + '|' + project.beats +
+      '|' + (state.selClip && state.selClip.trackId === tr.id && state.selClip.index === ci) + '|' + (state.sel ? state.sel.keys.join(',') : '') + '|' + project.pat + '|' + (project.patterns ? project.patterns.length : 0) +
+      '|' + (tr.type === 'synth' ? JSON.stringify(c.pat >= 0 && typeof patContent === 'function' ? patContent(tr, c.pat).notes : tr.notes) : (c.pat >= 0 && typeof patContent === 'function' ? patContent(tr, c.pat).steps : tr.steps).slice(0, patSteps()).map(x => x ? 1 : 0).join(''));
+    const hit = CLIPCACHE.get(key); if (hit) return hit;
+    let html = _clip.apply(this, arguments);
+    html = tr.type === 'synth' ? notesPathHtml(html) : patPathHtml(html);
+    if (CLIPCACHE.size > 4000) CLIPCACHE.clear();
+    CLIPCACHE.set(key, html);
+    return html;
+  };
+  // Plugin delay: after 20 quiet seconds without a late block, and only while stopped, step back down.
+  if (typeof VSTH !== 'undefined') setInterval(() => {
+    if (state.isPlaying || !VSTH.up || VSTH.latency <= 512 || Date.now() - (VSTH.lateAt || 0) < 20000) return;
+    VSTH.latency = Math.max(512, VSTH.latency - VSTH.block);
+    VSTH.slots.forEach(x => x.node && x.node.port.postMessage({ type: 'latency', latency: VSTH.latency }));
+  }, 5000);
+}
+
+/* ============================================================
    WIRING
 ============================================================ */
 function wireDaw3() {
@@ -700,6 +1019,7 @@ function wireDaw3() {
     '.d3-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.d3-chip{font:600 10px Inter,sans-serif;padding:3px 7px;border-radius:999px;border:1px solid var(--border);background:none;color:#cfd3db}.d3-chip.ok{border-color:#8AA82C;color:#c8e06a}.d3-chip.get{cursor:pointer;border-style:dashed}.d3-chip.get:hover{border-color:#3B82F6;color:#93C5FD}' +
     '.d3-vauto{margin-top:12px}.d3-vauto select{max-width:260px;margin-left:6px}' +
     '.d3-upd{display:flex;align-items:center;gap:10px;padding:10px 12px;margin:8px 0;border-radius:10px;border:1px solid #3B82F6;background:#3B82F61a;font-size:12px}.d3-upd b{color:#93C5FD}.d3-upd span{flex:1}' +
+    '.topbar:has(.drop-menu.open),.topbar:has(.sub-wrap.open),.topbar:has(#extrasPop:not([hidden])){z-index:70}' +
     '@media (max-width:820px){#mixerStrips.d3-patched .mx2,#mixerStrips.d3-patched .mx2.master{padding-bottom:8px}.d3-jack,.d3-cables,.mx2::before{display:none !important}.d3-ctx .d3-who{display:none}.d3-offer{left:8px;right:8px;bottom:70px}}';
   document.head.appendChild(css);
 
@@ -728,6 +1048,10 @@ function wireDaw3() {
   d3WireMemory();
   d3WirePatch();
   wireChopEnds();
+  wireProjectSafety();
+  wireLiveFixes();
+  wireJam2();
+  wireSpeed();
 
   // Quick find
   window.addEventListener('keydown', ev => {
