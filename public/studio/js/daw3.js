@@ -1006,6 +1006,7 @@ function wireDaw3() {
   try { wirePreCount(); } catch (e) { console.warn('[precount]', e); }
   try { wireChannelPresets(); } catch (e) { console.warn('[channel presets]', e); }
   try { wireLiveProject(); } catch (e) { console.warn('[live project]', e); }
+  try { wireMobilePolish(); } catch (e) { console.warn('[mobile polish]', e); }
   const css = document.createElement('style');
   css.textContent =
     '.d3-ctx{display:flex;align-items:center;gap:6px;padding:4px 10px;min-height:30px;border-top:1px solid var(--border);background:linear-gradient(180deg,var(--bg-surface),var(--bg-panel));overflow-x:auto;scrollbar-width:none;white-space:nowrap}.d3-ctx:empty{display:none}' +
@@ -1586,4 +1587,58 @@ function wireLiveProject() {
   window.addEventListener('pagehide', saveNow);
   window.addEventListener('focus', () => liveProjectCheck('focus'));
   window.addEventListener('online', () => liveProjectCheck('online'));
+}
+
+// ── Phone and tablet polish (touch screens only) ───────────────────────
+// Multi and Off-grid live on the tools strip instead of floating over it.
+// With an editor open on a phone the playlist above keeps its room.
+// Every control is big enough for a thumb.
+function wireMobilePolish() {
+  const css = document.createElement('style');
+  css.textContent = '@media (pointer: coarse){' +
+    '#touchMods{display:none!important}' +
+    '.mini-step-btn{min-width:30px;min-height:28px}#timeSig{min-height:30px}' +
+    '.d2-grip{width:24px;height:30px}.route-pill{min-height:26px}' +
+    '.d3-tb{min-height:34px;padding:6px 12px}.d3-ctx{min-height:44px}' +
+    '.pl-clip-head .pl-clip-del:not(.pl-clip-more){display:none}.pl-clip-head .pl-clip-more{min-width:30px;min-height:24px;font-size:16px}' +
+    '#sampleSearch{min-height:40px;font-size:15px}' +
+    '.fp-head .mini-btn,.fp-head .action-btn{min-height:32px}' +
+    '.d3-offer{font-size:12px;padding:8px 10px}' +
+    '.d3-mod.on{background:#8AA82C;color:#0b0d11;border-color:#8AA82C}' +
+    '.mini-btn{min-height:30px}.action-btn{min-height:32px}.d3-chip{min-height:28px;display:inline-flex;align-items:center}' +
+    '.step-pad{min-height:34px}.bars-step-btn{min-width:30px;min-height:30px}.d2-more{min-width:28px;min-height:30px}' +
+    '.mx2 .mini-btn{min-height:30px;min-width:28px}.mx2 .arm-btn{width:26px;height:26px;min-width:26px}.mx2 .mx2-btns{gap:3px;flex-wrap:nowrap}#zoomBar button,#zoomBar select{min-height:32px}#zoomBar .zb-btn{min-width:32px}#crMinBtn,#crCloseBtn,#cursorDec,#cursorInc{min-width:32px;min-height:32px}' +
+    '.mx2-add{min-height:30px}.mk.tone{width:28px;height:28px}#swingSlider{min-height:28px}' +
+    '.cr-led,.cr-solo-dot,.arm-btn,.knob-gear{position:relative}.cr-led::before,.cr-solo-dot::before,.arm-btn::before,.knob-gear::before{content:"";position:absolute;inset:-9px}' +
+    '}' +
+    '@media (pointer: coarse) and (max-width: 900px){' +
+    'body.dock-open #zoomBar{display:none!important}' +
+    '.cr-row .steps-grid,.cr-row.selected .steps-grid{grid-template-columns:repeat(8,minmax(30px,1fr))!important;row-gap:5px!important;overflow-x:visible!important}.cr-row .step-pad.beat-start{margin-left:0}.cr-row .step-pad:nth-child(8n+1){margin-left:0}' +
+    'body.dock-open #d3Ctx>:not(.d3-mod){display:none!important}body.dock-open #d3Ctx{min-height:40px;justify-content:flex-end}' +
+    '.d3-offer{top:calc(env(safe-area-inset-top,0px) + 112px);bottom:auto!important}' +
+    '}';
+  document.head.appendChild(css);
+  const touch = () => matchMedia('(pointer: coarse)').matches;
+  const _t = window.d3Tools;
+  window.d3Tools = function () {
+    const r = _t.apply(this, arguments);
+    const bar = $('d3Ctx'); if (!bar || !touch() || typeof TOUCH === 'undefined') return r;
+    if (!bar.querySelector('.d3-mod')) {
+      bar.insertAdjacentHTML('beforeend', '<span class="d3-sep d3-mod"></span>' +
+        '<button class="d3-tb d3-mod' + (TOUCH.mods.shift ? ' on' : '') + '" data-mod="shift" title="Tap clips to add them to the selection">Multi</button>' +
+        '<button class="d3-tb d3-mod' + (TOUCH.mods.alt ? ' on' : '') + '" data-mod="alt" title="Place clips and points off the grid">Off-grid</button>');
+    }
+    return r;
+  };
+  document.addEventListener('click', ev => {
+    const b = ev.target.closest('#d3Ctx .d3-mod[data-mod]'); if (!b) return;
+    ev.stopPropagation();
+    const k = b.dataset.mod; TOUCH.mods[k] = !TOUCH.mods[k]; b.classList.toggle('on', TOUCH.mods[k]);
+    const old = document.querySelector('#touchMods [data-mod="' + k + '"]'); if (old) old.classList.toggle('on', TOUCH.mods[k]);
+    showToast(k === 'shift' ? (TOUCH.mods.shift ? 'Multi on: tap clips to select several' : 'Multi off') : (TOUCH.mods.alt ? 'Off-grid on: things land exactly where you put them' : 'Off-grid off: things snap to the grid'));
+  }, true);
+  // Offers get out of the way sooner on a phone
+  const _o = window.d3Offer;
+  window.d3Offer = function () { const r = _o.apply(this, arguments); if (touch()) { clearTimeout(D3.offerT); D3.offerT = setTimeout(() => { const o = $('d3Offer'); if (o) o.remove(); }, 8000); } return r; };
+  try { d3Tools(); } catch (e) {}
 }
