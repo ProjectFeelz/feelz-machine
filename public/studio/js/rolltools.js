@@ -6,7 +6,10 @@
 const RT = { key: 0, scale: 'off', chord: 'off' };
 try { Object.assign(RT, JSON.parse(localStorage.getItem('fm-rolltools') || '{}')); } catch (e) {}
 const SCALES = { off: null, major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10], 'harmonic minor': [0, 2, 3, 5, 7, 8, 11], dorian: [0, 2, 3, 5, 7, 9, 10], phrygian: [0, 1, 3, 5, 7, 8, 10], 'minor pentatonic': [0, 3, 5, 7, 10], 'major pentatonic': [0, 2, 4, 7, 9] };
-const CHORDS = { off: null, major: [0, 4, 7], minor: [0, 3, 7], '7th': [0, 4, 7, 10], 'minor 7th': [0, 3, 7, 10], 'major 7th': [0, 4, 7, 11], sus2: [0, 2, 7], sus4: [0, 5, 7], power: [0, 7, 12], 'in key (triad)': 'diatonic' };
+const CHORDS = { off: null, major: [0, 4, 7], minor: [0, 3, 7], '7th': [0, 4, 7, 10], 'minor 7th': [0, 3, 7, 10], 'major 7th': [0, 4, 7, 11], sus2: [0, 2, 7], sus4: [0, 5, 7], power: [0, 7, 12], 'in key (triad)': 'diatonic', 'in key (7th)': 'diatonic', 'in key (9th)': 'diatonic', 'in key (sus2)': 'diatonic', 'in key (sus4)': 'diatonic', 'in key (power)': 'diatonic' };
+// Scale steps above the root for each in-key style (12 means the octave)
+const INKEY_STEPS = { 'in key (triad)': [0, 2, 4], 'in key (7th)': [0, 2, 4, 6], 'in key (9th)': [0, 2, 4, 6, 8], 'in key (sus2)': [0, 1, 4], 'in key (sus4)': [0, 3, 4], 'in key (power)': [0, 4, 'oct'] };
+const isInKey = name => !!INKEY_STEPS[name];
 const KEYS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 function saveRT() { try { localStorage.setItem('fm-rolltools', JSON.stringify(RT)); } catch (e) {} }
 function inScale(midi) { const sc = SCALES[RT.scale]; return !sc || sc.includes(((midi - RT.key) % 12 + 12) % 12); }
@@ -15,8 +18,8 @@ function chordFor(root) {
   if (c === 'diatonic') { // stack thirds inside the chosen scale
     const sc = SCALES[RT.scale] || SCALES.major, rel = ((root - RT.key) % 12 + 12) % 12, i = sc.indexOf(rel);
     if (i < 0) return [4, 7];
-    const at = k => { const j = i + k; return sc[j % sc.length] + 12 * Math.floor(j / sc.length) - rel; };
-    return [at(2), at(4)];
+    const at = k => k === 'oct' ? 12 : (() => { const j = i + k; return sc[j % sc.length] + 12 * Math.floor(j / sc.length) - rel; })();
+    return (INKEY_STEPS[RT.chord] || INKEY_STEPS['in key (triad)']).slice(1).map(at);
   }
   return c.slice(1);
 }
@@ -37,7 +40,7 @@ function wireRollTools() {
   $('rtKey').value = RT.key; $('rtScale').value = RT.scale; $('rtChord').value = RT.chord;
   $('rtKey').onchange = e => { RT.key = +e.target.value; saveRT(); renderPianoRoll(); };
   $('rtScale').onchange = e => { RT.scale = e.target.value; saveRT(); renderPianoRoll(); };
-  $('rtChord').onchange = e => { RT.chord = e.target.value; saveRT(); showToast(RT.chord === 'off' ? 'Single notes' : 'Click the grid to place a ' + RT.chord + ' chord'); };
+  $('rtChord').onchange = e => { RT.chord = e.target.value; saveRT(); showToast(RT.chord === 'off' ? 'Single notes' : (typeof ONEKEY !== 'undefined' && ONEKEY.on && isInKey(RT.chord)) ? 'White keys and the grid now play ' + RT.chord.replace('in key (', '').replace(')', '') + ' chords in ' + KEYS[RT.key] + ' ' + (RT.scale === 'off' ? 'major' : RT.scale) : 'Click the grid to place a ' + RT.chord + ' chord'); };
   RT.vel = RT.vel !== false; $('rtVelBtn').classList.toggle('active', RT.vel); vel.style.display = RT.vel ? 'block' : 'none';
   $('rtVelBtn').onclick = () => { RT.vel = !RT.vel; saveRT(); $('rtVelBtn').classList.toggle('active', RT.vel); vel.style.display = RT.vel ? 'block' : 'none'; drawVel(); };
   $('rtQuant').onclick = () => { const tr = trackById(state.pianoTrack); if (!tr || !tr.notes.length) return; commit(); const q = Math.max(1, ROLL.lastLen); tr.notes.forEach(n => { n.s = Math.round(n.s / q) * q; n.l = Math.max(q, Math.round(n.l / q) * q); n.s = Math.min(n.s, patSteps() - 1); n.l = Math.min(n.l, patSteps() - n.s); }); renderPianoRoll(); renderPlaylist(); showToast('Quantized to the Note length grid'); };

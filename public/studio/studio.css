@@ -2362,3 +2362,56 @@
     .track-row[data-id] .track-header { overflow: hidden; }
     .route-menu .rt-head { font-size: 10px !important; font-weight: 800 !important; letter-spacing: 0.6px; color: var(--text-muted) !important; cursor: default !important; background: transparent !important; text-transform: uppercase; }
     .track-row.collapsed .route-pill.out { display: none; }
+
+    /* Phones: bigger type in Sounds, one row of steps, two full mixer channels,
+       headers that wrap instead of hiding buttons, and no scrollbars */
+    @media (max-width: 900px) {
+      * { scrollbar-width: none; }
+      *::-webkit-scrollbar { display: none; }
+
+      /* Sounds */
+      .sidebar .panel-title { font-size: 12px; }
+      .sidebar .cat-pill { font-size: 12px !important; padding: 7px 11px !important; }
+      .sidebar .add-track-btn { font-size: 13px !important; }
+      .sidebar .folder > span { font-size: 14px !important; }
+      #sampleList .sample-name { font-size: 15px !important; }
+      #sampleList .sample-meta { font-size: 12px !important; }
+      .sidebar .xa { font-size: 12px !important; padding: 6px 10px !important; }
+      .sidebar .exp-empty span { font-size: 13px; }
+      #sampleList { padding-bottom: 110px !important; }
+
+      /* Rack: name on top, every step in one row underneath */
+      .cr-row .cr-badge { flex: 1 1 0 !important; -webkit-line-clamp: 1 !important; font-size: 12px !important; padding: 6px 8px !important; }
+      .cr-row .cr-leds { flex-direction: row !important; }
+      .cr-row .steps-grid, .cr-row.selected .steps-grid { flex: 1 1 100% !important; flex-basis: 100% !important; order: 2;
+        grid-template-columns: repeat(var(--n, 16), minmax(17px, 1fr)) !important; gap: 3px !important; overflow-x: auto; overscroll-behavior-x: contain; }
+      .cr-row .step-pad { height: 34px !important; }
+      .cr-row .step-pad.beat-start { margin-left: 4px; }
+      .cr-row .roll-preview, .cr-row.selected .roll-preview { flex: 1 1 100% !important; flex-basis: 100% !important; }
+      .cr-row.selected .cr-knobs { margin-left: 0 !important; }
+
+      /* Mixer: channels across the full width, the effect rack underneath */
+      #mixerPanel .mixer-main { flex-direction: column !important; overflow-y: auto; min-height: 0; }
+      #mixerPanel #mixerStrips { flex: 0 0 auto !important; width: 100% !important; min-height: 300px; overflow-x: auto; overflow-y: hidden; }
+      #mixerPanel #mixerMaster { flex: 0 0 auto !important; width: 100% !important; overflow: visible; border-left: 0 !important; border-top: 1px solid var(--border); }
+      #mixerPanel .fp-head { flex-wrap: wrap !important; overflow: visible; }
+
+      /* Pads and piano roll: headers and tools wrap so every button shows */
+      #padsPanel .fp-head, #rollPanel .fp-head { flex-wrap: wrap !important; overflow: visible !important; row-gap: 6px !important; }
+      #padsPanel .fp-head > .ttl, #padsPanel .fp-head > .ctl, #rollPanel .fp-head > .ttl, #rollPanel .fp-head > .ctl { flex-wrap: wrap !important; flex: 1 1 auto !important; row-gap: 6px !important; }
+      #rollPanel .roll-tools { flex-wrap: wrap !important; overflow: visible !important; row-gap: 6px; width: 100% !important; min-width: 0 !important; max-width: 100% !important; box-sizing: border-box; justify-content: flex-start !important; }
+      #rollPanel .roll-tools select { max-width: 46vw; }
+    }
+    @media (max-width: 900px) {
+      #rollPanel:not(.m-more) .fp-head > .ctl > :not(#rollFaceBtn):not(#rollOpenPreset):not(#rollSavePreset):not([data-close-panel]) { display: none !important; }
+      #rollPanel:not(.m-more) .roll-tools > :not(:nth-child(-n+3)):not(#rtMore) { display: none !important; }
+      #rollPanel .fp-head > .ttl { font-size: 0; }
+      #rollPanel .fp-head > .ttl > * { font-size: 14px; }
+      #rtMore { font-weight: 800; }
+      .sidebar .ex-preview { background: rgba(14,14,19,0.96) !important; }
+    }
+    @media (max-width: 900px) {
+      #rollPanel .fp-body, #rollPanel .roll-split, #rollPanel #rollWrap { min-width: 0 !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box; }
+      #rollPanel .fp-body { overflow: hidden !important; }
+      #rollPanel #rollWrap { overflow: auto !important; }
+    }

@@ -582,7 +582,7 @@ async function tryBuild(id) {
 ============================================================ */
 (async function boot() {
   wireUI(); wirePianoRoll(); wireFxPanel(); wireTempo(); wireHelp(); wireFaces(); wireExplorer(); wireMidi(); wirePro(); wireDock(); wireCloudUI();
-  wireAutomationMenus(); wireRollPresets(); wireResize(); wirePads(); wireRouting(); wireRollKeys(); wireAudioSettings(); wireStretch(); wireRollTools(); wireWorkflow(); wireHelper(); wireAnalytics(); wireMobile(); wireSync(); wireVstHost(); wireMyVst(); wireBeyond(); wireBeyond2(); wireAudioPanel(); wireTouch(); wireCoop(); wireTeam(); wireEditMore(); wireAudio2(); wireFlkey(); wireKeyboards(); wireLatency(); wireTooltips();
+  wireAutomationMenus(); wireRollPresets(); wireResize(); wirePads(); wireRouting(); wireRollKeys(); wireAudioSettings(); wireStretch(); wireRollTools(); wireWorkflow(); wireHelper(); wireAnalytics(); wireMobile(); wireSync(); wireVstHost(); wireMyVst(); wireTouchPan(); wireBeyond(); wireBeyond2(); wireAudioPanel(); wireTouch(); wireCoop(); wireTeam(); wireEditMore(); wireAudio2(); wireFlkey(); wireKeyboards(); wireLatency(); wireTooltips();
   const rb = $('roadmapBtn'); if (rb) rb.addEventListener('click', () => openInApp('/studio/roadmap.html', 'Public roadmap')); wireLocalFiles(); wirePerformance(); loadPacks();
   setProject(TEMPLATES.starter.build());
   renderPads(); renderKnobs(); syncHeaderFromProject(); renderSamples();

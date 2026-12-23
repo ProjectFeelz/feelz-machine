@@ -405,18 +405,21 @@ function oneKeyChord(midi) {
   const deg = wi % sc.length, at = k => { const j = deg + k; return sc[j % sc.length] + 12 * Math.floor(j / sc.length); };
   let root = oct * 12 + RT.key + sc[deg];
   if (root > midi + 6) root -= 12;
-  return (sev ? [0, 2, 4, 6] : [0, 2, 4]).map(k => root + at(k) - at(0)).filter(n => n >= 0 && n <= 127);
+  // Style from the Chord box: triad, 7th, 9th, sus2, sus4 or power. The black key adds the 7th.
+  let steps = (typeof INKEY_STEPS !== 'undefined' && INKEY_STEPS[RT.chord]) || [0, 2, 4];
+  if (sev && !steps.includes(6)) steps = steps.filter(k => k !== 'oct').concat(6);
+  return steps.map(k => k === 'oct' ? root + 12 : root + at(k) - at(0)).filter(n => n >= 0 && n <= 127);
 }
 function setOneKey(on) {
   ONEKEY.on = on;
   const b = $('rtOneKey'); if (b) b.classList.toggle('active', on);
   // Clicking the grid places the same chords.
-  if (on) { ONEKEY.prevChord = RT.chord; RT.chord = 'in key (triad)'; if (RT.scale === 'off') RT.scale = 'major'; }
+  if (on) { ONEKEY.prevChord = RT.chord; if (!(typeof isInKey === 'function' && isInKey(RT.chord))) RT.chord = 'in key (triad)'; if (RT.scale === 'off') RT.scale = 'major'; }
   else if (ONEKEY.prevChord != null) RT.chord = ONEKEY.prevChord;
   saveRT();
   ['rtChord', 'rtScale'].forEach(id => { const el = $(id); if (el) el.value = id === 'rtChord' ? RT.chord : RT.scale; });
   if (isPanelOpen('rollPanel')) renderPianoRoll();
-  showToast(on ? 'One-key chords: white keys play chords 1 to 7 in ' + CHORD_NOTE_NAMES[RT.key] + ' ' + (RT.scale === 'off' ? 'major' : RT.scale) + '. The black key above adds the 7th.' : 'One-key chords off');
+  showToast(on ? 'One-key chords: white keys play chords 1 to 7 in ' + CHORD_NOTE_NAMES[RT.key] + ' ' + (RT.scale === 'off' ? 'major' : RT.scale) + '. The black key above adds the 7th. Change Key, Scale and Chord to change what they play.' : 'One-key chords off');
 }
 function wireOneKey() {
   const on = window.liveNoteOn, off = window.liveNoteOff, rec = window.recordLiveNote, recOff = window.recordLiveNoteOff;

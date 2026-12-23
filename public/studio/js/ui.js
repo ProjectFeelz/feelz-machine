@@ -467,7 +467,7 @@ function renderChannelRack() {
         const idx = first * spb + i;
         pads.push('<button class="step-pad g' + (Math.floor(i / 4) % 2) + (tr.steps[idx] ? ' active' : '') + (i > 0 && i % 4 === 0 ? ' beat-start' : '') + '" data-step="' + i + '" aria-label="' + esc(tr.name) + ' step ' + (idx + 1) + '"></button>');
       }
-      grid = '<div class="steps-grid' + (wide ? ' wide' : '') + '" style="grid-template-columns:repeat(' + count + ',1fr)">' + pads.join('') + '</div>';
+      grid = '<div class="steps-grid' + (wide ? ' wide' : '') + '" style="--n:' + count + ';grid-template-columns:repeat(' + count + ',1fr)">' + pads.join('') + '</div>';
     }
     row.innerHTML =
       '<div class="cr-leds"><button class="cr-led' + (tr.muted ? ' muted' : '') + '" data-act="mute" title="Mute" aria-label="Mute"></button><button class="cr-solo-dot' + (tr.solo ? ' on' : '') + '" data-act="solo" title="Solo" aria-label="Solo"></button></div>' +
