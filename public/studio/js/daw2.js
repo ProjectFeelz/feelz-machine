@@ -202,7 +202,25 @@ function vstOf(tr) {
   (tr.chain || []).forEach(it => { if (String(it.plugin).startsWith('vst:')) out.push({ label: vstNameOf(vstPathOf(it.plugin)), path: vstPathOf(it.plugin) }); });
   return out;
 }
-function openVstWindow(path) { if (typeof vstWant === 'function') vstWant(); if (typeof vstOpenWindowFor === 'function') vstOpenWindowFor(path); }
+// Opens the plugin's own window on the PC. If the helper is still connecting or the
+// plugin is still loading, it waits for it (up to 20 seconds) and opens then.
+async function openVstWindow(path) {
+  if (typeof VSTH === 'undefined') return;
+  vstWant();
+  const ready = () => [...VSTH.slots.values()].reverse().find(x => x.path === path && x.slot);
+  let s = ready();
+  if (!s) {
+    showToast('Opening ' + vstNameOf(path) + '...');
+    const t0 = Date.now();
+    while (!(s = ready()) && Date.now() - t0 < 20000) {
+      const w = [...VSTH.slots.values()].find(x => x.path === path);
+      if (VSTH.up && w && !w.slot && !w.opening) vstOpenSlot(w);
+      await new Promise(r => setTimeout(r, 250));
+    }
+  }
+  if (!s) { showToast(VSTH.up ? vstNameOf(path) + ' did not load in the helper' : 'Start the FM Studio Helper on this PC first'); return; }
+  try { await vstCall({ op: 'editor', slot: s.slot }); } catch (e) { showToast(e.message); }
+}
 
 function channelMenu(tr, x, y) {
   const synth = tr.type === 'synth';
@@ -663,13 +681,13 @@ function d2SyncMonitor() {
 function patchAudioSettings() {
   const sel = $('asMon'); if (!sel || sel.dataset.d2) return;
   sel.dataset.d2 = '1';
-  sel.innerHTML = [['0', 'My interface (FM Studio stays quiet)'], ['2', 'FM Studio, dry (lowest delay)'], ['1', 'FM Studio with effects']].map(([v, l]) => '<option value="' + v + '">' + l + '</option>').join('');
+  sel.innerHTML = [['0', 'Off (I don\'t hear myself)'], ['2', 'On, dry (lowest delay)'], ['1', 'On, with the track\'s effects']].map(([v, l]) => '<option value="' + v + '">' + l + '</option>').join('');
   const m = monitorMode(); sel.value = m === 'fx' ? '1' : m === 'dry' ? '2' : '0';
-  sel.title = 'My interface: turn on your interface\'s direct monitor (its knob or switch) to hear yourself with zero delay. FM Studio, dry: you hear your voice from FM Studio with the smallest delay. With effects: through the track\'s effects.';
+  sel.title = 'Off: FM Studio never plays your voice back while you record (your recording is not affected). If you still hear yourself, your audio interface\'s direct monitor knob or switch is on.';
   sel.onchange = () => {
     AUDIO_SET.monitor = sel.value === '1' ? true : sel.value === '2' ? 'dry' : false;
     saveAudioSet(); d2SyncMonitor();
-    if (sel.value === '0') showToast('FM Studio stays quiet. Turn on your interface\'s direct monitor to hear yourself.');
+    if (sel.value === '0') showToast('Off: FM Studio will not play your voice back while you record.');
     else if (!project.tracks.some(t => t.arm && t.type === 'audio')) showToast('Arm an audio track to hear yourself');
   };
 }
@@ -879,6 +897,9 @@ function wireDaw2() {
     const strip = o.closest('.mx2[data-id]'), tr = strip && trackById(strip.dataset.id), it = tr && tr.chain[+o.dataset.open];
     if (it && String(it.plugin).startsWith('vst:')) { ev.stopPropagation(); openVstWindow(vstPathOf(it.plugin)); }
   }, true);
+
+  // Every button that opens a plugin window waits for the plugin when it is still loading
+  window.vstOpenWindowFor = openVstWindow;
 
   // Hear yourself
   window.syncMonitor = d2SyncMonitor;

@@ -103,6 +103,8 @@ function renderGalleryWire() { const grid = $('galGrid'); grid.querySelectorAll(
 async function kbPicksFor(tr) {
   const need = !tr ? 'mix' : tr.group === 'Voice' ? 'vocal' : tr.type === 'synth' ? 'synth' : tr.group === 'Drums' ? 'drum' : 'mix';
   const db = galleryDb(); if (!db) return [];
-  const { data } = await db.rpc('fm_studio_kb_picks', { p_need: need, p_limit: 3 });
+  // Effects only: this list sits in the FX chain.
+  const { data, error } = await db.rpc('fm_studio_kb_picks2', { p_need: need, p_kind: 'effect', p_limit: 3 });
+  if (error) return [];
   return data || [];
 }
