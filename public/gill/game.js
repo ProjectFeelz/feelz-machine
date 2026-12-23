@@ -67,7 +67,9 @@ const BUILDINGS = ["matchbox", "rdp", "spaza", "flats", "townhouse", "cafe", "ch
   "firestation", "safetystation", "library", "apartments", "shopstrip", "hospital", "watertower", "studio", "radiostation", "gym"];
 const ENEMIES = { sentinel: 2.1, guard: 1.85, "street-warden": 1.9, hunter: 1.85, handler: 1.9, gilded: 2.0 };
 const TOWNSFOLK = ["neighbour_1_elder", "neighbour_2_woman", "neighbour_3_man", "family_mother", "dock_foreman",
-  "musician_street", "musician_can_drum", "musician_wire_guitar", "koda_brother", "crew_4_heavy"];
+  "musician_street", "musician_can_drum", "musician_wire_guitar", "koda_brother", "crew_4_heavy",
+  // the city's own people: the same faces players can pick to be online, out walking, working and behind counters
+  "p_puffer", "p_tracksuit", "p_headwrap", "p_grandpa", "p_hijab", "p_jersey", "p_beanie", "p_mechanic", "p_camo", "p_skater", "p_leather", "p_auntie"];
 const PART_COLOURS = [0x5ad1ff, 0xf2b544, 0xd58cff, 0x7fe39a];
 
 /* ---------- small helpers ---------- */
@@ -4439,6 +4441,7 @@ function clearMission() {
 function focusOf(m, k) { return (m.def.focus && m.def.focus[k]) || m.quads[k].q.focus; }
 async function startMission(i, { showIntro = true } = {}) {
   clearMission();
+  try { if (typeof playerLook === "function") playerLook("koda"); } catch (e) { }   // the story is Koda's
   const def = S.missions[i];
   const names = def.stems && def.stems.length ? def.stems.map(s => s.name) : S.defaultParts;
   mission = {
@@ -7711,6 +7714,7 @@ function startFreeRoam() {
   showRoomButtons(); showHudBuild();
   // straight into a public session with whoever's out in the city. Your account status can take a few seconds
   // to arrive, so it keeps trying every few seconds until you're in (and again if the connection drops).
+  setTimeout(() => { try { playerLook(myLook()); } catch (e) { } }, 1200);   // out in the city you're who you picked
   if (!coop.onlineLoop) coop.onlineLoop = setInterval(() => { try { if (state === "play" && !coop.ch && !coop.joining) goOnline(); } catch (e) { } }, 5000);
   setTimeout(() => { try { goOnline(); } catch (e) { } }, 2500);
   toast("Free roam. The city is yours. Hold ACTION by trees, rocks and sand to gather.", 3.5);
@@ -9734,15 +9738,17 @@ async function coopPos(m) {
   if (!o) {
     o = { loading: true, root: new THREE.Group(), tx: m.x, ty: m.y, tz: m.z, yaw: m.yaw };
     coop.others.set(m.id, o); scene.add(o.root);
-    const a = await makeActor("koda.glb", 1.62).catch(() => null);
+    o.lk = m.lk || "koda";
+    const a = await makeActor(lookFile(o.lk), 1.62).catch(() => null);
     if (!a || !coop.others.has(m.id)) return;
-    a.armIn = KODA_ARM_IN; a.reach = 0; o.a = a; o.root.add(a.root); a.pos.set(0, 0, 0);
+    a.armIn = o.lk === "koda" ? KODA_ARM_IN : 0; a.reach = 0; o.a = a; o.root.add(a.root); a.pos.set(0, 0, 0);
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.72, 32), new THREE.MeshBasicMaterial({ color: COOP_COLOURS[m.c % COOP_COLOURS.length], transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.05; o.root.add(ring); o.ring = ring; o.colour = COOP_COLOURS[m.c % COOP_COLOURS.length]; if (coop.bounties.has(m.id)) ring.material.color.set(0xff3b30);
     const tag = nameTag(["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][m.c % 6], COOP_COLOURS[m.c % COOP_COLOURS.length]); tag.position.y = 2.15; o.root.add(tag);
     o.root.position.set(m.x, m.y, m.z); o.loading = false; coopRender();
   }
   o.c = m.c;
+  if ("lk" in m && m.lk && m.lk !== o.lk && o.a && !o.swapping) coopLookSwap(o, m.lk);   // they picked a new look
   if ("dv" in m) o.dv = m.dv || null;          // what they are driving, and who is riding with them: only sent
   if ("ps" in m) o.ps = m.ps || null;          // when it changes, so a missing one means no change
   // how fast they are moving, so between updates they carry on moving instead of stopping and jumping
@@ -9794,7 +9800,7 @@ function updateCoop(dt) {
     // anyone who missed one catches up.
     const slow = { rh: koda.riding ? koda.riding.key : null, pk: LIFE.pet ? LIFE.pet.kind : null, gr: gearSig(),
       jf: jet.on ? 1 : 0, dv: typeof coopDriveSig === "function" ? coopDriveSig() : null,
-      ps: typeof PASSENGER !== "undefined" ? PASSENGER.of : null };
+      ps: typeof PASSENGER !== "undefined" ? PASSENGER.of : null, lk: koda && koda._look || "koda" };
     const sig = JSON.stringify(slow), now = performance.now();
     if (sig !== coop.slowSig || !coop.slowAt || now - coop.slowAt > 1000) { Object.assign(p, slow); coop.slowSig = sig; coop.slowAt = now; }
     coop.last = { x: koda.pos.x, z: koda.pos.z, yaw: koda.yaw, an };
@@ -9822,6 +9828,76 @@ function updateCoop(dt) {
     coopRide(id, o); coopPet(id, o); if (typeof coopCarTick === "function") try { coopCarTick(id, o, dt); } catch (e) { }
   }
 }
+/* ---------- your look ----------
+   In the story you are Koda. Out in free roam, and online, you can be anyone in the city: pick a look and that is
+   who you play as and who everyone in the session sees. New players get a look picked for them, so a full session
+   is a crowd of different people, not sixteen Kodas. */
+const PLAYER_LOOKS = ["koda", "p_puffer", "p_tracksuit", "p_headwrap", "p_grandpa", "p_hijab", "p_jersey", "p_beanie", "p_mechanic", "p_camo", "p_skater", "p_leather", "p_auntie"];
+const LOOK_NAMES = { koda: "Koda", p_puffer: "Lerato", p_tracksuit: "Sipho", p_headwrap: "Thandi", p_grandpa: "Bra Joe", p_hijab: "Aisha",
+  p_jersey: "Kagiso", p_beanie: "Naledi", p_mechanic: "Mpho", p_camo: "Thabo", p_skater: "Ryan", p_leather: "Dumi", p_auntie: "Auntie Rose" };
+const lookFile = k => (!k || k === "koda" || !PLAYER_LOOKS.includes(k)) ? "koda.glb" : "townsfolk/" + k + ".glb";
+function myLook() {
+  try { let k = localStorage.getItem("gill.look");
+    if (!k || !PLAYER_LOOKS.includes(k)) { k = PLAYER_LOOKS[1 + Math.floor(Math.random() * (PLAYER_LOOKS.length - 1))]; localStorage.setItem("gill.look", k); }
+    return k; } catch (e) { return "koda"; }
+}
+const LOOK = { busy: false };
+// change who you are: the new body takes your place, your step, what you carry and what you wear
+async function playerLook(k) {
+  k = PLAYER_LOOKS.includes(k) ? k : "koda";
+  if (!koda || LOOK.busy || (koda._look || "koda") === k) return;
+  if (koda.riding || koda.seated || (typeof carDriving === "function" && carDriving())) return;
+  LOOK.busy = true;
+  try {
+    const a = await makeActor(lookFile(k), 1.62).catch(() => null);
+    if (!a) return;
+    const old = koda;
+    a.armIn = k === "koda" ? KODA_ARM_IN : 0; a.reach = 0; a._look = k;
+    for (const key of Object.keys(old)) if (!(key in a)) a[key] = old[key];   // whatever the game has hung on the player
+    a.pos.copy(old.pos); a.yaw = old.yaw; a.face(old.yaw, 1); a.root.visible = old.root.visible;
+    for (const ch of [...old.root.children]) if (ch !== old.model) a.root.add(ch);   // a parcel in your hands comes too
+    (old.root.parent || scene).add(a.root); if (old.root.parent) old.root.parent.remove(old.root);
+    koda = a; a.play("idle");
+    try { applyGear(a, save.gear); } catch (e) { }
+    try { if (coop.ch) { coop.slowSig = null; coop.sendT = 0; } } catch (e) { }
+  } finally { LOOK.busy = false; }
+}
+async function coopLookSwap(o, k) {
+  o.swapping = true;
+  try {
+    const a = await makeActor(lookFile(k), 1.62).catch(() => null);
+    if (!a || ![...coop.others.values()].includes(o)) return;
+    a.armIn = k === "koda" ? KODA_ARM_IN : 0; a.reach = 0;
+    if (o.a) o.root.remove(o.a.root);
+    o.a = a; o.lk = k; o.root.add(a.root); a.pos.set(0, 0, 0); a.play("idle");
+    if (o.gr) { const g = o.gr; o.gr = null; coopGear(o, { gr: g, jf: o.jf }); }
+  } finally { o.swapping = false; }
+}
+// the picker: everyone you can be, as pictures
+function lookPicker() {
+  let box = $("lookPick");
+  if (!box) {
+    box = document.createElement("div"); box.id = "lookPick"; box.className = "screen";
+    box.style.cssText = "z-index:45;background:rgba(8,6,16,.86);display:flex;align-items:center;justify-content:center;padding:16px";
+    box.innerHTML = `<div style="max-width:880px;width:100%;max-height:92vh;overflow:auto;background:#151024;border:1px solid #2e2450;border-radius:16px;padding:16px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px"><b style="font:900 18px Inter,sans-serif;letter-spacing:.12em;color:#f3ecff">WHO ARE YOU TODAY?</b>
+      <button class="ghost" id="lookX">Done</button></div>
+      <div id="lookGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px"></div></div>`;
+    document.body.appendChild(box);
+    $("lookX").addEventListener("click", () => box.classList.add("hidden"));
+    $("lookGrid").addEventListener("click", async e => { const t = e.target.closest("[data-look]"); if (!t) return;
+      const k = t.dataset.look; try { localStorage.setItem("gill.look", k); } catch (er) { }
+      lookPickerDraw(); box.classList.add("hidden");
+      if (mission && mission.def && mission.def.free) { await playerLook(k); toast("You're " + LOOK_NAMES[k] + " now.", 2.5); }
+      else toast("You'll be " + LOOK_NAMES[k] + " in free roam. In the story you're Koda.", 3); });
+  }
+  lookPickerDraw(); box.classList.remove("hidden");
+}
+function lookPickerDraw() {
+  const g = $("lookGrid"); if (!g) return; const cur = myLook();
+  g.innerHTML = PLAYER_LOOKS.map(k => `<button data-look="${k}" style="padding:0;border-radius:12px;overflow:hidden;border:2px solid ${k === cur ? "#c77dff" : "#2e2450"};background:#141020;cursor:pointer;text-align:center">
+    <img src="looks/${k}.webp" alt="" style="width:100%;aspect-ratio:1;display:block;object-fit:cover"><div style="padding:6px 4px;font:800 13px Inter,sans-serif;color:${k === cur ? "#c77dff" : "#f3ecff"}">${LOOK_NAMES[k]}</div></button>`).join("");
+}
 function coopPieceKey(rec) { return rec.id || `${rec.kind}:${rec.x.toFixed(1)}:${rec.z.toFixed(1)}`; }
 async function coopPiece(rec, mine) {
   if (coop.pieces.some(p => coopPieceKey(p.rec) === coopPieceKey(rec)) || placed.some(m => m.rec.id && m.rec.id === rec.id)) return;
@@ -9848,6 +9924,10 @@ function coopUnpiece(key) {
   $("coopBtn").addEventListener("click", async () => {
     if (coop.ch && !PUBLIC_CODES.has(coop.code)) { $("pause").classList.add("hidden"); if (typeof resume === "function") resume(); await coopLeave(); goOnline(); return; }
     $("coop").classList.remove("hidden"); coopRender(); });
+  // and who you are: a look picker in the same menu
+  { const lb = document.createElement("button"); lb.className = "ghost hidden"; lb.id = "lookBtn"; lb.textContent = "Change look";
+    $("pauseBtns").insertBefore(lb, $("coopBtn")); lb.addEventListener("click", () => lookPicker()); }
+  setInterval(() => { const lb = $("lookBtn"); if (lb && !$("pause").classList.contains("hidden")) lb.classList.toggle("hidden", !(mission && mission.def && mission.def.free)); }, 400);
   setInterval(() => { const b = $("coopBtn"); if (!b || $("pause").classList.contains("hidden")) return;
     const free = !!(mission && mission.def && mission.def.free) && !(typeof myWorld !== "undefined" && myWorld);
     b.classList.toggle("hidden", !free);
