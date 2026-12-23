@@ -7,6 +7,7 @@ import {
 import { useTier } from '../contexts/useTier';
 import useSchoolSessions from '../hooks/useSchoolSessions';
 import useLiveStreams, { liveStreamsLine } from '../hooks/useLiveStreams';
+import useWhispaAccess, { WhispaIcon, openWhispaCuts } from '../hooks/useWhispaAccess';
 import { tap } from '../utils/track';
 import CreateMenuSection, { MENU_TINTS } from './CreateMenuSection';
 
@@ -29,6 +30,8 @@ export default function ListenerCreateMenu({ onClose }) {
   const { isListenerPro } = useTier();
   const sessionsGate = useSchoolSessions();
   const liveNow = useLiveStreams();
+  // WhispaCuts, the team's content app: only for people it lets in.
+  const whispaOpen = useWhispaAccess();
   const isPro = isListenerPro;
   // Which folded group is open (one at a time); Create and Happening now never fold.
   const [openGroup, setOpenGroup] = useState(null);
@@ -61,6 +64,7 @@ export default function ListenerCreateMenu({ onClose }) {
         { id: 'playlist', icon: ListMusic, label: 'Create Playlist', sub: 'Start a new playlist', onClick: go('/library/playlists?create=1', 'playlist') },
         { id: 'games', icon: Gamepad2, label: 'Feelz Games', sub: 'Feelz Run and G.I.L.L., free to play', onClick: go('/games', 'games') },
         { id: 'apps', icon: LayoutGrid, label: 'All Feelz apps', sub: 'Studio, Games and Retail, each with its own icon', onClick: go('/apps', 'apps') },
+        whispaOpen && { id: 'whispacuts', icon: WhispaIcon, label: 'WhispaCuts', sub: 'The team content studio', onClick: () => { tap('menu_whispacuts'); onClose(); openWhispaCuts(); } },
       ],
     },
     {
@@ -128,7 +132,7 @@ export default function ListenerCreateMenu({ onClose }) {
 
         <div className="p-4 space-y-3">
           {groups.map(({ heading, icon, tint, items }) => (
-            <CreateMenuSection key={heading} heading={heading} icon={icon} tint={tint} items={items}
+            <CreateMenuSection key={heading} heading={heading} icon={icon} tint={tint} items={items.filter(Boolean)}
               collapsible={!ALWAYS_OPEN.includes(heading)}
               open={openGroup === heading}
               onToggle={() => setOpenGroup(g => (g === heading ? null : heading))} />

@@ -2,6 +2,7 @@ import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Home, Search, Library, User, Sparkles, Gamepad2, Radio, Coins, Upload, Trophy, SlidersHorizontal } from 'lucide-react';
 import useStudioAccess, { STUDIO_URL } from '../../hooks/useStudioAccess';
+import useWhispaAccess, { WhispaIcon, WHISPACUTS_URL } from '../../hooks/useWhispaAccess';
 import { useAuth } from '../../contexts/AuthContext';
 import { Bell } from 'lucide-react';
 import useNotifications from '../../contexts/useNotifications';
@@ -64,6 +65,8 @@ export default function DesktopSidebar() {
   // FM Studio, the browser DAW. Shown to everyone once it launches, and to
   // platform admins before that. It is its own page, not a route in this app.
   const studioOpen = useStudioAccess();
+  // WhispaCuts, the team's content app: only for people it lets in.
+  const whispaOpen = useWhispaAccess();
 
   // GROUPED, BECAUSE TEN ITEMS IN A COLUMN IS A LIST, NOT A STRUCTURE.
   //
@@ -132,6 +135,7 @@ export default function DesktopSidebar() {
         // The one way to earn here that nobody stumbles across: it pays for
         // bringing people in, and it was buried three taps deep in Settings.
         { path: '/affiliates', icon: Coins, label: 'Affiliates' },
+        ...(whispaOpen ? [{ path: WHISPACUTS_URL, icon: WhispaIcon, label: 'WhispaCuts', external: true, newTab: true }] : []),
       ],
     },
   ];
@@ -139,7 +143,8 @@ export default function DesktopSidebar() {
   // The Live item says when somebody is live or about to be.
   const liveNow = useLiveStreams();
 
-  const handleNav = (path, external) => {
+  const handleNav = (path, external, newTab) => {
+    if (newTab) { window.open(path, '_blank', 'noopener'); return; }
     if (external) { window.location.assign(path); return; }
     if ((path === '/library' || path === '/profile') && !user) {
       navigate('/login');
@@ -206,12 +211,12 @@ export default function DesktopSidebar() {
               </div>
             )}
             <div className="space-y-1">
-        {items.map(({ path, icon: Icon, label, external }) => {
+        {items.map(({ path, icon: Icon, label, external, newTab }) => {
           const isActive = location.pathname === path || (path !== '/' && location.pathname.startsWith(path)) || (path === '/' && location.pathname === '/for-you');
           return (
             <button
               key={path}
-              onClick={() => handleNav(path, external)}
+              onClick={() => handleNav(path, external, newTab)}
               // Profile carries a visible edge even when it is not the page
               // you are on. Everything above it is somewhere to go; Profile is
               // YOUR stuff, and it was reading as one more item in a list of
@@ -303,4 +308,4 @@ export default function DesktopSidebar() {
       </div>
     </aside>
   );
-}
+}

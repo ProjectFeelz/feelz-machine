@@ -13,6 +13,7 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowRight, Bell, Download, Smartphone } from 'lucide-react';
 import useStudioAccess, { STUDIO_URL } from '../hooks/useStudioAccess';
 import { useAuth } from '../contexts/AuthContext';
+import useWhispaAccess, { WHISPACUTS_URL } from '../hooks/useWhispaAccess';
 import { screen, tap } from '../utils/track';
 
 const APPS = [
@@ -27,6 +28,11 @@ export default function AppsPage() {
   const studioOpen = useStudioAccess();
   const { isAdmin } = useAuth();
   const isSoon = app => app.soonTo && (app.studio ? !studioOpen : !isAdmin);
+  // WhispaCuts, the team's content app, only for people it lets in.
+  const whispaOpen = useWhispaAccess();
+  const list = whispaOpen
+    ? [...APPS, { id: 'whispacuts', name: 'WhispaCuts', icon: '/whispacuts-icon-192.png', color: '#8B5CF6', newTab: WHISPACUTS_URL, line: 'The team content studio. Only you and the team see this.' }]
+    : APPS;
   const [canInstall, setCanInstall] = useState(null);
   const isIOS = typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent);
 
@@ -40,7 +46,8 @@ export default function AppsPage() {
 
   const open = app => {
     tap('apps_' + app.id);
-    if (isSoon(app)) navigate(app.soonTo);
+    if (app.newTab) window.open(app.newTab, '_blank', 'noopener');
+    else if (isSoon(app)) navigate(app.soonTo);
     else if (app.href) window.location.assign(app.href);
     else navigate(app.to);
   };
@@ -54,7 +61,7 @@ export default function AppsPage() {
         <p className="mt-1 text-sm text-white/50">One account, an app for each thing you do. Each one gets its own icon on your home screen.</p>
 
         <div className="mt-6 grid gap-3">
-          {APPS.map(app => {
+          {list.map(app => {
             const soon = isSoon(app);
             return (
             <div key={app.id} className="flex items-center gap-4 p-4 rounded-2xl bg-white/[0.03] border border-white/10">

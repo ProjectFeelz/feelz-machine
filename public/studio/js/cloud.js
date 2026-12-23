@@ -577,6 +577,28 @@ async function tryBuild(id) {
   if (ok) { openFolders.add('Stream Drops'); renderSamples(); }
 }
 
+/* WhispaCuts button: only for people WhispaCuts lets in. The answer is kept
+   for 6 hours per person (shared with the Feelz Machine app on this site). */
+async function checkWhispa() {
+  const btn = $('whispaBtn');
+  if (!btn || !fmDb) return;
+  try {
+    const { data } = await fmDb.auth.getSession();
+    const s = data && data.session;
+    if (!s) return;
+    const key = 'wc-access-' + s.user.id;
+    let c = null;
+    try { c = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) {}
+    if (c && c.v) btn.style.display = 'inline-flex';
+    if (c && Date.now() - c.t < 6 * 3600 * 1000) return;
+    const r = await fetch('https://whispacuts-api.onrender.com/api/access/whispacuts?app=fm', { headers: { Authorization: 'Bearer ' + s.access_token } });
+    const j = await r.json();
+    const v = j && j.allowed === true;
+    try { localStorage.setItem(key, JSON.stringify({ v, t: Date.now() })); } catch (e) {}
+    btn.style.display = v ? 'inline-flex' : 'none';
+  } catch (e) { /* keep whatever we had */ }
+}
+
 /* Before launch: Coming soon, with the waiting list (join_app_waitlist).
    Early-access accounts sign in from the quiet link underneath. */
 function showComingSoon(msg, link) {
@@ -641,7 +663,7 @@ function showComingSoon(msg, link) {
   await FMStudio.loadDrops(FM_CONFIG.drops.manifest);
   setInterval(pollDrops, 45000);
   if (state.access.stream_live && !state.access.launched && !state.access.is_admin) showToast('FM Studio is open while the Music Dev stream is live');
-  loadCommunityChains(); loadCommunityPacks();
+  loadCommunityChains(); loadCommunityPacks(); checkWhispa();
   checkLive(); setInterval(checkLive, 60000);
 
   const qs = new URLSearchParams(location.search);

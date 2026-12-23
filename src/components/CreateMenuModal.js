@@ -8,6 +8,7 @@ import { useAuth } from '../contexts/AuthContext';
 import useSchoolSessions from '../hooks/useSchoolSessions';
 import useLiveStreams, { liveStreamsLine } from '../hooks/useLiveStreams';
 import useDirectLive from '../hooks/useDirectLive';
+import useWhispaAccess, { WhispaIcon, openWhispaCuts } from '../hooks/useWhispaAccess';
 import {
   X, ChevronDown, Loader, Check, Send, Music, Youtube, Search, Radio, Plus, Disc3, Gamepad2, LayoutGrid,
 } from 'lucide-react';
@@ -74,6 +75,8 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
   const [canNewsletter, setCanNewsletter] = useState(false);
   // Which folded group is open (one at a time); Create and Happening now never fold.
   const [openGroup, setOpenGroup] = useState(null);
+  // WhispaCuts, the team's content app: only for people it lets in.
+  const whispaOpen = useWhispaAccess();
 
   // ── My Top Pick ───────────────────────────────────────────────────────
   // The control for this existed only in ProfileSetup.js (/setup). The
@@ -536,6 +539,7 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
                     { id: 'upload', icon: Music, label: 'Upload Track', sub: 'Add new music to your profile' },
                     { id: 'games', icon: Gamepad2, label: 'Feelz Games', sub: 'Feelz Run and G.I.L.L., free to play' },
                     { id: 'apps', icon: LayoutGrid, label: 'All Feelz apps', sub: 'Studio, Games and Retail, each with its own icon' },
+                    whispaOpen && { id: 'whispacuts', icon: WhispaIcon, label: 'WhispaCuts', sub: 'The team content studio' },
                     gated('live_streaming', { id: 'live', icon: Radio, label: 'Go Live', sub: 'Start a live session' }),
                     // Story, voice memo and message to fans share one panel.
                     (hasFeature('stories') || hasFeature('voice_memo') || hasFeature('fan_broadcast'))
@@ -630,6 +634,7 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
                       else if (id === 'upload') { close(); navigate('/dashboard?tab=upload'); }
                       else if (id === 'games') { close(); navigate('/games'); }
                       else if (id === 'apps') { close(); navigate('/apps'); }
+                      else if (id === 'whispacuts') { close(); openWhispaCuts(); }
                       else if (id === 'edit') { close(); navigate('/profile/edit'); }
                       // The account page, not the bio form. See the Account group above.
                       else if (id === 'hub') { close(); navigate('/hub'); }
