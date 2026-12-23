@@ -252,6 +252,73 @@ static juce::AudioPluginFormatManager& formats()
 }
 
 //==============================================================================
+// Update: downloads the newest helper from feelzmachine.com, checks it really is a
+// newer version, swaps it in next to this one and starts it. The old copy is
+// removed on the next start.
+static int versionNumber (const juce::String& v)
+{
+    auto p = juce::StringArray::fromTokens (v.trim(), ".", {});
+    return p[0].getIntValue() * 10000 + p[1].getIntValue() * 100 + p[2].getIntValue();
+}
+struct Updater : public juce::Thread
+{
+    static Updater& get() { static Updater u; return u; }
+    Updater() : Thread ("fm-update") {}
+    std::atomic<int> stage { 0 };   // 0 idle, 1 working, 2 newest already, 3 failed, 4 restarting
+    juce::String message;
+    juce::CriticalSection lock;
+    void setMsg (int st, const juce::String& m) { { const juce::ScopedLock sl (lock); message = m; } stage = st; Log::get().add (m); }
+    juce::String msg() { const juce::ScopedLock sl (lock); return message; }
+    void begin() { if (stage == 1 || isThreadRunning()) return; stage = 1; startThread(); }
+    static void cleanOld()
+    {
+        auto old = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getSiblingFile ("FMStudioHelper.old.exe");
+        if (old.existsAsFile()) old.deleteFile();
+    }
+    void run() override
+    {
+        setMsg (1, "Checking for a newer helper...");
+        auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+        auto fresh = exe.getSiblingFile ("FMStudioHelper.new.exe");
+        fresh.deleteFile();
+        juce::URL url ("https://www.feelzmachine.com/studio/helper/FMStudioHelper.exe?v=" + juce::String (juce::Time::currentTimeMillis()));
+        int status = 0;
+        auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress).withConnectionTimeoutMs (15000).withStatusCode (&status).withNumRedirectsToFollow (5));
+        if (in == nullptr || status != 200) { setMsg (3, "Could not reach feelzmachine.com. Check your internet and try again."); return; }
+        {
+            juce::FileOutputStream out (fresh);
+            if (! out.openedOk()) { setMsg (3, "Could not write next to the helper. Move it to a folder you can write to."); return; }
+            out.writeFromInputStream (*in, -1);
+        }
+        if (fresh.getSize() < 200000) { fresh.deleteFile(); setMsg (3, "The download was incomplete. Try again."); return; }
+       #if JUCE_WINDOWS
+        auto newVer = fresh.getVersion();
+        if (versionNumber (newVer) <= versionNumber (kVersion))
+        {
+            fresh.deleteFile();
+            setMsg (2, "You have the newest helper (" + juce::String (kVersion) + ")."); return;
+        }
+        auto old = exe.getSiblingFile ("FMStudioHelper.old.exe");
+        old.deleteFile();
+        if (! exe.moveFileTo (old) || ! fresh.moveFileTo (exe))
+        {
+            if (! exe.existsAsFile() && old.existsAsFile()) old.moveFileTo (exe);
+            setMsg (3, "Could not replace the helper. Close it, then run the new download from FM Studio."); return;
+        }
+        // A tiny script starts the new helper two seconds after this one has closed.
+        auto cmd = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("fm-helper-update.cmd");
+        cmd.replaceWithText ("@echo off\r\nping -n 3 127.0.0.1 >nul\r\nstart \"\" \"" + exe.getFullPathName() + "\"\r\ndel \"%~f0\"\r\n");
+        setMsg (4, "Updated to " + newVer + ". Restarting...");
+        cmd.startAsProcess();
+        juce::MessageManager::callAsync ([] { juce::JUCEApplication::getInstance()->systemRequestedQuit(); });
+       #else
+        fresh.deleteFile();
+        setMsg (2, "Updates install on Windows only.");
+       #endif
+    }
+};
+
+//==============================================================================
 // Reads what is inside each VST3 in the background (one file at a time, on the
 // message thread, which plugins need), so the list can say instrument or effect and
 // shell plugins show every plugin they hold.
@@ -335,7 +402,7 @@ public:
         if (path.startsWith ("/status"))
         {
             juce::DynamicObject::Ptr o = new juce::DynamicObject();
-            o->setProperty ("app", "fm-studio-helper"); o->setProperty ("version", kVersion); o->setProperty ("os", "windows"); o->setProperty ("host", true); o->setProperty ("launch", true);
+            o->setProperty ("app", "fm-studio-helper"); o->setProperty ("version", kVersion); o->setProperty ("os", "windows"); o->setProperty ("host", true); o->setProperty ("launch", true); o->setProperty ("update", true);
             juce::Array<juce::var> f; for (auto& x : pluginFolders()) f.add (x.getFullPathName()); o->setProperty ("folders", f);
             sendHttp (200, "application/json", juce::JSON::toString (juce::var (o.get()), true), origin);
             return;
@@ -518,6 +585,11 @@ private:
             { const juce::ScopedLock sl (it->second->lock); it->second->plugin->getStateInformation (mb); }
             auto r = reply (req, true); r.getDynamicObject()->setProperty ("state", mb.toBase64Encoding());
             sendJson (r);
+        }
+        else if (op == "update")
+        {
+            juce::MessageManager::callAsync ([] { Updater::get().begin(); });
+            sendJson (reply (req, true));
         }
         else if (op == "setState")
         {
@@ -737,9 +809,14 @@ public:
         boot.setToggleState (WinHooks::startsWithWindows(), juce::dontSendNotification);
         boot.onClick = [this] { WinHooks::setStartWithWindows (boot.getToggleState()); Log::get().add (boot.getToggleState() ? "Starts with Windows" : "Does not start with Windows"); };
         addAndMakeVisible (boot);
-        setSize (520, 360); startTimerHz (2);
+        update.setButtonText ("Update");
+        update.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff3b82f6));
+        update.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+        update.onClick = [] { Updater::get().begin(); };
+        addAndMakeVisible (update);
+        setSize (520, 380); startTimerHz (2);
     }
-    void resized() override { boot.setBounds (16, getHeight() - 40, getWidth() - 32, 28); }
+    void resized() override { boot.setBounds (16, getHeight() - 40, getWidth() - 140, 28); update.setBounds (getWidth() - 116, getHeight() - 40, 100, 28); }
     void paint (juce::Graphics& g) override
     {
         g.fillAll (juce::Colour (0xff0e0e12));
@@ -758,9 +835,15 @@ public:
         for (int i = juce::jmax (0, lines.size() - 15); i < lines.size(); ++i) { g.drawText (lines[i], 20, y, getWidth() - 40, 15, juce::Justification::left); y += 15; }
     }
 private:
-    void timerCallback() override { if (Log::get().version != seen) { seen = Log::get().version; repaint(); } }
+    void timerCallback() override
+    {
+        if (Log::get().version != seen) { seen = Log::get().version; repaint(); }
+        bool busy = Updater::get().stage == 1 || Updater::get().stage == 4;
+        if (update.isEnabled() == busy) { update.setEnabled (! busy); update.setButtonText (busy ? "Updating..." : "Update"); }
+    }
     bool listening; int seen = -1;
     juce::ToggleButton boot;
+    juce::TextButton update;
 };
 
 class MainWindow : public juce::DocumentWindow
@@ -786,13 +869,14 @@ public:
     void initialise (const juce::String& cmd) override
     {
         WinHooks::registerLink();
+        Updater::cleanOld();
         server = std::make_unique<Server>();
         bool ok = server->start();
         Log::get().add (ok ? "Listening on 127.0.0.1:" + juce::String (kPort) : "Port " + juce::String (kPort) + " is busy");
         window = std::make_unique<MainWindow> (ok, cmd.contains ("--minimised"));
         scanner = std::make_unique<Scanner>(); scanner->startThread (juce::Thread::Priority::low);
     }
-    void shutdown() override { scanner = nullptr; server = nullptr; window = nullptr; }
+    void shutdown() override { Updater::get().stopThread (3000); scanner = nullptr; server = nullptr; window = nullptr; }
     void systemRequestedQuit() override { quit(); }
     // FM Studio opened the fmhelper:// link while the helper is already running
     void anotherInstanceStarted (const juce::String&) override {}

@@ -633,6 +633,18 @@ function scheduleFrozen(e, tr, bar, step, time, run) {
   try { scheduleAudioClips(e, tr, bar, step, time, run); } finally { tr.clips = saved; }
 }
 
+/* One drum hit with its own pitch (semitones), filter (0 closed to 1 open) and pan.
+   The hit plays through a small filter and panner into its channel. */
+function playHitShaped(e, tr, hv, at, pm) {
+  const vel = hv.v != null ? hv.v : 0.9, m = (pm || 1) * Math.pow(2, (hv.p || 0) / 12), s = e.strips[tr.id];
+  if (!s || (hv.f == null && !hv.pan)) { playDrum(e, tr, vel, at, m); return; }
+  const ctx = e.ctx, f = ctx.createBiquadFilter(), pn = ctx.createStereoPanner();
+  f.type = 'lowpass'; f.frequency.value = hv.f == null ? 20000 : 120 * Math.pow(160, clamp(hv.f, 0, 1)); f.Q.value = 0.8; pn.pan.value = clamp(hv.pan || 0, -1, 1);
+  f.connect(pn).connect(s.input);
+  const real = s.input; s.input = f;
+  try { playDrum(e, tr, vel, at, m); } finally { s.input = real; }
+  if (!isOffline(ctx)) setTimeout(() => { try { f.disconnect(); pn.disconnect(); } catch (err) {} }, Math.max(0, at - ctx.currentTime) * 1000 + 6000);
+}
 function scheduleStep(e, bar, step, time, mode, run) {
   const spb = stepsPerBar();
   const sd = mode === 'song' ? stepDurAt(bar) : 60 / project.bpm / 4;
@@ -651,7 +663,7 @@ function scheduleStep(e, bar, step, time, mode, run) {
     let fired = false;
     // Notes and hits can sit off the grid: a note at 4.3 plays 0.3 of a step after step 4.
     if (tr.type === 'synth') tr.notes.forEach(nt => { const s0 = Math.floor(nt.s + 1e-6); if (s0 === ps) { fired = true; synthNote(e, tr, nt.p, Math.max(e.ctx.currentTime, when + lag + (nt.s - s0) * sd), nt.l * sd, nt.v || 0.8, nt); } });
-    else if (tr.steps[ps]) { const sv = tr.steps[ps], hv = typeof sv === 'object' ? sv : null; fired = true; playDrum(e, tr, hv && hv.v != null ? hv.v : 0.9, Math.max(e.ctx.currentTime, when + lag + (hv && hv.n ? hv.n * sd : 0)), pm); }
+    else if (tr.steps[ps]) { const sv = tr.steps[ps], hv = typeof sv === 'object' ? sv : null; fired = true; const at = Math.max(e.ctx.currentTime, when + lag + (hv && hv.n ? hv.n * sd : 0)); if (hv && (hv.p || hv.f != null || hv.pan)) playHitShaped(e, tr, hv, at, pm); else playDrum(e, tr, hv && hv.v != null ? hv.v : 0.9, at, pm); }
     if (fired) duckFrom(e, tr.id, when + lag);
   });
   run.first = false;

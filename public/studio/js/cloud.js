@@ -613,7 +613,7 @@ function showComingSoon(msg, link) {
 ============================================================ */
 (async function boot() {
   wireUI(); wirePianoRoll(); wireFxPanel(); wireTempo(); wireHelp(); wireFaces(); wireExplorer(); wireMidi(); wirePro(); wireDock(); wireCloudUI();
-  wireAutomationMenus(); wireRollPresets(); wireResize(); wirePads(); wireRouting(); wireRollKeys(); wireAudioSettings(); wireStretch(); wireRollTools(); wireWorkflow(); wireHelper(); wireAnalytics(); wireMobile(); wireSync(); wireVstHost(); wireMyVst(); wireTouchPan(); wireMicSampler(); wireBeyond(); wireBeyond2(); wireAudioPanel(); wireTouch(); wireCoop(); wireTeam(); wireEditMore(); wireAudio2(); wireFlkey(); wireKeyboards(); wireLatency(); wireDaw2(); wireTooltips();
+  wireAutomationMenus(); wireRollPresets(); wireResize(); wirePads(); wireRouting(); wireRollKeys(); wireAudioSettings(); wireStretch(); wireRollTools(); wireWorkflow(); wireHelper(); wireAnalytics(); wireMobile(); wireSync(); wireVstHost(); wireMyVst(); wireTouchPan(); wireMicSampler(); wireBeyond(); wireBeyond2(); wireAudioPanel(); wireTouch(); wireCoop(); wireTeam(); wireEditMore(); wireAudio2(); wireFlkey(); wireKeyboards(); wireLatency(); wireDaw2(); wireDaw3(); wireTooltips();
   const rb = $('roadmapBtn'); if (rb) rb.addEventListener('click', () => openInApp('/studio/roadmap.html', 'Public roadmap')); wireLocalFiles(); wirePerformance(); loadPacks();
   setProject(TEMPLATES.starter.build());
   renderPads(); renderKnobs(); syncHeaderFromProject(); renderSamples();

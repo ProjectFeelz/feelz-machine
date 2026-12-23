@@ -178,7 +178,7 @@ function shiftSteps(tr, by) {
 }
 function humanise(tr) {
   commit();
-  for (let i = 0; i < stepCount(); i++) if (tr.steps[i]) tr.steps[i] = { v: +(0.62 + Math.random() * 0.33).toFixed(2), n: +((Math.random() - 0.5) * 0.12).toFixed(3) };
+  for (let i = 0; i < stepCount(); i++) if (tr.steps[i]) { const h = hitAt(tr, i); h.v = 0.62 + Math.random() * 0.33; h.n = (Math.random() - 0.5) * 0.12; putHit(tr, i, h); }
   renderChannelRack(); d2DrawDrumRoll(); showToast(tr.name + ': hits loosened (louder and softer, a touch off the grid)');
 }
 
@@ -250,10 +250,20 @@ function channelMenu(tr, x, y) {
 /* ============================================================
    5. THE DRUM ROLL: every drum channel on one timeline, hits off the grid
 ============================================================ */
-const DR = { labelW: 132, rowH: 30, colW: 24, drag: null };
+const DR = { labelW: 132, rowH: 30, colW: 24, drag: null, laneH: 78, lane: 'v' };
+const DR_LANES = { v: ['Velocity', 0, 1, 0.9], p: ['Pitch', -12, 12, 0], f: ['Filter', 0, 1, 1], pan: ['Pan', -1, 1, 0] };
 function drumTracks() { return rackTracks().filter(t => t.type !== 'synth' && t.type !== 'audio'); }
-function hitAt(tr, i) { const v = tr.steps[i]; if (!v) return null; return { v: typeof v === 'object' && v.v != null ? v.v : 0.9, n: typeof v === 'object' && v.n ? v.n : 0 }; }
-function putHit(tr, i, h) { tr.steps[i] = h && (Math.abs(h.n || 0) > 0.001 || Math.abs((h.v == null ? 0.9 : h.v) - 0.9) > 0.005) ? { v: +(h.v == null ? 0.9 : h.v).toFixed(2), n: +(h.n || 0).toFixed(3) } : 1; }
+function hitAt(tr, i) { const v = tr.steps[i]; if (!v) return null; const o = typeof v === 'object' ? v : {}; return { v: o.v != null ? o.v : 0.9, n: o.n || 0, p: o.p || 0, f: o.f != null ? o.f : 1, pan: o.pan || 0 }; }
+function putHit(tr, i, h) {
+  const o = {};
+  if (h.v != null && Math.abs(h.v - 0.9) > 0.005) o.v = +h.v.toFixed(2);
+  if (Math.abs(h.n || 0) > 0.001) o.n = +h.n.toFixed(3);
+  if (Math.round(h.p || 0)) o.p = Math.round(h.p);
+  if (h.f != null && h.f < 0.995) o.f = +h.f.toFixed(3);
+  if (Math.abs(h.pan || 0) > 0.01) o.pan = +h.pan.toFixed(2);
+  tr.steps[i] = Object.keys(o).length ? o : 1;
+}
+function laneTrack() { const list = drumTracks(); return list.find(t => t.id === state.selected) || list[0]; }
 function d2SetDrum(on) {
   D2.drum = !!on; d2Save();
   const b = $('d2DrumBtn'); if (b) b.classList.toggle('active', D2.drum);
@@ -263,7 +273,7 @@ function d2DrawDrumRoll() {
   const wrap = $('d2Drum'); if (!wrap || !D2.drum) return;
   const cv = wrap.querySelector('canvas'), list = drumTracks(), n = stepCount(), spb = stepsPerBar();
   DR.colW = Math.max(16, Math.floor((wrap.clientWidth - DR.labelW - 4) / n));
-  const W = DR.labelW + n * DR.colW, H = Math.max(1, list.length) * DR.rowH, dpr = window.devicePixelRatio || 1;
+  const RH = Math.max(1, list.length) * DR.rowH, W = DR.labelW + n * DR.colW, H = RH + DR.laneH + 6, dpr = window.devicePixelRatio || 1;
   cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';
   const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
   list.forEach((tr, r) => {
@@ -288,8 +298,40 @@ function d2DrawDrumRoll() {
       g.fillStyle = tr.color; g.globalAlpha = 0.25; g.fillRect(x + 2, y + 4, DR.colW - 4, DR.rowH - 8); g.globalAlpha = 1;
       g.fillStyle = hot ? '#ffffff' : tr.color; g.fillRect(x + 2, y + DR.rowH - 4 - hh, DR.colW - 4, hh);
       if (Math.abs(h.n) > 0.001) { g.fillStyle = '#FACC15'; g.fillRect(x + DR.colW / 2 - 1, y + 1, 2, 3); }
+      if (h.p || h.f < 0.995 || h.pan) { g.fillStyle = '#00E5FF'; g.beginPath(); g.arc(x + DR.colW - 5, y + 6, 2.2, 0, 7); g.fill(); }
     }
   });
+  // The lane under the rows: velocity, pitch, filter or pan of each hit on the selected channel
+  const lt = laneTrack(), ly = RH + 6, L = DR_LANES[DR.lane];
+  g.fillStyle = '#0b0d11'; g.fillRect(0, ly, W, DR.laneH);
+  g.fillStyle = '#15181f'; g.fillRect(0, ly, DR.labelW - 2, DR.laneH);
+  g.fillStyle = '#8AA82C'; g.font = '800 10px Inter, sans-serif'; g.fillText(L[0].toUpperCase() + ' \u25BE', 10, ly + 16);
+  g.fillStyle = '#8a8f99'; g.font = '600 10px Inter, sans-serif'; g.fillText(lt ? (lt.num + ' ' + lt.name).slice(0, 18) : '', 10, ly + 32);
+  g.fillText('click to switch', 10, ly + DR.laneH - 8);
+  if (L[1] < 0) { g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(DR.labelW, ly + DR.laneH / 2, W - DR.labelW, 1); }
+  if (lt) for (let i = 0; i < n; i++) {
+    const h = hitAt(lt, i); if (!h) continue;
+    const val = DR.lane === 'v' ? h.v : DR.lane === 'p' ? h.p : DR.lane === 'f' ? h.f : h.pan;
+    const t = (val - L[1]) / (L[2] - L[1]), x = DR.labelW + (i + h.n) * DR.colW + DR.colW / 2;
+    const y0 = L[1] < 0 ? ly + DR.laneH / 2 : ly + DR.laneH - 4, y1 = ly + 4 + (1 - t) * (DR.laneH - 8);
+    g.strokeStyle = lt.color; g.lineWidth = 3; g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y1); g.stroke();
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y1, 3.5, 0, 7); g.fill();
+  }
+}
+function laneAt(ev) {
+  const { x, y } = drumCell(ev), RH = Math.max(1, drumTracks().length) * DR.rowH;
+  return y > RH + 6 ? { x, y: y - RH - 6 } : null;
+}
+function laneSet(ev) {
+  const la = laneAt(ev), lt = laneTrack(); if (!la || !lt || la.x < DR.labelW) return;
+  const pos = (la.x - DR.labelW) / DR.colW, L = DR_LANES[DR.lane];
+  let best = -1, bd = 0.6;
+  for (let i = 0; i < stepCount(); i++) { const h = hitAt(lt, i); if (!h) continue; const d = Math.abs(i + h.n + 0.5 - pos); if (d < bd) { bd = d; best = i; } }
+  if (best < 0) return;
+  const t = clamp(1 - (la.y - 4) / (DR.laneH - 8), 0, 1);
+  let v = L[1] + t * (L[2] - L[1]); if (DR.lane === 'p') v = Math.round(v); if (DR.lane === 'pan' && Math.abs(v) < 0.06) v = 0;
+  const h = hitAt(lt, best); h[DR.lane] = v; putHit(lt, best, h);
+  d2DrawDrumRoll(); markDirty();
 }
 function drumCell(ev) {
   const cv = $('d2Drum').querySelector('canvas'), r = cv.getBoundingClientRect();
@@ -304,6 +346,11 @@ function wireDrumRoll(wrap) {
   const cv = wrap.querySelector('canvas');
   cv.addEventListener('contextmenu', ev => ev.preventDefault());
   cv.addEventListener('pointerdown', ev => {
+    const la = laneAt(ev);
+    if (la) {
+      if (la.x < DR.labelW) { const ks = Object.keys(DR_LANES); DR.lane = ks[(ks.indexOf(DR.lane) + 1) % ks.length]; d2DrawDrumRoll(); return; }
+      commit(); DR.laneDrag = true; cv.setPointerCapture(ev.pointerId); laneSet(ev); return;
+    }
     const { x, row, pos } = drumCell(ev), list = drumTracks(), tr = list[row]; if (!tr) return;
     if (x < DR.labelW) {
       if (ev.button === 2) { channelMenu(tr, ev.clientX, ev.clientY); return; }
@@ -319,17 +366,19 @@ function wireDrumRoll(wrap) {
       const k = clamp(Math.round(at), 0, stepCount() - 1);
       if (tr.steps[k]) return;
       putHit(tr, k, { v: 0.9, n: free ? clamp(at - k, -0.49, 0.49) : 0 });
+      state.selected = tr.id;
       const e = ensureAudio(); playDrum(e, tr, 0.9, e.ctx.currentTime, pitchMult());
       DR.drag = { tr, i: k, sx: ev.clientX, sy: ev.clientY, h: hitAt(tr, k), o: k + hitAt(tr, k).n, moved: true, fresh: true };
     } else DR.drag = { tr, i, sx: ev.clientX, sy: ev.clientY, h: hitAt(tr, i), o: i + hitAt(tr, i).n, moved: false };
     cv.setPointerCapture(ev.pointerId); d2DrawDrumRoll();
   });
   cv.addEventListener('pointermove', ev => {
+    if (DR.laneDrag) { laneSet(ev); return; }
     const d = DR.drag; if (!d) return;
     const dx = (ev.clientX - d.sx) / DR.colW, dy = (d.sy - ev.clientY) / 60;
     if (Math.abs(ev.clientX - d.sx) + Math.abs(ev.clientY - d.sy) > 3) d.moved = true;
     if (!d.moved) return;
-    if (ev.shiftKey) { const cur = hitAt(d.tr, d.i); putHit(d.tr, d.i, { v: clamp(d.h.v + dy, 0.05, 1), n: cur ? cur.n : 0 }); d2DrawDrumRoll(); return; }
+    if (ev.shiftKey) { const cur = hitAt(d.tr, d.i) || d.h; putHit(d.tr, d.i, Object.assign({}, cur, { v: clamp(d.h.v + dy, 0.05, 1) })); d2DrawDrumRoll(); return; }
     // Move in time: whole steps on the grid, anywhere with the grid off or Alt held.
     const free = D2.rollFree || ev.altKey;
     let at = d.o + dx;
@@ -338,11 +387,12 @@ function wireDrumRoll(wrap) {
     const k = clamp(Math.round(at), 0, stepCount() - 1);
     if (k !== d.i && d.tr.steps[k]) return;
     d.tr.steps[d.i] = 0;
-    putHit(d.tr, k, { v: d.h.v, n: clamp(at - k, -0.49, 0.49) });
+    putHit(d.tr, k, Object.assign({}, d.h, { n: clamp(at - k, -0.49, 0.49) }));
     d.i = k;
     d2DrawDrumRoll();
   });
   const end = () => {
+    if (DR.laneDrag) { DR.laneDrag = false; renderPlaylist(); return; }
     const d = DR.drag; if (!d) return; DR.drag = null;
     if (!d.moved && !d.fresh) d.tr.steps[d.i] = 0;
     d2DrawDrumRoll(); renderPlaylist();
@@ -352,7 +402,7 @@ function wireDrumRoll(wrap) {
     const { x, row, pos } = drumCell(ev), tr = drumTracks()[row]; if (!tr || x < DR.labelW) return;
     const i = findHit(tr, pos); if (i < 0) return;
     ev.preventDefault();
-    const h = hitAt(tr, i); putHit(tr, i, { v: clamp(h.v - Math.sign(ev.deltaY) * 0.05, 0.05, 1), n: h.n }); d2DrawDrumRoll(); markDirty();
+    const h = hitAt(tr, i); h.v = clamp(h.v - Math.sign(ev.deltaY) * 0.05, 0.05, 1); putHit(tr, i, h); d2DrawDrumRoll(); markDirty();
   }, { passive: false });
 }
 
@@ -383,7 +433,7 @@ function decorateRack() {
   // Drum Roll in place of the steps
   let dw = $('d2Drum');
   if (D2.drum) {
-    if (!dw) { dw = document.createElement('div'); dw.id = 'd2Drum'; dw.className = 'd2-drum'; dw.innerHTML = '<div class="d2-drum-bar"><b>Drum Roll</b><span>Click to add a hit. Drag it left or right' + ' (grid off or Alt: anywhere between steps). Shift-drag or scroll for velocity. Right-click removes.</span><label class="d2-tog"><input type="checkbox" id="d2DrumFree"> Grid off</label></div><div class="d2-drum-scroll"><canvas></canvas></div>'; body.after(dw); wireDrumRoll(dw); dw.querySelector('#d2DrumFree').addEventListener('change', e => { D2.rollFree = e.target.checked; d2Save(); syncFreeToggles(); }); }
+    if (!dw) { dw = document.createElement('div'); dw.id = 'd2Drum'; dw.className = 'd2-drum'; dw.innerHTML = '<div class="d2-drum-bar"><b>Drum Roll</b><span>Click to add a hit, drag it between steps (grid off or Alt), scroll for velocity, right-click removes. The lane at the bottom sets each hit\'s velocity, pitch, filter or pan.</span><label class="d2-tog"><input type="checkbox" id="d2DrumFree"> Grid off</label></div><div class="d2-drum-scroll"><canvas></canvas></div>'; body.after(dw); wireDrumRoll(dw); dw.querySelector('#d2DrumFree').addEventListener('change', e => { D2.rollFree = e.target.checked; d2Save(); syncFreeToggles(); }); }
     dw.hidden = false; body.style.display = 'none'; syncFreeToggles(); requestAnimationFrame(d2DrawDrumRoll);
   } else { if (dw) dw.hidden = true; body.style.display = ''; }
 }
