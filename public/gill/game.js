@@ -1459,7 +1459,7 @@ function codeBuilding(name, x, z, ht, foot) {
     // where its doors are (and which way each faces), before the pieces are merged away
     const doors = []; g.updateMatrixWorld(true);
     g.traverse(o => { if (o.userData && o.userData.door) { const p = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld), d = new THREE.Vector3(0, 0, 1).transformDirection(o.matrixWorld); doors.push({ x: p.x, y: p.y, z: p.z, dx: d.x, dz: d.z }); } });
-    t = chMerge(g); t.userData.code = name; t.userData.doors = doors; CB_CACHE.set(key, t); }
+    t = chMerge(g); t.userData.code = name; t.userData.doors = doors; if (g.userData.units) t.userData.units = g.userData.units; CB_CACHE.set(key, t); }   // a parade's shop names too
   return t;
 }
 
@@ -7625,7 +7625,7 @@ function titleShowStep() {
 function titleShowStart() { if (!show.timer) titleShowStep(); }
 function showBuildBtn() {
   const b = $("buildBtn");
-  if (canBuild || (typeof coop !== "undefined" && coop.ch) || (typeof myWorld !== "undefined" && myWorld)) { b.classList.remove("hidden"); b.disabled = false; b.textContent = coop && coop.ch ? "Build together" : myWorld ? "Build my world" : "Build the city"; return; }
+  if (canBuild || (typeof myWorld !== "undefined" && myWorld)) { b.classList.remove("hidden"); b.disabled = false; b.textContent = myWorld ? "Build my world" : "Build the city"; return; }
   const why = /[?&]build=1/.test(location.search) && buildWhyNot;
   b.classList.toggle("hidden", !why); b.disabled = true; if (why) b.textContent = buildWhyNot;
 }
@@ -7634,6 +7634,8 @@ const STORY_N = S.missions.filter(m => !m.extra).length;   // the album's own mi
 const adminNow = () => { try { return canBuild; } catch (e) { return false; } };   // the admin check is declared further down
 function missionOpen(i) { if (adminNow()) return true; if (i < STORY_N) return i <= save.unlocked; return !!save.best[0] && (i === STORY_N || !!save.best[i - 1]); }
 function toTitle() {
+  // leaving the city leaves the public session with it (a private room with friends stays open)
+  try { if (coop.ch && PUBLIC_CODES.has(coop.code)) coopLeave(); } catch (e) { }
   state = "title";
   if (myWorld) leaveWorld();
   stopMusic();
@@ -7648,7 +7650,7 @@ function toTitle() {
   $("missionList").innerHTML = S.missions.slice(0, STORY_N).map(row).join("") +
     (S.missions.length > STORY_N ? `<p class="mission-head">Feelz Run songs${save.best[0] || adminNow() ? "" : " · play Mission 1 to open these"}</p>` + S.missions.slice(STORY_N).map((m, k) => row(m, k + STORY_N)).join("") : "");
   // free roam opens once you've played a mission; it covers the places of the missions you've played
-  { const rb = $("roamBtn"), any = adminNow() || Object.keys(save.best || {}).length > 0; rb.disabled = !any; rb.title = any ? "" : "Play Mission 1 first"; rb.textContent = any ? "Free roam" : "Free roam · play Mission 1 first"; }
+  { const rb = $("roamBtn"), any = adminNow() || Object.keys(save.best || {}).length > 0; rb.disabled = !any; rb.title = any ? "" : "Play Mission 1 first"; rb.textContent = any ? "Free roam · online" : "Free roam · play Mission 1 first"; }
   $("missionList").querySelectorAll("button.mission:not(.locked)").forEach(btn => btn.addEventListener("click", () => begin(+btn.dataset.i)));
 }
 // On phones the game takes the whole screen and turns sideways, so you see more of the city.
@@ -7707,7 +7709,10 @@ function startFreeRoam() {
   wakePlacedEnforcers();
   spawnRoadRiders();
   showRoomButtons(); showHudBuild();
-  setTimeout(() => { try { goOnline(); } catch (e) { } }, 2500);   // straight into a public session with whoever's out in the city
+  // straight into a public session with whoever's out in the city. Your account status can take a few seconds
+  // to arrive, so it keeps trying every few seconds until you're in (and again if the connection drops).
+  if (!coop.onlineLoop) coop.onlineLoop = setInterval(() => { try { if (state === "play" && !coop.ch && !coop.joining) goOnline(); } catch (e) { } }, 5000);
+  setTimeout(() => { try { goOnline(); } catch (e) { } }, 2500);
   toast("Free roam. The city is yours. Hold ACTION by trees, rocks and sand to gather.", 3.5);
   setTimeout(roamRadio, 3600);
   lifeStart();
@@ -9650,6 +9655,12 @@ async function goOnline() {
   await coopJoin(SAFETY.st.adult ? PUBLIC_ROOM.adult : PUBLIC_ROOM.young);
 }
 async function coopJoin(code, shard = 1) {
+  // one join at a time: two at once opened the same room twice, and you then heard your own echo as a second player
+  if (coop.joining) return coop.joining;
+  coop.joining = coopJoinOnce(code, shard).finally(() => { coop.joining = null; });
+  return coop.joining;
+}
+async function coopJoinOnce(code, shard = 1) {
   code = (code || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
   if (!ONLINE) { coopRender(); return; }
   if (code.length !== 4) { $("coopStatus").textContent = "A room code is four letters."; return; }
@@ -9659,7 +9670,9 @@ async function coopJoin(code, shard = 1) {
   await coopLeave();
   coop.code = code; coop.shard = shard; coop.joinedAt = Date.now(); coop.checked = false;
   setTimeout(() => { if (typeof gillLog === "function" && coop.ch) gillLog("join", code); }, 1500);
-  const ch = ONLINE.channel("gill-room-" + code + (shard > 1 ? "-" + shard : ""), { config: { broadcast: { self: false }, presence: { key: coop.id } } });
+  const topic = "gill-room-" + code + (shard > 1 ? "-" + shard : "");
+  try { for (const c of ONLINE.getChannels()) if (c.topic === "realtime:" + topic) await ONLINE.removeChannel(c); } catch (e) { }
+  const ch = ONLINE.channel(topic, { config: { broadcast: { self: false }, presence: { key: coop.id } } });
   ch.on("broadcast", { event: "pos" }, ({ payload: m }) => coopPos(m));
   voiceWire(ch);
   ch.on("broadcast", { event: "piece" }, ({ payload: m }) => coopPiece(m.rec, false));
@@ -9716,6 +9729,7 @@ async function coopLeave() {
   coopRender();
 }
 async function coopPos(m) {
+  if (!m || m.id === coop.id) return;   // never yourself
   let o = coop.others.get(m.id);
   if (!o) {
     o = { loading: true, root: new THREE.Group(), tx: m.x, ty: m.y, tz: m.z, yaw: m.yaw };
@@ -9830,7 +9844,14 @@ function coopUnpiece(key) {
   if (worldMade.includes(p.made)) { worldMade.splice(worldMade.indexOf(p.made), 1); if (ONLINE && canSaveWorlds && p.made.rec.id) ONLINE.from("gill_world_items").delete().eq("id", p.made.rec.id); }
 }
 (function coopControls() {
-  $("coopBtn").addEventListener("click", () => { $("coop").classList.remove("hidden"); coopRender(); });
+  // in the pause menu in free roam: a public session can be made a private room with friends, and back again
+  $("coopBtn").addEventListener("click", async () => {
+    if (coop.ch && !PUBLIC_CODES.has(coop.code)) { $("pause").classList.add("hidden"); if (typeof resume === "function") resume(); await coopLeave(); goOnline(); return; }
+    $("coop").classList.remove("hidden"); coopRender(); });
+  setInterval(() => { const b = $("coopBtn"); if (!b || $("pause").classList.contains("hidden")) return;
+    const free = !!(mission && mission.def && mission.def.free) && !(typeof myWorld !== "undefined" && myWorld);
+    b.classList.toggle("hidden", !free);
+    b.textContent = coop.ch && !PUBLIC_CODES.has(coop.code) ? "Back to the public session" : "Make it private"; }, 400);
   // the room pill in the corner opens the room panel mid-game too
   $("coopPill").style.cursor = "pointer"; $("coopPill").style.pointerEvents = "auto"; $("coopPill").addEventListener("click", () => { $("coop").classList.remove("hidden"); coopRender(); });
   $("coopX").addEventListener("click", () => $("coop").classList.add("hidden"));
@@ -24497,7 +24518,8 @@ function taxiFlag(c) {
    crate and skip buttons say the host is the DJ. If the host leaves, the next longest in the room takes over. */
 const DJ = { now: null, token: null };
 function djHostId() {
-  if (!coop.ch) return null; let st = {}; try { st = coop.ch.presenceState(); } catch (e) { return null; }
+  // public sessions have no DJ: everyone out in the city hears their own music
+  if (!coop.ch || PUBLIC_CODES.has(coop.code)) return null; let st = {}; try { st = coop.ch.presenceState(); } catch (e) { return null; }
   let best = null; for (const [key, metas] of Object.entries(st)) { const m = metas && metas[0]; if (!m) continue; const at = m.at || Infinity; if (!best || at < best.at || (at === best.at && key < best.key)) best = { key, at }; }
   return best ? best.key : null;
 }
