@@ -475,9 +475,20 @@ export default function AppLayout() {
             CoursePrompt and reachable from both plus menus and About, so it
             is there when somebody wants it instead of standing between them
             and the music. */}
-        <InstallPrompt />
+        <InstallPromptForApp />
       </div>
     </StreakContext.Provider>
     </ListenerThemeProvider>
   );
+}
+
+// The install card offers the app you are in: Feelz Games on the games pages,
+// Feelz Machine everywhere else. Each has its own "not now", so dismissing
+// one never hides the other.
+function InstallPromptForApp() {
+  const { pathname } = useLocation();
+  if (pathname === '/games' || pathname.startsWith('/games/')) {
+    return <InstallPrompt key="games" appName="Feelz Games" iconSrc="/games-icon-192.png" storageKey="install_prompt_games_dismissed" blurb="Feelz Run and G.I.L.L. with their own icon, straight from your home screen." />;
+  }
+  return <InstallPrompt key="main" />;
 }

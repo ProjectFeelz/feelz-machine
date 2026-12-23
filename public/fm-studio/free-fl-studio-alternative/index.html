@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Private until the Make public switch in FM Studio (Admin) is on. This tag is removed as soon as it is. -->
+  <meta name="robots" content="noindex, nofollow" id="robotsMeta">
+  <style id="gateHide">body { visibility: hidden; }    .vs td:first-child { color: var(--text); font-weight: 600; }
+    .warn { border-color: rgba(239,68,68,.35); }
+  </style>
+  <script>
+    (function () {
+      var show = function () { var g = document.getElementById('gateHide'); if (g) g.remove(); };
+      var preview = false;
+      try {
+        if (/[?&]studiopreview=1/.test(location.search)) localStorage.setItem('fm-studio-preview', '1');
+        preview = localStorage.getItem('fm-studio-preview') === '1';
+      } catch (e) {}
+      var key = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ5Y2Rud2VuYmp1c3hwb3dvamRiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk1MjIzOTYsImV4cCI6MjA4NTA5ODM5Nn0.ixUISqTydgNOKJn9w_p7po15mG9kE25yL0HbHprRHj4';
+      fetch('https://bycdnwenbjusxpowojdb.supabase.co/rest/v1/rpc/fm_studio_launched', { method: 'POST', headers: { apikey: key, Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: '{}' })
+        .then(function (r) { return r.json(); })
+        .then(function (launched) {
+          if (launched === true) { var m = document.getElementById('robotsMeta'); if (m) m.remove(); show(); }
+          else if (preview) show();
+          else location.replace('/');
+        })
+        .catch(function () { if (preview) show(); else location.replace('/'); });
+    })();
+  </script>
+  <title>Free FL Studio Alternative in Your Browser | FM Studio</title>
+  <meta name="description" content="Looking for a free version of FL Studio? FM Studio is a free DAW laid out the same way: channel rack, playlist, piano roll and mixer, in your browser on PC and Android. No crack, nothing to install.">
+  <link rel="canonical" href="https://www.feelzmachine.com/fm-studio/free-fl-studio-alternative/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="A free FL Studio alternative that runs in your browser">
+  <meta property="og:description" content="Channel rack, playlist, piano roll and mixer, free. No crack, nothing to install.">
+  <meta property="og:url" content="https://www.feelzmachine.com/fm-studio/free-fl-studio-alternative/">
+  <meta property="og:image" content="https://www.feelzmachine.com/og-default.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/favicon.ico">
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "FM Studio",
+  "alternateName": "Free FL Studio alternative",
+  "applicationCategory": "MultimediaApplication",
+  "applicationSubCategory": "Digital audio workstation",
+  "operatingSystem": "Windows, macOS, Linux, Android (web browser)",
+  "url": "https://www.feelzmachine.com/fm-studio/free-fl-studio-alternative/",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  },
+  "publisher": {
+    "@type": "Organization",
+    "name": "Project Feelz",
+    "url": "https://www.projectfeelz.com"
+  },
+  "description": "A free DAW laid out like FL Studio: channel rack, playlist, piano roll, mixer, vocal recording and cloud saves, in your browser."
+}
+  </script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Is there a free version of FL Studio?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "FL Studio is paid software from Image-Line, with a trial you can download from their site. If you want a DAW that stays free, FM Studio is laid out the same way, with a channel rack, playlist, piano roll and mixer, and it runs in your browser."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is FM Studio a free FL Studio alternative?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. FM Studio is free to make music in, save projects to the cloud and release your songs on Feelz Machine. Pro adds WAV and stem exports."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is it safe to download a cracked FL Studio?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. Cracked software is illegal to share, gets no updates, and cracks are one of the most common ways malware gets onto a computer. A free DAW like FM Studio gives you the same way of working with nothing to crack."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I open my FL Studio projects in FM Studio?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Not the project files. You can bring your melodies over as MIDI files and drop in your audio, samples and loops."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I use my VST plugins?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes, on Windows. The free FM Studio Helper runs your own VST3 plugins and shows their windows on your PC."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does it work on a phone?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. FM Studio runs in Chrome on Android, and your projects follow you between your PC and your phone."
+      }
+    }
+  ]
+}
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <style>
+    :root { --bg: #0b0b0f; --panel: #13131a; --line: #23232e; --text: #f3f4f6; --muted: #9ca3af; --lime: #8AA82C; --cyan: #06b6d4; --violet: #7c3aed; }
+    * { box-sizing: border-box; }
+    html { scrollbar-width: none; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 Inter, system-ui, sans-serif; }
+    a { color: inherit; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 0 22px; }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 18px 0; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: .02em; text-decoration: none; }
+    .brand i { width: 34px; height: 34px; border-radius: 9px; background: var(--lime); color: #0b0b0f; display: grid; place-items: center; font-style: normal; font-size: 13px; }
+    .btn { display: inline-flex; align-items: center; gap: 8px; padding: 13px 22px; border-radius: 999px; font-weight: 700; text-decoration: none; border: 1px solid transparent; }
+    .btn.go { background: var(--lime); color: #0b0b0f; box-shadow: 0 0 28px rgba(138,168,44,.35); }
+    .btn.ghost { border-color: var(--line); color: var(--text); }
+    .hero { padding: 56px 0 40px; display: grid; grid-template-columns: 1.1fr .9fr; gap: 40px; align-items: center; }
+    .tag { display: inline-block; font: 500 12px 'JetBrains Mono', monospace; color: var(--lime); border: 1px solid rgba(138,168,44,.4); padding: 4px 10px; border-radius: 999px; }
+    h1 { font-size: clamp(36px, 5.4vw, 60px); line-height: 1.05; margin: 16px 0; letter-spacing: -.02em; }
+    h1 span { background: linear-gradient(90deg, var(--lime), var(--cyan)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .lead { color: var(--muted); font-size: 18px; max-width: 34em; }
+    .ctas { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 26px; }
+    .small { color: var(--muted); font-size: 13px; margin-top: 12px; }
+    .rack { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 16px; box-shadow: 0 30px 80px rgba(0,0,0,.5); }
+    .row { display: grid; grid-template-columns: 74px repeat(16, 1fr); gap: 4px; margin: 6px 0; align-items: center; }
+    .row b { font: 500 10px 'JetBrains Mono', monospace; color: var(--muted); }
+    .row i { height: 22px; border-radius: 4px; background: #1d1d26; }
+    .row i.on { background: var(--c); box-shadow: 0 0 10px var(--c); }
+    section { padding: 48px 0; border-top: 1px solid var(--line); }
+    h2 { font-size: 30px; margin: 0 0 8px; letter-spacing: -.01em; }
+    .sub { color: var(--muted); margin: 0 0 28px; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+    .card h3 { margin: 0 0 6px; font-size: 17px; }
+    .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
+    .card .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c, var(--lime)); box-shadow: 0 0 10px var(--c, var(--lime)); margin-bottom: 12px; }
+    .flow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; counter-reset: s; }
+    .flow .card::before { counter-increment: s; content: counter(s); font: 500 12px 'JetBrains Mono', monospace; color: var(--lime); display: block; margin-bottom: 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 15px; }
+    td, th { padding: 12px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+    th { color: var(--muted); font-weight: 600; font-size: 13px; }
+    td.y { color: var(--lime); font-weight: 700; }
+    details { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin-bottom: 10px; }
+    summary { cursor: pointer; font-weight: 600; }
+    details p { color: var(--muted); margin: 10px 0 0; }
+    .final { text-align: center; padding: 64px 0; }
+    footer { color: var(--muted); font-size: 13px; padding: 28px 0 40px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+    @media (max-width: 860px) { .hero { grid-template-columns: 1fr; padding-top: 28px; } .grid, .flow { grid-template-columns: 1fr; } .row { grid-template-columns: 56px repeat(16, 1fr); gap: 3px; } }
+      .vs td:first-child { color: var(--text); font-weight: 600; }
+    .warn { border-color: rgba(239,68,68,.35); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="/fm-studio/"><i>FM</i> FM STUDIO</a>
+      <a class="btn ghost" href="/studio/?ref=fl-alternative-page">Open FM Studio</a>
+    </header>
+
+    <div class="hero">
+      <div>
+        <span class="tag">FREE FL STUDIO ALTERNATIVE</span>
+        <h1>Everything you like about FL Studio, <span>free</span>, in your browser.</h1>
+        <p class="lead">FM Studio is laid out the way FL Studio producers already work: a channel rack for your patterns, a playlist to arrange them, a piano roll and a mixer. It opens in a tab on your PC or Android phone, and making music is free.</p>
+        <div class="ctas">
+          <a class="btn go" href="/studio/?ref=fl-alternative-page">Make a beat now, free</a>
+          <a class="btn ghost" href="#compare">See what's in it</a>
+        </div>
+        <p class="small">No download, no crack, no trial that runs out. Your projects save to the cloud.</p>
+      </div>
+      <div class="rack" aria-hidden="true">
+        <div class="row" style="--c:#06b6d4"><b>KICK</b><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i></i><i></i></div>
+        <div class="row" style="--c:#7c3aed"><b>CLAP</b><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></div>
+        <div class="row" style="--c:#8AA82C"><b>HATS</b><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></div>
+        <div class="row" style="--c:#3b82f6"><b>808</b><i class="on"></i><i></i><i></i><i class="on"></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i class="on"></i><i></i><i></i></div>
+      </div>
+    </div>
+
+    <section id="compare">
+      <h2>You will know where everything is</h2>
+      <p class="sub">The parts FL Studio producers use every day, in FM Studio.</p>
+      <table class="vs">
+        <tr><th></th><th>FM Studio</th></tr>
+        <tr><td>Channel rack with step patterns</td><td class="y">Yes</td></tr><tr><td>Playlist to arrange patterns and audio</td><td class="y">Yes</td></tr><tr><td>Piano roll with scales and chords</td><td class="y">Yes</td></tr><tr><td>Mixer with sends, buses and effects</td><td class="y">Yes</td></tr><tr><td>Record vocals and comp takes</td><td class="y">Yes</td></tr><tr><td>Your VST3 plugins (Windows, free Helper)</td><td class="y">Yes</td></tr><tr><td>Runs in the browser, nothing to install</td><td class="y">Yes</td></tr><tr><td>Projects follow you from PC to phone</td><td class="y">Yes</td></tr><tr><td>Make beats with friends live (Jam)</td><td class="y">Yes</td></tr><tr><td>Release straight to Feelz Machine</td><td class="y">Yes</td></tr><tr><td>Free to make and save music</td><td class="y">Yes</td></tr>
+      </table>
+    </section>
+
+    <section>
+      <h2>Bring your music with you</h2>
+      <p class="sub">Start fresh or carry on with what you have.</p>
+      <div class="flow">
+        <div class="card"><h3>Melodies</h3><p>Export your melodies and chords as MIDI and drop the files on FM Studio. Each part lands on its own instrument.</p></div>
+        <div class="card"><h3>Samples and loops</h3><p>Drag your audio in. The Chopper reads the tempo and key and slices on the hits.</p></div>
+        <div class="card"><h3>Your plugins</h3><p>On Windows, the free FM Studio Helper loads your VST3 plugins, so your favourite sounds come too.</p></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Thinking about an FL Studio crack?</h2>
+      <div class="card warn"><p>Cracked DAWs are illegal to share, never get updates, and are one of the most common ways malware and password stealers get onto a computer. You do not need one to make music: FM Studio is free, made for the same way of working, and it is built by producers for producers.</p></div>
+      <div class="ctas"><a class="btn go" href="/studio/?ref=fl-alternative-page">Use FM Studio free instead</a></div>
+    </section>
+
+    <section>
+      <h2>Questions</h2>
+      <details><summary>Is there a free version of FL Studio?</summary><p>FL Studio is paid software from Image-Line, with a trial you can download from their site. If you want a DAW that stays free, FM Studio is laid out the same way, with a channel rack, playlist, piano roll and mixer, and it runs in your browser.</p></details><details><summary>Is FM Studio a free FL Studio alternative?</summary><p>Yes. FM Studio is free to make music in, save projects to the cloud and release your songs on Feelz Machine. Pro adds WAV and stem exports.</p></details><details><summary>Is it safe to download a cracked FL Studio?</summary><p>No. Cracked software is illegal to share, gets no updates, and cracks are one of the most common ways malware gets onto a computer. A free DAW like FM Studio gives you the same way of working with nothing to crack.</p></details><details><summary>Can I open my FL Studio projects in FM Studio?</summary><p>Not the project files. You can bring your melodies over as MIDI files and drop in your audio, samples and loops.</p></details><details><summary>Can I use my VST plugins?</summary><p>Yes, on Windows. The free FM Studio Helper runs your own VST3 plugins and shows their windows on your PC.</p></details><details><summary>Does it work on a phone?</summary><p>Yes. FM Studio runs in Chrome on Android, and your projects follow you between your PC and your phone.</p></details>
+    </section>
+
+    <div class="final">
+      <h2>Make your next beat free</h2>
+      <p class="sub">Open FM Studio in your browser and start in seconds.</p>
+      <a class="btn go" href="/studio/?ref=fl-alternative-page">Open FM Studio, free</a>
+    </div>
+
+    <footer>
+      <span>FM Studio by Feelz Machine, a Project Feelz product. FL Studio is a trademark of Image-Line; FM Studio is not connected to Image-Line.</span>
+      <span><a href="/fm-studio/">About FM Studio</a> · <a href="/">Feelz Machine</a> · <a href="https://www.projectfeelz.com">Plugin Gallery</a> · <a href="/terms-of-use">Terms</a> · <a href="/privacy-policy">Privacy</a></span>
+    </footer>
+  </div>
+</body>
+</html>

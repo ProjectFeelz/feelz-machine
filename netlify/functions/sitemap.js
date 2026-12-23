@@ -99,6 +99,17 @@ async function buildSitemap() {
     process.env.SUPABASE_SERVICE_ROLE_KEY
   );
 
+  // FM Studio's landing pages stay out until the Make public switch is on,
+  // so Google never gets sent to a page that is still private.
+  let studioPages = [];
+  try {
+    const { data } = await supabase.rpc('fm_studio_launched');
+    if (data === true) studioPages = [
+      { url: '/fm-studio/', priority: '0.9', changefreq: 'weekly' },
+      { url: '/fm-studio/free-fl-studio-alternative/', priority: '0.9', changefreq: 'monthly' },
+    ];
+  } catch (e) { /* leave them out */ }
+
   // Every one of these must have a canonical tag on the page that matches the
   // URL here. A page submitted in the sitemap that canonicals to somewhere
   // else is telling Google two contradictory things, and Google resolves it by
@@ -117,6 +128,10 @@ async function buildSitemap() {
     // now, and per the note above, a sitemap URL that canonicals elsewhere
     // is two contradictory signals and Google drops the page.
     { url: '/sessions',        priority: '0.8', changefreq: 'weekly'  },
+    { url: '/games',           priority: '0.8', changefreq: 'weekly'  },
+    { url: '/apps',            priority: '0.5', changefreq: 'monthly' },
+    // FM Studio's pages join once FM Studio is public (see studioPages below).
+    ...studioPages,
     { url: '/retail',          priority: '0.8', changefreq: 'monthly' },
     { url: '/retail/terms',    priority: '0.3', changefreq: 'monthly' },
     { url: '/retail/privacy',  priority: '0.3', changefreq: 'monthly' },

@@ -1,7 +1,7 @@
 // ── Feelz Machine Service Worker ─────────────────────────────────────────────
 // CACHE_VERSION is injected at build time by Netlify via an environment variable.
 // If REACT_APP_BUILD_ID isn't set, fall back to a timestamp so it's always unique.
-const CACHE_VERSION = 'feelz-v11';
+const CACHE_VERSION = 'feelz-v12';
 const STATIC_CACHE  = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -19,7 +19,7 @@ const NEVER_CACHE_ORIGINS = [
   'googleapis.com', 'google.com', 'fcm.googleapis.com', 'web.push.apple.com',
 ];
 
-const NEVER_CACHE_PATHS = ['/.netlify/functions/', '/auth/', '/run/', '/gill/', '/studio/'];
+const NEVER_CACHE_PATHS = ['/.netlify/functions/', '/auth/', '/run/', '/gill/', '/studio/', '/games/run/', '/games/gill/'];
 
 // Paths that are NOT the single-page app, even though the browser asks for
 // them with req.mode === 'navigate'.
@@ -42,6 +42,8 @@ const PASS_THROUGH_NAVIGATIONS = [
   '/run/',              // Feelz Run, the game: its own page, not the app
   '/gill/',             // G.I.L.L., the second game: the same
   '/studio/',           // FM Studio, the DAW: its own page, not the app
+  '/games/run/',        // the two games again, as served inside the Feelz Games app
+  '/games/gill/',
 ];
 
 // ── Offline listening ────────────────────────────────────────────────────────

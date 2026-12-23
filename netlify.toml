@@ -477,6 +477,21 @@
   status = 200
   force = true
 
+# ── Feelz Games app ──────────────────────────────────────────────────────────
+# Feelz Games installs with scope /games, so the games are also served under
+# /games/ to open inside that app's window. Same files as /run/ and /gill/.
+[[redirects]]
+  from = "/games/run/*"
+  to = "/run/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/games/gill/*"
+  to = "/gill/:splat"
+  status = 200
+  force = true
+
 # ── @username short URLs ──────────────────────────────────────────────────────
 # feelzmachine.com/@og-sfm → loads SPA, React Router handles /@:slug route
 [[redirects]]

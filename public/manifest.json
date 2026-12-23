@@ -20,7 +20,6 @@
   "background_color": "#000000",
   "launch_handler": { "client_mode": "navigate-existing" },
   "edge_side_panel": { "preferred_width": 480 },
-  "handle_links": "preferred",
   "screenshots": [
     { "src": "/screenshots/screen-home.png",   "sizes": "1080x1920", "type": "image/png", "form_factor": "narrow", "label": "Home feed"      },
     { "src": "/screenshots/screen-browse.png", "sizes": "1080x1920", "type": "image/png", "form_factor": "narrow", "label": "Browse music"   },

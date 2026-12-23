@@ -11,7 +11,7 @@
     { "src": "/games-icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "start_url": "/games?source=pwa",
-  "scope": "/",
+  "scope": "/games",
   "id": "feelzgames-pwa",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],

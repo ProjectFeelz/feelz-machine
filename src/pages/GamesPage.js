@@ -23,6 +23,10 @@ import {
 
 const RUN = '/run/';
 const GILL = '/gill/';
+// Played under /games/ so they open inside the installed Feelz Games app
+// (netlify.toml serves /games/run/* and /games/gill/* from /run/ and /gill/).
+const PLAY_RUN = '/games/run/';
+const PLAY_GILL = '/games/gill/';
 
 const GAMES = [
   {
@@ -31,7 +35,7 @@ const GAMES = [
     tagline: 'Run the album',
     description: 'A platformer set to the songs of First Impressions Last Longest. Beat each part of the song to its checkpoint, collect records and notes, and turn them into money off songs on Feelz Machine.',
     image: `${RUN}assets/missions/m01.webp`,
-    href: RUN,
+    href: PLAY_RUN,
     external: true,
     tags: [
       { icon: Music, text: '15 missions' },
@@ -45,7 +49,7 @@ const GAMES = [
     tagline: 'Good Intentions Last Longest, by Big Feelz',
     description: 'An open city set to the songs of Big Feelz. Bring each quadrant back to life to the music, roam free, ride, build, and play together with your family and friends.',
     image: `${GILL}cover-action.webp`,
-    href: GILL,
+    href: PLAY_GILL,
     external: true,
     status: 'Live · Updated often',
     tags: [
@@ -220,7 +224,7 @@ function MapBuilderButton({ className = '' }) {
   const admin = useIsAdmin();
   if (!admin) return null;
   return (
-    <a href={`${GILL}mapmaker.html`} data-pad onClick={(e) => e.stopPropagation()}
+    <a href={`${PLAY_GILL}mapmaker.html`} data-pad onClick={(e) => e.stopPropagation()}
       className={`inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-black/60 backdrop-blur border border-amber-300/50 text-amber-200 text-sm font-black tracking-wide hover:bg-black/80 ${className}`}>
       <MapIcon className="w-4 h-4" /> MAP BUILDER
     </a>
@@ -404,8 +408,20 @@ export default function GamesPage() {
   return (
     <div className="min-h-screen bg-black text-white pb-28 overflow-x-hidden">
       <Helmet>
-        <title>Feelz Games · Feelz Machine</title>
-        <meta name="description" content="Games on Feelz Machine, played to the music." />
+        <title>Free Music Games in Your Browser: Feelz Run and G.I.L.L. | Feelz Machine</title>
+        <meta name="description" content="Free games you play to the music, right in your browser. Feelz Run is a 15-mission platformer set to an album; G.I.L.L. is an open city to drive, ride, build and fight in with friends." />
+        <link rel="canonical" href="https://www.feelzmachine.com/games" />
+        <meta property="og:title" content="Feelz Games: free games played to the music" />
+        <meta property="og:description" content="Feelz Run and G.I.L.L., free in your browser on PC and phone." />
+        <meta property="og:url" content="https://www.feelzmachine.com/games" />
+        <script type="application/ld+json">{JSON.stringify({
+          '@context': 'https://schema.org',
+          '@type': 'ItemList',
+          itemListElement: GAMES.map((g, i) => ({
+            '@type': 'ListItem', position: i + 1,
+            item: { '@type': 'VideoGame', name: g.title, description: g.description, url: 'https://www.feelzmachine.com' + g.href, image: 'https://www.feelzmachine.com' + g.image, gamePlatform: ['Web browser', 'PC', 'Android'], offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, publisher: { '@type': 'Organization', name: 'Project Feelz' } },
+          })),
+        })}</script>
       </Helmet>
       <GamePicker open={open} />
       <PhoneGames />
