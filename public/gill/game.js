@@ -114,6 +114,16 @@ const WORLD_W = WD.size[0], WORLD_H = WD.size[1];
           const tt = ((X[0] - bx) * wx + (X[1] - bz) * wz) / (wl * wl);
           if (s > 3 && tt > 0.02 && tt < 0.98 && Math.hypot(X[0] - Q[0], X[1] - Q[1]) < 8) best = X; } }
       if (best) { r.points = e ? [[best[0], best[1]], [P[0], P[1]]] : [[P[0], P[1]], [best[0], best[1]]]; break; } } }
+  // ROAD ENDS THAT NEARLY MEET. Where two or three roads stop a few metres apart (drawn to meet but not quite
+  // joined), the town had no junction there: no rounded corners, no lights or stop sign, and cars couldn't turn
+  // from one into the other. Ends closer than 7.5 m are joined at the point between them.
+  const ends = []; for (const r of R) { if (!ok(r)) continue; ends.push({ r, i: 0 }, { r, i: r.points.length - 1 }); }
+  const used = new Set();
+  for (let a = 0; a < ends.length; a++) { if (used.has(a)) continue; const pa = ends[a].r.points[ends[a].i], grp = [a];
+    for (let b = a + 1; b < ends.length; b++) { if (used.has(b) || ends[b].r === ends[a].r) continue; const pb = ends[b].r.points[ends[b].i], d = Math.hypot(pa[0] - pb[0], pa[1] - pb[1]); if (d < 7.5) grp.push(b); }   // ends already joined to one of these move with it
+    if (!grp.some(g => { const p = ends[g].r.points[ends[g].i]; return Math.hypot(p[0] - pa[0], p[1] - pa[1]) > 0.3; })) continue;   // all one point already
+    let cx = 0, cz = 0; for (const g of grp) { const p = ends[g].r.points[ends[g].i]; cx += p[0]; cz += p[1]; } cx /= grp.length; cz /= grp.length;
+    for (const g of grp) { used.add(g); const p = ends[g].r.points[ends[g].i]; p[0] = cx; p[1] = cz; } }
 })();
 // The map maker's world (public/gill/world/gauteng.js), when the game is built from it: towns, roads,
 // every house with its address, plots for sale, spawns, safe places and water, all from one file.
@@ -1116,8 +1126,9 @@ function chShopstrip(r, F, HT) {
   { const bd = doorKit("panel", { open: false, color: 0x3a3d42 }); bd.position.set(-W / 2 + 1.2, 0, -D / 2); bd.rotation.y = Math.PI; g.add(bd); }
   const band = chBox(W + 0.25, 0.5, D + 0.25, chStd(chPick(r, [0x1f5aa6, 0xc62828, 0x2e7d32, 0x37474f, 0xf9a825]), 0.7)); band.position.y = H + 0.7; g.add(band);
   const names = ["HAIR & BEAUTY", "PHONES", "BUTCHERY", "HARDWARE", "TAKEAWAYS", "CLOTHING", "PHARMACY", "BAKERY", "SHOES", "REPAIRS"], bgs = ["#c62828", "#1f5aa6", "#2e7d32", "#f9a825", "#6a1b9a", "#00838f", "#ef6c00", "#37474f"];
+  g.userData.units = [];   // which trade each shop is (its sign), so going in through its door takes you into that shop
   for (let i = 0; i < n; i++) { const x = -W / 2 + SW * (i + 0.5); chShopfront(g, x, D / 2, SW - 0.8, 3.0, { frame: chPick(r, [0x3a3d42, 0xe8e6e0]) });
-    chSign(g, chPick(r, names), SW - 0.6, 0.7, x, 3.45, D / 2 + 0.2, chPick(r, bgs), "#ffffff"); }
+    const nm = chPick(r, names); g.userData.units.push({ x, name: nm }); chSign(g, nm, SW - 0.6, 0.7, x, 3.45, D / 2 + 0.2, chPick(r, bgs), "#ffffff"); }
   chCanopy(g, 0, 3.05, D / 2, W, 2.2, 0x5b6066, true);
   chFlatRoof(g, W, D, H + 0.2, { parapet: 0.9, pcol: col });
   chGround(g, F, F * 0.4, 0, 0.02, D / 2 + 1.5);
@@ -4171,6 +4182,10 @@ async function roamRadio() {
       if (!d.cover && d.trackId && ONLINE) ONLINE.from("tracks").select("cover_artwork_url").eq("id", d.trackId).maybeSingle().then(({ data }) => { if (data && data.cover_artwork_url) { d.cover = data.cover_artwork_url; RADIO.draw && RADIO.draw(); if (typeof miniDraw === "function") miniDraw(); } }).catch(() => null); }
     toast("Now playing: " + d.song, 2.5);
     const cur = music.cur = { src, buf, g, r: null, held: false, at: 0 };
+    // A STREAM, LIKE ANY OTHER. Thirty seconds of a Feelz Machine song on the radio counts as a stream on Feelz
+    // Machine (as the site and Feelz Run do), so it shows in the artist's numbers. Signed in only; your own songs don't count.
+    if (d.trackId && ONLINE) setTimeout(() => { if (music.cur !== cur || !live() || cur.held || (typeof RADIO !== "undefined" && RADIO.paused)) return;
+      ONLINE.rpc("log_stream", { p_track_id: d.trackId, p_user_id: null, p_duration_played: 30, p_completed: false, p_platform: "web", p_device_type: "game", p_source: "gill" }).then(() => { }, () => { }); }, 30000);
     await new Promise(r => { cur.r = r; src.onended = () => { if (cur.src === src && !cur.held) r(); }; });
     music.sources = music.sources.filter(s => s !== src && s !== cur.src);
   }
@@ -5981,10 +5996,18 @@ function driveCar(dt) {
     if (r1.d > r1.half - EDGE && !onTrail && !(typeof onBridge === "function" && onBridge(koda.pos.x, koda.pos.z)) && !(typeof onTarAt === "function" && onTarAt(koda.pos.x, koda.pos.z, EDGE))) {
       const mx = koda.pos.x - bx, mz = koda.pos.z - bz; koda.pos.x = bx; koda.pos.z = bz;
       const ry = roadDirAt(bx, bz);
-      if (ry !== null) { const tx = Math.sin(ry), tz = Math.cos(ry), along = mx * tx + mz * tz, nx = bx + tx * along, nz = bz + tz * along, r2 = roadDist(nx, nz);
-        if (r2.d <= r2.half - EDGE + 0.05) { koda.pos.x = nx; koda.pos.z = nz; }
-        const a = Math.abs(angleLerp(0, ry - CAR.yaw, 1)) < Math.PI / 2 ? ry : ry + Math.PI; CAR.yaw = angleLerp(CAR.yaw, a, Math.min(1, dt * 4)); }
-      CAR.v *= 1 - Math.min(0.5, dt * 1.6); CAR.kerbT = performance.now();
+      let cosA = 1;
+      if (ry !== null) { const tx = Math.sin(ry), tz = Math.cos(ry), along = mx * tx + mz * tz;
+        // slide on along the kerb; on a bend the line along it drifts outward, so it is eased back in until it fits
+        let nx = bx + tx * along, nz = bz + tz * along, fit = false;
+        for (let k = 0; k < 8 && !fit; k++) { const r2 = roadDist(nx, nz); if (r2.d <= r2.half - EDGE + 0.05) { fit = true; break; }
+          const e = 0.15, gx = roadDist(nx + e, nz).d - roadDist(nx - e, nz).d, gz = roadDist(nx, nz + e).d - roadDist(nx, nz - e).d, gl = Math.hypot(gx, gz) || 1;
+          nx -= gx / gl * 0.12; nz -= gz / gl * 0.12; }
+        if (fit) { koda.pos.x = nx; koda.pos.z = nz; }
+        const a = Math.abs(angleLerp(0, ry - CAR.yaw, 1)) < Math.PI / 2 ? ry : ry + Math.PI; cosA = Math.abs(Math.cos(a - CAR.yaw)); CAR.yaw = angleLerp(CAR.yaw, a, Math.min(1, dt * 5)); }
+      // A WALL, NOT GLUE. Only the part of the speed that went into the kerb is lost: brushing along it costs almost
+      // nothing and the car keeps its momentum; hitting it square on is what slows you.
+      CAR.v *= 1 - Math.min(0.35, dt * (1 - cosA) * 5); CAR.kerbT = performance.now();
     }
   }
   // other cars are solid: it stops against them instead of driving through
@@ -7245,8 +7268,11 @@ function updateDayNight(dt) {
   const day = clamp(up * 1.8 + 0.25, 0, 1), dusk = clamp(1 - Math.abs(up) * 3, 0, 1);
   DAY.light = day;
   // Sun by day, moon by night: always some light to play by.
-  const az = (h / 24) * Math.PI * 2;
-  DAY.dir.set(Math.cos(az) * 22, 14 + Math.max(0, up) * 22, Math.sin(az) * 12 + 8);
+  // the light comes from where the sun (or, at night, the moon) is drawn in the sky, so shadows fall away from it.
+  // It never drops below about 25 degrees for the shadows' sake (a sun on the horizon would throw them for miles).
+  { const ang = (h - 6) / 12 * Math.PI, sx = Math.cos(ang), sy = Math.sin(ang) * 0.92, sz = 0.38, k = up >= 0 ? 1 : -1;
+    const hx = sx * k, hz = sz * k, hl = Math.hypot(hx, hz) || 1, y = Math.max(0.45, Math.abs(sy));
+    DAY.dir.set(hx / hl * 30, y * 30 + 6, hz / hl * 30); }
   if (up > 0) tmpC.copy(S_DUSK).lerp(S_DAY, clamp(up * 2.5, 0, 1)); else tmpC.copy(S_DUSK).lerp(S_NIGHT, clamp(-up * 4, 0, 1));
   sun.color.copy(tmpC); sun.intensity = 0.25 + 2.3 * day;   // the moon is faint: night shadows stay soft, never black slashes across the road
   hemi.intensity = 0.75 + 0.55 * day;   // the sky fills the shade: shadows read as shade, not black
@@ -7681,6 +7707,7 @@ function startFreeRoam() {
   wakePlacedEnforcers();
   spawnRoadRiders();
   showRoomButtons(); showHudBuild();
+  setTimeout(() => { try { goOnline(); } catch (e) { } }, 2500);   // straight into a public session with whoever's out in the city
   toast("Free roam. The city is yours. Hold ACTION by trees, rocks and sand to gather.", 3.5);
   setTimeout(roamRadio, 3600);
   lifeStart();
@@ -9589,7 +9616,7 @@ function coopRender() {
   $("coopColours").innerHTML = COOP_COLOURS.map((c, i) => `<button class="${i === coop.colour ? "on" : ""}" data-i="${i}" style="background:${hexCol(c)}" aria-label="${["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][i]}"></button>`).join("");
   $("coopStatus").innerHTML = coop.ch ? `In room${"<big>" + coop.code + (coop.shard > 1 ? " " + coop.shard : "") + "</big>"}${coopCount()} other${coopCount() === 1 ? "" : "s"} here` : (ONLINE ? "" : "Playing together works on feelzmachine.com.");
   $("coopPill").classList.toggle("hidden", !coop.ch);
-  $("coopPill").textContent = coop.ch ? `ROOM ${coop.code}${coop.shard > 1 ? " " + coop.shard : ""} · ${coopCount() + 1} ${coopCount() ? "PLAYERS" : "PLAYER"}` : "";
+  $("coopPill").textContent = coop.ch ? `${PUBLIC_CODES.has(coop.code) ? "ONLINE" : "ROOM " + coop.code + (coop.shard > 1 ? " " + coop.shard : "")} · ${coopCount() + 1} ${coopCount() ? "PLAYERS" : "PLAYER"}` : "";
   $("coopClose").textContent = coop.ch && state === "title" ? "Start playing together" : "Done";
   $("coopClose").classList.toggle("primary", !!(coop.ch && state === "title"));
   showBuildBtn();
@@ -9608,11 +9635,27 @@ function nameTag(text, colour) {
 // square is the worst case and it sits inside Supabase's 2,500 messages a second on the Pro plan. On the Free
 // plan the ceiling is 100 a second and even eight was over it, so this number belongs on a paid project.
 const ROOM_MAX = 16;
+/* ONLINE, THE WAY BIG OPEN-WORLD GAMES DO IT. Go into free roam signed in and you're put straight into a public
+   session with whoever is already out in the city: no code, no list to pick from. When a session fills up (ROOM_MAX)
+   the next player opens another one beside it, and so on. Players are only ever matched with their own age group:
+   grown-ups (a Feelz Machine account showing 18 or over) together, everyone else together, so the young players'
+   sessions never have grown-ups in them and never have voice. A private room with friends (Play together, a code)
+   takes you out of the public session; My worlds stays its own thing for builders. */
+const PUBLIC_ROOM = { adult: "PUBA", young: "PUBY" }, PUBLIC_CODES = new Set(Object.values(PUBLIC_ROOM));
+async function goOnline() {
+  if (!ONLINE || coop.ch || (typeof myWorld !== "undefined" && myWorld) || !(mission && mission.def && mission.def.free) || save.offline) return;
+  if (typeof safetyStatus === "function") await safetyStatus();
+  if (!SAFETY.st || !SAFETY.st.signed_in || safetyBanned()) return;   // public sessions are for signed-in players
+  if (coop.ch) return;
+  await coopJoin(SAFETY.st.adult ? PUBLIC_ROOM.adult : PUBLIC_ROOM.young);
+}
 async function coopJoin(code, shard = 1) {
   code = (code || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
   if (!ONLINE) { coopRender(); return; }
   if (code.length !== 4) { $("coopStatus").textContent = "A room code is four letters."; return; }
   if (typeof safetyStatus === "function") { await safetyStatus(); if (safetyBanned()) { $("coopStatus").textContent = "Your account can't play online right now."; return; } }
+  // a public session goes by age group, whatever code is typed: no grown-up can get into the young players' one
+  if (/^PUB/.test(code)) code = SAFETY.st && SAFETY.st.adult ? PUBLIC_ROOM.adult : PUBLIC_ROOM.young;
   await coopLeave();
   coop.code = code; coop.shard = shard; coop.joinedAt = Date.now(); coop.checked = false;
   setTimeout(() => { if (typeof gillLog === "function" && coop.ch) gillLog("join", code); }, 1500);
@@ -9657,7 +9700,7 @@ async function coopJoin(code, shard = 1) {
   ch.on("broadcast", { event: "start" }, () => { if (state === "title" && !$("playBtn").disabled) { $("coop").classList.add("hidden"); startFreeRoam(); } });
   ch.on("presence", { event: "leave" }, ({ key }) => { const o = coop.others.get(key); if (o && o.horse) { o.horse.remoteBy = null; o.horse = null; } if (o) dropRemotePet(o); if (o) { scene.remove(o.root); coop.others.delete(key); coopRender(); } });
   voiceCheck();
-  ch.subscribe(async st => { if (st === "SUBSCRIBED") { await ch.track(coopMeta()); coopRender(); toast(`You're in room ${code}. Share the code to play together.`, 3); setTimeout(bountyAnnounce, 2000); } });
+  ch.subscribe(async st => { if (st === "SUBSCRIBED") { await ch.track(coopMeta()); coopRender(); toast(PUBLIC_CODES.has(code) ? "You're online. Everyone in this session is out in the city with you." : `You're in room ${code}. Share the code to play together.`, 3); setTimeout(bountyAnnounce, 2000); } });
   coop.ch = ch;
   coopRender();
 }
@@ -9800,7 +9843,7 @@ function coopUnpiece(key) {
     }
   });
   $("coopColours").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; coop.colour = +b.dataset.i; try { localStorage.setItem("gill.coopColour", coop.colour); } catch (er) { /* no storage */ } if (coop.ch) coop.ch.track(coopMeta()); coopRender(); });
-  $("coopMake").addEventListener("click", () => { const L = "ABCDEFGHJKMNPQRSTUVWXYZ"; let c = ""; for (let i = 0; i < 4; i++) c += L[Math.floor(Math.random() * L.length)]; coopJoin(c); });
+  $("coopMake").addEventListener("click", () => { const L = "ABCDEFGHJKMNPQRSTUVWXYZ"; let c = ""; do { c = ""; for (let i = 0; i < 4; i++) c += L[Math.floor(Math.random() * L.length)]; } while (/^PUB/.test(c)); coopJoin(c); });
   $("coopJoin").addEventListener("click", () => coopJoin($("coopCode").value));
   $("coopCode").addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter") coopJoin($("coopCode").value); });
 })();
@@ -11500,6 +11543,7 @@ let grassTileKey = "", grassAt = null, GREENS = null;
 // Where grass must not grow even off the road: the marked parking bays (the tar under a parked car)
 const NO_GRASS = { n: -1, grid: new Map() };
 function noGrassAt(x, z) {
+  if (typeof onTarAt === "function" && onTarAt(x, z, -0.8)) return true;   // tar laid at a join or a round end: no grass growing through it
   if (typeof STREET_PROPS === "undefined") return false;
   if (STREET_PROPS.length !== NO_GRASS.n) { NO_GRASS.n = STREET_PROPS.length; NO_GRASS.grid.clear();
     for (const sp of STREET_PROPS) { if (sp.name !== "parkbay" || sp.gone) continue; const k = Math.floor(sp.x / 10) + "," + Math.floor(sp.z / 10); const l = NO_GRASS.grid.get(k); if (l) l.push(sp); else NO_GRASS.grid.set(k, [sp]); } }
@@ -12145,6 +12189,19 @@ function buildTrafficNet() {
     for (const n of nodes) { if (!n.lit) continue; const legs = n.ends.filter(en => en.e.road && !en.e.tunR); if (legs.some(en => en.e.road.cls === "highway") || !homey(n.x, n.z)) continue;
       const top = Math.max(...legs.map(en => RANK[en.e.road.cls] || 2)), low = legs.filter(en => (RANK[en.e.road.cls] || 2) < top);
       n.lit = false; n.stops = new Set((low.length ? low : legs).map(en => en.e)); n.ctrl = { kind: "stop", stopLegs: low.length ? low : legs }; } }
+  // LIGHTS WHERE A CITY PUTS THEM. In the townships most streets are wide avenues, so every T between two of them was
+  // getting lights. Lights now stand only where a highway comes in, or where big roads cross (four ways), and never
+  // within 160 m of another set: the next one along is a stop street. At a T the side road stops and the through road
+  // flows; where equal roads cross with no lights, every way stops. Rules (tweak here): LIGHT_RULE.
+  if (GG) { const LIGHT_RULE = { GAP: 160, SAME: 35 }, RANK = { highway: 4, main: 3, street: 2, lane: 1, gravel: 1 };
+    const toStop = n => { const legs = n.ends.filter(en => en.e.road && !en.e.tunR), cnt = new Map(); for (const en of legs) cnt.set(en.e.road, (cnt.get(en.e.road) || 0) + 1);
+      const through = legs.filter(en => cnt.get(en.e.road) >= 2), side = legs.filter(en => cnt.get(en.e.road) < 2);
+      const stopLegs = through.length && side.length ? side : legs; n.lit = false; n.stops = new Set(stopLegs.map(en => en.e)); n.ctrl = { kind: "stop", stopLegs }; };
+    const score = n => { const legs = n.ends.filter(en => en.e.road && !en.e.tunR); return (legs.some(en => en.e.road.cls === "highway") ? 100 : 0) + legs.length * 10 + Math.max(...legs.map(en => RANK[en.e.road.cls] || 2)); };
+    for (const n of nodes) { if (!n.lit || (n.ctrl && n.ctrl.saved)) continue; const legs = n.ends.filter(en => en.e.road && !en.e.tunR);
+      if (!legs.some(en => en.e.road.cls === "highway") && legs.length < 4) toStop(n); }
+    const kept = []; for (const n of nodes.filter(n => n.lit && !(n.ctrl && n.ctrl.saved)).sort((a, b) => score(b) - score(a))) {
+      if (kept.some(k => { const d = Math.hypot(k.x - n.x, k.z - n.z); return d >= LIGHT_RULE.SAME && d < LIGHT_RULE.GAP; })) toStop(n); else kept.push(n); } }
   // lit junctions a few metres apart (a wide crossing drawn as two or three meeting points) are one set of lights:
   // they share one clock and one main way, so one road is green through all of them while the other waits
   const lit = nodes.filter(n => n.lit), seen = new Set();
@@ -12364,6 +12421,8 @@ function spotOnNet(x, z, rMin, rMax) {
     if (d < rMin || d > rMax) continue;
     // never popping up in plain sight: a new car turns up behind you or off to the side, out of the picture
     { camera.getWorldDirection(_spV); const vx = p.x - camera.position.x, vz = p.z - camera.position.z, L = Math.hypot(vx, vz) || 1; if ((vx * _spV.x + vz * _spV.z) / L / (Math.hypot(_spV.x, _spV.z) || 1) > 0.05) continue; }   // behind you or square off to the side, never anywhere you could be looking
+    // driving: never on a road ahead of you either (you'd reach it in seconds and see it arrive out of nowhere)
+    if (typeof GILL_CARS !== "undefined" && GILL_CARS.driving && Math.abs(CAR.v || 0) > 4) { const hx = Math.sin(CAR.yaw) * Math.sign(CAR.v), hz = Math.cos(CAR.yaw) * Math.sign(CAR.v), vx = p.x - x, vz = p.z - z; if ((vx * hx + vz * hz) / (Math.hypot(vx, vz) || 1) > -0.2) continue; }
     // never on top of another car: at least 30 m from any on the same stretch, 12 m from any at all
     if (TRAFFIC.some(c => c.e && Math.hypot(c.g.position.x - p.x, c.g.position.z - p.z) < (c.e === e ? 30 : 12))) continue;
     if (PARKED_CARS.some(o => Math.hypot((o.g ? o.g.position.x : o.x) - p.x, (o.g ? o.g.position.z : o.z) - p.z) < 9)) continue;   // never on top of a parked car
@@ -12379,6 +12438,9 @@ function carHorn(c) {
   const long = Math.random() < 0.4, n = long ? 1 : 2;
   for (let i = 0; i < n; i++) for (const f of [392, 494]) callVoice({ at: i * 0.22, dur: long ? 0.6 : 0.16, type: "square", pitch: [f, f], fq: 1600, q: 1.2, vol: 0.09, near, pan });
 }
+// A stretch that ends in a dead end is a road a car rarely takes: it would only have to turn round at the end, and
+// a car turning round in the road is the one thing that gives the traffic away. Through roads are taken instead.
+function deadEndW(e, dir) { const far = dir > 0 ? e.n1 : e.n0; return far && far.ends && far.ends.length <= 1 ? 0.04 : 1; }
 function placeOnNet(c, sp) { c.turn = null; c.e = sp.e; c.s = sp.s; c.dir = sp.dir; c.speed = 8 + Math.random() * 5; c.v = 0; c.wait = 0; }
 // The stretch a car will take at the end of this one (chosen ahead of time, so it can steer round the corner smoothly).
 function pickNext(c) {
@@ -12386,7 +12448,7 @@ function pickNext(c) {
   const opts = node.ends.filter(en => en.e !== c.e).map(en => {
     const dir = en.at === 0 ? 1 : -1, p = edgeAt(en.e, en.at === 0 ? 0.5 : en.e.len - 0.5), a = Math.atan2(p.ux * dir, p.uz * dir);
     const turn = Math.abs(Math.atan2(Math.sin(a - inA), Math.cos(a - inA))), flow = roadFlow(en.e), here = roadFlow(c.e);
-    return { en, dir, w: (turn < 0.5 ? 3 : turn < 2.2 ? 1.2 : 0.2) * flow * (flow < here ? 0.35 : 1) };
+    return { en, dir, w: (turn < 0.5 ? 3 : turn < 2.2 ? 1.2 : 0.2) * flow * (flow < here ? 0.35 : 1) * deadEndW(en.e, dir) };
   });
   if (!opts.length) return null;
   let r = Math.random() * opts.reduce((n, o) => n + o.w, 0), pick = opts[0];
@@ -12404,11 +12466,11 @@ function nextEdge(c) { c.stopDone = null; c.stopT = 0;
     const turn = Math.abs(Math.atan2(Math.sin(a - inA), Math.cos(a - inA)));
     const flow = roadFlow(en.e), here = roadFlow(c.e);
     // straight on is likeliest; turning off a big road into a smaller one is rare
-    return { en, dir, w: (turn < 0.5 ? 3 : turn < 2.2 ? 1.2 : 0.2) * flow * (flow < here ? 0.35 : 1) };
+    return { en, dir, w: (turn < 0.5 ? 3 : turn < 2.2 ? 1.2 : 0.2) * flow * (flow < here ? 0.35 : 1) * deadEndW(en.e, dir) };
   });
   if (!opts.length) {   // a dead end: out of sight it goes off somewhere else; in plain view it turns round
     if (koda && !onScreen(c.g.position.x, c.g.position.y + 1, c.g.position.z, 4)) { const sp = spotOnNet(koda.pos.x, koda.pos.z, 130, 200); if (sp) { placeOnNet(c, sp); c.v = c.speed * 0.8; return; } }
-    c.dir = -c.dir; return; }
+    c.dir = -c.dir; c.ut = { t: 0, x: c.g.position.x, z: c.g.position.z }; return; }   // in plain view: a slow, smooth turn across the road (see the drive)
   let r = Math.random() * opts.reduce((n, o) => n + o.w, 0), pick = opts[0];
   for (const o of opts) { r -= o.w; if (r <= 0) { pick = o; break; } }
   c.e = pick.en.e; c.dir = pick.dir; c.s = pick.dir > 0 ? 0 : c.e.len;
@@ -12538,6 +12600,8 @@ async function updateTraffic(dt) {
       if ((col === "r" || (col === "a" && stopAt > 3)) && stopAt > -1) want = Math.min(want, stopAt <= 0.4 ? 0 : Math.sqrt(2 * 3.5 * stopAt));
       else if (left < 14) want = Math.min(want, 7);   // slow for the turn
     }
+    // turning round at a dead end: it swings across slowly from its old lane to the new one instead of jumping
+    if (c.ut) { c.ut.t += dtc; const k = Math.min(1, c.ut.t / 2.4), e2 = k * k * (3 - 2 * k); want = Math.min(want, 2.5); cx = c.ut.x + (cx - c.ut.x) * e2; cz = c.ut.z + (cz - c.ut.z) * e2; if (k >= 1) c.ut = null; }
     const v = c.v + (want - c.v) * Math.min(1, dtc * (want < c.v ? (gap < 14 ? 6 : 3.5) : 0.9));   // close behind something it brakes harder
     c.s += v * dtc * c.dir;
     if (c.s > c.e.len || c.s < 0) { const over = c.s > c.e.len ? c.s - c.e.len : -c.s; nextEdge(c); c.s += over * c.dir; }
@@ -12676,6 +12740,7 @@ function carAction() {
   if (ti >= 0) { TRAFFIC.splice(ti, 1); c.x = c.g.position.x; c.z = c.g.position.z; c.yaw = c.yaw || 0; c.e = null; pushMsg("note", "A government car, free for anyone since the Veil broke. It drives itself safely. Park it at your house once and it's registered to you.", 5); }
   else PARKED_CARS.splice(PARKED_CARS.indexOf(c), 1);
   driving = c; if (c.mine || !c.stolenFrom) setTimeout(coopRetrack, 0); if (typeof warpFx === "function") warpFx(c.x, groundAt(c.x, c.z), c.z);
+  if (c.kind.m === "v-police" && !c.mine && typeof chaseStart === "function") setTimeout(() => chaseStart(c), 600);   // a police car isn't yours to drive
   // In the car the camera comes in close behind it (or stays first person); you can still change it.
   carView.was = cam.view; if (cam.view !== 1 && cam.view !== 4) setView(1, true);
   for (const o of PARKED_CARS) if (o.mine) o.mine = false;
@@ -12684,6 +12749,78 @@ function carAction() {
   return true;
 }
 const carView = { was: null };
+/* ---------- the police come after you ----------
+   A police car isn't for the public. Get into one and the police know at once: within seconds two patrol cars are
+   on your tail, sirens wailing and lights flashing. Get far enough away and out of their sight for long enough and
+   you've lost them. Let them box you in (stopped, or stuck, with one right beside you) and you're caught: they take
+   the car back, and you're dropped at the Safety Station to think about it, with a short time out before you can
+   call a car again. Nobody is hurt. Rules (tweak here): CHASE. */
+const CHASE = { on: false, cops: [], car: null, t: 0, lostT: 0, caughtT: 0, cool: 0, LOSE: 260, HIDE: 12, CATCH: 6, SPEED: 1.15, siren: null, grounded: 0 };
+async function chaseStart(car) {
+  if (CHASE.on || !koda || driving !== car) return; CHASE.on = true; CHASE.car = car; CHASE.t = 0; CHASE.lostT = 0; CHASE.caughtT = 0;
+  popText("WANTED", "bad"); pushMsg("task", "That's a police car. The police are on their way: lose them (get far away and out of sight), or pull over and get out.", 7);
+  const kind = CAR_KINDS.find(k => k.m === "v-police"); if (!kind) return;
+  for (let i = 0; i < 2; i++) { const c = await makeCar(kind); if (!c || !CHASE.on) { if (c) scene.remove(c.g); continue; }
+    // in from behind you, out of sight
+    const back = (CAR.yaw || koda.yaw) + Math.PI + (i ? 0.5 : -0.5), d = 90 + i * 25; let x = koda.pos.x + Math.sin(back) * d, z = koda.pos.z + Math.cos(back) * d;
+    const sp = typeof spotOnNet === "function" ? spotOnNet(koda.pos.x, koda.pos.z, 80, 140) : null; if (sp) { const p = edgeAt(sp.e, sp.s); x = p.x; z = p.z; }
+    c.x = x; c.z = z; c.yaw = Math.atan2(koda.pos.x - x, koda.pos.z - z); c.v = 0; c.cop = true; c.flash = chaseLights(c); hoverPose(c, 0.016, x, z, c.yaw, 0); CHASE.cops.push(c); }
+  chaseSiren(true);
+}
+function chaseLights(c) {   // a red and a blue lamp on the roof, flashing in turn
+  const g = new THREE.Group(), red = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.14, 0.22), new THREE.MeshBasicMaterial({ color: 0xff2030, toneMapped: false })), blue = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.14, 0.22), new THREE.MeshBasicMaterial({ color: 0x2050ff, toneMapped: false }));
+  red.position.x = -0.22; blue.position.x = 0.22; g.add(red, blue); g.position.y = 1.62; c.body.add(g); return { red, blue };
+}
+function chaseSiren(on) {
+  const ac = typeof audioCtx === "function" ? audioCtx() : null; if (!ac) return;
+  if (!on) { if (CHASE.siren) { try { CHASE.siren.o.stop(); } catch (e) { } CHASE.siren = null; } return; }
+  if (CHASE.siren) return;
+  // a two-tone wail: the pitch swings up and down, louder as the nearest patrol car comes closer
+  const o = ac.createOscillator(), lfo = ac.createOscillator(), lg = ac.createGain(), g = ac.createGain(), f = ac.createBiquadFilter();
+  o.type = "sawtooth"; o.frequency.value = 760; lfo.frequency.value = 0.7; lg.gain.value = 240; lfo.connect(lg); lg.connect(o.frequency);
+  f.type = "bandpass"; f.frequency.value = 1100; f.Q.value = 1.2; g.gain.value = 0; o.connect(f); f.connect(g); g.connect(typeof music !== "undefined" && music.sfx ? music.sfx : ac.destination);
+  o.start(); lfo.start(); CHASE.siren = { o, lfo, g };
+}
+function chaseEnd(caught) {
+  for (const c of CHASE.cops) scene.remove(c.g); CHASE.cops = []; chaseSiren(false);
+  const car = CHASE.car; CHASE.on = false; CHASE.car = null;
+  if (!caught) { popText("LOST THEM"); pushMsg("note", "You lost them. Leave the police car somewhere: driving it brings them back.", 5); CHASE.cool = 20; return; }
+  // caught: the car goes back, you go to the Safety Station
+  if (driving === car) { leaveCar(); }
+  const i = PARKED_CARS.indexOf(car); if (i >= 0) PARKED_CARS.splice(i, 1); if (car && car.g) scene.remove(car.g); if (life.myCar && car && life.myCar.m === "v-police") { life.myCar = null; lifeSave(); }
+  const st = GG && GG_HOUSES.filter(h => h.type === "safetystation" && !h.gone).sort((a, b) => Math.hypot(a.x - koda.pos.x, a.z - koda.pos.z) - Math.hypot(b.x - koda.pos.x, b.z - koda.pos.z))[0];
+  const at = st ? freeSpot(st.x + 8, st.z + 8, 0.6) : freeSpot(koda.pos.x + 6, koda.pos.z, 0.6);
+  koda.pos.set(at.x, groundAt(at.x, at.z), at.z); lastSafe.copy(koda.pos); updateCamera(0, true);
+  CHASE.grounded = 60; popText("CAUGHT", "bad");
+  pushMsg("note", "Caught. The police took their car back and brought you to the Safety Station. Police cars are for the police. No calling cars for a minute.", 8);
+}
+function chaseTick(dt) {
+  if (CHASE.grounded > 0) CHASE.grounded -= dt; if (CHASE.cool > 0) CHASE.cool -= dt;
+  // still driving the police car after losing them: they come back
+  if (!CHASE.on && driving && driving.kind.m === "v-police" && !driving.mine && CHASE.cool <= 0 && state === "play") chaseStart(driving);
+  if (!CHASE.on) return;
+  CHASE.t += dt; const me = koda.pos, myV = driving ? Math.abs(CAR.v || 0) : 0, t = performance.now() / 1000;
+  let nearest = 1e9, seen = false;
+  for (const c of CHASE.cops) {
+    const dx = me.x - c.x, dz = me.z - c.z, d = Math.hypot(dx, dz); nearest = Math.min(nearest, d);
+    // drive at you: faster than you're going, slowing to box you in when close
+    const want = d > 25 ? Math.max(16, myV * CHASE.SPEED + 3) : Math.max(4, myV + 2) * Math.min(1, d / 12);
+    c.v += (want - c.v) * Math.min(1, dt * 1.5); const ty = Math.atan2(dx, dz); c.yaw += Math.atan2(Math.sin(ty - c.yaw), Math.cos(ty - c.yaw)) * Math.min(1, dt * 2.5);
+    const p = new THREE.Vector3(c.x, 0, c.z); moveWithCollision(p, Math.sin(c.yaw) * c.v * dt, Math.cos(c.yaw) * c.v * dt, 0.9, false); c.x = p.x; c.z = p.z;
+    if (d > 6 && Math.hypot(p.x - c.lastX, p.z - c.lastZ) < 0.02 && c.v > 3) { c.stuck = (c.stuck || 0) + dt; if (c.stuck > 3) { c.yaw += Math.PI / 2; c.stuck = 0; } } c.lastX = p.x; c.lastZ = p.z;
+    hoverPose(c, dt, c.x, c.z, c.yaw, c.v);
+    if (c.flash) { const on = Math.floor(t * 4) % 2; c.flash.red.visible = !!on; c.flash.blue.visible = !on; }
+    if (d < 160 && onScreen(c.g.position.x, c.g.position.y + 1, c.g.position.z, 4)) seen = true;
+  }
+  if (CHASE.siren) CHASE.siren.g.gain.value = Math.max(0, 0.12 * (1 - nearest / 220));
+  // out of the car and away from it: they take the car and go
+  if (!driving || driving !== CHASE.car) { if (nearest > 40) { CHASE.lostT += dt; if (CHASE.lostT > 4) { chaseEnd(false); return; } } }
+  // caught: boxed in close while you're stopped or crawling
+  if (nearest < CHASE.CATCH && myV < 3) { CHASE.caughtT += dt; if (CHASE.caughtT > 1.5) { chaseEnd(true); return; } } else CHASE.caughtT = Math.max(0, CHASE.caughtT - dt);
+  // lost: far away and out of sight for a while
+  if (nearest > CHASE.LOSE && !seen) { CHASE.lostT += dt; if (CHASE.lostT > CHASE.HIDE) chaseEnd(false); } else if (driving === CHASE.car) CHASE.lostT = 0;
+}
+{ const _tc = townTick; townTick = function (dt) { _tc(dt); try { chaseTick(dt); } catch (e) { } }; }
 function leaveCar() {
   const c = driving; if (!c) return; driving = null; c.blinkL = c.blinkR = c.lightsOn = false; if (typeof warpFx === "function") warpFx(koda.pos.x, koda.pos.y, koda.pos.z); if (typeof CAR !== "undefined") CAR.on = false;
   if (koda.seated && (koda.seated.kind === "scooter" || koda.seated.kind === "bike" || koda.seated.kind === "car")) { koda.seated = null; koda.model.position.y = koda.baseY; koda.model.position.z = 0; koda.model.position.x = 0; }
@@ -14494,6 +14631,7 @@ function playerCmd(p, i) {
   if (p === "zap") { prankZap(i); return RADIO.draw(); }
   if (p === "voice") { voiceToggle().then(() => RADIO.draw()); return; }
   if (p === "callcar") { togglePlayer(false); callCityCar(); return; }
+  if (p === "callheli") { togglePlayer(false); callHeli(); return; }
   if (p === "room") { if (typeof closePack === "function") closePack(); $("coop").classList.remove("hidden"); if (typeof coopRender === "function") coopRender(); return; }   // play together from inside the game: your session carries on
   if (p === "style") { RADIO.style = i === "walkman" || i === "phone" ? i : RADIO.style === "phone" ? "walkman" : "phone"; try { localStorage.setItem("gill.player", RADIO.style); } catch (e) { /* no storage */ } return RADIO.draw(); }
   if (p === "list") return playList(i);
@@ -14518,7 +14656,7 @@ function phoneApp() {
   if (RADIO.app === "drone") return prankApp();
   if (RADIO.app === "web") return `<div class="app" style="gap:10px;padding-top:6px"><p class="note2" style="margin:0 0 4px">Your browser</p>${[["bank", "Feelz Bank", "Wallet, bank and savings", "linear-gradient(135deg,#24366e,#0d1733)", "#f1d58a"], ["cars", "Kasi Motors", "Cars for sale, and your garage", "linear-gradient(115deg,#e0452b 0 45%,#0c0c0e 45.5%)", "#fff"], ["ownit", "Own It", "Homes, land and bunkers", "linear-gradient(135deg,#fffaf0,#e9f1e3)", "#1f5d3a"], ["fish", "Fresh Catch", "Sell the fish you catch", "linear-gradient(180deg,#0b3a4a,#062430)", "#7fe3d6"]].map(([k, t, d, bg, fg]) => `<button data-p="web" data-i="${k}" style="border:0;border-radius:16px;padding:16px 14px;text-align:left;background:${bg};color:${fg};cursor:pointer;font:900 17px Inter,Arial,sans-serif">${t}<small style="display:block;font:600 11px Inter,Arial,sans-serif;opacity:.75;margin-top:3px">${d}</small></button>`).join("")}</div>`;
   if (RADIO.app && RADIO.app.startsWith("shop") && typeof shopHTML === "function") return `<div style="display:flex;gap:6px;margin:6px 8px 0"><button data-p="shoptab" data-i="shop-tune" class="${RADIO.app === "shop-tune" ? "on" : ""}">Tune shop</button><button data-p="shoptab" data-i="shop-furn" class="${RADIO.app === "shop-furn" ? "on" : ""}">Furniture</button><button data-p="shoptab" data-i="shop-cred" class="${RADIO.app === "shop-cred" ? "on" : ""}">Credits</button></div>` + shopHTML(RADIO.app === "shop-tune" ? "tune" : RADIO.app === "shop-cred" ? "credits" : "furniture");
-  if (RADIO.app === "car") return `<div class="app"><p class="note2" style="margin-top:40px">The city's cars are free to drive since the Veil broke. Call one and it pulls up right beside you.</p><button class="vbtn" data-p="callcar" style="margin-top:14px">Bring me a car</button><p class="note2" style="margin-top:10px">Or take a bus or a taxi from any bus stop, or the train from a station.</p></div>`;
+  if (RADIO.app === "car") return `<div class="app"><p class="note2" style="margin-top:40px">The city's cars are free to drive since the Veil broke. Call one and it pulls up right beside you.</p><button class="vbtn" data-p="callcar" style="margin-top:14px">Bring me a car</button><button class="vbtn" data-p="callheli" style="margin-top:10px">Bring me a helicopter</button><p class="note2" style="margin-top:10px">Or take a bus or a taxi from any bus stop, or the train from a station.</p></div>`;
   if (RADIO.app === "chat") {
     if (!inRoom) return `<div class="app"><p class="note2" style="margin-top:50px">Chat is with friends in your room. Open a room right where you are: friends who join with its code come into your game, and you carry on playing.</p><button class="vbtn" data-p="room" style="margin-top:14px">Make or join a room</button></div>`;
     return `<div class="app"><div class="msgs" id="phoneMsgs">${PHONE_CHAT.map((m, i) => [m, i]).slice(-30).map(([m, i]) => `<div class="msg ${m.me ? "me" : ""}"><b>${esc2(m.name)}</b>${esc2(m.text)}${m.me ? "" : `<span style="display:flex;gap:6px;margin-top:4px"><button data-p="mute" data-i="${i}" style="font:600 10px Inter,Arial;padding:2px 7px;border-radius:6px;border:1px solid rgba(255,255,255,.2);background:transparent;color:#cbbfe6">Mute</button><button data-p="report" data-i="${i}" style="font:600 10px Inter,Arial;padding:2px 7px;border-radius:6px;border:1px solid rgba(227,166,75,.5);background:transparent;color:#e3a64b">Report</button></span>`}</div>`).join("") || `<p class="note2">No messages yet. Say hi.</p>`}<p class="note2" style="font-size:10px;opacity:.6">Chat is kept and checked to keep everyone safe.</p></div><div class="send"><input id="phoneChat" maxlength="120" placeholder="Message the room" autocomplete="off"><button data-p="chatsend">Send</button></div></div>`;
@@ -14568,8 +14706,9 @@ function radioTick() {
 // A car on call: one of the city's free cars pulls up beside you (the last one you called and left goes back to the city)
 async function callCityCar() {
   if (!koda || !cityMode() || (typeof carDriving === "function" && carDriving())) return;
+  if (typeof CHASE !== "undefined" && CHASE.grounded > 0) { toast(`No calling cars for another ${Math.ceil(CHASE.grounded)} seconds.`, 2.5); return; }
   if (callCityCar.last && callCityCar.last !== GILL_CARS.driving) { const i = PARKED_CARS.indexOf(callCityCar.last); if (i >= 0) { PARKED_CARS.splice(i, 1); scene.remove(callCityCar.last.g); } }
-  const kinds = CAR_KINDS.filter(k => !k.ride && ["v-polo", "v-golf", "v-jetta", "v-citi", "v-corolla", "v-bakkie", "v-police"].includes(k.m));
+  const kinds = CAR_KINDS.filter(k => !k.ride && ["v-polo", "v-golf", "v-jetta", "v-citi", "v-corolla", "v-bakkie"].includes(k.m));
   const c = await makeCar(kinds[Math.floor(Math.random() * kinds.length)]); if (!c) return;
   // beside him, on clear ground: try his right, his left, then behind
   const f = forward(koda), sides = [[f.y, -f.x], [-f.y, f.x], [-f.x, -f.y]]; let at = null;
@@ -14579,6 +14718,95 @@ async function callCityCar() {
   if (typeof warpFx === "function") warpFx(at.x, groundAt(at.x, at.z), at.z);
   popText("YOUR RIDE");
 }
+// A helicopter from the phone: it lands on the nearest open ground round you (clear of roads, buildings and water,
+// with room for its rotor), and the one you called before goes back to the helipad.
+async function callHeli() {
+  if (!koda || !cityMode() || (typeof carDriving === "function" && carDriving()) || (typeof FLY !== "undefined" && FLY.on) || typeof makeCraft !== "function") return;
+  if (callHeli.last && callHeli.last !== FLY.on) { const i = FLY.craft.indexOf(callHeli.last); if (i >= 0) { FLY.craft.splice(i, 1); scene.remove(callHeli.last.g); } }
+  const need = AIR_KINDS.heli.len * 0.6; let at = null;
+  for (let t = 0; t < 90 && !at; t++) { const a = t * 0.9, d = 8 + t * 1.5, x = koda.pos.x + Math.cos(a) * d, z = koda.pos.z + Math.sin(a) * d;
+    if (!onRoad(x, z, need) && !onRiver(x, z, need) && !blocked(x, z, need) && !(typeof inPlace === "function" && inPlace(x, z) && blocked(x, z, need + 2))) at = { x, z }; }
+  if (!at) { toast("No open ground near you for a helicopter to land. Try a field or a car park.", 3); return; }
+  const c = await makeCraft("heli", at.x, at.z, koda.yaw); if (!c) return;
+  FLY.craft.push(c); callHeli.last = c;
+  if (typeof warpFx === "function") warpFx(at.x, groundAt(at.x, at.z), at.z);
+  popText("YOUR RIDE"); pushMsg("note", "Your helicopter is waiting " + Math.round(Math.hypot(at.x - koda.pos.x, at.z - koda.pos.z)) + " m away. Walk up to it and press ACTION.", 5);
+}
+/* ---------- favours for the locals, and the park clean-up ----------
+   People wait for you at fixed places all over town (outside the spazas and tuck shops, the clinics, schools,
+   churches and taxi ranks, and here and there at a house), each with a yellow ! over their head. Walk up and press
+   ACTION and they ask a favour: fetch something from the shops, take a parcel to a house, or find something they
+   lost nearby. Do it and they pay you (30 credits, from the server like any job). At the churches and halls someone
+   runs the park clean-up: pick up the litter round you against the clock (20 credits). Each person asks once a day.
+   Rules (tweak here): FAV. */
+const FAV = { givers: [], made: new Map(), active: null, t: 0, NEAR: 90, FAR: 140, PAY: { favour: 30, game: 20 },
+  ERRANDS: [["bread", "a loaf of bread"], ["milk", "some milk"], ["eggs", "a box of eggs"], ["sugar", "a bag of sugar"], ["tea", "a box of tea"]],
+  LOST: ["my school bag", "my keys", "my cap", "the church hymn book", "my reading glasses"], LINES: ["Sawubona! Can you help me?", "Hey you, yes you. A favour?", "Dumela! I need a hand.", "Eish, I'm glad you came by."] };
+function favGivers() {
+  if (FAV.givers.length || !GG || typeof GG_HOUSES === "undefined" || !GG_HOUSES.length) return;
+  const want = { spaza: 1, tuckshop: 1, clinic: 1, school: 1, church: 1, churchhall: 1, hall: 1, taxirank: 1, rankbig: 1, ranksmall: 1, matchbox: 30, rdp: 30, townhouse: 40 };
+  for (const h of GG_HOUSES) { const every = want[h.type]; if (!every || h.gone) continue; let n = 0; for (const c of String(h.id)) n = (n * 31 + c.charCodeAt(0)) >>> 0; if (n % every) continue;
+    const y = h.yaw ?? 0, x = h.x + Math.sin(y) * 7, z = h.z + Math.cos(y) * 7;
+    FAV.givers.push({ id: "fav:" + h.id, h, x, z, kind: /church|hall/.test(h.type) ? "cleanup" : ["errand", "delivery", "find"][n % 3], seed: n }); }
+}
+const favToday = () => new Date().toISOString().slice(0, 10);
+function favDone(g) { try { return (JSON.parse(localStorage.getItem("gill.favours") || "{}"))[g.id] === favToday(); } catch (e) { return false; } }
+function favMark(g) { try { const d = JSON.parse(localStorage.getItem("gill.favours") || "{}"); d[g.id] = favToday(); localStorage.setItem("gill.favours", JSON.stringify(d)); } catch (e) { } }
+async function favPay(kind, what) {
+  let n = FAV.PAY[kind];
+  if (typeof online === "function" && online()) { try { const { data, error } = await ONLINE.rpc("gill_job_pay", { p_job: kind });
+      if (error || !data) { pushMsg("note", error && /enough work/.test(error.message) ? "That's enough earning for today. Come back tomorrow." : error && /Too quick/.test(error.message) ? "Thanks! (Paid jobs need a moment between them, so this one was on the house.)" : "Done, but the pay didn't go through.", 5); return; }
+      n = data.pay; credits = data.credits; drawInventory(); } catch (e) { return; } }
+  else { life.coins = (life.coins || 0) + n; lifeSave(); }
+  drawHotbar(); sfxUnlock(); popText("+" + n + " CR"); pushMsg("note", `Paid ${money(n)} for ${what}. You have ${money(wallet())}.`, 5);
+}
+function favMarker() { const c = document.createElement("canvas"); c.width = c.height = 64; const g = c.getContext("2d"); g.fillStyle = "#ffd23f"; g.beginPath(); g.arc(32, 32, 28, 0, 7); g.fill(); g.fillStyle = "#1a1a1a"; g.font = "900 44px Inter, Arial"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("!", 32, 35);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, fog: false })); sp.scale.set(0.7, 0.7, 1); sp.renderOrder = 6; return sp; }
+async function favTick(dt) {
+  if (!koda || state !== "play" || !(mission && mission.def && mission.def.free) || (typeof INSIDE !== "undefined" && INSIDE.in)) return;
+  if ((FAV.t -= dt) > 0) { favActiveTick(dt); return; } FAV.t = 1.5; favGivers();
+  for (const g of FAV.givers) { const d = Math.hypot(g.x - koda.pos.x, g.z - koda.pos.z), m = FAV.made.get(g.id);
+    if (!m && d < FAV.NEAR && !favDone(g) && !FAV.busy) { FAV.busy = true; FAV.made.set(g.id, "loading");
+      try { const a = await makeActor("townsfolk/" + TOWNSFOLK[g.seed % TOWNSFOLK.length] + ".glb", 1.65); if (a) { const s = freeSpot(g.x, g.z, 0.6); g.x = s.x; g.z = s.z; a.pos.set(s.x, groundAt(s.x, s.z), s.z); a.face(Math.atan2(g.h.x - s.x, g.h.z - s.z) + Math.PI, 1); a.play("idle"); scene.add(a.root);
+          const mk = favMarker(); mk.position.y = 2.3; a.root.add(mk); FAV.made.set(g.id, { a, mk }); } else FAV.made.delete(g.id); } catch (e) { FAV.made.delete(g.id); }
+      FAV.busy = false; }
+    else if (m && m !== "loading" && (d > FAV.FAR || (favDone(g) && !(FAV.active && FAV.active.g === g)))) { scene.remove(m.a.root); FAV.made.delete(g.id); } }
+  for (const [, m] of FAV.made) if (m && m.a) { m.a.update(dt); m.mk.visible = !(FAV.active && FAV.active.m === m); }
+  favActiveTick(dt);
+}
+const favNear = () => { if (!koda) return null; for (const g of FAV.givers) { const m = FAV.made.get(g.id); if (m && m.a && Math.hypot(m.a.pos.x - koda.pos.x, m.a.pos.z - koda.pos.z) < 2.6) return { g, m }; } return null; };
+function favTalk() {
+  const N = favNear(); if (!N) return false; const { g, m } = N, A = FAV.active;
+  if (A && A.g === g) {   // back to them: is it done?
+    if (A.kind === "errand") { if (!takeItem(A.item, 1)) { pushMsg("note", `Still waiting on ${A.label}. Any tuck shop, spaza or grocer has it.`, 4); return true; } favFinish(true); return true; }
+    if (A.kind === "find" && A.found) { favFinish(true); return true; }
+    pushMsg("note", A.kind === "delivery" ? `The parcel goes to ${A.to.address}. It's on your map.` : A.kind === "find" ? `Still lost: ${A.label}. Somewhere close by; it's marked on your map.` : "Keep going: the litter's all round here.", 4); return true; }
+  if (A) { pushMsg("note", "Finish the favour you're doing first.", 3); return true; }
+  const line = FAV.LINES[g.seed % FAV.LINES.length];
+  if (g.kind === "errand") { const [item, label] = FAV.ERRANDS[g.seed % FAV.ERRANDS.length]; FAV.active = { g, m, kind: "errand", item, label }; pushMsg("task", `${line} Please bring me ${label} from the shops. I'll pay you ${money(FAV.PAY.favour)}.`, 7); }
+  else if (g.kind === "delivery") { const homes = GG_HOUSES.filter(h => HOME_TYPES.has(h.type) && !h.gone && Math.hypot(h.x - g.x, h.z - g.z) > 140 && Math.hypot(h.x - g.x, h.z - g.z) < 420);
+    const to = homes[g.seed % Math.max(1, homes.length)]; if (!to) return true; FAV.active = { g, m, kind: "delivery", to }; pushMsg("task", `${line} Take this parcel to ${to.address}. It's on your map. ${money(FAV.PAY.favour)} when it's there.`, 7); }
+  else if (g.kind === "find") { const label = FAV.LOST[g.seed % FAV.LOST.length]; let spot = null; for (let t = 0; t < 40 && !spot; t++) { const a = Math.random() * 6.283, d = 40 + Math.random() * 60, x = g.x + Math.cos(a) * d, z = g.z + Math.sin(a) * d; if (!blocked(x, z, 0.6) && !onRoad(x, z, 1) && !onRiver(x, z, 1)) spot = { x, z }; }
+    if (!spot) return true; const box = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.35, 0.3), new THREE.MeshStandardMaterial({ color: 0x2e86de, emissive: 0x1d4ed8, emissiveIntensity: 0.5 })); box.position.set(spot.x, groundAt(spot.x, spot.z) + 0.2, spot.z); scene.add(box);
+    FAV.active = { g, m, kind: "find", label, spot, box }; pushMsg("task", `${line} I've lost ${label} somewhere round here. Find it and bring it back: ${money(FAV.PAY.favour)}.`, 7); }
+  else { const bits = []; for (let i = 0; i < 8; i++) { let p = null; for (let t = 0; t < 30 && !p; t++) { const a = Math.random() * 6.283, d = 6 + Math.random() * 22, x = g.x + Math.cos(a) * d, z = g.z + Math.sin(a) * d; if (!blocked(x, z, 0.4) && !onRiver(x, z, 1)) p = { x, z }; } if (!p) continue;
+      const b = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.3), new THREE.MeshStandardMaterial({ color: [0xe84393, 0xf39c12, 0xffffff, 0x27ae60][i % 4], emissive: 0x333333 })); b.position.set(p.x, groundAt(p.x, p.z) + 0.08, p.z); b.rotation.y = Math.random() * 3; scene.add(b); bits.push(b); }
+    FAV.active = { g, m, kind: "cleanup", bits, left: 60, got: 0, n: bits.length }; pushMsg("task", `${line} The park's a mess. Pick up all ${bits.length} pieces of litter in 60 seconds: ${money(FAV.PAY.game)}.`, 6); }
+  return true;
+}
+function favActiveTick(dt) {
+  const A = FAV.active; if (!A) return;
+  if (A.kind === "delivery" && Math.hypot(A.to.x - koda.pos.x, A.to.z - koda.pos.z) < 9) { favFinish(true, "taking a parcel"); return; }
+  if (A.kind === "find" && !A.found && Math.hypot(A.spot.x - koda.pos.x, A.spot.z - koda.pos.z) < 1.8) { A.found = true; scene.remove(A.box); popText("FOUND IT"); pushMsg("task", `Found ${A.label}. Take it back.`, 4); }
+  if (A.kind === "cleanup") { A.left -= dt; for (let i = A.bits.length - 1; i >= 0; i--) { const b = A.bits[i]; if (Math.hypot(b.position.x - koda.pos.x, b.position.z - koda.pos.z) < 1.3) { scene.remove(b); A.bits.splice(i, 1); A.got++; popText(A.got + " / " + A.n); } }
+    if (!A.bits.length) { favFinish(true, "the park clean-up", "game"); return; }
+    if (A.left <= 0) { for (const b of A.bits) scene.remove(b); popText("TIME"); pushMsg("note", `Time's up: ${A.got} of ${A.n}. Try again tomorrow.`, 4); favMark(A.g); FAV.active = null; } }
+}
+function favFinish(paid, what = "a favour", kind = "favour") { const A = FAV.active; if (!A) return; FAV.active = null; favMark(A.g); if (A.box) scene.remove(A.box); if (paid) favPay(kind, what); }
+{ const _tf = townTick; townTick = function (dt) { _tf(dt); try { favTick(dt); } catch (e) { } }; }
+{ const _act = action; action = function () { if (koda && state === "play" && favNear() && favTalk()) return; return _act.apply(this, arguments); };
+  const _al = actionLabel; actionLabel = function () { if (koda && state === "play" && favNear()) return FAV.active && FAV.active.g === favNear().g ? "HAND OVER" : "TALK"; return _al.apply(this, arguments); };
+  const _lt = lifeTarget; lifeTarget = function () { const A = FAV.active; if (A) { if (A.kind === "delivery") return { x: A.to.x, z: A.to.z, label: "PARCEL" }; if (A.kind === "find" && !A.found) return { x: A.spot.x, z: A.spot.z, label: "LOST" }; if ((A.kind === "find" && A.found) || A.kind === "errand") return { x: A.g.x, z: A.g.z, label: "FAVOUR" }; } return _lt.apply(this, arguments); }; }
 BOOTLOG("game_wild.js");
 
 /* ---------- the wild: forests to forage in, and animals that give ----------
@@ -16318,8 +16546,43 @@ function forestEach(cx, cz, R, fn) {
   }
 }
 // one instanced mesh per part of each model, sized to 1 m tall, ready to be placed many times
+/* ---------- trees and bushes made in code ----------
+   A real tree: a trunk that forks, limbs that reach out and up, and the leaves in dozens of separate clumps along the
+   ends of the branches, with sky and branches showing between them, instead of one green lump on a stick. Three
+   flat-topped thorn acacias, a baobab, and two bushes, each built once and planted thousands of times. */
+function procPlant(kind) {
+  let seed = [...kind].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7); const r = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const bark = [], leaf = [], up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion(), e = new THREE.Euler();
+  const limb = (a, b, r0, r1, col) => { const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), L = d.length(); q.setFromUnitVectors(up, d.normalize()); e.setFromQuaternion(q);
+    bark.push({ g: fzC(r1, r0, L, 6), p: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], r: [e.x, e.y, e.z], c: col }); };
+  const GREENS = [0x5f7f2c, 0x6f8f35, 0x4f6f25, 0x7a9a3c, 0x587a2e], clump = (x, y, z, sz, flat, cols = GREENS) => {
+    const g = new THREE.IcosahedronGeometry(sz, 0); leaf.push({ g, p: [x, y, z], r: [r() * 3, r() * 3, r() * 3], s: [1.25 + r() * 0.3, flat, 1.25 + r() * 0.3], c: cols[Math.floor(r() * cols.length)] }); };
+  const BARK = 0x5a4632, root = new THREE.Group();
+  if (/^acacia/.test(kind)) {
+    // the trunk forks low into two or three limbs that lean out and up, each splitting again near the top; the
+    // canopy is a wide, flat umbrella of clumps at the ends of the twigs, with gaps all through it
+    const H = 4.2 + r() * 1.2, fork = 1.6 + r() * 0.6; limb([0, 0, 0], [0, fork, 0], 0.32, 0.26, BARK);
+    const n = 2 + Math.floor(r() * 2), topY = H;
+    for (let i = 0; i < n; i++) { const a = i / n * 6.283 + r() * 0.8, out = 1.4 + r() * 1.0, mid = [Math.cos(a) * out, fork + (topY - fork) * 0.6, Math.sin(a) * out]; limb([0, fork, 0], mid, 0.22, 0.14, BARK);
+      for (let k = 0; k < 3; k++) { const b = a + (k - 1) * 0.7 + (r() - 0.5) * 0.4, reach = 1.6 + r() * 1.6, tip = [mid[0] + Math.cos(b) * reach, topY + (r() - 0.3) * 0.5, mid[2] + Math.sin(b) * reach]; limb(mid, tip, 0.12, 0.05, BARK);
+        // clumps round each twig end: a flat spread of leaves, a few a little lower, never one solid lid
+        for (let c = 0; c < 6; c++) { const rr = 0.4 + r() * 1.3, ca = r() * 6.283; clump(tip[0] + Math.cos(ca) * rr, tip[1] + (r() - 0.5) * 0.35, tip[2] + Math.sin(ca) * rr, 0.55 + r() * 0.35, 0.32); } } }
+  } else if (kind === "baobab") {
+    // a bottle of a trunk, stubby root-like limbs at the top, small sparse clumps
+    const H = 4.5; bark.push({ g: (() => { const pts = []; for (let i = 0; i <= 8; i++) { const t = i / 8; pts.push(new THREE.Vector2(1.1 + 0.35 * Math.sin(t * 3.0) - t * 0.55, t * H)); } return new THREE.LatheGeometry(pts, 10); })(), c: 0x8a7a6a });
+    for (let i = 0; i < 7; i++) { const a = i / 7 * 6.283 + r() * 0.5, tip = [Math.cos(a) * (1.6 + r()), H + 1.0 + r() * 0.8, Math.sin(a) * (1.6 + r())]; limb([Math.cos(a) * 0.4, H - 0.2, Math.sin(a) * 0.4], tip, 0.25, 0.08, 0x7a6a5a);
+      for (let c = 0; c < 3; c++) clump(tip[0] + (r() - 0.5) * 0.8, tip[1] + (r() - 0.3) * 0.4, tip[2] + (r() - 0.5) * 0.8, 0.4 + r() * 0.25, 0.6); }
+  } else {
+    // a bush: twiggy stems with clumps along them, open in the middle; the flowering one dotted with colour
+    const n = 7; for (let i = 0; i < n; i++) { const a = i / n * 6.283 + r() * 0.6, tip = [Math.cos(a) * (0.35 + r() * 0.35), 0.55 + r() * 0.45, Math.sin(a) * (0.35 + r() * 0.35)]; limb([0, 0, 0], tip, 0.04, 0.02, 0x4a3a28);
+      for (let c = 0; c < 3; c++) clump(tip[0] + (r() - 0.5) * 0.35, tip[1] - r() * 0.35, tip[2] + (r() - 0.5) * 0.35, 0.18 + r() * 0.12, 0.75, [0x4f7a2a, 0x5f8a30, 0x6a9a38]);
+      if (kind === "bushflower") for (let f = 0; f < 3; f++) clump(tip[0] + (r() - 0.5) * 0.4, tip[1] + 0.05, tip[2] + (r() - 0.5) * 0.4, 0.06, 1, [0xe84393, 0xfdcb6e, 0xffffff]); }
+  }
+  const mk = (parts, rough) => { const m = new THREE.Mesh(fzGeo(parts), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: rough, flatShading: true })); return m; };
+  root.add(mk(bark, 0.95)); root.add(mk(leaf, 0.85)); return root;
+}
 async function instSet(urls, per, shadow) {
-  const got = await Promise.all(urls.map(u => loadGLB(u).catch(() => null))), out = [];
+  const got = await Promise.all(urls.map(u => /^proc:/.test(u) ? Promise.resolve({ scene: procPlant(u.slice(5)) }) : loadGLB(u).catch(() => null))), out = [];
   for (const g of got) {
     if (!g) { out.push({ parts: [], n: 0 }); continue; }
     const root = g.scene; root.updateMatrixWorld(true);
@@ -16339,11 +16602,11 @@ async function forestInit() {
   if (!GG || FOREST.busy || FOREST.ready) return; FOREST.busy = true;
   // the trees of the highveld and the bushveld, the same as the big ones standing in the towns: flat-topped thorn
   // acacias most of all, with baobabs among them (no round cartoon trees)
-  const names = ["d-acacia", "d-acacia", "d-acacia", "d-baobab"];
+  const names = ["acacia1", "acacia2", "acacia3", "baobab"];   // built in code (procPlant): open branches and clumps of leaves
   const per = phone ? 600 : 1800;
-  FOREST.near = (await instSet(names.map(n => "models/world/" + n + ".glb"), per, !phone)).map((t, gi) => Object.assign(t, { trunk: names[gi] === "d-baobab" ? 0.09 : 0.035 }));
+  FOREST.near = (await instSet(names.map(n => "proc:" + n), per, !phone)).map((t, gi) => Object.assign(t, { trunk: names[gi] === "baobab" ? 0.09 : 0.035 }));
   // the forest floor: grass of different heights and bushes and ferns; on the mountains, rocks and boulders
-  FOREST.grass = await instSet(["grass_common_short", "grass_common_tall", "grass_wispy_short", "fern_1", "bush_common", "bush_common_flowers"].map(n => "models/nature/" + n + ".glb"), phone ? 300 : 1400, false);
+  FOREST.grass = await instSet(["grass_common_short", "grass_common_tall", "grass_wispy_short", "fern_1"].map(n => "models/nature/" + n + ".glb").concat(["proc:bush", "proc:bushflower"]), phone ? 300 : 1400, false);
   // boulders: a rough stone, knocked out of shape so no two read alike from the angles you see them
   { const geo = new THREE.IcosahedronGeometry(0.5, 2), p = geo.attributes.position, col = [];
     for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), n = 1 + 0.22 * Math.sin(x * 9.1 + y * 4.3) * Math.cos(z * 7.7 - y * 3.1) + 0.1 * Math.sin(x * 23 + z * 19);
@@ -16710,12 +16973,12 @@ function ggBillboards() {
   const spots = [], clear = (x, z) => !onRoad(x, z, 4) && !onRiver(x, z, 4) && !blocked(x, z, 6) && !spots.some(s => Math.hypot(s.x - x, s.z - z) < 120);
   for (const r of WD.roads) {
     const hw = r.cls === "highway" && !r.town, main = r.town && (r.width || 0) >= 12; if (!hw && !main) continue;
-    const every = hw ? 380 : 260, off = r.width / 2 + (hw ? 12 : 8); let run = every / 2;
+    const every = hw ? 380 : 260, off = r.width / 2 + (hw ? 14 : 10); let run = every / 2;   // set back far enough for the bigger boards
     for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [bx, bz] = r.points[k + 1], L = Math.hypot(bx - ax, bz - az); if (L < 1) continue; const ux = (bx - ax) / L, uz = (bz - az) / L;
       for (let s = 0; s < L; s += 20) { run += 20; if (run < every) continue; const side = (spots.length % 2) ? 1 : -1, x = ax + ux * s + uz * off * side, z = az + uz * s - ux * off * side;
-        if (!clear(x, z)) continue; spots.push({ x, z, yaw: Math.atan2(-uz * side, ux * side) }); run = 0; } }
+        if (!clear(x, z)) continue; spots.push({ x, z, yaw: Math.atan2(-uz * side, ux * side), hw }); run = 0; } }
   }
-  Promise.all(spots.slice(0, phone ? 30 : 80).map(s => placeThing("billboard", s.x, s.z, s.yaw, 12, { h: 10 }))).then(() => { if (typeof cityProps === "function") cityProps(); });
+  Promise.all(spots.slice(0, phone ? 30 : 80).map(s => placeThing("billboard", s.x, s.z, s.yaw, 16, { h: s.hw ? 15 : 12 }))).then(() => { if (typeof cityProps === "function") cityProps(); });
 }
 if (GG) { const _tt6 = townTick; townTick = function (dt) { _tt6(dt); try { ggBillboards(); } catch (e) { console.warn(e); } }; }
 
@@ -17238,6 +17501,69 @@ const ROOM_PIECES = {
 };
 // an inside wall, "cf-wall-<length>", a door's width short of a full wall wherever the layout leaves a gap
 function rfWall(len, col = 0xe8e0d2) { const g = new THREE.Group(); rfBox(g, len, 2.7, 0.12, 0, 0, 0, rfm(col)); rfBox(g, len, 0.1, 0.13, 0, 0, 0, rfm(0x8a7a66)); return g; }
+// ---- the shops on a parade: each its own trade ----
+const RF_GOODS = [0xc0392b, 0x2e86de, 0x27ae60, 0xf39c12, 0x8e44ad, 0x16a085, 0xe84393, 0xfdcb6e];
+Object.assign(ROOM_PIECES, {
+  // a counter with a till, for any shop
+  "cf-till": () => { const g = new THREE.Group(); rfBox(g, 2.0, 1.0, 0.6, 0, 0, 0, rfm(0x3a3d42)); rfBox(g, 2.04, 0.05, 0.64, 0, 1.0, 0, rfm(0xe8e6e0)); rfBox(g, 0.42, 0.28, 0.36, 0.55, 1.05, 0, rfm(RF_BLACK)); rfBox(g, 0.36, 0.22, 0.04, 0.55, 1.33, -0.12, rfm(0x2a5a8a)); return g; },
+  // hair and beauty: a pink-and-white chair at a mirror, a wash basin with its tilted chair, a hood dryer, a shelf of products
+  "cf-salonchair": () => { const g = new THREE.Group(); rfCyl(g, 0.3, 0.32, 0.06, 0, 0, 0, rfm(RF_STEEL, { metalness: 0.8, roughness: 0.3 })); rfCyl(g, 0.08, 0.08, 0.35, 0, 0.06, 0, rfm(RF_STEEL, { metalness: 0.8 }));
+    rfBox(g, 0.6, 0.15, 0.6, 0, 0.42, 0, rfm(0xe86aa6, { roughness: 0.4 })); rfBox(g, 0.6, 0.75, 0.12, 0, 0.55, -0.27, rfm(0xe86aa6, { roughness: 0.4 })); for (const x of [-0.33, 0.33]) rfBox(g, 0.08, 0.06, 0.5, x, 0.75, 0, rfm(RF_WHITE)); return g; },
+  "cf-washbasin": () => { const g = new THREE.Group(); rfBox(g, 0.7, 0.85, 0.5, 0, 0, -0.35, rfm(RF_BLACK)); const b = rfBox(g, 0.6, 0.18, 0.45, 0, 0.85, -0.35, rfm(0xffffff, { roughness: 0.2 })); rfCyl(g, 0.02, 0.02, 0.25, 0, 1.0, -0.55, rfm(RF_STEEL, { metalness: 0.8 }));
+    rfBox(g, 0.6, 0.12, 0.6, 0, 0.45, 0.25, rfm(RF_BLACK)); const back = rfBox(g, 0.6, 0.6, 0.1, 0, 0.5, 0.0, rfm(RF_BLACK)); back.rotation.x = 0.5; return g; },
+  "cf-hooddryer": () => { const g = new THREE.Group(); rfBox(g, 0.6, 0.45, 0.55, 0, 0, 0, rfm(0xe86aa6)); rfBox(g, 0.6, 0.6, 0.1, 0, 0.45, -0.25, rfm(0xe86aa6)); rfCyl(g, 0.04, 0.04, 1.1, 0, 0, -0.35, rfm(RF_STEEL, { metalness: 0.7 }));
+    const h = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), rfm(0xf2f0ea, { roughness: 0.3 })); h.rotation.x = Math.PI; h.position.set(0, 1.4, -0.1); g.add(h); return g; },
+  "cf-productshelf": () => { const g = new THREE.Group(); rfBox(g, 1.4, 1.8, 0.3, 0, 0, 0, rfm(RF_WHITE)); for (let r = 0; r < 4; r++) { rfBox(g, 1.36, 0.02, 0.28, 0, 0.15 + r * 0.42, 0.01, rfm(0xdddddd));
+      for (let k = 0; k < 9; k++) rfCyl(g, 0.045, 0.05, 0.16 + (k % 3) * 0.05, -0.6 + k * 0.15, 0.17 + r * 0.42, 0.02, rfm(RF_GOODS[(r * 3 + k) % 8], { roughness: 0.35 })); } return g; },
+  // a butchery: a long chilled glass counter of cuts, a block, hooks on a rail and a scale
+  "cf-meatcase": () => { const g = new THREE.Group(); rfBox(g, 3.0, 0.85, 0.8, 0, 0, 0, rfm(RF_WHITE)); rfBox(g, 3.0, 0.5, 0.8, 0, 0.85, 0, rfm(0xcfe9ff, { transparent: true, opacity: 0.3, roughness: 0.05 }));
+    for (let i = 0; i < 10; i++) { const c = rfBox(g, 0.22, 0.06, 0.3, -1.3 + i * 0.29, 0.87, -0.05, rfm([0xa8323a, 0xc0505a, 0x8a2a2a, 0xd9a0a0][i % 4], { roughness: 0.6 })); c.scale.z = 0.8 + (i % 3) * 0.15; }
+    rfBox(g, 0.4, 0.12, 0.3, 1.2, 1.36, 0, rfm(RF_STEEL, { metalness: 0.7 })); rfBox(g, 3.04, 0.04, 0.84, 0, 1.35, 0, rfm(0xeeeeee)); return g; },
+  "cf-hookrail": () => { const g = new THREE.Group(); rfBox(g, 2.4, 0.06, 0.06, 0, 2.3, 0, rfm(RF_STEEL, { metalness: 0.8 })); for (let i = 0; i < 5; i++) { rfCyl(g, 0.01, 0.01, 0.2, -1.0 + i * 0.5, 2.1, 0, rfm(RF_STEEL));
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), rfm([0xb03a3a, 0xc8505a, 0x9a3030][i % 3], { roughness: 0.6 })); m.scale.set(0.8, 1.6, 0.7); m.position.set(-1.0 + i * 0.5, 1.75, 0); g.add(m); } return g; },
+  "cf-chopblock": () => { const g = new THREE.Group(); rfBox(g, 0.8, 0.85, 0.8, 0, 0, 0, rfm(0x9a6a3a)); rfBox(g, 0.84, 0.1, 0.84, 0, 0.85, 0, rfm(0xc8935a)); rfBox(g, 0.32, 0.02, 0.1, 0, 0.96, 0, rfm(RF_STEEL, { metalness: 0.9, roughness: 0.2 })); return g; },
+  // hardware: a pegboard wall of tools, a stack of paint tins, a rack of timber and pipes
+  "cf-toolwall": () => { const g = new THREE.Group(); rfBox(g, 3.0, 2.2, 0.08, 0, 0, 0, rfm(0xc8a878)); rfPanel(g, 2.8, 0.3, 0, 2.0, 0.045, rfSign("TOOLS · NAILS · PAINT · PLUMBING", "#f59e0b", "#111", 1024, 110, 64));
+    for (let r = 0; r < 3; r++) for (let k = 0; k < 8; k++) { const x = -1.2 + k * 0.34, y = 0.45 + r * 0.45; rfBox(g, 0.04, 0.22, 0.03, x, y, 0.06, rfm(RF_STEEL, { metalness: 0.7 })); rfBox(g, 0.12, 0.08, 0.05, x, y + 0.2, 0.07, rfm([0xd62a2a, 0xf5b800, 0x2a62d6, 0x222222][(r + k) % 4])); } return g; },
+  "cf-painttins": () => { const g = new THREE.Group(); for (let l = 0; l < 3; l++) for (let i = 0; i < 4 - l; i++) for (let j = 0; j < 2; j++) rfCyl(g, 0.15, 0.15, 0.28, -0.45 + i * 0.32 + l * 0.16, l * 0.29, -0.16 + j * 0.32, rfm([0xf2f0ea, 0x2e86de, 0xc0392b, 0x27ae60][(i + l) % 4], { metalness: 0.3, roughness: 0.4 })); return g; },
+  "cf-timberrack": () => { const g = new THREE.Group(); for (const x of [-1.2, 0, 1.2]) rfBox(g, 0.08, 1.6, 0.6, x, 0, 0, rfm(RF_BLACK, { metalness: 0.4 }));
+    for (let y = 0; y < 3; y++) for (let i = 0; i < 6; i++) { const t = rfBox(g, 2.6, 0.08, 0.1, 0, 0.3 + y * 0.5, -0.25 + i * 0.1, rfm(y === 2 ? 0xd9d9d9 : 0xc8a06a, y === 2 ? { metalness: 0.6 } : {})); } return g; },
+  // a takeaway: a grill and fryer behind the counter, the menu up on the wall, high stools at a ledge
+  "cf-grill": () => { const g = new THREE.Group(); rfBox(g, 1.8, 0.9, 0.7, 0, 0, 0, rfm(RF_STEEL, { metalness: 0.7, roughness: 0.3 })); rfBox(g, 0.8, 0.04, 0.6, -0.45, 0.9, 0, rfm(0x222222));
+    for (let i = 0; i < 4; i++) rfBox(g, 0.14, 0.04, 0.1, -0.75 + i * 0.2, 0.94, 0, rfm(0x8a4a2a)); rfBox(g, 0.7, 0.25, 0.55, 0.5, 0.9, 0, rfm(RF_STEEL, { metalness: 0.7 })); rfBox(g, 0.6, 0.03, 0.45, 0.5, 1.15, 0, rfm(0xd9a03a)); return g; },
+  "cf-takeawaymenu": () => { const g = new THREE.Group(); rfBox(g, 3.2, 1.0, 0.05, 0, 0, 0, rfm(RF_BLACK)); rfPanel(g, 3.1, 0.92, 0, 0.5, 0.03, rfSign("KOTA · CHIPS · VETKOEK\nPIES · COLD DRINKS", "#c0392b", "#fff3c4", 1200, 360, 84)); return g; },
+  "cf-ledge": () => { const g = new THREE.Group(); rfBox(g, 2.6, 0.05, 0.4, 0, 1.05, 0, rfm(RF_WOOD)); rfBox(g, 2.6, 1.05, 0.05, 0, 0, -0.18, rfm(RF_DARKWOOD)); for (const x of [-0.9, 0, 0.9]) { rfCyl(g, 0.17, 0.17, 0.05, x, 0.72, 0.35, rfm(0xc0392b)); rfCyl(g, 0.03, 0.03, 0.72, x, 0, 0.35, rfm(RF_STEEL, { metalness: 0.8 })); } return g; },
+  // a clothing shop: rails of hanging clothes, a mannequin, a fitting room
+  "cf-clothesrail": () => { const g = new THREE.Group(); for (const x of [-0.8, 0.8]) rfBox(g, 0.04, 1.5, 0.04, x, 0, 0, rfm(RF_STEEL, { metalness: 0.8 })); rfBox(g, 1.7, 0.03, 0.03, 0, 1.5, 0, rfm(RF_STEEL, { metalness: 0.8 }));
+    for (let i = 0; i < 10; i++) rfBox(g, 0.05, 0.75, 0.42, -0.7 + i * 0.155, 0.72, 0, rfm(RF_GOODS[(i * 3) % 8], { roughness: 0.9 })); return g; },
+  "cf-mannequin": () => { const g = new THREE.Group(); rfCyl(g, 0.2, 0.22, 0.04, 0, 0, 0, rfm(RF_BLACK)); rfCyl(g, 0.02, 0.02, 0.8, 0, 0.04, 0, rfm(RF_STEEL));
+    rfBox(g, 0.4, 0.55, 0.22, 0, 0.84, 0, rfm(0x2e86de, { roughness: 0.9 })); rfBox(g, 0.36, 0.5, 0.2, 0, 0.4, 0, rfm(0x22242a, { roughness: 0.9 })); const h = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), rfm(0xe8e2d8)); h.position.y = 1.52; g.add(h); return g; },
+  "cf-fittingroom": () => { const g = new THREE.Group(); rfBox(g, 1.3, 2.2, 0.06, 0, 0, -0.65, rfm(0xe8e0d2)); for (const x of [-0.65, 0.65]) rfBox(g, 0.06, 2.2, 1.3, x, 0, 0, rfm(0xe8e0d2)); rfBox(g, 1.24, 1.8, 0.03, 0, 0.3, 0.62, rfm(0x7a1f2b, { roughness: 1 })); rfBox(g, 1.3, 0.04, 1.3, 0, 2.2, 0, rfm(RF_STEEL)); return g; },
+  // a pharmacy: white shelves of little boxes, the dispensary counter under its green cross
+  "cf-pharmshelf": () => { const g = new THREE.Group(); rfBox(g, 1.6, 2.0, 0.35, 0, 0, 0, rfm(RF_WHITE)); for (let r = 0; r < 5; r++) { rfBox(g, 1.56, 0.02, 0.33, 0, 0.12 + r * 0.38, 0.01, rfm(0xdddddd));
+      for (let k = 0; k < 10; k++) rfBox(g, 0.12, 0.16 + (k % 2) * 0.04, 0.2, -0.68 + k * 0.15, 0.14 + r * 0.38, 0.03, rfm([0xffffff, 0x2e86de, 0x27ae60, 0xe84393, 0xf39c12][(r + k) % 5], { roughness: 0.5 })); } return g; },
+  "cf-dispensary": () => { const g = new THREE.Group(); rfBox(g, 3.0, 1.05, 0.65, 0, 0, 0, rfm(RF_WHITE)); rfBox(g, 3.04, 0.05, 0.69, 0, 1.05, 0, rfm(0x27ae60)); rfPanel(g, 1.6, 0.36, 0, 0.65, 0.33, rfSign("PHARMACY", "#27ae60", "#fff", 512, 110, 70));
+    const cr = new THREE.Group(); rfBox(cr, 0.5, 0.16, 0.05, 0, 0, 0, rfGlow(0x2ecc71)); rfBox(cr, 0.16, 0.5, 0.05, 0, -0.17, 0, rfGlow(0x2ecc71)); cr.position.set(0, 2.2, -0.3); g.add(cr); return g; },
+  // a bakery: baskets of loaves on wooden shelves, a glass case of cakes and pies, the oven behind
+  "cf-breadshelf": () => { const g = new THREE.Group(); rfBox(g, 2.0, 1.8, 0.45, 0, 0, 0, rfm(RF_WOOD)); for (let r = 0; r < 3; r++) { rfBox(g, 1.96, 0.03, 0.43, 0, 0.3 + r * 0.5, 0.01, rfm(RF_DARKWOOD));
+      for (let k = 0; k < 6; k++) { const l = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.18, 4, 8), rfm(r === 1 ? 0xb07030 : 0xd9a05a, { roughness: 0.9 })); l.rotation.z = Math.PI / 2; l.position.set(-0.8 + k * 0.32, 0.42 + r * 0.5, 0.05); g.add(l); } } return g; },
+  "cf-cakecase": () => { const g = new THREE.Group(); rfBox(g, 2.2, 0.85, 0.7, 0, 0, 0, rfm(0xf2e6c8)); rfBox(g, 2.2, 0.5, 0.7, 0, 0.85, 0, rfm(0xcfe9ff, { transparent: true, opacity: 0.3, roughness: 0.05 }));
+    for (let i = 0; i < 6; i++) rfCyl(g, 0.13, 0.13, 0.1 + (i % 2) * 0.06, -0.85 + i * 0.34, 0.87, 0, rfm([0xf5d0a0, 0x8a4a2a, 0xe84393, 0xf2e6c8, 0xd9a03a, 0xffffff][i])); rfBox(g, 2.24, 0.04, 0.74, 0, 1.35, 0, rfm(0xeeeeee)); return g; },
+  "cf-oven": () => { const g = new THREE.Group(); rfBox(g, 1.6, 1.9, 0.9, 0, 0, 0, rfm(RF_STEEL, { metalness: 0.7, roughness: 0.35 })); for (const y of [0.4, 1.0]) rfBox(g, 1.3, 0.4, 0.02, 0, y, 0.46, rfm(0x332211, { roughness: 0.2 })); rfBox(g, 1.4, 0.05, 0.04, 0, 1.6, 0.47, rfGlow(0xff7a2a)); return g; },
+  // a shoe shop: a wall of angled shelves of pairs, a low bench and a foot mirror
+  "cf-shoewall": () => { const g = new THREE.Group(); rfBox(g, 3.0, 2.2, 0.3, 0, 0, 0, rfm(0xf2f0ea)); for (let r = 0; r < 5; r++) { const sh = rfBox(g, 2.9, 0.03, 0.28, 0, 0.2 + r * 0.4, 0.05, rfm(RF_WOOD)); sh.rotation.x = -0.25;
+      for (let k = 0; k < 7; k++) for (const o of [-0.05, 0.05]) rfBox(g, 0.08, 0.08, 0.22, -1.2 + k * 0.4 + o, 0.24 + r * 0.4, 0.06, rfm(RF_GOODS[(r + k) % 8], { roughness: 0.6 })); } return g; },
+  "cf-shoebench": () => { const g = new THREE.Group(); rfBox(g, 1.6, 0.42, 0.5, 0, 0, 0, rfm(0x2a2a40)); rfBox(g, 0.4, 0.4, 0.04, 1.1, 0, 0, rfm(0xd8ecf5, { metalness: 0.9, roughness: 0.04 })).rotation.x = -0.3; return g; },
+  // a repairs shop: a workbench of phones, radios and parts under a lamp, a shelf of sets waiting to be fixed
+  "cf-workbench": () => { const g = new THREE.Group(); rfBox(g, 2.2, 0.06, 0.8, 0, 0.9, 0, rfm(0x6a6a6e)); for (const x of [-1.0, 1.0]) rfBox(g, 0.06, 0.9, 0.75, x, 0, 0, rfm(RF_BLACK));
+    rfBox(g, 0.5, 0.35, 0.3, -0.6, 0.96, -0.1, rfm(0x22242a)); rfPanel(g, 0.44, 0.28, -0.6, 1.14, 0.06, rfSign("", "#2a5a8a", "#fff", 32, 20)); for (let i = 0; i < 4; i++) rfBox(g, 0.08, 0.015, 0.16, 0.1 + i * 0.16, 0.96, 0.15, rfm(RF_GOODS[i]));
+    rfBox(g, 0.3, 0.12, 0.2, 0.7, 0.96, -0.15, rfm(0xd62a2a)); rfCyl(g, 0.015, 0.015, 0.6, 0.95, 0.96, -0.3, rfm(RF_BLACK)); rfCyl(g, 0.12, 0.06, 0.12, 0.8, 1.5, -0.2, rfm(0xf2f0ea, { emissive: 0xfff0c0, emissiveIntensity: 0.6 })); return g; },
+  "cf-tvshelf": () => { const g = new THREE.Group(); rfBox(g, 2.4, 2.0, 0.4, 0, 0, 0, rfm(0x8a8a8e, { metalness: 0.4 })); for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) { rfBox(g, 0.62, 0.42, 0.3, -0.78 + k * 0.78, 0.12 + r * 0.62, 0.02, rfm(RF_BLACK));
+      rfPanel(g, 0.54, 0.34, -0.78 + k * 0.78, 0.33 + r * 0.62, 0.18, rfSign(["", "FIX", ""][(r + k) % 3], "#1d2b3a", "#ffb000", 64, 40, 20)); } return g; },
+  // a tuck shop: everything behind the counter, the sweets in jars along the top
+  "cf-tuckcounter": () => { const g = new THREE.Group(); rfBox(g, 3.0, 1.05, 0.6, 0, 0, 0, rfm(0xf2c230)); rfBox(g, 3.04, 0.05, 0.64, 0, 1.05, 0, rfm(0x3a3d42));
+    for (let i = 0; i < 6; i++) { rfCyl(g, 0.11, 0.11, 0.26, -1.2 + i * 0.48, 1.1, 0, rfm(0xcfe9ff, { transparent: true, opacity: 0.45, roughness: 0.05 })); rfCyl(g, 0.09, 0.09, 0.16, -1.2 + i * 0.48, 1.12, 0, rfm(RF_GOODS[i])); } return g; },
+});
 const rfFit = name => { if (ROOM_PIECES[name]) return ROOM_PIECES[name](); const m = /^cf-wall-([\d.]+)$/.exec(name); return m ? rfWall(+m[1]) : null; };
 /* Room layouts, worked out from the room's own size (W wide, D deep; the door in the middle of the front wall, z = +D/2).
    Each returns [piece, x, z, turn, height] like the other rooms' lists. */
@@ -17378,6 +17704,30 @@ const INT_KIND = {
 };
 // every building its own kind of room, laid out to fit it (ROOM_LAY), with furniture made in code (ROOM_PIECES)
 for (const [k, [w, d, wall, floor, light]] of Object.entries({rdp: [10, 8, 0xe9dfcf, 0x9a7a58, 0xffe2b8], matchbox: [9, 8, 0xe6d8c0, 0x9a7a58, 0xffe2b8], wendy: [5, 4.5, 0xd8c8a8, 0x7a6a50, 0xffe2b8], townhouse: [12, 9, 0xf0ebe2, 0xb89870, 0xfff0d8], villa: [15, 12, 0xf3e3c8, 0xc8a878, 0xfff0d8], flat: [10, 8, 0xeceae4, 0x9a8a78, 0xfff0d8], hostel: [14, 8, 0xdcdcd0, 0x8a8a80, 0xf4f8ff], phoneshop: [8, 7, 0xfafafa, 0xc8c8cc, 0xffffff], barber: [7, 8, 0xf4f0ea, 0x3a3a3a, 0xfff4e0], cafe: [11, 9, 0xf3e6d0, 0x8a5a3a, 0xffe8c8], gym: [13, 11, 0x3a3a42, 0x2a2a2e, 0xfff4e0], warehouse: [18, 14, 0xc8c4bc, 0x8a8a86, 0xf4f8ff], safety: [12, 10, 0xe6ecf2, 0x8a929c, 0xf4f8ff], hq: [13, 11, 0x23232e, 0x1a1a22, 0xb8d8ff], radio: [10, 9, 0x2e2a3a, 0x3a3440, 0xc9b6ff], hall: [14, 12, 0xefe8da, 0x8a6a4a, 0xfff0d8], churchhall: [14, 12, 0xf0e6d6, 0x8a6a4a, 0xfff0d8], taxirank: [14, 10, 0xe8e0c8, 0x8a8478, 0xfff4e0], train: [18, 13, 0xece4d4, 0xa89c88, 0xfff4e0], hospital: [14, 12, 0xf2f7f6, 0xc8d4d2, 0xf4fbff]})) INT_KIND[k] = { w, d, wall, floor, light, lay: ROOM_LAY[k], items: ROOM_LAY[k](w, d) };
+// the trades on a shopping parade, and the tuck shop: each its own room, fitted out in code, laid out to its size
+Object.assign(ROOM_LAY, {
+  salon: (W, D) => [rL("cf-till", W / 2 - 1.4, D / 2 - 1.4, RPI, 1.2), ...[-W / 2 + 1.2, -W / 2 + 2.6, -W / 2 + 4.0].flatMap(x => [rL("cf-mirrorstation", x, -D / 2 + 0.3, 0, 1.2), rL("cf-salonchair", x, -D / 2 + 1.2, RPI, 1.0)]),
+    rL("cf-washbasin", W / 2 - 1.0, -D / 2 + 0.8, 0, 1.1), rL("cf-hooddryer", W / 2 - 2.2, -D / 2 + 0.8, 0, 1.4), rL("cf-productshelf", -W / 2 + 0.25, D / 2 - 1.8, RHALF, 1.8), rL("cf-waitchairs", 0, D / 2 - 0.9, RPI, 1.0), rL("cf-plant", W / 2 - 0.4, D / 2 - 0.5, 0, 1)],
+  butchery: (W, D) => [rL("cf-meatcase", 0, -D / 2 + 2.0, RPI, 1.4), rL("cf-hookrail", 0, -D / 2 + 0.5, 0, 0.2), rL("cf-chopblock", -W / 2 + 1.2, -D / 2 + 0.8, 0, 1.0), rL("cf-fridge", W / 2 - 0.6, -D / 2 + 0.5, 0, 1.8),
+    rL("cf-till", W / 2 - 1.6, D / 2 - 1.5, RPI, 1.2), rL("cf-menuboard", -W / 2 + 0.1, 0, RHALF, 0.2)],
+  hardware: (W, D) => [rL("cf-toolwall", 0, -D / 2 + 0.1, 0, 2.2), rL("cf-timberrack", -W / 2 + 0.5, 0, RHALF, 1.6), rL("cf-painttins", W / 2 - 1.0, -D / 2 + 1.6, 0, 0.9), rL("cf-rack", 0.6, 0.4, 0, 3.0),
+    rL("cf-till", W / 2 - 1.5, D / 2 - 1.4, RPI, 1.2)],
+  takeaway: (W, D) => [rL("cf-grill", -0.8, -D / 2 + 0.5, 0, 1.2), rL("cf-takeawaymenu", 0, -D / 2 + 0.05, 0, 0.2), rL("cf-till", 0.6, -D / 2 + 2.0, RPI, 1.2), rL("cf-fridge", W / 2 - 0.6, -D / 2 + 0.5, 0, 1.8),
+    rL("cf-ledge", -W / 2 + 0.3, D / 2 - 2.0, RHALF, 1.1), rL("cf-cafetable", W / 2 - 1.6, D / 2 - 1.8, 0, 0.8)],
+  boutique: (W, D) => [rL("cf-clothesrail", -W / 4, -0.6, 0, 1.6), rL("cf-clothesrail", W / 4, -0.6, 0, 1.6), rL("cf-clothesrail", -W / 2 + 0.5, -D / 2 + 1.5, RHALF, 1.6), rL("cf-mannequin", -1.0, D / 2 - 1.6, RPI, 1.6), rL("cf-mannequin", 1.0, D / 2 - 1.6, RPI, 1.6),
+    rL("cf-fittingroom", W / 2 - 0.8, -D / 2 + 0.8, 0, 2.2), rL("cf-till", W / 2 - 1.5, D / 2 - 1.4, RPI, 1.2), rL("cf-mirrorwall", 0, -D / 2 + 0.05, 0, 0.2)],
+  pharmacy: (W, D) => [rL("cf-dispensary", 0, -D / 2 + 1.6, RPI, 1.1), ...[-W / 2 + 0.2, W / 2 - 0.2].map((x, i) => rL("cf-pharmshelf", x, 0, i ? -RHALF : RHALF, 2.0)), rL("cf-pharmshelf", -1.0, -D / 2 + 0.2, 0, 2.0), rL("cf-pharmshelf", 1.0, -D / 2 + 0.2, 0, 2.0),
+    rL("cf-waitchairs", 0, D / 2 - 1.0, RPI, 1.0)],
+  bakery: (W, D) => [rL("cf-breadshelf", -1.2, -D / 2 + 0.25, 0, 1.8), rL("cf-oven", 1.4, -D / 2 + 0.5, 0, 1.9), rL("cf-cakecase", 0, -D / 2 + 2.0, RPI, 1.4), rL("cf-till", W / 2 - 1.5, D / 2 - 1.4, RPI, 1.2), rL("cf-cafetable", -W / 2 + 1.4, D / 2 - 1.6, 0, 0.8)],
+  shoes: (W, D) => [rL("cf-shoewall", 0, -D / 2 + 0.15, 0, 2.2), rL("cf-shoewall", -W / 2 + 0.15, 0, RHALF, 2.2), rL("cf-shoebench", 0.4, 0.2, 0, 0.5), rL("cf-shoebench", 0.4, 1.6, RPI, 0.5), rL("cf-till", W / 2 - 1.5, D / 2 - 1.4, RPI, 1.2)],
+  repairs: (W, D) => [rL("cf-workbench", -1.2, -D / 2 + 0.5, 0, 1.0), rL("cf-workbench", 1.4, -D / 2 + 0.5, 0, 1.0), rL("cf-tvshelf", -W / 2 + 0.2, 0, RHALF, 2.0), rL("cf-till", 0.3, 0.4, RPI, 1.2), rL("cf-waitchairs", 0.3, D / 2 - 1.0, RPI, 1.0)],
+  tuckshop: (W, D) => [rL("cf-tuckcounter", 0, -D / 2 + 2.0, RPI, 1.2), rL("cf-shelf", -1.0, -D / 2 + 0.2, 0, 1.9), rL("cf-shelf", 0.1, -D / 2 + 0.2, 0, 1.9), rL("cf-fridge", 1.3, -D / 2 + 0.4, 0, 1.8), rL("cf-plant", W / 2 - 0.4, D / 2 - 0.5, 0, 1)],
+});
+for (const [k, [w, d, wall, floor, light]] of Object.entries({ salon: [8, 8, 0xfbe9f1, 0xe8e2dc, 0xfff6fa], butchery: [8, 8, 0xf4f6f6, 0xb8c0c2, 0xf4fbff], hardware: [10, 9, 0xe8e2d4, 0x8a8a86, 0xfff4e0], takeaway: [8, 8, 0xf6e7c8, 0x9a4a3a, 0xfff0d0],
+  boutique: [10, 9, 0xf2eee8, 0xc8b8a0, 0xfff6ec], pharmacy: [9, 8, 0xf4fbf6, 0xd8e2dc, 0xf6fffa], bakery: [8, 8, 0xf6ead4, 0x9a7050, 0xffeccc], shoes: [8, 8, 0xf0ece6, 0x6a5a4a, 0xfff4e6], repairs: [8, 8, 0xdfe3e8, 0x6a6e74, 0xf4f8ff], tuckshop: [6, 6, 0xf6eedc, 0x9a7a58, 0xfff0d0] }))
+  INT_KIND[k] = { w, d, wall, floor, light, lay: ROOM_LAY[k], items: ROOM_LAY[k](w, d) };
+// a shop on a parade is whatever its sign says
+const UNIT_KIND = { "HAIR & BEAUTY": "salon", PHONES: "phoneshop", BUTCHERY: "butchery", HARDWARE: "hardware", TAKEAWAYS: "takeaway", CLOTHING: "boutique", PHARMACY: "pharmacy", BAKERY: "bakery", SHOES: "shoes", REPAIRS: "repairs" };
 const INT_OF = { rdp: "rdp", rdp2: "matchbox", matchbox: "matchbox", wendy: "wendy", townhouse: "townhouse", tuscan: "villa", apartments: "flat", flats: "flat", hostelblock: "hostel",
   spaza: "shop", tuckshop: "shop", shopstrip: "grocer", mall: "supermarket", filling: "shop", shebeen: "tavern", studio: "studio", gym: "gym", office: "office", warehouse: "warehouse",
   church: "church", clinic: "clinic", school: "school", library: "library", hospital: "hospital", firestation: "firestation", taxirank: "taxirank", trainstation: "train", ghosthouse: "hq",
@@ -17402,7 +17752,7 @@ function carveDoors(b, mats) {
   b.carved = mats.length;
   for (const q of mats) { const ox = Math.round(Math.sin(q.yaw)), oz = Math.round(Math.cos(q.yaw));   // the way out from the door
     // the doorway: from well inside the front wall, out past the mat
-    const a0 = -3.2, a1 = 6, w = 1.05;   // from inside a recessed entrance out past any step, paving or canopy post in front of it, to the edge of the plot
+    const a0 = -1.5, a1 = 6, w = 1.05;   // in to the door itself (the mat is a metre out from it), never into the rooms behind; out past any step, paving or canopy post to the edge of the plot
     const R = ox ? { minX: Math.min(q.x + ox * a0, q.x + ox * a1), maxX: Math.max(q.x + ox * a0, q.x + ox * a1), minZ: q.z - w, maxZ: q.z + w }
                  : { minX: q.x - w, maxX: q.x + w, minZ: Math.min(q.z + oz * a0, q.z + oz * a1), maxZ: Math.max(q.z + oz * a0, q.z + oz * a1) };
     const out = [];
@@ -17748,6 +18098,8 @@ const CODE_FIT = {
     for (const x of [-1.05, 1.05]) { cfBox(g, cfM(0x2b2b2e), 0.08, 0.7, 0.08, x, 0.35, 0, 0.01); cfBox(g, cfM(0x2b2b2e), 0.1, 0.06, 0.6, x, 0.03, 0, 0.01); }
     for (const x of [-1.05, 1.05]) cfPart(g, new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff9a1a })), x, 0.92, 0); return g; },
 };
+// the wild acacias, baobabs and bushes planted round the map: the same trees made in code as the forest's
+Object.assign(CODE_FIT, { "d-acacia": () => procPlant("acacia2"), "d-baobab": () => procPlant("baobab"), "d-bush": () => procPlant("bush") });
 // the builder's names for them, and how big each is (metres): sofa, chairs, tables, beds and the food
 const CODE_PIECES = [
   ["c-sofa", "Sofa", "Home", 2.1, 0.9, 0.9], ["c-armchair", "Armchair", "Home", 0.9, 0.85, 0.95], ["c-coffeetable", "Coffee table", "Home", 1.1, 0.6, 0.5], ["c-diningset", "Dining set", "Home", 1.6, 2.0, 0.95],
@@ -17869,7 +18221,7 @@ function buildRoom(h) {
   // corner shop is snug and a supermarket is big, the way it looks from the street. The layout for that kind of room
   // is spread or drawn in to fit, within ROOM_FIT of its usual size so nothing ends up in a wall or lost in space.
   // A layout the player arranged themselves stays where they put it. Rules (tweak here): ROOM_FIT.
-  const K0 = INT_KIND[INT_OF[h.type] || "office"], ROOM_FIT = [0.9, 1.6];
+  const K0 = INT_KIND[h._kind || INT_OF[h.type] || "office"], ROOM_FIT = [0.9, 1.6];
   let W = K0.w, D = K0.d;
   try { const b = h.made, P = b && intPads(h);
     if (b && P && isFinite(b.minX)) { const side = Math.abs(Math.sin(P.yaw || 0)) > 0.5, fw = side ? b.maxZ - b.minZ : b.maxX - b.minX, dp = side ? b.maxX - b.minX : b.maxZ - b.minZ;
@@ -18279,9 +18631,18 @@ function dropRoom(room) {
   room.g.traverse(o => { if (o.isMesh && o.geometry !== padGeo) { o.geometry && o.geometry.dispose && o.geometry !== padGeo && o.geometry.dispose(); } });
 }
 /* ---------- in and out ---------- */
+// The shop on a parade you went in by: the one whose door you were at (each unit's sign says its trade).
+function unitKindAt(h) {
+  const m = h.made && h.made.mesh; if (!m || !koda) return null; let U = null, host = null;
+  m.traverse(o => { if (!U && o.userData && o.userData.units) { U = o.userData.units; host = o; } }); if (!U || !U.length) return null;
+  host.updateMatrixWorld(true); const p = host.worldToLocal(koda.pos.clone()); let best = U[0];
+  for (const u of U) if (Math.abs(u.x - p.x) < Math.abs(best.x - p.x)) best = u;
+  return { kind: UNIT_KIND[best.name] || null, name: best.name };
+}
 function beamIn(h, side) {
   if (typeof warpFx === "function") warpFx(koda.pos.x, koda.pos.y, koda.pos.z);
-  const room = buildRoom(h); INSIDE.in = { h, room, side };
+  const unit = unitKindAt(h); h._kind = unit && unit.kind && INT_KIND[unit.kind] ? unit.kind : null; h._unit = unit ? unit.name : null;
+  const room = buildRoom(h); INSIDE.in = { h, room, side, kind: h._kind || INT_OF[h.type] || "office", unit: h._unit };
   const at = side === "back" ? room.back : room.front;
   koda.pushing = null; air = null; koda.pos.set(at.x, INT_Y, at.z + (side === "back" ? 1.2 : -1.2)); lastSafe.copy(koda.pos);
   koda.face(side === "back" ? 0 : Math.PI, 1);
@@ -18298,8 +18659,11 @@ function beamOut(side) {
   if (typeof warpFx === "function") warpFx(koda.pos.x, koda.pos.y, koda.pos.z);
   const P = intPads(S.h) || { front: { x: S.h.x + 6, z: S.h.z }, back: { x: S.h.x - 6, z: S.h.z } }, q = P[side] || P.front;
   dropRoom(S.room); INSIDE.in = null; if (INSIDE.lamp) INSIDE.lamp.intensity = 0;
-  koda.pos.set(q.x, groundAt(q.x, q.z), q.z); lastSafe.copy(koda.pos);
+  // out on the mat facing away from the door, the camera behind him, so if you were running out you keep running out
+  const oy = (q.yaw ?? P.yaw) ?? koda.yaw, ox = q.x + Math.sin(oy) * 0.4, oz = q.z + Math.cos(oy) * 0.4;
+  koda.pos.set(ox, groundAt(ox, oz), oz); lastSafe.copy(koda.pos); koda.face(oy, 1);
   if (INSIDE.view != null) { setView(INSIDE.view); INSIDE.view = null; }
+  if (typeof isFollow === "function" && isFollow()) { cam.heading = oy; cam.pendYaw = 0; }
   updateCamera(0, true);
   if (typeof warpFx === "function") warpFx(koda.pos.x, koda.pos.y, koda.pos.z);
 }
@@ -18338,8 +18702,8 @@ function turnCarry(d) { const e = INSIDE.carry; if (e && e.mesh) e.mesh.rotation
 addEventListener("keydown", e => { if (!INSIDE.carry) return; if (e.code === "KeyQ") turnCarry(1); if (e.code === "KeyE" || e.code === "KeyR") turnCarry(-1); });   // R turns it too, as in the builder
 /* ---------- the ACTION button ---------- */
 // A spaza or a tuck shop is too small to walk into: you buy at its window, like the real thing
-const WINDOW_SHOPS = new Set(["spaza", "tuckshop"]);
-function windowBuy() { WEB.shopTab = "buy"; WEB.shopCat = null; webShow(true, "shop"); storeLoad().then(() => WEB.open && webDraw()); }
+const WINDOW_SHOPS = new Set(["spaza", "tuckshop"]);   // bought at the window: their own counter opens (SHOP_SELLS.tuckshop)
+function windowBuy() { if (typeof SHOP_SELLS !== "undefined") { WEB.only = SHOP_SELLS.tuckshop; WEB.onlyName = "Tuck shop window"; } WEB.shopTab = "buy"; WEB.shopCat = null; webShow(true, "shop"); storeLoad().then(() => WEB.open && webDraw()); }
 function interiorAction() {
   if (!cityMode() || (typeof carDriving === "function" && carDriving())) return false;
   const S = INSIDE.in;
@@ -21950,6 +22314,7 @@ const SITES = { bank: { name: "Feelz Bank", host: "feelzbank.gill", bg: "#0d1733
 const wesc = s => String(s == null ? "" : s).replace(/[<>&"]/g, "");
 function webShow(on, site) {
   WEB.open = on; WEB.el.classList.toggle("show", on);
+  if (!on || site !== "shop") { WEB.only = null; WEB.onlyName = null; } WEB.el.classList.toggle("counter", !!(on && WEB.only));
   if (on) { if (site) { WEB.site = site; WEB.page = null; } if (typeof landWild === "function") landWild(); if (typeof landLoad === "function") landLoad().then(() => WEB.open && webDraw()); if (WEB.site === "bank") webBankLoad(); if (WEB.site === "fish") webFishLoad(); webDraw(); }
 }
 function webDraw() {
@@ -22918,7 +23283,9 @@ function webShop() {
   const tab = WEB.shopTab || "buy", mine = k => life.items[k] || 0, w = wallet(), cat = tab === "buy" ? WEB.shopCat || null : null;
   const bar = (s) => { const f = Math.min(1, s.qty / s.target); return `<div style="height:6px;border-radius:3px;background:#e7efe2;overflow:hidden;margin-top:6px"><i style="display:block;height:100%;width:${Math.round(f * 100)}%;background:${f < 0.3 ? "#e0452b" : f < 0.7 ? "#ffb703" : "#22a04f"}"></i></div><div style="font-size:11px;color:#5b6b5f;margin-top:3px">${s.qty} on the shelf · ${f < 0.3 ? "running low, so prices are up" : f > 1 ? "plenty, so prices are down" : "well stocked"}</div>`; };
   const pic = s => `<img class="art" src="${storeArt(s.item)}" alt="">`;
-  const cards = S0.filter(s => tab === "buy" ? (!cat || (STORE_CAT[cat] || []).includes(s.item)) : STORE_SELLS.has(s.item)).map(s => {
+  const only = WEB.only ? new Set(WEB.only) : null;
+  const cards = S0.filter(s => only ? only.has(s.item) : tab === "buy" ? (!cat || (STORE_CAT[cat] || []).includes(s.item)) : STORE_SELLS.has(s.item)).map(s => {
+    if (only) return `<div class="sc">${pic(s)}<b>${s.name}</b><div class="pr">${s.buy} cr</div><div class="row"><button data-w="sbuy" data-v="${s.item}" data-n="1" ${w >= s.buy && s.qty > 0 ? "" : "disabled"}>Buy 1</button><button data-w="sbuy" data-v="${s.item}" data-n="5" ${w >= s.buy * 5 && s.qty >= 5 ? "" : "disabled"}>Buy 5</button></div>${mine(s.item) && s.heal ? `<div class="row"><button class="ghost" data-w="seat" data-v="${s.item}">Eat one (+${s.heal} ♥) · you have ${mine(s.item)}</button></div>` : ""}</div>`;
     if (tab === "buy") return `<div class="sc">${pic(s)}<b>${s.name}</b><div class="pr">${s.buy} cr</div>${bar(s)}
       <div class="sum">1 × ${s.buy} = ${s.buy} · 5 × ${s.buy} = ${s.buy * 5}</div><div class="row"><button data-w="sbuy" data-v="${s.item}" data-n="1" ${w >= s.buy && s.qty > 0 ? "" : "disabled"}>Buy 1</button><button data-w="sbuy" data-v="${s.item}" data-n="5" ${w >= s.buy * 5 && s.qty >= 5 ? "" : "disabled"}>Buy 5</button></div>
       ${mine(s.item) && s.heal ? `<div class="row"><button class="ghost" data-w="seat" data-v="${s.item}">Eat one (+${s.heal} ♥) · you have ${mine(s.item)}</button></div>` : ""}</div>`;
@@ -22934,11 +23301,11 @@ function webShop() {
     .fs .sc b{font-size:16px}.fs .sc .art{display:block;width:72px;height:72px;margin:-4px auto 6px}.fs .cats{display:flex;gap:6px;flex-wrap:wrap;padding:10px clamp(14px,4vw,40px) 0}.fs .cats button{border:1px solid #cfe0c8;border-radius:999px;padding:7px 12px;background:#fff;color:#173b22;font:700 12px Inter,Arial,sans-serif;cursor:pointer}.fs .cats button.on{background:#ffd23f;border-color:#e0b800}.fs .pr{font:900 20px Inter,Arial,sans-serif;color:#14733a;margin-top:4px}.fs .sum{font-size:12px;color:#3d5544;margin-top:8px}.fs .row{display:flex;gap:6px;margin-top:8px}
     .fs .row button{flex:1;border:0;border-radius:10px;padding:9px;background:#ffd23f;color:#173b22;font:800 13px Inter,Arial,sans-serif;cursor:pointer}.fs .row button.ghost{background:#e2eedd}.fs .row button:disabled{opacity:.4;cursor:default}
     .fs .nt{padding:0 clamp(14px,4vw,40px);font-size:12px;color:#3d5544}</style>
-    <div class="hd"><h1>Feelz Supermarket</h1><p>${tab === "buy" ? "Fresh from our farmers, in every town. You have " + money(w) + "." : "Farmers: bring us your produce and we pay on the spot."}</p></div>
+    ${only ? `<div class="hd"><h1>${WEB.onlyName || "The counter"}</h1><p>What we have today. You have ${money(w)}.</p></div><div class="gr">${cards}</div></div>` : ""}${only ? "" : `<div class="hd"><h1>Feelz Supermarket</h1><p>${tab === "buy" ? "Fresh from our farmers, in every town. You have " + money(w) + "." : "Farmers: bring us your produce and we pay on the spot."}</p></div>
     <div class="tb"><button data-w="stab" data-v="buy" class="${tab === "buy" ? "on" : ""}">Shop</button><button data-w="stab" data-v="sell" class="${tab === "sell" ? "on" : ""}">Sell your produce</button></div>
     <p class="nt" style="margin-top:10px">${tab === "buy" ? "When a shelf runs low, its price goes up until the farmers bring more." : "We pay more for whatever our shelves are short of. Grow it, catch hens, sheep and goats and keep them on your land: eggs, wool and milk."}</p>
     ${tab === "buy" ? `<div class="cats"><button data-w="scat" data-v="" class="${cat ? "" : "on"}">Everything</button>${Object.keys(STORE_CAT).map(k => `<button data-w="scat" data-v="${k}" class="${cat === k ? "on" : ""}">${STORE_CAT_NAME[k]}</button>`).join("")}</div>` : ""}
-    <div class="gr">${cards}</div></div>`;
+    <div class="gr">${cards}</div></div>`}`;
 }
 { // the store joins the browser: a tab, a tile on the phone, and its buttons
   SITES.shop = { name: "Feelz Supermarket", host: "feelzsupermarket.gill", bg: "#14733a", fg: "#ffd23f" };
@@ -23049,15 +23416,46 @@ const storeDelivery = () => { if (!koda) return null; const b = STORE.branches.f
 /* ---------- shops you walk into: the shelves and the till sell Feelz Supermarket's goods ----------
    Inside a shop, walk up to any shelf, fridge or the counter and press ACTION: the store's goods are there to buy
    (and eat), at the same prices as every Feelz Supermarket. No circle to stand in: the shelf itself. */
-const shelfNear = () => { if (typeof INSIDE === "undefined" || !INSIDE.in || !INSIDE.in.room || !koda) return null;
+// WHAT EACH SHOP SELLS. Walk up to the counter, a shelf or a fridge in a shop and press ACTION: you get that shop's own
+// counter, under its own name, with only its own goods (a tuck shop has bread, chips and sweets; a bakery its bread,
+// vetkoek and pies). The clothes, shoe and hair shops open the wardrobe; the hardware store and the repair shop open
+// the phone's furniture and tune shops. Only the supermarket and the grocer carry everything. Rules: SHOP_SELLS.
+const SHOP_SELLS = {
+  tuckshop: ["bread", "chips", "sweets", "choc", "biscuits", "cola", "orange_soda", "cream_soda", "maize_meal", "sugar", "tea", "milk", "eggs", "vetkoek"],
+  shop: ["cola", "orange_soda", "cream_soda", "water", "juice", "iced_tea", "energy", "chips", "choc", "biscuits", "peanuts", "sweets", "pie", "bread", "milk"],
+  takeaway: ["pie", "vetkoek", "chips", "popcorn", "cola", "orange_soda", "cream_soda", "juice", "iced_tea"],
+  bakery: ["bread", "vetkoek", "pie", "muffin", "rusks", "milk", "juice"],
+  butchery: ["biltong", "pie", "eggs", "soup", "cheese"],
+  pharmacy: ["water", "sports_blue", "sports_red", "protein", "sport_bar", "juice", "yoghurt"],
+  cafe: ["muffin", "pie", "rusks", "juice", "iced_tea", "tea", "cola", "milk"],
+  tavern: ["cola", "orange_soda", "cream_soda", "juice", "water", "peanuts", "biltong", "chips"],
+  gym: ["water", "sports_blue", "sports_red", "energy", "protein", "sport_bar"],
+  station: ["cola", "water", "juice", "chips", "choc", "pie", "sweets"], taxirank: ["cola", "water", "juice", "chips", "choc", "pie", "vetkoek"], train: ["cola", "water", "juice", "chips", "choc", "pie", "muffin"],
+  grocer: null, supermarket: null };
+const SHOP_NAME = { tuckshop: "Tuck shop", shop: "Quick shop", takeaway: "Takeaways", bakery: "Bakery", butchery: "Butchery", pharmacy: "Pharmacy", cafe: "Café", tavern: "Cold drinks and snacks", gym: "Gym bar",
+  station: "Kiosk", taxirank: "Rank kiosk", train: "Station kiosk", grocer: "Grocer", supermarket: "Feelz Supermarket" };
+const WARDROBE_SHOPS = new Set(["boutique", "shoes", "salon", "barber"]), PHONE_SHOPS = { hardware: "shop-furn", repairs: "shop-tune" };
+const SHOP_FITTING = /grocershelf|gondola|fridge|shopcounter|cooler|vending|selfcheck|produce|cf-till|cf-counter|meatcase|cakecase|breadshelf|dispensary|pharmshelf|tuckcounter|cf-grill|productshelf|clothesrail|shoewall|toolwall|painttins|workbench|tvshelf|cafecounter|barcounter|ticketwindow|foodstall|mirrorstation|salonchair|cf-shelf|fittingroom|mannequin|timberrack/;
+const shopKindHere = () => { const I = typeof INSIDE !== "undefined" && INSIDE.in; if (!I) return null; const k = I.kind || INT_OF[I.h.type]; return (k in SHOP_SELLS || WARDROBE_SHOPS.has(k) || PHONE_SHOPS[k]) ? k : null; };
+const shelfNear = () => { if (typeof INSIDE === "undefined" || !INSIDE.in || !INSIDE.in.room || !koda || !shopKindHere()) return null;
   const R = INSIDE.in.room; if ([R.front, R.back].some(q => q && Math.hypot(q.x - koda.pos.x, q.z - koda.pos.z) < 1.4)) return null;   // on a pad: the way out comes first
   if (INSIDE.carry) return null;
   // the nearest one you're at (a shelf and a vending machine side by side: the one you're facing up to)
   const dist = e => Math.hypot(Math.max(0, e.blk.minX - koda.pos.x, koda.pos.x - e.blk.maxX), Math.max(0, e.blk.minZ - koda.pos.z, koda.pos.z - e.blk.maxZ));
-  return INSIDE.in.room.items.filter(e => e.blk && /grocershelf|gondola|fridge|shopcounter|cooler|vending|selfcheck|produce/.test(e.it[0]) && dist(e) < 1.4).sort((a, b) => dist(a) - dist(b))[0] || null; };
-{ const _act = action; action = function () { if (koda && state === "play" && shelfNear()) { const it = shelfNear().it[0]; WEB.shopTab = "buy";
-      WEB.shopCat = /vending-/.test(it) ? (VEND_LOOK[it.replace("int-", "")] || {}).cat : /cooler|fridge/.test(it) ? "drinks" : /^int-gondola-/.test(it) ? (GONDOLA_CAT[it.split("-")[2]] || "groceries") : /grocershelf/.test(it) ? "groceries" : /produce/.test(it) ? "fresh" : null; webShow(true, "shop"); storeLoad().then(() => WEB.open && webDraw()); return true; } return _act.apply(this, arguments); };
-  const _al = actionLabel; actionLabel = function () { if (koda && state === "play" && shelfNear()) return /shopcounter|selfcheck/.test(shelfNear().it[0]) ? "PAY" : "SHOP"; return _al.apply(this, arguments); }; }
+  return INSIDE.in.room.items.filter(e => e.blk && SHOP_FITTING.test(e.it[0]) && dist(e) < 1.4).sort((a, b) => dist(a) - dist(b))[0] || null; };
+function openCounter(kind, it) {
+  if (WARDROBE_SHOPS.has(kind)) { if (typeof wardShow === "function") wardShow(true); return; }
+  if (PHONE_SHOPS[kind]) { RADIO.app = PHONE_SHOPS[kind]; togglePlayer(true); return; }
+  const list = SHOP_SELLS[kind];
+  if (!list) {   // the supermarket and the grocer: the whole store, starting at the aisle you're at
+    WEB.shopTab = "buy"; WEB.shopCat = /vending-/.test(it) ? (VEND_LOOK[it.replace("int-", "")] || {}).cat : /cooler|fridge/.test(it) ? "drinks" : /^int-gondola-/.test(it) ? (GONDOLA_CAT[it.split("-")[2]] || "groceries") : /grocershelf/.test(it) ? "groceries" : /produce/.test(it) ? "fresh" : null;
+    webShow(true, "shop"); storeLoad().then(() => WEB.open && webDraw()); return; }
+  WEB.only = list; WEB.onlyName = (INSIDE.in && INSIDE.in.unit ? INSIDE.in.unit.charAt(0) + INSIDE.in.unit.slice(1).toLowerCase() : SHOP_NAME[kind]) || "The counter"; WEB.shopTab = "buy"; WEB.shopCat = null;
+  webShow(true, "shop"); WEB.only = list; WEB.onlyName = WEB.onlyName || SHOP_NAME[kind]; WEB.el.classList.add("counter"); storeLoad().then(() => WEB.open && webDraw()); webDraw();
+}
+{ const css = document.createElement("style"); css.textContent = ".counter .tabs, .counter .addr { display: none !important; }"; document.head.appendChild(css); }
+{ const _act = action; action = function () { if (koda && state === "play" && shelfNear()) { openCounter(shopKindHere(), shelfNear().it[0]); return; } return _act.apply(this, arguments); };
+  const _al = actionLabel; actionLabel = function () { if (koda && state === "play" && shelfNear()) { const k = shopKindHere(); return WARDROBE_SHOPS.has(k) ? "BROWSE" : /shopcounter|selfcheck|till|counter|dispensary/.test(shelfNear().it[0]) ? "PAY" : "SHOP"; } return _al.apply(this, arguments); }; }
 
 /* ---------- round corners, and a car that swings round them ----------
    Where two roads meet, the corner between them is rounded off: the tar and its kerb sweep round in a curve
@@ -23112,12 +23510,12 @@ function cornerFillet(A, B, n, R, out) {
 // Round every junction, the finished tar is read on a half-metre grid, and any sliver of verge narrower than
 // GAP.w between two pieces of road (where curved roads overlap at a shallow angle) is filled with tar and edged
 // with kerb, so no thin green spike or notch shows in the road. Rules: GAP.
-const GAP = { cell: 0.5, h: 2, win: 26, kerb: 0.45 };   // fills verge gaps up to (2h+1) cells, about 2.5 m, wide
+const GAP = { cell: 0.5, h: 4, win: 26, kerb: 0.45 };   // fills verge gaps up to (2h+1) cells, about 4.5 m, wide: the thin wedge where two roads merge ends in a blunt nose, not a spike
 function gapFill(parts, G) {
   // the answer depends only on the roads, so once worked out it is kept on the device for the next visit
   let key = null, fill = null;
   try { let h = 0; for (const r of WD.roads) { h = (h * 31 + Math.round(r.width * 10) + r.points.length) | 0; for (const q of r.points) h = (h * 31 + Math.round(q[0] * 4) * 7 + Math.round(q[1] * 4)) | 0; }
-    key = "gill-gap1-" + CORNER.nodes.length + "-" + h; const got = localStorage.getItem(key); if (got) fill = JSON.parse(got); } catch (e) { }
+    key = "gill-gap2-" + CORNER.nodes.length + "-" + (CORNER.tnodes || []).length + "-" + h; const got = localStorage.getItem(key); if (got) fill = JSON.parse(got); } catch (e) { }
   if (!fill) { fill = gapCells(parts, G); try { if (key) localStorage.setItem(key, JSON.stringify(fill.map(([x, z]) => [Math.round(x * 4) / 4, Math.round(z * 4) / 4]))); } catch (e) { } }
   gapDraw(parts, fill);
 }
@@ -23136,7 +23534,7 @@ function gapCells(parts, G) {
       push(a[0], a[2], b[0], b[2], c[0], c[2]); } });
   { const Q = parts.road; for (let k = 0; k < Q.idx.length; k += 3) { const a = Q.idx[k] * 3, b = Q.idx[k + 1] * 3, c = Q.idx[k + 2] * 3; push(Q.pos[a], Q.pos[a + 2], Q.pos[b], Q.pos[b + 2], Q.pos[c], Q.pos[c + 2]); } }
   const done = new Set(), N = Math.round(GAP.win * 2 / C) + 2 * (H + 2), road = new Uint8Array(N * N), dil = new Uint8Array(N * N), tmp = new Uint8Array(N * N), fill = [];
-  for (const nd of CORNER.nodes) {
+  for (const nd of CORNER.nodes.concat(CORNER.tnodes || [])) {
     const ox = Math.floor((nd.x - GAP.win) / C) - H - 2, oz = Math.floor((nd.z - GAP.win) / C) - H - 2; road.fill(0);
     // lay the tar on the grid (a cell is tar when its centre is)
     const X0 = ox * C, Z0 = oz * C, X1 = X0 + N * C, Z1 = Z0 + N * C, seen = new Set();
@@ -23197,7 +23595,7 @@ function gapDraw(parts, fill) {
 }
 function cornersBuild() {
   const NETo = typeof NET !== "undefined" ? NET : null; if (!NETo || !NETo.nodes || !NETo.nodes.length || CORNER.sig === NETo.sig) return;
-  CORNER.sig = NETo.sig; for (const m of CORNER.meshes) { scene.remove(m); m.geometry.dispose(); } CORNER.meshes = []; CORNER.nodes = [];
+  CORNER.sig = NETo.sig; for (const m of CORNER.meshes) { scene.remove(m); m.geometry.dispose(); } CORNER.meshes = []; CORNER.nodes = []; CORNER.tnodes = [];
   const G = window.GILL_GROUND; if (!G || !G.roadMat || !G.kerbMat) return;
   const parts = { kerb: { pos: [], idx: [], uv: [] }, road: { pos: [], idx: [], uv: [] } };
   for (const n of NETo.nodes) {
@@ -23227,7 +23625,7 @@ function cornersBuild() {
       { x: best.qx, z: best.qz, dx: best.ux, dz: best.uz, w: best.w, len: best.fwd, a: Math.atan2(best.uz, best.ux) },
       { x: best.qx, z: best.qz, dx: -best.ux, dz: -best.uz, w: best.w, len: best.back, a: Math.atan2(-best.uz, -best.ux) }].sort((p, q) => p.a - q.a);
     if (Math.abs(S.dx * best.ux + S.dz * best.uz) > 0.9) continue;   // running along it, not into it
-    cornerRound({ x: best.qx, z: best.qz }, legs, parts); }
+    CORNER.tnodes.push({ x: best.qx, z: best.qz }); cornerRound({ x: best.qx, z: best.qz }, legs, parts); }
   cornersBuildTail(NETo, G, parts);
 }
 // the rounded corners of one junction, tar and kerb, between each pair of neighbouring ways out
@@ -23537,6 +23935,13 @@ function frontFmTex() {
 }
 function frontMat(key, tex) { if (!FRONTS.mats.has(key)) FRONTS.mats.set(key, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.75, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.12, polygonOffset: true, polygonOffsetFactor: -4 })); return FRONTS.mats.get(key); }
 const FRONT_GEO = { menu: new THREE.PlaneGeometry(0.9, 1.2), fm: new THREE.PlaneGeometry(0.6, 0.84) };
+const FRONT_NOTICE = { clinic: ["CLINIC", "Open Mon to Fri\n08:00 to 16:00", "#2e8b57"], hospital: ["HOSPITAL", "Visiting hours\n14:00 to 16:00", "#2e86de"],
+  school: ["ENROL NOW", "Grade R to 12\nReading club after school", "#c0392b"], library: ["READING CLUB", "Saturdays at 10:00\nAll ages welcome", "#8e44ad"], office: ["TO LET", "Offices to let\nAsk at reception", "#34495e"] };
+function frontNoticeTex(type) { const key = "notice-" + type; if (FRONTS.tex.has(key)) return FRONTS.tex.get(key);
+  const [t1, t2, bg] = FRONT_NOTICE[type], c = document.createElement("canvas"); c.width = 300; c.height = 420; const g = c.getContext("2d");
+  g.fillStyle = "#fbf8f0"; g.fillRect(0, 0, 300, 420); g.fillStyle = bg; g.fillRect(0, 0, 300, 120); g.fillStyle = "#fff"; g.font = "900 44px Inter, Arial"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(t1, 150, 62, 280);
+  g.fillStyle = "#222"; g.font = "700 28px Inter, Arial"; t2.split("\n").forEach((l, i) => g.fillText(l, 150, 190 + i * 46, 280)); g.strokeStyle = bg; g.lineWidth = 8; g.strokeRect(4, 4, 292, 412);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; FRONTS.tex.set(key, tex); return tex; }
 function frontDress(h) {
   const blk = h.made, mesh = blk && blk.mesh; if (!mesh || mesh.userData.fronts) return;
   mesh.userData.fronts = true;
@@ -23564,7 +23969,11 @@ function frontDress(h) {
   const sd = r < 0.5 ? 1 : -1, tryAt = (geo, mat, spots, y) => { for (const a of spots) if (put(geo, mat, wide * a, y)) return true; return false; };
   const type = FRONT_MENUS[h.type] ? h.type : null;
   if (type) tryAt(FRONT_GEO.menu, frontMat(type, frontMenuTex(type)), [0.55 * sd, -0.55 * sd, 0.75 * sd, -0.75 * sd, 0.35 * sd, -0.35 * sd], 1.35);
-  if (r < FRONTS.FM || (!type && r < FRONTS.FM * 2)) tryAt(FRONT_GEO.fm, frontMat("fm", frontFmTex()), [-0.35 * sd, 0.35 * sd, -0.7 * sd, 0.7 * sd], 1.5);
+  // a poster that belongs on that wall: the clinic's hours at a clinic, enrolment at a school, the reading club at the
+  // library, offices to let; the music ads go on the shops, the studio and the gym
+  const notice = FRONT_NOTICE[h.type];
+  if (notice) tryAt(FRONT_GEO.fm, frontMat("notice-" + h.type, frontNoticeTex(h.type)), [-0.35 * sd, 0.35 * sd, -0.7 * sd, 0.7 * sd], 1.5);
+  else if (r < FRONTS.FM || (!type && r < FRONTS.FM * 2)) tryAt(FRONT_GEO.fm, frontMat("fm", frontFmTex()), [-0.35 * sd, 0.35 * sd, -0.7 * sd, 0.7 * sd], 1.5);
 }
 function frontsTick() {
   if (!GG || !koda || state !== "play") return;
@@ -23612,7 +24021,7 @@ function stacksDraw() {
 { const _tt = toTitle; toTitle = function () { _tt.apply(this, arguments); try { stacksDraw(); holoStart(); } catch (e) { console.warn(e); }
     // while you're on the title, the graphics card learns every material in the city (in the background where it can),
     // so the first moments of play don't stop to do it
-    if (!toTitle.warmed && renderer.compileAsync) { toTitle.warmed = true; setTimeout(() => { try { renderer.compileAsync(scene, camera).catch(() => { }); } catch (e) { } }, 1500); }
+    if (!toTitle.warmed && renderer.compileAsync) { toTitle.warmed = true; setTimeout(() => { try { learnAsync(scene).catch(() => { }); } catch (e) { } }, 1500); }
     // THE SLOW ONE-OFF JOBS, DONE WHILE NOBODY IS DRIVING. The highway guard rails, the stop signs and the
     // tunnels each used to build themselves whole on the first frame of play that asked for them, and each one
     // cost between a tenth and a sixth of a second in that single frame. Here they are built on the title
@@ -24851,8 +25260,14 @@ function walkInTick(dt) {
   const yaw = P.yaw || 0;
   if (fx * -Math.sin(yaw) + fz * -Math.cos(yaw) < 0.5) return;   // only walking toward the door, not past it
   const h = P.p.h;
-  if (WINDOW_SHOPS.has(h.type)) return;   // bought at the window, not walked into
-  if (!mayEnter(h)) return;   // a locked home: ACTION at the door says whose it is, or offers it for sale
+  // a spaza is bought at its window: walking up to it opens the counter
+  if (WINDOW_SHOPS.has(h.type)) { WALKIN.cool = 4; if (typeof windowBuy === "function") windowBuy(); return; }
+  // a locked home: walking up to it says so (or that it's for sale), the same as ACTION at the door
+  if (!mayEnter(h)) { WALKIN.cool = 5;
+    const S2 = typeof GILL_HOME_SALE === "function" ? GILL_HOME_SALE(h) : null;
+    if (S2 && S2.forSale) { INSIDE.offer = h; INSIDE.offerT = performance.now(); pushMsg("note", `For sale: ${h.address}, ${money(S2.price)}. Press ACTION to buy it. (All homes for sale: phone, Home.)`, 6); }
+    else { popText("LOCKED"); pushMsg("note", "Someone's home. Only the owner and the friends they let in can go in.", 4); }
+    return; }
   WALKIN.cool = 2; walkFade(() => beamIn(h, P.side));
 }
 { const _tt = townTick; townTick = function (dt) { _tt(dt); try { walkInTick(dt); } catch (e) { } try { nightWindowsTick(); } catch (e) { } }; }
