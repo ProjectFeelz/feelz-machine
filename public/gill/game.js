@@ -7483,6 +7483,29 @@ function updateInside() {
   if (now) popText("INSIDE");
   if (typeof warpFx === "function" && koda) warpFx(koda.pos.x, koda.pos.y, koda.pos.z);
 }
+// SMALL THINGS FAR AWAY ARE NOT DRAWN. A fruit stand, a planter, a trolley, a goal post or an animal is a detailed
+// model (up to a hundred thousand triangles), and the fog reaches nearly 800 m, so a few hundred of them were being
+// drawn as specks across town every frame. Each one is drawn out to a distance that grows with its size (a 2 m
+// stand to 150 m, a 6 m one to 360 m), where it is a few pixels tall anyway. Buildings, the ground, Koda and the sky
+// are not touched. Anything hidden here is shown again the moment you are close enough.
+const SMALL_CULL = { list: [], seen: new WeakSet(), n: -1, t: 0, R0: phone ? 100 : 150, K: phone ? 40 : 60, MAX: 8 };
+function smallCull(cx, cz, now) {
+  const S = SMALL_CULL;
+  if (S.n !== scene.children.length || now - S.t > 3000 || S.more) { S.n = scene.children.length; S.t = now; S.more = false; let k = 0;
+    for (const o of scene.children) { if (S.seen.has(o)) continue; if (++k > 250) { S.more = true; break; } S.seen.add(o);   // a few hundred new things a pass, never a long frame
+      if (o === (koda && koda.root) || o.isInstancedMesh || o.isLight || o.isCamera || o.frustumCulled === false) continue;
+      let noFog = false, meshes = 0; o.traverse(c => { if (c.isMesh || c.isPoints || c.isLine) { meshes++; for (const m of [].concat(c.material)) if (m && m.fog === false) noFog = true; } });
+      if (!meshes || noFog) continue;
+      const b = new THREE.Box3().setFromObject(o); if (b.isEmpty()) continue;
+      const sz = b.getSize(new THREE.Vector3()), size = Math.max(sz.x, sz.y, sz.z); if (!(size < S.MAX)) continue;
+      const c = b.getCenter(new THREE.Vector3());
+      S.list.push({ o, ox: c.x - o.position.x, oz: c.z - o.position.z, r2: Math.max(S.R0, size * S.K) ** 2 }); } }
+  for (let i = S.list.length - 1; i >= 0; i--) { const e = S.list[i], o = e.o;
+    if (!o.parent) { S.list.splice(i, 1); continue; }
+    const far = (o.position.x + e.ox - cx) ** 2 + (o.position.z + e.oz - cz) ** 2 > e.r2;
+    if (far) { if (o.visible) { o.visible = false; o.userData._sc = true; } }
+    else if (o.userData._sc) { o.visible = true; o.userData._sc = false; } }
+}
 function tick(dt, now) {
   lifeTick(dt);
   updateInside();
@@ -7491,6 +7514,7 @@ function tick(dt, now) {
     tick.cullT = now;
     const cx = camera.position.x, cz = camera.position.z, r = (scene.fog ? scene.fog.far : 110) + (phone ? 15 : 40);
     for (const m of FAR_CULL) m.visible = (m.position.x - cx) ** 2 + (m.position.z - cz) ** 2 < r * r;
+    smallCull(cx, cz, now);
   }
   if (hitStop > 0) { hitStop -= dt; updateSparks(dt); updateCamera(dt); return; }
   mission.t += dt;
@@ -17386,10 +17410,29 @@ function intPads(h) {
       if (fl.length) { good = fl; all.length = 0; all.push(...fl); }
       else { m.rotation.y -= Math.PI; m.position.x = px; m.position.z = pz; m.updateMatrixWorld(true); b.cells = cells; }
     }
+    // a building put down inside another one (its door mat lands in the other's walls, and turning it round doesn't
+    // help): it is taken away, so the town has no building in a building and no door you can't get to
+    if (!good.length && !h.keep && !(typeof ownsHouse === "function" && ownsHouse(h.id)) && inBox(P.front.x - 0.2, P.front.z - 0.2, P.front.x + 0.2, P.front.z + 0.2).some(k => k !== b && !k.walk && (k.building || k.ggId) && P.front.x > k.minX && P.front.x < k.maxX && P.front.z > k.minZ && P.front.z < k.maxZ)) {
+      h.gone = true; ggUnmake(h); return null; }
     const keep = good.length ? good : all.slice(0, 1);
     P.front = { x: keep[0].x, z: keep[0].z }; P.yaw = keep[0].yaw; P.more = keep.slice(1); }
   carveDoors(b, [{ x: P.front.x, z: P.front.z, yaw: P.yaw }, ...(P.more || []).map(q => ({ x: q.x, z: q.z, yaw: q.yaw ?? P.yaw }))]);
+  if (!b.propsCleared) { b.propsCleared = true; doorwayProps([{ x: P.front.x, z: P.front.z, yaw: P.yaw }, ...(P.more || []).map(q => ({ x: q.x, z: q.z, yaw: q.yaw ?? P.yaw }))]); }
   return P;
+}
+// Street furniture (a drum, a bench, a jungle gym, a stall) standing on a door mat or in the 3 m in front of it is
+// moved out of the way: taken away, so every door has a clear walk up to it. Road furniture stays.
+function doorwayProps(mats) {
+  const ROADWARE = /barrier|jersey|bollard|cone|trafficlight|roadsign|stopsign|streetlight|streetlamp|signpost|busstop|parking/;
+  for (const q of mats) { const ox = Math.sin(q.yaw), oz = Math.cos(q.yaw);
+    for (let s = -0.6; s <= 3.01; s += 0.3) { const x = q.x + ox * s, z = q.z + oz * s;
+      for (const k of inBox(x - 0.8, z - 0.8, x + 0.8, z + 0.8)) {
+        if (!k.prop || k.building || k.ggId || ROADWARE.test(k.prop)) continue;
+        if (k.walk && k.top <= terrainAt(x, z) + STEP_UP) continue;   // something low you just step onto (a heap you would have to climb goes)
+        if (x < k.minX - 0.6 || x > k.maxX + 0.6 || z < k.minZ - 0.6 || z > k.maxZ + 0.6) continue;
+        if (k.mesh && k.mesh.parent) k.mesh.parent.remove(k.mesh);
+        const i = blockers.indexOf(k); if (i >= 0) { blockers.splice(i, 1); if (typeof navMark === "function") navMark(k); }
+        if (typeof STREET_PROPS !== "undefined") { const sp = STREET_PROPS.find(p => p && p.blk === k); if (sp) { if (sp.m && sp.m.parent) sp.m.parent.remove(sp.m); sp.gone = true; } } } } }
 }
 function intPadsRaw(h) {
   const b = h.made; if (!b) return null;
@@ -19591,11 +19634,14 @@ function cityReveal(batch) {
   if (!fresh.length || !renderer.compileAsync) { prep(); show(); return; }
   let done = false; const go = () => { if (done) return; done = true; prep(); show(); };
   setTimeout(go, 2500);
-  try { renderer.compileAsync(scene, camera).then(() => { if (!fade || done) return go();
+  // only the street's own buildings are learned (lit as the city is), not the whole scene again, and in the
+  // background on every device, so a street arriving never stops the frame
+  const own = new THREE.Object3D(); own.children = batch.ready.filter(h => h.made && h.made.mesh).map(h => h.made.mesh);
+  const learn = () => renderer.compileAsync(own, camera, scene);
+  try { learn().then(() => { if (!fade || done) return go();
       prep(); if (done) return;
-      // the see-through form too, before it is shown: on a computer straight away, on a phone in the background
-      if (!phone) { done = true; try { renderer.compile(scene, camera); } catch (e) { } show(); }
-      else { const fin = () => { if (done) return; done = true; show(); }; try { renderer.compileAsync(scene, camera).then(fin, fin); } catch (e) { fin(); } } }, go); } catch (e) { go(); }
+      // the see-through form too, before it is shown
+      const fin = () => { if (done) return; done = true; show(); }; try { learn().then(fin, fin); } catch (e) { fin(); } }, go); } catch (e) { go(); }
 }
 // ANYTHING NEW, LEARNED BEFORE IT IS DRAWN. A street warms itself up as it arrives, but a car, a person, the
 // weather or the inside of a room can still bring a material the graphics card has never seen, and the first
@@ -19650,7 +19696,9 @@ ggStreamTick = function (dt) {
   // that from you in every direction go back to pictures, so turning round never shows a street being taken down
   // (a phone, which can't draw a whole radius of real buildings, keeps the old way: the ones behind you go back to their
   // pictures once they're well behind, so it draws a third less and runs cool; the pictures still stand there)
-  for (const h of GG_HOUSES) if (h.made && !h.batch && (phone ? cityReach(h, p) > GG_R + 60 && Math.hypot(h.x - koda.pos.x, h.z - koda.pos.z) > GG_R * 0.8 : Math.hypot(h.x - koda.pos.x, h.z - koda.pos.z) > GG_R + 60)) ggUnmake(h);
+  // either way, nothing the next look ahead would put straight back up is taken down (that would build and drop the
+  // same street over and over)
+  for (const h of GG_HOUSES) if (h.made && !h.batch && cityReach(h, p) > makeR + 40 && (phone ? cityReach(h, p) > GG_R + 60 && Math.hypot(h.x - koda.pos.x, h.z - koda.pos.z) > GG_R * 0.8 : Math.hypot(h.x - koda.pos.x, h.z - koda.pos.z) > GG_R + 60)) ggUnmake(h);
   if (!phone) { let swaps = 0; for (const h of GG_HOUSES) { if (swaps >= 2) break; if (!h.made || h.busy || h.batch || h.type === "trafficlight" || !CK_HI_SET.has((GG_MODEL[h.type] || [])[0])) continue;
     const want = h.hi ? ggWantHi(h, 30) : ggWantHi(h); if (want !== !!h.hi) { swaps++; ggSwap(h, want); } } }
   if (ggQueue > 0) return;
@@ -20381,6 +20429,7 @@ function opensWith(q) { const i = S.missions.findIndex((m, k) => (m.quadrants ||
 const roamLimited = () => mission && mission.def.free && !adminNow() && !(typeof myWorld !== "undefined" && myWorld) && !(typeof coop !== "undefined" && coop.ch);
 function accessTick(dt) {
   if (!koda || state !== "play" || !roamLimited()) { ACCESS.last = null; ACCESS.startIn = null; return; }
+  if (typeof INSIDE !== "undefined" && INSIDE.in) return;   // inside a building: you came in by its door, so the whole room is yours to walk
   ACCESS.warnT -= dt;
   const q = placeAt(koda.pos.x, koda.pos.z);
   if (!ACCESS.last && q) ACCESS.startIn = q.id;   // he starts out in this place (the spawn, or where he was): it stays open while he's in it
@@ -23079,21 +23128,49 @@ function cornersBuild() {
     const turns = legs.length >= 3 || Math.abs(Math.cos(legs[0].a - legs[1].a)) < 0.85;   // a junction, or any bend you'd see
     if (!turns) continue;
     CORNER.nodes.push({ x: n.x, z: n.z, legs, r: Math.max(...legs.map(l => l.w)) / 2 + CORNER.R + 2 });
-    for (let i = 0; i < legs.length; i++) {
-      const A = legs[i], B = legs[(i + 1) % legs.length];
-      // the biggest curve that fits: wide for a gentle bend, tighter where the roads meet at a sharp angle or are short
-      let gp = B.a - A.a; if (gp <= 0) gp += Math.PI * 2;
-      const Rs = [CORNER.R, CORNER.R * 0.6, CORNER.R * 0.35, CORNER.R * 0.2];
-      const Rk = Rs.find(R => cornerFillet(A, B, n, R, 0) && cornerFillet(A, B, n, R, 0.6)); if (!Rk) continue;
-      for (const [key, out, y] of [["kerb", 0.6, 0.03], ["road", 0, 0.05]]) {
-        const f = cornerFillet(A, B, n, Rk, out); if (!f) continue;
-        const Q = parts[key], base = Q.pos.length / 3;
-        Q.pos.push(f.P[0], terrainAt(f.P[0], f.P[1]) + y, f.P[1]); Q.uv.push(f.P[0] / 8, f.P[1] / 8);
-        for (const [x, z] of f.arc) { Q.pos.push(x, terrainAt(x, z) + y, z); Q.uv.push(x / 8, z / 8); }
-        for (let k = 0; k < f.arc.length - 1; k++) Q.idx.push(base, base + 1 + k, base + 2 + k);
-      }
+    cornerRound(n, legs, parts);
+  }
+  // A SIDE STREET THAT STOPS SHORT OF THE ROAD IT MEETS. Some streets end a few metres into the road they join, not
+  // on its centre line, so no junction was ever made there and both its corners were left square. Each such end is
+  // met with the road it runs into: the corners are rounded as at any T.
+  for (const n of NETo.nodes) { if (n.ends.length !== 1) continue;
+    const own = cornerLegs(n); if (own.length !== 1) continue; const S = own[0];
+    let best = null;
+    for (const r of WD.roads) { if (r === S.e.road || r.cls === "driveway" || r.cls === "gravel" || (r.level || "ground") !== "ground" || r.points.length < 2) continue;
+      const P = r.points; let run = 0; const segs = []; for (let k = 1; k < P.length; k++) { const l = Math.hypot(P[k][0] - P[k - 1][0], P[k][1] - P[k - 1][1]); segs.push([run, l]); run += l; }
+      for (let k = 1; k < P.length; k++) { const [ax, az] = P[k - 1], [bx, bz] = P[k], vx = bx - ax, vz = bz - az, L = Math.hypot(vx, vz); if (L < 1) continue;
+        const t = ((n.x - ax) * vx + (n.z - az) * vz) / (L * L); if (t < 0 || t > 1) continue;
+        const qx = ax + vx * t, qz = az + vz * t, d = Math.hypot(n.x - qx, n.z - qz), w = r.width || 7; if (d < 0.5 || d > w / 2 + 1.5) continue;
+        const along = segs[k - 1][0] + L * t; if (along < 8 || run - along < 8) continue;   // near that road's own end: a junction of its own
+        if (!best || d < best.d) best = { d, qx, qz, ux: vx / L, uz: vz / L, w, fwd: run - along, back: along }; } }
+    if (!best) continue;
+    // the side street's own way out runs on from the road's centre line
+    const sx = S.x - best.qx, sz = S.z - best.qz, sl = Math.hypot(sx, sz) || 1;
+    const legs = [{ x: best.qx, z: best.qz, dx: S.dx, dz: S.dz, w: S.w, len: S.len + sl, a: Math.atan2(S.dz, S.dx) },
+      { x: best.qx, z: best.qz, dx: best.ux, dz: best.uz, w: best.w, len: best.fwd, a: Math.atan2(best.uz, best.ux) },
+      { x: best.qx, z: best.qz, dx: -best.ux, dz: -best.uz, w: best.w, len: best.back, a: Math.atan2(-best.uz, -best.ux) }].sort((p, q) => p.a - q.a);
+    if (Math.abs(S.dx * best.ux + S.dz * best.uz) > 0.9) continue;   // running along it, not into it
+    cornerRound({ x: best.qx, z: best.qz }, legs, parts); }
+  cornersBuildTail(NETo, G, parts);
+}
+// the rounded corners of one junction, tar and kerb, between each pair of neighbouring ways out
+function cornerRound(n, legs, parts) {
+  for (let i = 0; i < legs.length; i++) {
+    const A = legs[i], B = legs[(i + 1) % legs.length];
+    // the biggest curve that fits: wide for a gentle bend, tighter where the roads meet at a sharp angle or are short
+    let gp = B.a - A.a; if (gp <= 0) gp += Math.PI * 2;
+    const Rs = [CORNER.R, CORNER.R * 0.6, CORNER.R * 0.35, CORNER.R * 0.2];
+    const Rk = Rs.find(R => cornerFillet(A, B, n, R, 0) && cornerFillet(A, B, n, R, 0.6)); if (!Rk) continue;
+    for (const [key, out, y] of [["kerb", 0.6, 0.03], ["road", 0, 0.05]]) {
+      const f = cornerFillet(A, B, n, Rk, out); if (!f) continue;
+      const Q = parts[key], base = Q.pos.length / 3;
+      Q.pos.push(f.P[0], terrainAt(f.P[0], f.P[1]) + y, f.P[1]); Q.uv.push(f.P[0] / 8, f.P[1] / 8);
+      for (const [x, z] of f.arc) { Q.pos.push(x, terrainAt(x, z) + y, z); Q.uv.push(x / 8, z / 8); }
+      for (let k = 0; k < f.arc.length - 1; k++) Q.idx.push(base, base + 1 + k, base + 2 + k);
     }
   }
+}
+function cornersBuildTail(NETo, G, parts) {
   try { dashesBuild(NETo, G); } catch (e) { console.warn("centre lines", e); }
   try { gapFill(parts, G); } catch (e) { console.warn("road gaps", e); }
   for (const [key, mat] of [["kerb", G.kerbMat], ["road", G.roadMat]]) {

@@ -10,6 +10,8 @@
   <title>G.I.L.L.</title>
   <meta name="description" content="Koda goes after Zora across a city that plays Big Feelz' Good Intentions Last Longest. A Feelz Machine game.">
   <link rel="stylesheet" href="style.css?v=85">
+  <!-- phones held upright: the game is drawn sideways, so it always plays in landscape -->
+  <script src="turn.js?v=2"></script>
 </head>
 <body>
   <div id="stage"></div>
@@ -244,7 +246,6 @@
     </div>
   </div>
 
-  <div class="turn" id="turn" aria-live="polite"><div class="turn-phone" aria-hidden="true"></div><p>G.I.L.L. plays sideways.</p><button class="primary" id="turnBtn">Play sideways</button><small>Or turn your phone round.</small></div>
   <script src="../run/vendor/supabase-2.45.4/supabase.js"></script>
   <script src="world.js"></script>
   <script src="real.js"></script>
@@ -254,6 +255,6 @@
     if (!/[?&]world=classic/.test(location.search)) document.write('<script src="world/build_world.js?v=15"><\/script><script src="world/live.js?v=15"><\/script><script src="world/gauteng.js?v=3"><\/script>');
   </script>
   <script src="story.js"></script>
-  <script type="module" src="game.js?v=124"></script>
+  <script type="module" src="game.js?v=126"></script>
 </body>
 </html>
