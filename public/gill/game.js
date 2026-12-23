@@ -383,7 +383,9 @@ function missionSpot(q) {
   const cx = q.x0 + q.w / 2, cz = q.z0 + q.d / 2;
   if (!missionSpot.hg) { missionSpot.hg = new Map(); for (const h of GG_HOUSES) { if (h.gone || !GG_MODEL[h.type] || h.type === "trafficlight") continue; const k = Math.floor(h.x / 40) + "," + Math.floor(h.z / 40); const l = missionSpot.hg.get(k); if (l) l.push(h); else missionSpot.hg.set(k, [h]); } }
   const house = (x, z, pad) => { const i = Math.floor(x / 40), j = Math.floor(z / 40); for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) for (const h of missionSpot.hg.get(a + "," + b) || []) { const f = ggFoot(GG_MODEL[h.type][2], h) / 2 + pad; if (Math.abs(h.x - x) < f && Math.abs(h.z - z) < f) return true; } return false; };
-  const ok = (px, pz) => !onRoad(px, pz, 1) && !house(px, pz, 1.5) && ridgeAt(px, pz) <= 0.5 && !onRiver(px, pz, 1);
+  // anything solid that stands taller than a kerb (walls, fences, sheds, props) keeps the spot off it too
+  const solid = (px, pz) => nearBlocks(px, pz, 1.2).some(b => !b.ramp && (b.top - (b.base || 0)) > 0.6 && px > b.minX - 1 && px < b.maxX + 1 && pz > b.minZ - 1 && pz < b.maxZ + 1 && (!b.cells || inCells(b.cells, px, pz, 1)));
+  const ok = (px, pz) => !onRoad(px, pz, 1) && !house(px, pz, 1.5) && ridgeAt(px, pz) <= 0.5 && !onRiver(px, pz, 1) && !solid(px, pz);
   const clear = (x, z, R) => { if (x < 30 || z < 30 || x > WORLD_W - 30 || z > WORLD_H - 30 || !ok(x, z)) return false;
     for (let a = 0; a < 12; a++) if (!ok(x + Math.cos(a / 12 * 6.283) * R, z + Math.sin(a / 12 * 6.283) * R) || !ok(x + Math.cos(a / 12 * 6.283) * R / 2, z + Math.sin(a / 12 * 6.283) * R / 2)) return false;
     return true; };
@@ -2787,6 +2789,7 @@ const onBridge = (x, z) => WD.bridges.some(([x0, z0, x1, z1]) => x > x0 && x < x
 // Too steep to walk up: more than about 40 degrees.
 const tooSteep = (ax, az, bx, bz) => { const d = Math.hypot(bx - ax, bz - az); return d > 1e-4 && (terrainAt(bx, bz) - terrainAt(ax, az)) / d > 0.85; };
 function moveWithCollision(pos, dx, dz, r, isKoda = false) {
+  if (!Number.isFinite(dx) || !Number.isFinite(dz) || !Number.isFinite(pos.x) || !Number.isFinite(pos.z)) return;   // a broken step is no step
   // Already up on a hill somehow: every step that leads down off it is allowed.
   // Already inside something (a pole, a wall's corner, a trunk: a bump at speed can end there): any step that takes
   // you further out of it is allowed, so you never stick fast.
@@ -3452,7 +3455,10 @@ class Actor {
     restoreRest(this.model);
     this.mixer.update(dt);
     const name = this.current ? this.current.getClip().name : "";
-    if (this.native) { if (this.armIn) armsIn(this.model, this.armIn); if (this.reach > 0.01 && !this.seated) armsReach(this.model, this.reach); }   // rigged and animated in Mixamo: only the arm width is tuned
+    if (this.native) { if (this.armIn) armsIn(this.model, this.armIn); if (this.reach > 0.01 && !this.seated) armsReach(this.model, this.reach);
+      // a body wearing another body's moves (guards' moves on bulky armour, Koda's on the city's people): the arms
+      // are kept out of the chest and belly, except mid-strike where they're meant to cross
+      if (this.borrowed && !window.GILL_RAW && !/^(punch|combo|kick|takedown|hit|hit_body|ko|flykick|jump|spinkick|pickup|push|interact|drive|sit|swim|tread|dance)$/.test(name)) armClear(this.model, /^crouch/.test(name)); }
     else if (!window.GILL_RAW) {
       if (/^(run|sprint)$/.test(name)) armSwing(this.model, ARM_SWING);
       if (!/^(punch|kick|takedown|hit|ko|alert|flykick|jump|spinkick)$/.test(name)) armClear(this.model, /^crouch/.test(name));
@@ -3627,6 +3633,7 @@ async function makeActor(file, metres) {
   } catch (e) { console.warn("ual", file, e); }
   const a = new Actor(g, metres);
   a.native = !!own || !!from;
+  a.borrowed = !own || !/koda\.glb$/.test(file);   // moves made for another body, or a body other than Koda's
   return a;
 }
 const forward = a => new THREE.Vector2(Math.sin(a.yaw), Math.cos(a.yaw));
@@ -3977,7 +3984,10 @@ function setObjective(text) {
   el.textContent = text;
   pushMsg("task", text, 8);
 }
-function drawHearts() { $("hearts").textContent = "♥".repeat(Math.max(0, health)) + "♡".repeat(Math.max(0, 5 - health)); }
+function drawHearts() {
+  const h = Math.max(0, Math.round(health * 2) / 2), full = Math.floor(h), half = h - full >= 0.5 ? 1 : 0;
+  $("hearts").innerHTML = "♥".repeat(full) + (half ? '<span style="opacity:.45">♥</span>' : "") + "♡".repeat(Math.max(0, 5 - full - half));
+}
 function drawMixer() {
   const el = $("mixer");
   if (!mission) { el.innerHTML = ""; return; }
@@ -4516,7 +4526,7 @@ function spawnGuards(qd, count, { radius = [8, 16], kinds, hidden = false, alert
     made.push(makeActor(kind + ".glb", ENEMIES[kind]).then(a => {
       if (mission !== m) return null;
       a.pos.copy(route[0]); scene.add(a.root); a.play("walk");
-      const e = { a, qd, route, leg: 1, state: "patrol", meter: 0, hp: kind === "gilded" ? 12 : 8, hidden,
+      const e = { a, qd, route, leg: 1, state: "patrol", meter: 0, hp: kind === "gilded" ? 9 : 6, hidden,
         cool: 0.5, hitT: 0, lastSeen: new THREE.Vector3(), searchT: 0, speed: 2 + r() * 0.5, kind, shiftT: 0 };
       enemies.push(e);
       if (alert) { e.lastSeen.copy(koda.pos); alertEnemy(e); e.searchT = 99; }
@@ -6046,7 +6056,7 @@ function keepApart() {
   const p = koda.pos;
   const push = (o, min, share) => {
     const dx = p.x - o.x, dz = p.z - o.z, d = Math.hypot(dx, dz);
-    if (d >= min || Math.abs(p.y - o.y) > 1.4) return;
+    if (!Number.isFinite(d) || d >= min || Math.abs(p.y - o.y) > 1.4) return;
     const nx = d > 1e-3 ? dx / d : Math.sin(koda.yaw + Math.PI / 2), nz = d > 1e-3 ? dz / d : Math.cos(koda.yaw + Math.PI / 2);
     const gap = min - d;
     if (share < 1) moveWithCollision(p, nx * gap * (1 - share), nz * gap * (1 - share), 0.45, true);
@@ -6264,7 +6274,7 @@ function hurtKoda(n, fromX, fromZ) {
   if (invuln > 0 || state !== "play" || air) return;
   if (creative() && mission && mission.def.free) return;
   if (koda.riding) dismount(true);   // knocked out of the saddle
-  health -= n; invuln = 1.0; drawHearts();
+  health -= n; invuln = 1.0; HEAL.t = 0; drawHearts();
   mission.stats.hurt += n;
   sfxHit(true);
   const dx = koda.pos.x - fromX, dz = koda.pos.z - fromZ, d = Math.hypot(dx, dz) || 1;
@@ -6274,6 +6284,14 @@ function hurtKoda(n, fromX, fromZ) {
   sideFlash(fromX, fromZ);
   koda.play("hurt", { once: true, speed: koda.native ? 1.6 : 1 }); attackLock = 0.3;
   if (health <= 0) respawn();
+}
+// out of a fight for a few seconds, Koda gets his breath back: half a heart every few seconds, up to full
+const HEAL = { t: 0, acc: 0 };
+function healTick(dt) {
+  if (state !== "play" || health >= 5 || health <= 0) return;
+  HEAL.t += dt; if (HEAL.t < 6) return;
+  HEAL.acc += dt; if (HEAL.acc < 3) return;
+  HEAL.acc = 0; health = Math.min(5, health + 0.5); drawHearts();
 }
 function respawn() {
   const qd = mission.quads.find(q => !q.done) || mission.quads[0] || { q: S.quadrants[0] };
@@ -6442,7 +6460,7 @@ function updateEnemies(dt) {
       if (e.state !== "alert") return;
       const ddx = koda.pos.x - a.pos.x, ddz = koda.pos.z - a.pos.z, dd = Math.hypot(ddx, ddz);
       const ef = forward(a);
-      if (dd < 1.6 && kUp() < 0.6 && (ddx * ef.x + ddz * ef.y) / (dd || 1) > 0.5) hurtKoda(1, a.pos.x, a.pos.z);
+      if (dd < 1.6 && kUp() < 0.6 && (ddx * ef.x + ddz * ef.y) / (dd || 1) > 0.5) hurtKoda(e.kind === "gilded" ? 1 : 0.5, a.pos.x, a.pos.z);   // a guard's hit costs half a heart, the Gilded's a whole one
     });
   }
   // Guards don't stand inside each other.
@@ -6731,6 +6749,9 @@ function steer(e, tx, tz, speed, dt, turn = 5) {
   if ((e.wpT = (e.wpT || 0) - dt) <= 0 || !e.wp || Math.hypot(e.wp.x - a.pos.x, e.wp.z - a.pos.z) < 0.5) {
     e.wp = e.roam && e.state === "patrol" ? { x: tx, z: tz } : pathNext(a.pos.x, a.pos.z, tx, tz); e.wpT = 0.5;   // a street patrol walks its pavement straight (game_patrol.js)
   }
+  if (!e.wp || !Number.isFinite(e.wp.x) || !Number.isFinite(e.wp.z)) e.wp = { x: tx, z: tz };
+  if (!Number.isFinite(a.pos.x) || !Number.isFinite(a.pos.z)) { const r0 = e.route && e.route[0]; if (r0) a.pos.set(r0.x, floorAt(r0.x, r0.z), r0.z); e.wp = null; return false; }
+  if (!Number.isFinite(tx) || !Number.isFinite(tz) || !Number.isFinite(speed) || !Number.isFinite(dt)) return false;
   const wx = e.wp.x - a.pos.x, wz = e.wp.z - a.pos.z, wd = Math.hypot(wx, wz) || 1;
   const ox = a.pos.x, oz = a.pos.z;
   moveWithCollision(a.pos, wx / wd * speed * dt, wz / wd * speed * dt, 0.45);
@@ -7577,6 +7598,9 @@ function tick(dt, now) {
   if (hitStop > 0) { hitStop -= dt; updateSparks(dt); updateCamera(dt); return; }
   mission.t += dt;
   runTimers(dt);
+  healTick(dt);
+  // never lost in the void: a position that isn't a number puts him back where he last stood
+  if (koda && !(Number.isFinite(koda.pos.x) && Number.isFinite(koda.pos.y) && Number.isFinite(koda.pos.z))) { if (typeof lastSafe !== "undefined" && Number.isFinite(lastSafe.x)) koda.pos.copy(lastSafe); else koda.pos.set(WORLD_W / 2, 0, WORLD_H / 2); air = null; }
   updateBeat();
   updateDayNight(dt);
   if (mission.def.theme) applyTheme(mission.def.theme, dt);
@@ -9362,7 +9386,7 @@ function makeRider(kind, x, z, route, extra = {}) {
     const h = makeHorse(x, z, 0, { coat: HORSE_COATS[Math.floor(Math.random() * HORSE_COATS.length)], cloth: ENFORCER_CLOTH, owner: "enemy" });
     a.pos.set(x, floorAt(x, z), z); scene.add(a.root); seat(a, true); a.play("fight_idle");
     h.rider = a;
-    const e = Object.assign({ a, qd: null, route, leg: 1, state: "patrol", meter: 0, hp: kind === "gilded" ? 12 : 8, hidden: false, cool: 0.5, hitT: 0, lastSeen: new THREE.Vector3(), searchT: 0, speed: 2.1, kind, shiftT: 0, horse: h }, extra);
+    const e = Object.assign({ a, qd: null, route, leg: 1, state: "patrol", meter: 0, hp: kind === "gilded" ? 9 : 6, hidden: false, cool: 0.5, hitT: 0, lastSeen: new THREE.Vector3(), searchT: 0, speed: 2.1, kind, shiftT: 0, horse: h }, extra);
     enemies.push(e);
     return e;
   });
@@ -10098,7 +10122,7 @@ function wakePlacedEnforcers() {
     makeActor(kind + ".glb", ENEMIES[kind] || 1.9).then(a => {
       if (!a || !(mission && mission.def.free)) return;
       a.pos.set(r.x, floorAt(r.x, r.z), r.z); scene.add(a.root); a.play("walk");
-      enemies.push({ a, qd: null, route, leg: 1, state: "patrol", meter: 0, hp: r.model === "gilded" ? 12 : 8, hidden: false, cool: 0.5, hitT: 0, lastSeen: new THREE.Vector3(), searchT: 0, speed: 2.2, kind: r.model, shiftT: 0, placed: m });
+      enemies.push({ a, qd: null, route, leg: 1, state: "patrol", meter: 0, hp: r.model === "gilded" ? 9 : 6, hidden: false, cool: 0.5, hitT: 0, lastSeen: new THREE.Vector3(), searchT: 0, speed: 2.2, kind: r.model, shiftT: 0, placed: m });
     }).catch(() => null);
   }
 }
