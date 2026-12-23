@@ -340,7 +340,7 @@
     .playhead {
       position: absolute; top: 0; bottom: 0; left: var(--head-w);
       width: 2px; background: var(--fm-lime); box-shadow: 0 0 8px var(--fm-lime);
-      z-index: 18; pointer-events: none;
+      z-index: 18; pointer-events: none; will-change: transform;
     }
     .playhead::before {
       content: ''; position: absolute; top: 0; left: -5px;
@@ -656,7 +656,7 @@
     .save-state.dirty { color: var(--trk-amber); }
     .save-state.ok { color: var(--fm-lime); }
     .master-meter { width: 46px; height: 8px; border-radius: 99px; background: var(--bg-input); border: 1px solid var(--border); overflow: hidden; }
-    .master-meter > div { height: 100%; width: 0%; background: linear-gradient(90deg, var(--fm-lime) 70%, var(--trk-amber) 88%, var(--rec-red)); transition: width 0.06s linear; }
+    .master-meter > div { height: 100%; width: 100%; background: linear-gradient(90deg, var(--fm-lime) 70%, var(--trk-amber) 88%, var(--rec-red)); transform: scaleX(0); transform-origin: left center; will-change: transform; }
 
     .menu-wrap { position: relative; }
     .drop-menu { position: absolute; top: calc(100% + 6px); right: 0; min-width: 220px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-lg); padding: 5px; display: none; flex-direction: column; z-index: 80; }
@@ -1222,7 +1222,7 @@
     .mx2-meters { display: flex; gap: 2px; }
     .mx2-m { position: relative; width: 6px; border-radius: 2px; background: #050506; box-shadow: var(--well); overflow: hidden; }
     .mx2-m { background: linear-gradient(0deg, var(--fm-lime) 0%, var(--fm-lime) 68%, #FACC15 84%, #EF4444 97%); }
-    .mx2-m i { position: absolute; left: 0; right: 0; top: 0; height: 100%; background: #050506; }
+    .mx2-m i { position: absolute; left: 0; right: 0; top: 0; height: 100%; background: #050506; transform-origin: top center; }
     .mx2-m b { position: absolute; left: 0; right: 0; height: 2px; bottom: 0; background: #F1F5F9; }
     .mx2-db { font-family: var(--font-mono); font-size: 9px; color: var(--text-muted); text-align: center; }
     .mixer-side { width: 132px; flex-shrink: 0; border-left: 1px solid var(--border); padding: 10px; display: flex; flex-direction: column; gap: 8px; align-items: center; background: linear-gradient(180deg, color-mix(in srgb, var(--trk-color) 8%, transparent), transparent 40%); }
@@ -1232,7 +1232,7 @@
     .ms-bar { position: relative; flex: 1; width: 22px; border-radius: 4px; background: repeating-linear-gradient(0deg, #050506 0 3px, #0c0c0f 3px 4px); box-shadow: var(--well); overflow: hidden; }
     .ms-bar { background: linear-gradient(0deg, var(--fm-lime) 0%, var(--fm-lime) 65%, #FACC15 82%, #EF4444 96%); }
     .ms-bar::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(0deg, transparent 0 3px, #050506 3px 4px); pointer-events: none; }
-    .ms-bar i { position: absolute; left: 0; right: 0; top: 0; height: 100%; background: #08080a; }
+    .ms-bar i { position: absolute; left: 0; right: 0; top: 0; height: 100%; background: #08080a; transform-origin: top center; }
     .ms-bar b { position: absolute; left: 0; right: 0; height: 2px; background: #F1F5F9; box-shadow: 0 0 6px #fff; }
     .ms-scale { display: flex; flex-direction: column; justify-content: space-between; font-family: var(--font-mono); font-size: 8px; color: var(--text-muted); padding-bottom: 14px; }
     .ms-read { text-align: center; } .ms-read b { display: block; font-family: var(--font-mono); font-size: 16px; color: var(--fm-lime); } .ms-read b.hot { color: #EF4444; } .ms-read span { font-size: 9px; color: var(--text-muted); }
@@ -2215,7 +2215,8 @@
     .ax-card .mini-btn[disabled] { opacity: .35; cursor: default; }
     .upd-btn { display: inline-flex; align-items: center; gap: 6px; }
     .upd-btn svg { transition: transform .6s; } .upd-btn.spin svg { transform: rotate(360deg); }
-    .upd-btn.new { border-color: var(--fm-lime); color: var(--fm-lime); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fm-lime) 18%, transparent); animation: tmPulse 1.8s ease-in-out infinite; }
+    .upd-btn.new { border-color: var(--fm-lime); color: var(--fm-lime); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fm-lime) 18%, transparent); position: relative; }
+    .upd-btn.new::after { content: ''; position: absolute; inset: -1px; border-radius: inherit; box-shadow: 0 0 0 4px rgba(0,229,255,.15); opacity: 0; animation: glowFade 1.8s ease-in-out infinite; pointer-events: none; will-change: opacity; }
     #teamBtn { margin-right: 6px; }
 
     /* ================= Phones: bigger, calmer, everything reachable ================= */
@@ -2279,7 +2280,10 @@
     }
     /* Sound delay: chip, card, and the new-device prompt */
     .lat-chip { height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: #141416; color: #d8d8d8; font: 700 12px/1 inherit; cursor: pointer; white-space: nowrap; }
-    .lat-chip.lat-need { border-color: #8AA82C; color: #c8e07a; animation: latPulse 2s ease-in-out infinite; }
+    .lat-chip.lat-need { border-color: #8AA82C; color: #c8e07a; position: relative; }
+    /* The glow fades in and out on its own layer, so the page does not repaint while it pulses */
+    .lat-chip.lat-need::after { content: ''; position: absolute; inset: -1px; border-radius: inherit; box-shadow: 0 0 0 4px rgba(138,168,44,0.18); opacity: 0; animation: glowFade 2s ease-in-out infinite; pointer-events: none; will-change: opacity; }
+    @keyframes glowFade { 50% { opacity: 1; } }
     .lat-chip.lat-bt { border-color: #FF9F0A; color: #FFC266; }
     @keyframes latPulse { 50% { box-shadow: 0 0 0 4px rgba(138,168,44,0.18); } }
     .lat-card { display: grid; grid-template-columns: 52px 1fr auto; grid-template-areas: "ico body num" "go go go"; gap: 10px 12px; align-items: center; padding: 14px; margin: 10px 0; border-radius: 14px; background: #111113; border: 1px solid #26262a; }

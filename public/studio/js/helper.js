@@ -1,7 +1,7 @@
 /* FM Studio Helper link. The helper is an optional Windows app that lists the
    plugins installed on this PC (VST3, VST2, CLAP) on 127.0.0.1:47800. FM Studio
    uses it to show what you have and to spot a plugin you just downloaded from
-   Plugin Gallery. It cannot load those plugins into FM Studio. */
+   Plugin Gallery. It also runs the VST3 ones on your tracks. */
 'use strict';
 
 const HELPER = { url: 'http://127.0.0.1:47800', up: false, list: [], ver: '', watch: null, dl: 'helper/FMStudioHelper.exe' };
@@ -11,7 +11,7 @@ async function helperGet(path) {
   finally { clearTimeout(t); }
 }
 async function helperProbe() {
-  try { const s = await helperGet('/status'); HELPER.up = s.app === 'fm-studio-helper'; HELPER.ver = s.version; HELPER.host = !!s.host; HELPER.folders = s.folders || []; if (HELPER.up) try { localStorage.setItem('fm-helper-on', '1'); } catch (e) {} }
+  try { const s = await helperGet('/status'); HELPER.up = s.app === 'fm-studio-helper'; HELPER.ver = s.version; HELPER.host = !!s.host; HELPER.folders = s.folders || []; if (HELPER.up) try { localStorage.setItem('fm-helper-on', '1'); if (s.launch) localStorage.setItem('fm-helper-launch', '1'); } catch (e) {} }
   catch (e) { HELPER.up = false; }
   return HELPER.up;
 }
@@ -33,11 +33,11 @@ async function openHelperPanel() {
   if (!list) {
     m.innerHTML = '<div class="modal hist-modal helper-modal" role="dialog" aria-label="FM Studio Helper">' + head +
       '<p>The FM Studio Helper is a small optional Windows app. While it runs, FM Studio can see the plugins installed on your PC and tell you when a plugin you downloaded from Plugin Gallery has landed.</p>' +
-      '<div class="helper-warn"><b>Please read before you download</b><span>The helper is not code signed, so Windows will warn you that it is from an unknown publisher. To run it, click <i>More info</i>, then <i>Run anyway</i>. It finds your plugins and runs the VST3 ones you add to a track. It never changes or uploads them, and it only talks to FM Studio on this computer.</span></div>' +
+      '<div class="helper-warn"><b>Please read before you download</b><span>The helper is not code signed yet. Chrome may say the file is not commonly downloaded: open your downloads and choose <i>Keep</i>. Windows may then say it is from an unknown publisher: click <i>More info</i>, then <i>Run anyway</i>. It finds your plugins and runs the VST3 ones you add to a track. It never changes or uploads them, and it only talks to FM Studio on this computer.</span></div>' +
       '<div class="helper-note">VST3 plugins play inside FM Studio while the helper is open. FM Studio\'s own effects and instruments work with or without it.</div>' +
-      '<div class="helper-acts"><a class="action-btn primary" href="' + HELPER.dl + '" download>Download the helper for Windows</a><button class="action-btn ghost" id="hpRetry">I started it, check again</button></div>' +
-      '<p class="fx-note">Keep its window open while you work. Close the window to stop it.</p></div>';
-    wire(); $('hpRetry').onclick = openHelperPanel; return;
+      '<div class="helper-acts">' + (helperCanLaunch() ? '<button class="action-btn primary" id="hpOpen">Open the helper</button>' : '') + '<a class="action-btn ' + (helperCanLaunch() ? 'ghost' : 'primary') + '" href="' + HELPER.dl + '" download>Download the helper for Windows</a><button class="action-btn ghost" id="hpRetry">I started it, check again</button></div>' +
+      '<p class="fx-note">Keep it open while you work; it can sit minimised. Tick Start with Windows in its window and it is always ready. Close the window to stop it.</p></div>';
+    wire(); $('hpRetry').onclick = openHelperPanel; if ($('hpOpen')) $('hpOpen').onclick = () => { helperLaunch(); setTimeout(openHelperPanel, 2500); }; return;
   }
   const by = { VST3: [], VST2: [], CLAP: [] }; list.forEach(p => (by[p.format] = by[p.format] || []).push(p));
   m.innerHTML = '<div class="modal hist-modal helper-modal" role="dialog" aria-label="Plugins on this PC">' + head +
@@ -50,9 +50,25 @@ async function openHelperPanel() {
   draw(''); $('hpSearch').oninput = e => draw(e.target.value);
 }
 
+/* Opening the helper: helper 2.1 and later adds an fmhelper:// link to Windows.
+   If this PC has run it before and it is not open, FM Studio opens it on your first
+   click (Chrome asks once; tick Always allow). */
+const helperCanLaunch = () => { try { return localStorage.getItem('fm-helper-launch') === '1'; } catch (e) { return false; } };
+function helperLaunch() {
+  const f = document.createElement('iframe'); f.style.display = 'none'; f.src = 'fmhelper://start';
+  document.body.appendChild(f); setTimeout(() => f.remove(), 3000);
+  let n = 0; const t = setInterval(async () => { n++; if (await helperProbe()) { clearInterval(t); helperScan(); showToast('FM Studio Helper is running'); } else if (n > 15) clearInterval(t); }, 1000);
+}
+function wireHelperLaunch() {
+  if (!helperCanLaunch()) return;
+  const once = async () => { document.removeEventListener('pointerdown', once, true); if (!(await helperProbe())) helperLaunch(); };
+  document.addEventListener('pointerdown', once, true);
+}
+
 /* Download watch: clicking Download in Plugin Gallery remembers the plugin. When
    you come back to FM Studio, the helper checks your folders for it. */
 function wireHelper() {
+  wireHelperLaunch();
   document.addEventListener('click', async ev => {
     const a = ev.target.closest('#galGrid a[target="_blank"]'); if (!a) return;
     const card = a.closest('.gal-card'), side = a.closest('.gd-side');

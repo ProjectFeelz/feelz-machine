@@ -623,16 +623,23 @@ function renderKnobs() {
 /* ============================================================
    TRANSPORT READOUTS
 ============================================================ */
+// Runs on every step while playing, so it touches as little of the page as it can:
+// the playhead moves by transform (no relayout), text only changes when it differs,
+// and only the pads that were lit get unlit.
+const PHUI = { lit: [], bar: '', time: '', headW: 0 };
 function updatePlayheadUI(follow) {
   const spb = stepsPerBar(), x = BAR_W * (state.bar + state.step / spb);
-  $('playhead').style.left = 'calc(var(--head-w) + ' + x + 'px)';
-  $('barReadout').textContent = 'Bar ' + (state.bar + 1) + ':' + (Math.floor(state.step / 4) + 1);
-  const tr = $('timeReadout'); if (tr) tr.textContent = fmtClock(secondsBetween(0, state.bar + state.step / spb));
+  const ph = $('playhead'); ph.style.left = ''; ph.style.transform = 'translateX(' + x + 'px)';
+  const barTxt = 'Bar ' + (state.bar + 1) + ':' + (Math.floor(state.step / 4) + 1);
+  if (barTxt !== PHUI.bar) { PHUI.bar = barTxt; $('barReadout').textContent = barTxt; }
+  const tr = $('timeReadout');
+  if (tr) { const t = fmtClock(secondsBetween(0, state.bar + state.step / spb)); if (t !== PHUI.time) { PHUI.time = t; tr.textContent = t; } }
   if (follow && state.mode === 'song') {
-    const sc = $('timelineScroll'), hw = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--head-w')) || 150, px = hw + x;
+    if (!PHUI.headW) PHUI.headW = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--head-w')) || 150;
+    const sc = $('timelineScroll'), hw = PHUI.headW, px = hw + x;
     if (px > sc.scrollLeft + sc.clientWidth - 60 || px < sc.scrollLeft + hw) sc.scrollLeft = Math.max(0, px - Math.min(300, sc.clientWidth * 0.4));
   }
-  document.querySelectorAll('.step-pad.playhead-col').forEach(p => p.classList.remove('playhead-col'));
+  const next = [];
   if (state.isPlaying) {
     const wide = state.wideRack && !isMobile() && project.patBars > 1;
     const first = wide ? Math.min(state.barPage, project.patBars - 2) : state.barPage;
@@ -642,11 +649,17 @@ function updatePlayheadUI(follow) {
       const pb = Math.floor(ps / spb), st = ps % spb;
       const col = pb === first ? st : (wide && pb === first + 1 ? spb + st : -1);
       if (col < 0) return;
-      const pad = row.querySelector('.step-pad[data-step="' + col + '"]'); if (pad) pad.classList.add('playhead-col');
+      const pad = row.querySelector('.step-pad[data-step="' + col + '"]'); if (pad) next.push(pad);
     });
   }
+  PHUI.lit.forEach(p => { if (!next.includes(p)) p.classList.remove('playhead-col'); });
+  next.forEach(p => { if (!p.classList.contains('playhead-col')) p.classList.add('playhead-col'); });
+  // Pads redrawn since the last step are new elements; clear any stray highlight once
+  if (!state.isPlaying) document.querySelectorAll('.step-pad.playhead-col').forEach(p => p.classList.remove('playhead-col'));
+  PHUI.lit = next;
   if (typeof drawRollPlayhead === 'function') drawRollPlayhead();
 }
+window.addEventListener('resize', () => { PHUI.headW = 0; });
 function syncPlayIcons() {
   const play = '<polygon points="6,4 20,12 6,20"/>', pause = '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>';
   const songOn = state.isPlaying && state.mode === 'song', patOn = state.isPlaying && state.mode === 'pattern';

@@ -4,7 +4,9 @@
    - Generated loop audio is kept for the last few loops only.
    - Portrait and landscape both get their own layout (see the CSS). */
 'use strict';
-const PERF = { lite: false, lastSound: 0, metersAlways: false };
+// lowCpu: four or fewer processor threads (an i3, a Celeron). Looks stay the same;
+// only the meters tick at 30 frames a second instead of 60.
+const PERF = { lite: false, lowCpu: (navigator.hardwareConcurrency || 8) <= 4, lastSound: 0, metersAlways: false };
 function wirePerformance() {
   const lowMem = navigator.deviceMemory && navigator.deviceMemory <= 4;
   PERF.lite = isMobile() || lowMem || matchMedia('(pointer: coarse)').matches;

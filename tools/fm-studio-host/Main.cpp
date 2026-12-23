@@ -6,7 +6,7 @@
 #include <map>
 #include <atomic>
 
-static const char* kVersion = "2.0.0";
+static const char* kVersion = "2.1.0";
 static const int kPort = 47800;
 
 //==============================================================================
@@ -191,7 +191,7 @@ public:
         if (path.startsWith ("/status"))
         {
             juce::DynamicObject::Ptr o = new juce::DynamicObject();
-            o->setProperty ("app", "fm-studio-helper"); o->setProperty ("version", kVersion); o->setProperty ("os", "windows"); o->setProperty ("host", true);
+            o->setProperty ("app", "fm-studio-helper"); o->setProperty ("version", kVersion); o->setProperty ("os", "windows"); o->setProperty ("host", true); o->setProperty ("launch", true);
             juce::Array<juce::var> f; for (auto& x : pluginFolders()) f.add (x.getFullPathName()); o->setProperty ("folders", f);
             sendHttp (200, "application/json", juce::JSON::toString (juce::var (o.get()), true), origin);
             return;
@@ -530,10 +530,58 @@ public:
 };
 
 //==============================================================================
+//==============================================================================
+// Windows hooks: an fmhelper:// link so FM Studio can open the helper, and an
+// optional entry that starts it with Windows. Both point at wherever this exe is
+// now, so moving the file keeps them working after one run.
+namespace WinHooks
+{
+    static juce::String exePath() { return juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName(); }
+    static const char* runKey = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\FMStudioHelper";
+    static bool startsWithWindows()
+    {
+       #if JUCE_WINDOWS
+        return juce::WindowsRegistry::valueExists (runKey);
+       #else
+        return false;
+       #endif
+    }
+    static void setStartWithWindows (bool on)
+    {
+       #if JUCE_WINDOWS
+        if (on) juce::WindowsRegistry::setValue (runKey, "\"" + exePath() + "\" --minimised");
+        else juce::WindowsRegistry::deleteValue (runKey);
+       #else
+        juce::ignoreUnused (on);
+       #endif
+    }
+    static void registerLink()
+    {
+       #if JUCE_WINDOWS
+        const juce::String base ("HKEY_CURRENT_USER\\Software\\Classes\\fmhelper\\");
+        juce::WindowsRegistry::setValue (base, "URL:FM Studio Helper");
+        juce::WindowsRegistry::setValue (base + "URL Protocol", "");
+        juce::WindowsRegistry::setValue (base + "DefaultIcon\\", "\"" + exePath() + "\",0");
+        juce::WindowsRegistry::setValue (base + "shell\\open\\command\\", "\"" + exePath() + "\" --minimised \"%1\"");
+        if (startsWithWindows()) setStartWithWindows (true);
+       #endif
+    }
+}
+
 class StatusComponent : public juce::Component, private juce::Timer
 {
 public:
-    StatusComponent (bool ok) : listening (ok) { setSize (520, 340); startTimerHz (2); }
+    StatusComponent (bool ok) : listening (ok)
+    {
+        boot.setButtonText ("Start with Windows (opens minimised)");
+        boot.setColour (juce::ToggleButton::textColourId, juce::Colours::white.withAlpha (0.85f));
+        boot.setColour (juce::ToggleButton::tickColourId, juce::Colour (0xff8aa82c));
+        boot.setToggleState (WinHooks::startsWithWindows(), juce::dontSendNotification);
+        boot.onClick = [this] { WinHooks::setStartWithWindows (boot.getToggleState()); Log::get().add (boot.getToggleState() ? "Starts with Windows" : "Does not start with Windows"); };
+        addAndMakeVisible (boot);
+        setSize (520, 360); startTimerHz (2);
+    }
+    void resized() override { boot.setBounds (16, getHeight() - 40, getWidth() - 32, 28); }
     void paint (juce::Graphics& g) override
     {
         g.fillAll (juce::Colour (0xff0e0e12));
@@ -549,22 +597,24 @@ public:
         g.setFont (juce::FontOptions (11.0f));
         auto lines = Log::get().snapshot();
         int y = 84;
-        for (int i = juce::jmax (0, lines.size() - 16); i < lines.size(); ++i) { g.drawText (lines[i], 20, y, getWidth() - 40, 15, juce::Justification::left); y += 15; }
+        for (int i = juce::jmax (0, lines.size() - 15); i < lines.size(); ++i) { g.drawText (lines[i], 20, y, getWidth() - 40, 15, juce::Justification::left); y += 15; }
     }
 private:
     void timerCallback() override { if (Log::get().version != seen) { seen = Log::get().version; repaint(); } }
     bool listening; int seen = -1;
+    juce::ToggleButton boot;
 };
 
 class MainWindow : public juce::DocumentWindow
 {
 public:
-    MainWindow (bool ok) : DocumentWindow ("FM Studio Helper", juce::Colour (0xff0e0e12), DocumentWindow::minimiseButton | DocumentWindow::closeButton)
+    MainWindow (bool ok, bool minimised) : DocumentWindow ("FM Studio Helper", juce::Colour (0xff0e0e12), DocumentWindow::minimiseButton | DocumentWindow::closeButton)
     {
         setUsingNativeTitleBar (true);
         setContentOwned (new StatusComponent (ok), true);
         centreWithSize (getWidth(), getHeight());
         setVisible (true);
+        if (minimised) setMinimised (true);
     }
     void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
 };
@@ -575,15 +625,18 @@ public:
     const juce::String getApplicationName() override { return "FM Studio Helper"; }
     const juce::String getApplicationVersion() override { return kVersion; }
     bool moreThanOneInstanceAllowed() override { return false; }
-    void initialise (const juce::String&) override
+    void initialise (const juce::String& cmd) override
     {
+        WinHooks::registerLink();
         server = std::make_unique<Server>();
         bool ok = server->start();
         Log::get().add (ok ? "Listening on 127.0.0.1:" + juce::String (kPort) : "Port " + juce::String (kPort) + " is busy");
-        window = std::make_unique<MainWindow> (ok);
+        window = std::make_unique<MainWindow> (ok, cmd.contains ("--minimised"));
     }
     void shutdown() override { server = nullptr; window = nullptr; }
     void systemRequestedQuit() override { quit(); }
+    // FM Studio opened the fmhelper:// link while the helper is already running
+    void anotherInstanceStarted (const juce::String&) override {}
 private:
     std::unique_ptr<Server> server;
     std::unique_ptr<MainWindow> window;

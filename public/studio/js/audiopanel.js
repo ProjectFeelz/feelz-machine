@@ -148,20 +148,27 @@ function renderAudioPanel() {
 
 /* ---- The channel that's sounding glows, in the rack and on the playlist ---- */
 function wireSoundingGlow() {
-  let last = 0, lit = new Set();
-  const clear = () => { lit.forEach(el => { el.classList.remove('sounding'); el.style.removeProperty('--lvl'); }); lit = new Set(); };
+  // The glow follows the level in four steps and is only touched when the step changes,
+  // and a channel keeps glowing for a moment between hits, so the page repaints a few
+  // times a beat instead of thirty times a second.
+  let last = 0; const lit = new Map();   // element -> { q, seen }
+  const clear = () => { lit.forEach((v, el) => { el.classList.remove('sounding'); el.style.removeProperty('--lvl'); }); lit.clear(); };
   const tick = t => {
     requestAnimationFrame(tick);
     if (!state.isPlaying || !live) { if (lit.size) clear(); return; }
-    if (t - last < 33) return; last = t;
-    const now = new Set();
+    if (t - last < 50) return; last = t;
     project.tracks.forEach(tr => {
       const s = live.e.strips[tr.id]; if (!s || !s.meter) return;
       const lvl = meterLevel(s.meter); if (lvl < 0.3) return;
-      document.querySelectorAll('.cr-row[data-id="' + tr.id + '"] .cr-badge, .track-row[data-id="' + tr.id + '"] .th-name').forEach(el => { el.classList.add('sounding'); el.style.setProperty('--lvl', lvl.toFixed(2)); now.add(el); });
+      const q = Math.min(1, Math.ceil(lvl * 4) / 4);
+      document.querySelectorAll('.cr-row[data-id="' + tr.id + '"] .cr-badge, .track-row[data-id="' + tr.id + '"] .th-name').forEach(el => {
+        const cur = lit.get(el);
+        if (!cur) { el.classList.add('sounding'); el.style.setProperty('--lvl', q); lit.set(el, { q, seen: t }); return; }
+        cur.seen = t;
+        if (cur.q !== q) { cur.q = q; el.style.setProperty('--lvl', q); }
+      });
     });
-    lit.forEach(el => { if (!now.has(el)) { el.classList.remove('sounding'); el.style.removeProperty('--lvl'); } });
-    lit = now;
+    lit.forEach((v, el) => { if (t - v.seen > 180 || !el.isConnected) { el.classList.remove('sounding'); el.style.removeProperty('--lvl'); lit.delete(el); } });
   };
   requestAnimationFrame(tick);
 }
@@ -222,7 +229,7 @@ function wireAudioPanel() {
     '.ap-wave{width:100%;height:110px;display:block;background:var(--bg-app);border:1px solid var(--border);border-radius:8px}' +
     '.ap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin-top:10px}.ap-box{background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}' +
     '.ap-box small{opacity:.55;font-size:10px}.ap-lbl{font-size:10px;letter-spacing:.06em;text-transform:uppercase;opacity:.7;display:flex;justify-content:space-between}.ap-row{display:flex;gap:4px;flex-wrap:wrap;align-items:center}.ap-val{font-family:var(--font-mono);font-size:11px;color:#8AA82C;text-transform:none;letter-spacing:0}' +
-    '.cr-badge.sounding,.th-name.sounding{box-shadow:0 0 calc(4px + var(--lvl,0.5) * 16px) var(--trk-color),inset 0 0 calc(var(--lvl,0.5) * 10px) color-mix(in srgb,var(--trk-color) 45%,transparent);border-color:var(--trk-color);color:#fff;transition:box-shadow .06s linear}' +
+    '.cr-badge.sounding,.th-name.sounding{box-shadow:0 0 calc(4px + var(--lvl,0.5) * 16px) var(--trk-color),inset 0 0 calc(var(--lvl,0.5) * 10px) color-mix(in srgb,var(--trk-color) 45%,transparent);border-color:var(--trk-color);color:#fff}' +
     '.th-name.sounding{border-radius:6px;padding:0 4px}' +
     '.ap-box input[type=range]{width:100%}.ap-fx{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px}.ap-fx .ap-lbl{margin-right:4px}.ap-body .mini-btn.active{background:#8AA82C;color:#0E1115}';
   document.head.appendChild(css);

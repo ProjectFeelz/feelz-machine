@@ -179,17 +179,19 @@ function levelOf(an) {
 }
 const meterPct = p => clamp((20 * Math.log10(p || 1e-6) + 48) / 48, 0, 1) * 100;
 let meterLast = 0;
+const MXEL = {};   // meter elements, looked up once instead of every frame
 function meterLoop(ts) {
   meterRaf = requestAnimationFrame(meterLoop);
   // Meters are the only constant animation, so they rest when nothing is playing or the tab is hidden,
   // and run at 30 frames a second on phones.
   if (document.hidden || !live || (live.ctx.state !== 'running')) return;
-  if (ts - meterLast < (PERF.lite ? 33 : 16)) return;
+  if (ts - meterLast < (PERF.lite || PERF.lowCpu ? 33 : 16)) return;
   meterLast = ts;
   if (!state.isPlaying && !heldNotes.size && !PERF.metersAlways && (ts - (PERF.lastSound || 0) > 2500)) return;
   if (live) {
     const e = live.e;
-    const mm = $('masterMeter'); if (mm) mm.style.width = (meterLevel(e.meter) * 100) + '%';
+    // Meters move by transform only: the browser slides them without re-measuring or repainting the page
+    const mm = $('masterMeter'); if (mm) { const v = Math.round(meterLevel(e.meter) * 100) / 100; if (v !== mm._v) { mm._v = v; mm.style.transform = 'scaleX(' + v + ')'; } }
     if (isPanelOpen('mixerPanel')) {
       const now = performance.now();
       const ids = allStrips().map(t => t.id).concat(['master']);
@@ -198,7 +200,11 @@ function meterLoop(ts) {
         const l = levelOf(s.mL), r = levelOf(s.mR);
         const pk = mixer.peaks[id] || (mixer.peaks[id] = { l: 0, r: 0, t: 0 });
         if (l > pk.l || r > pk.r || now - pk.t > 1500) { pk.l = Math.max(l, now - pk.t > 1500 ? 0 : pk.l); pk.r = Math.max(r, now - pk.t > 1500 ? 0 : pk.r); pk.t = now; }
-        const set = (sel, pct, prop) => { const el = document.querySelector(sel); if (el) el.style[prop || 'height'] = pct + '%'; };
+        const set = (sel, pct, prop) => {
+          let el = MXEL[sel]; if (!el || !el.isConnected) el = MXEL[sel] = document.querySelector(sel); if (!el) return;
+          const v = Math.round(pct * 2) / 2; if (el._v === v) return; el._v = v;
+          if (prop === 'bottom') el.style.bottom = v + '%'; else el.style.transform = 'scaleY(' + (v / 100) + ')';
+        };
         set('[data-ml="' + id + '"]', 100 - meterPct(l)); set('[data-mr="' + id + '"]', 100 - meterPct(r));
         set('[data-pl="' + id + '"]', meterPct(pk.l), 'bottom'); set('[data-pr="' + id + '"]', meterPct(pk.r), 'bottom');
         if (id === mixer.sel) {
