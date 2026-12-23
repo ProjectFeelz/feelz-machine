@@ -2356,7 +2356,7 @@
     .sg-admin { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 
     /* Track header: bigger buttons, bold names, Out and Sends pills */
-    .track-row[data-id] .th-name { font-size: 13px; font-weight: 800; color: #fff; letter-spacing: 0.1px; }
+    .track-row[data-id] .th-name { font-size: 13px; font-weight: 800; color: var(--text-primary); letter-spacing: 0.1px; }
     .track-row[data-id] .th-actions { gap: 4px; align-items: center; }
     .track-row[data-id] .th-actions .mini-btn { min-width: 28px; height: 26px; font-size: 12px; font-weight: 800; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; }
     .mini-btn.more-btn { flex-direction: column; gap: 3px; padding: 0 !important; color: #fff; }

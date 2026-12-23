@@ -1007,6 +1007,9 @@ function wireDaw3() {
   try { wireChannelPresets(); } catch (e) { console.warn('[channel presets]', e); }
   try { wireLiveProject(); } catch (e) { console.warn('[live project]', e); }
   try { wireMobilePolish(); } catch (e) { console.warn('[mobile polish]', e); }
+  try { wireMyTemplates(); } catch (e) { console.warn('[my templates]', e); }
+  try { wireThemes(); } catch (e) { console.warn('[themes]', e); }
+  try { wireLockedFiles(); } catch (e) { console.warn('[locked files]', e); }
   const css = document.createElement('style');
   css.textContent =
     '.d3-ctx{display:flex;align-items:center;gap:6px;padding:4px 10px;min-height:30px;border-top:1px solid var(--border);background:linear-gradient(180deg,var(--bg-surface),var(--bg-panel));overflow-x:auto;scrollbar-width:none;white-space:nowrap}.d3-ctx:empty{display:none}' +
@@ -1641,4 +1644,295 @@ function wireMobilePolish() {
   const _o = window.d3Offer;
   window.d3Offer = function () { const r = _o.apply(this, arguments); if (touch()) { clearTimeout(D3.offerT); D3.offerT = setTimeout(() => { const o = $('d3Offer'); if (o) o.remove(); }, 8000); } return r; };
   try { d3Tools(); } catch (e) {}
+}
+
+/* ============================================================
+   MY TEMPLATES: save any project as a template, share it, use other producers' templates
+============================================================ */
+const MYT = { local: 'fm-my-templates', cache: null };
+function mytLocal() { try { return JSON.parse(localStorage.getItem(MYT.local) || '[]'); } catch (e) { return []; } }
+function mytSignedIn() { return typeof fmDb !== 'undefined' && fmDb && typeof session !== 'undefined' && session && state.access && state.access.signed_in; }
+// A shared template carries patterns, instruments, sounds and the mix. Recorded audio stays with its owner.
+function mytData(share) {
+  const p = JSON.parse(snapshot()); delete p.title;
+  if (share) {
+    const own = new Set(Object.keys(p.samples || {}).filter(id => !p.samples[id].lib));
+    (p.tracks || []).forEach(t => { if (t.clips) t.clips = t.clips.filter(c => !(c.sample && own.has(c.sample))); if (t.sample && own.has(t.sample)) t.sample = null; });
+    own.forEach(id => delete p.samples[id]);
+  }
+  return p;
+}
+async function mytAuthor() {
+  if (authorName) return authorName;
+  try { const { data } = await fmDb.from('artists').select('artist_name').eq('user_id', session.user.id).maybeSingle(); authorName = (data && data.artist_name) || 'FM Studio producer'; } catch (e) { authorName = 'FM Studio producer'; }
+  return authorName;
+}
+async function mytSave(name, sub, share) {
+  const row = { name: name.slice(0, 60), sub: (sub || '').slice(0, 80) || null, bpm: Math.round(project.bpm || 0) || null, color: (project.tracks[0] && /^#[0-9A-Fa-f]{6}$/.test(project.tracks[0].color || '') ? project.tracks[0].color : '#8AA82C') };
+  if (mytSignedIn()) {
+    const { error } = await fmDb.from('fm_studio_templates').insert(Object.assign({ author_name: await mytAuthor(), is_public: !!share, data: mytData(share) }, row));
+    if (!error) { MYT.cache = null; showToast('Saved "' + row.name + '"' + (share ? ' and shared it with everyone' : ' to your templates')); return true; }
+  }
+  const l = mytLocal(); l.unshift(Object.assign({ id: uid('tp'), data: mytData(true) }, row));
+  try { localStorage.setItem(MYT.local, JSON.stringify(l.slice(0, 30))); } catch (e) { showToast('This project is too big to keep as a template on this device'); return false; }
+  showToast('Saved "' + row.name + '" on this device' + (share ? '. Sign in to share it.' : ''));
+  return true;
+}
+async function mytLists() {
+  const mine = mytLocal().map(t => Object.assign({ local: true, mine: true }, t)), community = [];
+  if (mytSignedIn()) {
+    const uidNow = session.user.id;
+    const { data } = await fmDb.from('fm_studio_templates').select('id,user_id,author_name,name,sub,color,bpm,is_public,uses').order('uses', { ascending: false }).limit(80);
+    (data || []).forEach(t => (t.user_id === uidNow ? mine : community).push(Object.assign({ mine: t.user_id === uidNow }, t)));
+  }
+  return { mine, community };
+}
+async function mytUse(t) {
+  let data = t.data;
+  if (!data) { const { data: row, error } = await fmDb.from('fm_studio_templates').select('data').eq('id', t.id).single(); if (error || !row) { showToast('That template could not be opened'); return; } data = row.data; }
+  if (!confirmDiscard()) return;
+  setProject(Object.assign({}, data, { title: t.name }));
+  if (typeof loadSampleAudio === 'function') loadSampleAudio();
+  if (!t.mine && !t.local && mytSignedIn()) fmDb.rpc('fm_studio_count_use', { kind: 'template', item: t.id });
+  const m = $('tplModal'); if (m) m.classList.remove('open');
+  showToast(t.name + ' is ready');
+}
+function mytCard(t) {
+  const c = /^#[0-9A-Fa-f]{6}$/.test(t.color || '') ? t.color : '#8AA82C';
+  return '<div class="at-card tpl myt-card" style="--c:' + c + '" data-myt="' + esc(t.id) + '" role="button" tabindex="0">' +
+    (t.bpm ? '<span class="tpl-bpm">' + t.bpm + '<small>BPM</small></span>' : '') + '<b>' + esc(t.name) + '</b><small>' + esc(t.sub || (t.mine ? (t.is_public ? 'Shared with everyone' : 'Only you') : 'by ' + (t.author_name || 'a producer'))) + '</small>' +
+    (!t.mine && t.uses ? '<small class="myt-uses">&#9889; ' + t.uses + '</small>' : '') +
+    (t.mine ? '<button class="myt-del" data-mytdel="' + esc(t.id) + '" aria-label="Delete this template">&#10005;</button>' : '') + '</div>';
+}
+async function mytFill(m) {
+  const box = m.querySelector('.myt-zone'); if (!box) return;
+  box.innerHTML = '<div class="fx-note">Loading templates...</div>';
+  const { mine, community } = await mytLists();
+  const all = mine.concat(community);
+  box.innerHTML =
+    '<div class="myt-head"><b>&#128193; Your templates</b><button class="d3-tb on" data-mytsave>&#43; Save this project as a template</button></div>' +
+    (mine.length ? '<div class="at-grid myt-grid">' + mine.map(mytCard).join('') + '</div>' : '<div class="myt-empty">&#11088; Build a session you love, then save it here to start every beat from it.</div>') +
+    (community.length ? '<div class="myt-head"><b>&#127758; From the community</b></div><div class="at-grid myt-grid">' + community.map(mytCard).join('') + '</div>' : '');
+  box.querySelector('[data-mytsave]').onclick = ev => mytAsk(ev.currentTarget);
+  box.querySelectorAll('[data-myt]').forEach(el => {
+    const t = all.find(x => String(x.id) === el.dataset.myt);
+    const go = ev => { if (ev.target.closest('[data-mytdel]')) return; mytUse(t); };
+    el.onclick = go; el.onkeydown = ev => { if (ev.key === 'Enter') go(ev); };
+  });
+  box.querySelectorAll('[data-mytdel]').forEach(b => b.onclick = async ev => {
+    ev.stopPropagation(); const id = b.dataset.mytdel; const t = all.find(x => String(x.id) === id);
+    if (!confirm('Delete the template "' + t.name + '"?')) return;
+    if (t.local) { try { localStorage.setItem(MYT.local, JSON.stringify(mytLocal().filter(x => x.id !== id))); } catch (e) {} }
+    else await fmDb.from('fm_studio_templates').delete().eq('id', id);
+    mytFill(m);
+  });
+}
+function mytAsk(anchor) {
+  const old = $('foldName'); if (old) old.remove();
+  const r = anchor.getBoundingClientRect(), box = document.createElement('div'); box.id = 'foldName'; box.className = 'fold-name myt-ask';
+  box.style.left = Math.min(window.innerWidth - 340, Math.max(8, r.left)) + 'px'; box.style.top = Math.min(window.innerHeight - 120, r.bottom + 6) + 'px';
+  box.innerHTML = '<input maxlength="60" placeholder="Name it" value="' + esc(project.title && project.title !== 'Untitled project' ? project.title : '') + '"><input maxlength="80" placeholder="Short line, e.g. Log drums and pads at 113"><div class="myt-row"><label class="chp-share"><input type="checkbox"> Share with everyone</label><button class="d3-tb on">Save</button></div>';
+  document.body.appendChild(box);
+  const [n, s] = box.querySelectorAll('input[maxlength]'), sh = box.querySelector('input[type=checkbox]');
+  n.focus();
+  const done = async () => { const v = n.value.trim(); if (!v) { n.focus(); return; } box.remove(); if (await mytSave(v, s.value.trim(), sh.checked)) { const m = $('tplModal'); if (m && m.classList.contains('open')) mytFill(m); } };
+  box.querySelector('button').onclick = done;
+  box.addEventListener('keydown', ev => { if (ev.key === 'Enter') done(); if (ev.key === 'Escape') box.remove(); });
+  setTimeout(() => document.addEventListener('pointerdown', function out(ev) { if (!box.contains(ev.target)) { box.remove(); document.removeEventListener('pointerdown', out); } }), 0);
+}
+function wireMyTemplates() {
+  const _open = window.openTemplateCards;
+  window.openTemplateCards = function () {
+    const r = _open.apply(this, arguments);
+    const m = $('tplModal');
+    if (m && !m.querySelector('.myt-zone')) { const z = document.createElement('div'); z.className = 'myt-zone'; const note = m.querySelector('.fx-note'); m.querySelector('.modal').insertBefore(z, note); }
+    if (m) mytFill(m);
+    return r;
+  };
+  const tplBtn = document.querySelector('#fileMenu [data-f="templates"]');
+  if (tplBtn && !document.querySelector('#fileMenu [data-f="mytpl"]')) { const b = document.createElement('button'); b.dataset.f = 'mytpl'; b.textContent = 'Save as a template'; tplBtn.after(b); }
+  $('fileMenu').addEventListener('click', ev => { const b = ev.target.closest('[data-f="mytpl"]'); if (b) mytAsk($('fileBtn')); });
+  const css = document.createElement('style');
+  css.textContent = '.myt-zone{margin-top:4px}.myt-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:14px 0 6px;flex-wrap:wrap}.myt-head b{font-size:13px}.myt-grid{max-height:none;overflow:visible}.myt-card{position:relative}.myt-del{position:absolute;top:8px;right:8px;background:none;border:0;color:var(--text-muted);cursor:pointer;font-size:12px;padding:6px;line-height:1}.myt-del:hover{color:var(--rec-red)}.myt-uses{color:var(--fm-lime)!important}.myt-empty{font-size:12px;color:var(--text-secondary);padding:14px;border:1px dashed var(--border);border-radius:12px}.myt-ask{flex-direction:column;align-items:stretch;width:320px}.myt-ask input[maxlength]{width:100%}.myt-row{display:flex;align-items:center;justify-content:space-between;gap:8px}#tplModal .modal{max-height:92vh;overflow-y:auto}#tplModal .at-grid:not(.myt-grid){max-height:none}';
+  document.head.appendChild(css);
+}
+
+/* ============================================================
+   THEMES: built-in looks, make your own, share it with the theme community
+============================================================ */
+const THEME_KEYS = [['bg-app', 'Background'], ['bg-panel', 'Panels'], ['bg-surface', 'Cards'], ['bg-elevated', 'Raised'], ['border', 'Lines'], ['text-primary', 'Text'], ['text-secondary', 'Soft text'], ['fm-lime', 'Accent']];
+const THEMES_BUILTIN = [
+  { id: 'fm-dark', name: 'Feelz Dark', mode: 'dark', vars: null, look: ['#0a0a0a', '#101012', '#1d1d20', '#90AF2F'] },
+  { id: 'fm-light', name: 'Studio Light', mode: 'light', vars: null, look: ['#E8ECF2', '#FFFFFF', '#EFF2F6', '#8AA82C'] },
+  { id: 'midnight', name: 'Midnight', mode: 'dark', vars: { 'bg-app': '#070B14', 'bg-panel': '#0C1220', 'bg-surface': '#101828', 'bg-elevated': '#172136', 'border': '#22304A', 'text-primary': '#EEF2FF', 'text-secondary': '#9AA8C7', 'fm-lime': '#5B8CFF' } },
+  { id: 'forest', name: 'Forest', mode: 'dark', vars: { 'bg-app': '#07100B', 'bg-panel': '#0C1711', 'bg-surface': '#111E16', 'bg-elevated': '#18291F', 'border': '#223829', 'text-primary': '#EEF7F0', 'text-secondary': '#9DB8A5', 'fm-lime': '#8AA82C' } },
+  { id: 'ocean', name: 'Ocean', mode: 'dark', vars: { 'bg-app': '#061012', 'bg-panel': '#0A171A', 'bg-surface': '#0F1F23', 'bg-elevated': '#152A2F', 'border': '#1F3A40', 'text-primary': '#ECFBFD', 'text-secondary': '#93B9BF', 'fm-lime': '#14B8A6' } },
+  { id: 'violet', name: 'Violet Night', mode: 'dark', vars: { 'bg-app': '#0B0814', 'bg-panel': '#120E1F', 'bg-surface': '#181228', 'bg-elevated': '#211936', 'border': '#30264A', 'text-primary': '#F3EEFF', 'text-secondary': '#AFA2CC', 'fm-lime': '#A855F7' } },
+  { id: 'graphite', name: 'Graphite', mode: 'dark', vars: { 'bg-app': '#111214', 'bg-panel': '#17181B', 'bg-surface': '#1C1E22', 'bg-elevated': '#25282D', 'border': '#33363C', 'text-primary': '#F1F2F4', 'text-secondary': '#A4A8B0', 'fm-lime': '#00E5FF' } },
+  { id: 'paper', name: 'Paper', mode: 'light', vars: { 'bg-app': '#F2F3EE', 'bg-panel': '#FFFFFF', 'bg-surface': '#F8F9F5', 'bg-elevated': '#EEF0E8', 'border': '#D3D7CB', 'text-primary': '#16181C', 'text-secondary': '#5A6070', 'fm-lime': '#6F8A1F' } }
+];
+const THEME = { key: 'fm-theme-v2', cur: null };
+const hexOk = v => typeof v === 'string' && /^#[0-9A-Fa-f]{6}$/.test(v);
+function themeClean(vars) { const out = {}; if (!vars || typeof vars !== 'object') return null; THEME_KEYS.forEach(([k]) => { if (hexOk(vars[k])) out[k] = vars[k]; }); return Object.keys(out).length === THEME_KEYS.length ? out : null; }
+function themeMix(a, b, t) { const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16); const ch = s => Math.round(((pa >> s) & 255) * (1 - t) + ((pb >> s) & 255) * t); return '#' + [16, 8, 0].map(s => ch(s).toString(16).padStart(2, '0')).join(''); }
+function themeRgba(h, a) { const p = parseInt(h.slice(1), 16); return 'rgba(' + ((p >> 16) & 255) + ',' + ((p >> 8) & 255) + ',' + (p & 255) + ',' + a + ')'; }
+function themeApply(t, keep) {
+  const root = document.documentElement, mode = t && t.mode === 'light' ? 'light' : 'dark';
+  ['bg-input', 'border-subtle', 'text-muted', 'fm-lime-glow', 'fm-lime-dark', 'trk-lime'].concat(THEME_KEYS.map(k => k[0])).forEach(k => root.style.removeProperty('--' + k));
+  state.theme = mode; root.setAttribute('data-theme', mode);
+  const v = t && themeClean(t.vars);
+  root.classList.toggle('fm-custom-theme', !!v);
+  if (v) {
+    Object.keys(v).forEach(k => root.style.setProperty('--' + k, v[k]));
+    root.style.setProperty('--bg-input', themeMix(v['bg-app'], mode === 'light' ? '#ffffff' : '#000000', 0.35));
+    root.style.setProperty('--border-subtle', themeMix(v.border, v['bg-panel'], 0.5));
+    root.style.setProperty('--text-muted', themeMix(v['text-secondary'], v['bg-app'], 0.35));
+    root.style.setProperty('--fm-lime-glow', themeRgba(v['fm-lime'], 0.42));
+    root.style.setProperty('--fm-lime-dark', themeMix(v['fm-lime'], '#000000', 0.45));
+    root.style.setProperty('--trk-lime', v['fm-lime']);
+  }
+  THEME.cur = t ? { id: t.id, name: t.name, mode, vars: v } : null;
+  if (!keep) { try { localStorage.setItem(THEME.key, JSON.stringify(THEME.cur)); } catch (e) {} }
+  try { if (isPanelOpen('rollPanel')) renderPianoRoll(); } catch (e) {}
+  try { if (typeof drawWaves === 'function') drawWaves(); } catch (e) {}
+}
+function themeLook(t) { const v = themeClean(t.vars); return t.look || (v ? [v['bg-app'], v['bg-panel'], v['bg-elevated'], v['fm-lime']] : ['#0a0a0a', '#101012', '#1d1d20', '#90AF2F']); }
+function themeCard(t, extra) {
+  const [a, b, c, d] = themeLook(t), on = THEME.cur ? THEME.cur.id === t.id : t.id === 'fm-dark';
+  return '<div class="th-card' + (on ? ' on' : '') + '" data-th="' + esc(t.id) + '" role="button" tabindex="0">' +
+    '<div class="th-prev" style="background:' + a + '"><i style="background:' + b + '"></i><i style="background:' + c + '"></i><s style="background:' + d + '"></s><u style="background:' + d + '"></u></div>' +
+    '<b>' + esc(t.name) + '</b><small>' + esc(extra || (t.mode === 'light' ? 'Light' : 'Dark')) + '</small>' + (t.mine ? '<button class="myt-del" data-thdel="' + esc(t.id) + '" aria-label="Delete this theme">&#10005;</button>' : '') + '</div>';
+}
+async function themeLists() {
+  const mine = [], community = [];
+  if (mytSignedIn()) {
+    const { data } = await fmDb.from('fm_studio_themes').select('id,user_id,author_name,name,mode,vars,is_public,uses').order('uses', { ascending: false }).limit(80);
+    (data || []).forEach(t => { if (!themeClean(t.vars)) return; (t.user_id === session.user.id ? mine : community).push(Object.assign({ mine: t.user_id === session.user.id }, t)); });
+  }
+  try { (JSON.parse(localStorage.getItem('fm-my-themes') || '[]')).forEach(t => { if (themeClean(t.vars)) mine.push(Object.assign({ mine: true, local: true }, t)); }); } catch (e) {}
+  return { mine, community };
+}
+function openThemes(tab) {
+  let m = $('themeModal');
+  if (!m) { m = document.createElement('div'); m.id = 'themeModal'; m.className = 'modal-backdrop'; document.body.appendChild(m); m.addEventListener('click', ev => { if (ev.target === m) m.classList.remove('open'); }); }
+  tab = tab || 'looks';
+  m.innerHTML = '<div class="modal th-modal" role="dialog" aria-label="Themes"><div class="modal-head"><h3>&#127912; Themes</h3><button class="mini-btn" data-x aria-label="Close">&#10005;</button></div>' +
+    '<div class="th-tabs">' + [['looks', '&#127912; Looks'], ['community', '&#127758; Community'], ['make', '&#9998;&#65039; Make your own']].map(([k, l]) => '<button class="tab' + (k === tab ? ' active' : '') + '" data-thtab="' + k + '">' + l + '</button>').join('') + '</div><div class="th-body"></div></div>';
+  m.querySelector('[data-x]').onclick = () => m.classList.remove('open');
+  m.querySelectorAll('[data-thtab]').forEach(b => b.onclick = () => openThemes(b.dataset.thtab));
+  m.classList.add('open');
+  const body = m.querySelector('.th-body');
+  if (tab === 'make') return themeEditor(body);
+  body.innerHTML = '<div class="fx-note">Loading themes...</div>';
+  themeLists().then(({ mine, community }) => {
+    const list = tab === 'looks' ? THEMES_BUILTIN.concat(mine) : community;
+    body.innerHTML = list.length ? '<div class="th-grid">' + list.map(t => themeCard(t, tab === 'community' ? 'by ' + (t.author_name || 'a producer') + (t.uses ? ' &#9889; ' + t.uses : '') : t.mine ? (t.is_public ? 'Yours, shared' : 'Yours') : '')).join('') + '</div>'
+      : '<div class="myt-empty">&#11088; Make a theme and tick Share to put it here for every producer.</div>';
+    body.querySelectorAll('[data-th]').forEach(el => {
+      const t = list.find(x => String(x.id) === el.dataset.th);
+      const go = ev => { if (ev.target.closest('[data-thdel]')) return; themeApply(t); if (tab === 'community' && mytSignedIn()) fmDb.rpc('fm_studio_count_use', { kind: 'theme', item: t.id }); body.querySelectorAll('.th-card').forEach(c => c.classList.toggle('on', c === el)); showToast(t.name + ' theme on'); };
+      el.onclick = go; el.onkeydown = ev => { if (ev.key === 'Enter') go(ev); };
+    });
+    body.querySelectorAll('[data-thdel]').forEach(b => b.onclick = async ev => {
+      ev.stopPropagation(); const t = list.find(x => String(x.id) === b.dataset.thdel); if (!confirm('Delete the theme "' + t.name + '"?')) return;
+      if (t.local) { try { localStorage.setItem('fm-my-themes', JSON.stringify(JSON.parse(localStorage.getItem('fm-my-themes') || '[]').filter(x => x.id !== t.id))); } catch (e) {} }
+      else await fmDb.from('fm_studio_themes').delete().eq('id', t.id);
+      if (THEME.cur && THEME.cur.id === t.id) themeApply(THEMES_BUILTIN[0]);
+      openThemes(tab);
+    });
+  });
+}
+function themeEditor(body) {
+  const base = THEME.cur && THEME.cur.vars ? THEME.cur : THEMES_BUILTIN[2];
+  const draft = { id: 'draft', name: '', mode: base.mode || 'dark', vars: Object.assign({}, themeClean(base.vars) || themeClean(THEMES_BUILTIN[2].vars)) };
+  const before = THEME.cur;
+  body.innerHTML = '<div class="th-make"><div class="th-swatches">' + THEME_KEYS.map(([k, l]) => '<label class="th-sw"><input type="color" data-k="' + k + '" value="' + draft.vars[k] + '"><span>' + l + '</span></label>').join('') + '</div>' +
+    '<div class="th-mode"><button class="d3-tb" data-mode="dark">&#127769; Dark</button><button class="d3-tb" data-mode="light">&#9728;&#65039; Light</button></div>' +
+    '<div class="th-save"><input maxlength="40" placeholder="Name your theme"><label class="chp-share"><input type="checkbox"> Share with everyone</label><button class="d3-tb" data-undo>Back to my theme</button><button class="d3-tb on" data-save>Save</button></div>' +
+    '<p class="fx-note">Pick a colour and FM Studio changes as you go.</p></div>';
+  const live = () => { body.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === draft.mode)); themeApply(draft, true); };
+  body.querySelectorAll('input[type=color]').forEach(i => i.oninput = () => { draft.vars[i.dataset.k] = i.value; live(); });
+  body.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { draft.mode = b.dataset.mode; live(); });
+  body.querySelector('[data-undo]').onclick = () => { themeApply(before && before.id !== 'draft' ? before : THEMES_BUILTIN[0]); openThemes('looks'); };
+  body.querySelector('[data-save]').onclick = async () => {
+    const nm = body.querySelector('.th-save input[maxlength]'), share = body.querySelector('.th-save input[type=checkbox]').checked, name = nm.value.trim();
+    if (!name) { nm.focus(); return; }
+    const vars = themeClean(draft.vars); let id = null;
+    if (mytSignedIn()) {
+      const { data, error } = await fmDb.from('fm_studio_themes').insert({ author_name: await mytAuthor(), name, mode: draft.mode, vars, is_public: share }).select('id').single();
+      if (!error && data) id = data.id;
+    }
+    if (!id) { id = uid('th'); try { const l = JSON.parse(localStorage.getItem('fm-my-themes') || '[]'); l.unshift({ id, name, mode: draft.mode, vars }); localStorage.setItem('fm-my-themes', JSON.stringify(l.slice(0, 30))); } catch (e) {} }
+    themeApply({ id, name, mode: draft.mode, vars });
+    showToast('Saved "' + name + '"' + (share ? (mytSignedIn() ? ' and shared it with everyone' : ' on this device. Sign in to share it.') : ''));
+    openThemes('looks');
+  };
+  live();
+}
+function wireThemes() {
+  try { const saved = JSON.parse(localStorage.getItem(THEME.key) || 'null'); if (saved) themeApply(saved, true); } catch (e) {}
+  const old = document.querySelector('#fileMenu [data-f="theme"]');
+  if (old) { old.dataset.f = 'themes'; old.innerHTML = 'Themes'; old.title = 'Pick a look, make your own, share it'; }
+  $('fileMenu').addEventListener('click', ev => { if (ev.target.closest('[data-f="themes"]')) openThemes('looks'); });
+  const css = document.createElement('style');
+  css.textContent = '.modal.th-modal{width:min(760px,94vw);max-width:760px;max-height:92vh;overflow-y:auto}.th-tabs{display:flex;gap:6px;margin:4px 0 12px;flex-wrap:wrap}.th-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}' +
+    '.th-card{position:relative;display:flex;flex-direction:column;gap:4px;padding:10px;border-radius:14px;border:1px solid var(--border);background:var(--bg-surface);cursor:pointer;color:var(--text-primary)}.th-card.on{border-color:var(--fm-lime);box-shadow:0 0 0 1px var(--fm-lime)}.th-card b{font-size:13px}.th-card small{font-size:11px;color:var(--text-secondary)}' +
+    '.th-prev{position:relative;height:74px;border-radius:9px;overflow:hidden;border:1px solid rgba(127,127,127,.25)}.th-prev i{position:absolute;left:8px;right:8px;height:16px;border-radius:5px}.th-prev i:nth-child(1){top:8px}.th-prev i:nth-child(2){top:30px;right:40px}.th-prev s{position:absolute;left:8px;top:54px;width:46px;height:10px;border-radius:5px}.th-prev u{position:absolute;right:10px;top:30px;width:22px;height:22px;border-radius:50%}' +
+    '.th-swatches{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.th-sw{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:11px;color:var(--text-secondary);cursor:pointer}.th-sw input{width:100%;height:46px;border:1px solid var(--border);border-radius:10px;background:none;padding:2px;cursor:pointer}' +
+    '.th-mode{display:flex;gap:8px;margin:14px 0}.th-save{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.th-save input[maxlength]{flex:1;min-width:160px;background:var(--bg-input);border:1px solid var(--border);color:var(--text-primary);border-radius:8px;padding:9px 11px;font:inherit;font-size:13px}' +
+    '@media (max-width:600px){.th-swatches{grid-template-columns:repeat(4,1fr);gap:6px}.th-grid{grid-template-columns:repeat(2,1fr);gap:8px}.th-sw input{height:40px}}' +
+    'html.fm-custom-theme .topbar{background:var(--gloss),linear-gradient(180deg,var(--bg-elevated),var(--bg-panel))!important}html.fm-custom-theme .sidebar{background:var(--gloss),linear-gradient(180deg,var(--bg-panel),var(--bg-surface))!important}html.fm-custom-theme .pf{background-color:var(--bg-surface)!important;background-image:radial-gradient(120% 90% at 20% 0%,color-mix(in srgb,var(--pf-accent) 16%,transparent),transparent 60%),linear-gradient(180deg,var(--bg-elevated),var(--bg-app))!important}html.fm-custom-theme .knob-dial,html.fm-custom-theme .mk{background:radial-gradient(circle at 30% 30%,var(--bg-elevated),var(--bg-input))!important}html.fm-custom-theme body{background:radial-gradient(1200px 600px at 50% -10%,color-mix(in srgb,var(--fm-lime) 7%,transparent),transparent 60%),var(--bg-app)}';
+  document.head.appendChild(css);
+}
+
+/* ============================================================
+   LOCKED PROJECT FILES: a saved project file only opens in FM Studio,
+   for the producer who saved it and the producers on that project's team
+============================================================ */
+const LOCK_MAGIC = 'FMSTUDIO-LOCKED\n';
+const b64e = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(s); };
+const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function lockPipe(data, stream) { if (typeof CompressionStream === 'undefined') return data; return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(stream)).arrayBuffer()); }
+async function lockedSave() {
+  if (!requirePro('file')) return;
+  if (!mytSignedIn()) { if (typeof requireSignIn === 'function') requireSignIn('save a project file'); return; }
+  showToast('Locking your project file...');
+  try {
+    const audio = {};
+    for (const id of Object.keys(project.samples)) if (runtime.blobs[id]) audio[id] = await blobToDataUrl(runtime.blobs[id]);
+    const plain = new TextEncoder().encode(JSON.stringify({ app: 'FM Studio', version: FM_CONFIG.version, project: JSON.parse(snapshot()), audio }));
+    const zipped = typeof CompressionStream !== 'undefined' ? await lockPipe(plain, new CompressionStream('gzip')) : plain;
+    const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
+    const raw = await crypto.subtle.exportKey('raw', key), iv = crypto.getRandomValues(new Uint8Array(12));
+    const { data, error } = await fmDb.from('fm_studio_file_keys').insert({ title: (project.title || 'Project').slice(0, 120), key: b64e(raw), project_id: state.cloudId || null }).select('id').single();
+    if (error || !data) throw error || new Error('no key row');
+    const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, zipped);
+    const head = JSON.stringify({ app: 'FM Studio', locked: 1, fid: data.id, iv: b64e(iv), gz: zipped !== plain ? 1 : 0, title: project.title || '' });
+    downloadBlob(new Blob([LOCK_MAGIC, head, '\n', cipher], { type: 'application/octet-stream' }), exportName() + '.fmstudio');
+    showToast('Project file saved. It opens in FM Studio for you and your project team.');
+  } catch (e) { console.warn('[locked file]', e); showToast('The project file could not be saved. Check your connection and try again.'); }
+}
+async function lockedOpen(file, plainOpen) {
+  const buf = new Uint8Array(await file.arrayBuffer()), magic = new TextEncoder().encode(LOCK_MAGIC);
+  const isLocked = buf.length > magic.length && magic.every((c, i) => buf[i] === c);
+  if (!isLocked) return plainOpen(file);
+  if (!requirePro('file')) return;
+  if (!mytSignedIn()) { if (typeof requireSignIn === 'function') requireSignIn('open this project file'); return; }
+  try {
+    let nl = magic.length; while (nl < buf.length && buf[nl] !== 10) nl++;
+    const head = JSON.parse(new TextDecoder().decode(buf.subarray(magic.length, nl)));
+    const { data: k } = await fmDb.rpc('fm_studio_file_key', { fid: head.fid });
+    if (!k) { showToast('This project belongs to another producer. Ask them to add you to the project team.'); return; }
+    const key = await crypto.subtle.importKey('raw', b64d(k), 'AES-GCM', false, ['decrypt']);
+    let out = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64d(head.iv) }, key, buf.subarray(nl + 1)));
+    if (head.gz) out = await lockPipe(out, new DecompressionStream('gzip'));
+    return plainOpen(new File([out], file.name, { type: 'application/json' }));
+  } catch (e) { console.warn('[locked open]', e); showToast('That file is not an FM Studio project'); }
+}
+function wireLockedFiles() {
+  const plainOpen = window.openProjectFile;
+  window.saveProjectFile = lockedSave;
+  window.openProjectFile = file => lockedOpen(file, plainOpen);
+  // the Publish window button was wired straight to the old function
+  document.addEventListener('click', ev => { if (ev.target.closest('#pubFile')) { ev.stopImmediatePropagation(); ev.preventDefault(); lockedSave(); } }, true);
 }
