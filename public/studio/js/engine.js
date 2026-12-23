@@ -167,9 +167,11 @@ function setStripColour(s, k, v) {
   const n = 4096, c = new Float32Array(n);
   if (k === 'crush') {
     if (v < 0.01) { s.crush.curve = null; return; }
-    const levels = Math.pow(2, 16 - v * 13) / 2;
-    for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; c[i] = Math.round(x * levels) / levels; }
-    s.crush.curve = c; return;
+    // Audible from the first notch: 10 bits of grit at a touch, down to 2 bits fully up.
+    // The curve has enough points for every level to be a hard step.
+    const levels = Math.pow(2, 10 - Math.sqrt(v) * 8) / 2, m = 16384, cc = new Float32Array(m);
+    for (let i = 0; i < m; i++) { const x = i / (m - 1) * 2 - 1; cc[i] = Math.round(x * levels) / levels; }
+    s.crush.curve = cc; return;
   }
   if (k === 'sat') {
     if (v < 0.01) { s.sat.curve = null; s.satGain.gain.value = 1; return; }
@@ -647,8 +649,9 @@ function scheduleStep(e, bar, step, time, mode, run) {
     if (!hitAt) return;
     const ps = hitAt.ps, lag = hitAt.lag * sd;
     let fired = false;
-    if (tr.type === 'synth') tr.notes.forEach(nt => { if (nt.s === ps) { fired = true; synthNote(e, tr, nt.p, when + lag, nt.l * sd, nt.v || 0.8, nt); } });
-    else if (tr.steps[ps]) { fired = true; playDrum(e, tr, 0.9, when + lag, pm); }
+    // Notes and hits can sit off the grid: a note at 4.3 plays 0.3 of a step after step 4.
+    if (tr.type === 'synth') tr.notes.forEach(nt => { const s0 = Math.floor(nt.s + 1e-6); if (s0 === ps) { fired = true; synthNote(e, tr, nt.p, Math.max(e.ctx.currentTime, when + lag + (nt.s - s0) * sd), nt.l * sd, nt.v || 0.8, nt); } });
+    else if (tr.steps[ps]) { const sv = tr.steps[ps], hv = typeof sv === 'object' ? sv : null; fired = true; playDrum(e, tr, hv && hv.v != null ? hv.v : 0.9, Math.max(e.ctx.currentTime, when + lag + (hv && hv.n ? hv.n * sd : 0)), pm); }
     if (fired) duckFrom(e, tr.id, when + lag);
   });
   run.first = false;

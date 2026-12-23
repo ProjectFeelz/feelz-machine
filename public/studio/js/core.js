@@ -197,7 +197,7 @@ FMStudio.registerPlugin({
   graph: { bands: p => [{ type: 'highpass', f: p.hpf, q: 0.707 }, { type: 'lowshelf', f: 120, g: p.low }, { type: 'peaking', f: p.midf, g: p.mid, q: 0.9 }, { type: 'highshelf', f: 8000, g: p.high },
       { type: 'peaking', f: p.c1f || 200, g: p.c1g || 0, q: 2.2 }, { type: 'peaking', f: p.c2f || 1000, g: p.c2g || 0, q: 2.2 }, { type: 'peaking', f: p.c3f || 4000, g: p.c3g || 0, q: 2.2 }],
     nodes: [{ f: 'hpf', label: 'CUT' }, { f: 120, g: 'low', label: 'LOW' }, { f: 'midf', g: 'mid', label: 'MID' }, { f: 8000, g: 'high', label: 'HIGH' },
-      { f: 'c1f', g: 'c1g', label: 'CLASH 1', ifSet: true }, { f: 'c2f', g: 'c2g', label: 'CLASH 2', ifSet: true }, { f: 'c3f', g: 'c3g', label: 'CLASH 3', ifSet: true }] },
+      { f: 'c1f', g: 'c1g', label: 'BAND 1', ifSet: true }, { f: 'c2f', g: 'c2g', label: 'BAND 2', ifSet: true }, { f: 'c3f', g: 'c3g', label: 'BAND 3', ifSet: true }] },
   params: [
     { key: 'low', label: 'Low (120 Hz)', min: -12, max: 12, def: 0, fmt: v => v.toFixed(1) + ' dB' },
     { key: 'mid', label: 'Mid', min: -12, max: 12, def: 0, fmt: v => v.toFixed(1) + ' dB' },
@@ -206,11 +206,11 @@ FMStudio.registerPlugin({
     { key: 'hpf', label: 'Low cut', min: 20, max: 400, def: 20, fmt: v => Math.round(v) + ' Hz' },
     // Clash cuts: set by dragging a red clash zone down on the face (hidden from the knob rows).
     { key: 'c1f', label: 'Clash cut 1', min: 30, max: 16000, def: 200, hidden: true, fmt: v => Math.round(v) + ' Hz' },
-    { key: 'c1g', label: 'Clash cut 1 depth', min: -15, max: 0, def: 0, hidden: true, fmt: v => v.toFixed(1) + ' dB' },
+    { key: 'c1g', label: 'Band 1', min: -15, max: 12, def: 0, hidden: true, fmt: v => v.toFixed(1) + ' dB' },
     { key: 'c2f', label: 'Clash cut 2', min: 30, max: 16000, def: 1000, hidden: true, fmt: v => Math.round(v) + ' Hz' },
-    { key: 'c2g', label: 'Clash cut 2 depth', min: -15, max: 0, def: 0, hidden: true, fmt: v => v.toFixed(1) + ' dB' },
+    { key: 'c2g', label: 'Band 2', min: -15, max: 12, def: 0, hidden: true, fmt: v => v.toFixed(1) + ' dB' },
     { key: 'c3f', label: 'Clash cut 3', min: 30, max: 16000, def: 4000, hidden: true, fmt: v => Math.round(v) + ' Hz' },
-    { key: 'c3g', label: 'Clash cut 3 depth', min: -15, max: 0, def: 0, hidden: true, fmt: v => v.toFixed(1) + ' dB' }
+    { key: 'c3g', label: 'Band 3', min: -15, max: 12, def: 0, hidden: true, fmt: v => v.toFixed(1) + ' dB' }
   ],
   conflicts: 'eq',
   create(ctx, p) {

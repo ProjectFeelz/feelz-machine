@@ -509,7 +509,7 @@ function graphCurve(def, vals, w) {
 }
 function graphNodes(def, vals, w, h) {
   if (!def.graph) return [];
-  return def.graph.nodes.filter(n => !n.ifSet || (vals[n.g] || 0) < -0.1).map(n => { const f = typeof n.f === 'string' ? vals[n.f] : n.f, g = n.g ? vals[n.g] : 0; return Object.assign({ x: gx(f, w), y: gy(g, h), fv: f, gv: g }, n); });
+  return def.graph.nodes.filter(n => !n.ifSet || Math.abs(vals[n.g] || 0) > 0.1).map(n => { const f = typeof n.f === 'string' ? vals[n.f] : n.f, g = n.g ? vals[n.g] : 0; return Object.assign({ x: gx(f, w), y: gy(g, h), fv: f, gv: g }, n); });
 }
 function drawFaceGraph(el, c, info) {
   const cv = el.querySelector('canvas'); if (!cv) return;
@@ -646,7 +646,7 @@ function conflictPointer(el, info, p0, pos, w, h) {
   let slot = null;
   if (def.conflicts === 'eq') {
     const v = info.values();
-    slot = [1, 2, 3].find(n => (v['c' + n + 'g'] || 0) < -0.1 && Math.abs(Math.log2((v['c' + n + 'f'] || 1) / z.fc)) < 0.5) || [1, 2, 3].find(n => (v['c' + n + 'g'] || 0) >= -0.1) || 3;
+    slot = [1, 2, 3].find(n => (v['c' + n + 'g'] || 0) < -0.1 && Math.abs(Math.log2((v['c' + n + 'f'] || 1) / z.fc)) < 0.5) || [1, 2, 3].find(n => Math.abs(v['c' + n + 'g'] || 0) < 0.1) || 3;
     info.set('c' + slot + 'f', clamp(z.fc, 30, 16000));
   }
   const g0 = def.conflicts === 'eq' ? (info.values()['c' + slot + 'g'] || 0) : 0;

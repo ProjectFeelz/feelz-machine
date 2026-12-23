@@ -6,7 +6,7 @@
 #include <map>
 #include <atomic>
 
-static const char* kVersion = "2.1.0";
+static const char* kVersion = "2.2.0";
 static const int kPort = 47800;
 
 //==============================================================================
@@ -73,6 +73,75 @@ static juce::Array<juce::File> pluginFolders()
     return out;
 }
 
+//==============================================================================
+// What is inside each VST3 file (name, instrument or effect, vendor). Filled in the
+// background one file at a time, kept in fm-helper-cache.json next to the helper so
+// it is only done once per plugin version. A file that crashed the helper while it
+// was being read is remembered and skipped.
+struct TypeInfo { juce::String name, vendor; bool instrument = false; };
+struct TypeCache
+{
+    static TypeCache& get() { static TypeCache c; return c; }
+    juce::CriticalSection lock;
+    std::map<juce::String, std::pair<juce::int64, std::vector<TypeInfo>>> files;
+    juce::StringArray bad;
+    bool loaded = false;
+    juce::File file() const { return juce::File::getSpecialLocation (juce::File::currentExecutableFile).getSiblingFile ("fm-helper-cache.json"); }
+    void load()
+    {
+        const juce::ScopedLock sl (lock);
+        if (loaded) return; loaded = true;
+        auto v = juce::JSON::parse (file());
+        if (auto* b = v.getProperty ("bad", {}).getArray()) for (auto& x : *b) bad.addIfNotAlreadyThere (x.toString());
+        auto scanning = v.getProperty ("scanning", {}).toString();
+        if (scanning.isNotEmpty()) bad.addIfNotAlreadyThere (scanning);
+        if (auto* fs = v.getProperty ("files", {}).getArray())
+            for (auto& e : *fs)
+            {
+                std::vector<TypeInfo> ts;
+                if (auto* arr = e.getProperty ("types", {}).getArray())
+                    for (auto& t : *arr) ts.push_back ({ t.getProperty ("name", {}).toString(), t.getProperty ("vendor", {}).toString(), (bool) t.getProperty ("instrument", false) });
+                files[e.getProperty ("path", {}).toString()] = { (juce::int64) e.getProperty ("mtime", 0), ts };
+            }
+        if (scanning.isNotEmpty()) saveLocked ({});
+    }
+    void saveLocked (const juce::String& scanning)
+    {
+        juce::DynamicObject::Ptr root = new juce::DynamicObject();
+        juce::Array<juce::var> fs;
+        for (auto& kv : files)
+        {
+            juce::DynamicObject::Ptr e = new juce::DynamicObject();
+            e->setProperty ("path", kv.first); e->setProperty ("mtime", kv.second.first);
+            juce::Array<juce::var> ts;
+            for (auto& t : kv.second.second) { juce::DynamicObject::Ptr o = new juce::DynamicObject(); o->setProperty ("name", t.name); o->setProperty ("vendor", t.vendor); o->setProperty ("instrument", t.instrument); ts.add (juce::var (o.get())); }
+            e->setProperty ("types", ts); fs.add (juce::var (e.get()));
+        }
+        root->setProperty ("files", fs);
+        juce::Array<juce::var> b; for (auto& x : bad) b.add (x); root->setProperty ("bad", b);
+        if (scanning.isNotEmpty()) root->setProperty ("scanning", scanning);
+        file().replaceWithText (juce::JSON::toString (juce::var (root.get()), true));
+    }
+    // Known types for this file now (empty when not read yet).
+    std::vector<TypeInfo> known (const juce::File& f)
+    {
+        load();
+        const juce::ScopedLock sl (lock);
+        auto it = files.find (f.getFullPathName());
+        if (it == files.end() || it->second.first != f.getLastModificationTime().toMilliseconds() / 1000) return {};
+        return it->second.second;
+    }
+    bool needs (const juce::File& f)
+    {
+        load();
+        const juce::ScopedLock sl (lock);
+        if (bad.contains (f.getFullPathName())) return false;
+        auto it = files.find (f.getFullPathName());
+        return it == files.end() || it->second.first != f.getLastModificationTime().toMilliseconds() / 1000;
+    }
+};
+static std::vector<TypeInfo> cachedTypes (const juce::File& f) { return TypeCache::get().known (f); }
+
 static juce::var listPlugins()
 {
     std::map<juce::String, juce::DynamicObject::Ptr> found;
@@ -97,6 +166,32 @@ static juce::var listPlugins()
                     o->setProperty ("path", f.getFullPathName());
                     o->setProperty ("modified", (juce::int64) (f.getLastModificationTime().toMilliseconds() / 1000));
                     o->setProperty ("loadable", fmt == "VST3");
+                    juce::String kind;
+                    if (fmt == "VST3")
+                    {
+                        // Shell plugins (Waves WaveShell and others) hold many plugins in one
+                        // file: each one is listed on its own, as "file::plugin name".
+                        auto types = cachedTypes (f);
+                        if (types.size() > 1)
+                        {
+                            for (auto& t : types)
+                            {
+                                juce::DynamicObject::Ptr so = new juce::DynamicObject();
+                                so->setProperty ("name", t.name);
+                                so->setProperty ("format", fmt);
+                                so->setProperty ("vendor", t.vendor.isNotEmpty() ? t.vendor : name);
+                                so->setProperty ("path", f.getFullPathName() + "::" + t.name);
+                                so->setProperty ("modified", (juce::int64) (f.getLastModificationTime().toMilliseconds() / 1000));
+                                so->setProperty ("loadable", true);
+                                so->setProperty ("kind", t.instrument ? "instrument" : "effect");
+                                so->setProperty ("shell", name);
+                                found[(t.name + "|" + fmt + "|" + name).toLowerCase()] = so;
+                            }
+                            continue;
+                        }
+                        if (types.size() == 1) { kind = types[0].instrument ? "instrument" : "effect"; if (types[0].vendor.isNotEmpty()) o->setProperty ("vendor", types[0].vendor); }
+                    }
+                    o->setProperty ("kind", kind);
                     found[(name + "|" + fmt).toLowerCase()] = o;
                 }
                 else if (f.isDirectory()) walk (f, depth + 1);
@@ -132,7 +227,8 @@ public:
         setAlwaysOnTop (true);
         toFront (true);
     }
-    void closeButtonPressed() override { setVisible (false); }
+    std::function<void()> onClose;
+    void closeButtonPressed() override { if (onClose) onClose(); else setVisible (false); }
 };
 
 struct Slot
@@ -143,6 +239,8 @@ struct Slot
     juce::MidiBuffer midi;
     bool instrument = false;
     juce::CriticalSection lock;
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);
+    ~Slot() { *alive = false; window.reset(); }
 };
 
 static juce::AudioPluginFormatManager& formats()
@@ -152,6 +250,52 @@ static juce::AudioPluginFormatManager& formats()
     if (! done) { done = true; fm.addFormat (std::make_unique<juce::VST3PluginFormat>()); }
     return fm;
 }
+
+//==============================================================================
+// Reads what is inside each VST3 in the background (one file at a time, on the
+// message thread, which plugins need), so the list can say instrument or effect and
+// shell plugins show every plugin they hold.
+class Scanner : public juce::Thread
+{
+public:
+    Scanner() : Thread ("fm-scan") {}
+    ~Scanner() override { stopThread (10000); }
+    void run() override
+    {
+        wait (1500);
+        auto& tc = TypeCache::get();
+        tc.load();
+        juce::Array<juce::File> todo;
+        for (auto& root : pluginFolders())
+            if (root.isDirectory())
+                for (auto& f : root.findChildFiles (juce::File::findFilesAndDirectories, true, "*.vst3"))
+                    if (tc.needs (f)) todo.add (f);
+        for (auto& f : todo)
+        {
+            if (threadShouldExit()) return;
+            { const juce::ScopedLock sl (tc.lock); tc.saveLocked (f.getFullPathName()); }
+            struct Job { juce::File f; std::vector<TypeInfo> out; };
+            Job job { f, {} };
+            juce::MessageManager::getInstance()->callFunctionOnMessageThread ([] (void* ctx) -> void*
+            {
+                auto* j = (Job*) ctx;
+                juce::OwnedArray<juce::PluginDescription> types;
+                for (auto* fmt : formats().getFormats())
+                    fmt->findAllTypesForFile (types, j->f.getFullPathName());
+                for (auto* t : types) j->out.push_back ({ t->name, t->manufacturerName, t->isInstrument });
+                return nullptr;
+            }, &job);
+            {
+                const juce::ScopedLock sl (tc.lock);
+                tc.files[f.getFullPathName()] = { f.getLastModificationTime().toMilliseconds() / 1000, job.out };
+                tc.saveLocked ({});
+            }
+            if (job.out.size() > 1) Log::get().add (f.getFileNameWithoutExtension() + ": " + juce::String ((int) job.out.size()) + " plugins inside");
+            wait (50);
+        }
+        if (todo.size()) Log::get().add ("Plugin list ready (" + juce::String (todo.size()) + " read)");
+    }
+};
 
 //==============================================================================
 class Connection : public juce::Thread
@@ -344,9 +488,14 @@ private:
                 {
                     if (! s->plugin->hasEditor()) return;
                     if (auto* ed = s->plugin->createEditorAndMakeActive())
+                    {
                         s->window = std::make_unique<PluginWindow> (ed, s->plugin->getName() + " (FM Studio)");
+                        std::weak_ptr<bool> alive = s->alive;
+                        // Closing throws the window away, so the next open builds a fresh editor.
+                        s->window->onClose = [s, alive] { juce::MessageManager::callAsync ([s, alive] { if (auto a = alive.lock()) if (*a) s->window.reset(); }); };
+                    }
                 }
-                else { s->window->setVisible (true); s->window->toFront (true); }
+                else { s->window->setVisible (true); s->window->setMinimised (false); s->window->toFront (true); }
             });
             sendJson (reply (req, true));
         }
@@ -383,13 +532,14 @@ private:
 
     void loadPlugin (const juce::var& req)
     {
-        juce::String path = req.getProperty ("path", {}).toString();
+        juce::String path = req.getProperty ("path", {}).toString(), sub;
+        if (path.contains ("::")) { sub = path.fromFirstOccurrenceOf ("::", false, false); path = path.upToFirstOccurrenceOf ("::", false, false); }
         juce::File file (path);
         if (! file.exists() || file.getFileExtension().toLowerCase() != ".vst3") { sendJson (reply (req, false, "Only VST3 plugins can run in FM Studio for now")); return; }
         std::unique_ptr<juce::AudioPluginInstance> inst; juce::String err; juce::PluginDescription desc;
         double sr = sampleRate; int bs = blockSize;
-        struct LoadJob { juce::File* file; std::unique_ptr<juce::AudioPluginInstance>* inst; juce::String* err; juce::PluginDescription* desc; double sr; int bs; };
-        LoadJob job { &file, &inst, &err, &desc, sr, bs };
+        struct LoadJob { juce::File* file; std::unique_ptr<juce::AudioPluginInstance>* inst; juce::String* err; juce::PluginDescription* desc; double sr; int bs; juce::String sub; };
+        LoadJob job { &file, &inst, &err, &desc, sr, bs, sub };
         juce::MessageManager::getInstance()->callFunctionOnMessageThread ([] (void* ctx) -> void*
         {
             auto* a = (LoadJob*) ctx;
@@ -397,9 +547,17 @@ private:
             for (auto* f : formats().getFormats())
                 f->findAllTypesForFile (types, a->file->getFullPathName());
             if (types.isEmpty()) { *a->err = "That plugin did not open"; return nullptr; }
-            *a->desc = *types[0];
+            auto* pick = types[0];
+            if (a->sub.isNotEmpty())
+            {
+                pick = nullptr;
+                for (auto* t : types) if (t->name == a->sub) { pick = t; break; }
+                if (pick == nullptr) for (auto* t : types) if (t->name.equalsIgnoreCase (a->sub)) { pick = t; break; }
+                if (pick == nullptr) { *a->err = a->sub + " is not in " + a->file->getFileNameWithoutExtension(); return nullptr; }
+            }
+            *a->desc = *pick;
             juce::String e;
-            *a->inst = formats().createPluginInstance (*types[0], a->sr, a->bs, e);
+            *a->inst = formats().createPluginInstance (*pick, a->sr, a->bs, e);
             if (*a->inst == nullptr) *a->err = e.isNotEmpty() ? e : "That plugin did not open";
             return nullptr;
         }, &job);
@@ -632,14 +790,16 @@ public:
         bool ok = server->start();
         Log::get().add (ok ? "Listening on 127.0.0.1:" + juce::String (kPort) : "Port " + juce::String (kPort) + " is busy");
         window = std::make_unique<MainWindow> (ok, cmd.contains ("--minimised"));
+        scanner = std::make_unique<Scanner>(); scanner->startThread (juce::Thread::Priority::low);
     }
-    void shutdown() override { server = nullptr; window = nullptr; }
+    void shutdown() override { scanner = nullptr; server = nullptr; window = nullptr; }
     void systemRequestedQuit() override { quit(); }
     // FM Studio opened the fmhelper:// link while the helper is already running
     void anotherInstanceStarted (const juce::String&) override {}
 private:
     std::unique_ptr<Server> server;
     std::unique_ptr<MainWindow> window;
+    std::unique_ptr<Scanner> scanner;
 };
 
 START_JUCE_APPLICATION (HelperApp)

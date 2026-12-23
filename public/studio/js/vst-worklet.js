@@ -21,8 +21,13 @@ class FMVstBridge extends AudioWorkletProcessor {
       if (m.type === 'midi') this.midi.push(m);
       else if (m.type === 'out') {
         const at = m.frame + this.L;
-        if (at + m.frames < currentFrame) { this.late++; return; }
-        for (let c = 0; c < 2; c++) { const src = m.data[c], dst = this.ring[c]; for (let i = 0; i < m.frames; i++) dst[(at + i) & (this.R - 1)] += src[i]; }
+        // A block that comes back after its time has passed is not written into the
+        // ring: those slots were already played and cleared, and anything left there
+        // would sound a full ring later as a buzz. The delay grows instead.
+        const from = Math.max(0, currentFrame - at);
+        if (from > 0) this.late++;
+        if (from >= m.frames) return;
+        for (let c = 0; c < 2; c++) { const src = m.data[c], dst = this.ring[c]; for (let i = from; i < m.frames; i++) dst[(at + i) & (this.R - 1)] += src[i]; }
       }
       else if (m.type === 'ready') { this.ready = m.on; if (m.latency) this.L = m.latency; }
       else if (m.type === 'latency') this.L = m.latency;
@@ -55,7 +60,7 @@ class FMVstBridge extends AudioWorkletProcessor {
       for (let i = 0; i < n; i++) { const k = (currentFrame + i) & (this.R - 1); o[i] = r[k]; }
     }
     for (let c = 0; c < 2; c++) { const r = this.ring[c]; for (let i = 0; i < n; i++) r[(currentFrame + i) & (this.R - 1)] = 0; }
-    if (this.late > 3) { this.port.postMessage({ type: 'late', count: this.late }); this.late = 0; }
+    if (this.late > 0) { this.port.postMessage({ type: 'late', count: this.late }); this.late = 0; }
     return true;
   }
 }

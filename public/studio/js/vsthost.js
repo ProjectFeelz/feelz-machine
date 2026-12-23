@@ -5,11 +5,11 @@
    and its saved settings, so it comes back when the project opens on that PC. */
 'use strict';
 
-const VSTH = { ws: null, up: false, wanted: false, nextId: 1, pending: new Map(), slots: new Map(), block: 256, latency: 768, timer: null, modReady: new WeakMap() };
+const VSTH = { ws: null, up: false, wanted: false, nextId: 1, pending: new Map(), slots: new Map(), block: 256, latency: 1024, timer: null, modReady: new WeakMap() };
 
 function vstIdFor(path) { return 'vst:' + btoa(unescape(encodeURIComponent(path))).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_'); }
 function vstPathOf(id) { try { let b = id.slice(4).replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '='; return decodeURIComponent(escape(atob(b))); } catch (e) { return ''; } }
-function vstNameOf(path) { return (path.split(/[\\/]/).pop() || 'VST').replace(/\.vst3$/i, ''); }
+function vstNameOf(path) { if (String(path).includes('::')) return String(path).split('::').pop() || 'VST'; return (path.split(/[\\/]/).pop() || 'VST').replace(/\.vst3$/i, ''); }
 
 /* ---------- connection ---------- */
 function vstConnect() {
@@ -56,7 +56,8 @@ function vstCall(msg) {
 }
 function vstWant() {
   VSTH.wanted = true; vstConnect();
-  if (!VSTH.timer) VSTH.timer = setInterval(() => { if (VSTH.wanted && !VSTH.up && VSTH.slots.size) vstConnect(); }, 4000);
+  // Retries slow down while the helper is closed (4 s, then up to a minute), so the console stays quiet.
+  if (!VSTH.timer) { let wait = 4000; const tick = () => { if (VSTH.up) wait = 4000; else if (VSTH.wanted && VSTH.slots.size) { vstConnect(); wait = Math.min(60000, wait * 1.6); } VSTH.timer = setTimeout(tick, wait); }; VSTH.timer = setTimeout(tick, wait); }
 }
 function vstStatus() { const el = $('vstFaceStatus'); if (el) el.textContent = VSTH.up ? 'Running in the FM Studio Helper' : 'Start the FM Studio Helper on this PC to hear this plugin'; }
 
@@ -89,7 +90,11 @@ function vstNode(ctx, s) {
   node.port.onmessage = ev => {
     const m = ev.data;
     if (m.type === 'block') vstSendBlock(s, m);
-    else if (m.type === 'late' && VSTH.latency < 4096) { VSTH.latency += VSTH.block; VSTH.slots.forEach(x => x.node && x.node.port.postMessage({ type: 'latency', latency: VSTH.latency })); }
+    else if (m.type === 'late' && VSTH.latency < 6144 && Date.now() - (VSTH.lateAt || 0) > 250) {
+      // One step up at a time (at most four a second) until blocks arrive on time.
+      VSTH.lateAt = Date.now(); VSTH.latency += VSTH.block * 2;
+      VSTH.slots.forEach(x => x.node && x.node.port.postMessage({ type: 'latency', latency: VSTH.latency }));
+    }
   };
   return node;
 }
