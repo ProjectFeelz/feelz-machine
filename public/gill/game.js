@@ -17338,10 +17338,14 @@ function intLayout(h) {
 // join an awning's posts to the shop front and close off the paving and the doorway under it. From each door out
 // past its mat, a walkway as wide as the door is cut out of it, so you always walk right up to the door.
 function carveDoors(b, mats) {
-  if (!b || !b.cells || !b.cells.length || b.carved === mats.length) return; b.carved = mats.length;
+  if (!b || b.carved === mats.length) return;
+  // a solid block with no fine wall boxes (apartments, RDP houses, flats) blocks its whole footprint, and its door
+  // sits a step inside that footprint: it becomes one wall box here so the doorway can be cut out of it like the rest
+  if (!b.cells || !b.cells.length) { if (b.cells && b.carved !== undefined) return; b.cells = [{ minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ }]; }
+  b.carved = mats.length;
   for (const q of mats) { const ox = Math.round(Math.sin(q.yaw)), oz = Math.round(Math.cos(q.yaw));   // the way out from the door
     // the doorway: from well inside the front wall, out past the mat
-    const a0 = -3.2, a1 = 3.5, w = 1.05;   // from inside a recessed entrance out past any step or canopy post in front of it
+    const a0 = -3.2, a1 = 6, w = 1.05;   // from inside a recessed entrance out past any step, paving or canopy post in front of it, to the edge of the plot
     const R = ox ? { minX: Math.min(q.x + ox * a0, q.x + ox * a1), maxX: Math.max(q.x + ox * a0, q.x + ox * a1), minZ: q.z - w, maxZ: q.z + w }
                  : { minX: q.x - w, maxX: q.x + w, minZ: Math.min(q.z + oz * a0, q.z + oz * a1), maxZ: Math.max(q.z + oz * a0, q.z + oz * a1) };
     const out = [];
@@ -17364,8 +17368,25 @@ function intPads(h) {
     // a side door that opens straight onto the wall of the building next door (closer than a couple of metres) is
     // no way in: its mat isn't put down, so every mat you see is one you can walk up to
     const all = [{ x: P.front.x, z: P.front.z, yaw: P.yaw }, ...(P.more || []).map(q => ({ x: q.x, z: q.z, yaw: q.yaw ?? P.yaw }))];
-    const clear = q => { const ox = Math.sin(q.yaw), oz = Math.cos(q.yaw); for (let s = 0.6; s <= 2.4; s += 0.3) { const k = blocked(q.x + ox * s, q.z + oz * s, 0.35, groundAt(q.x + ox * s, q.z + oz * s), true); if (k && k !== b && !k.walk) return false; } return true; };
-    const good = all.filter(clear), keep = good.length ? good : all.slice(0, 1);
+    // another building's footprint within 3 m of the door (its whole plot, not just the walls left after its own doorways
+    // were cut out, so two shops back to back with doors facing each other don't each count as clear): no room to stand
+    const clear = q => { const ox = Math.sin(q.yaw), oz = Math.cos(q.yaw); for (let s = 0.3; s <= 3.01; s += 0.3) { const x = q.x + ox * s, z = q.z + oz * s;
+      if (inBox(x - 0.35, z - 0.35, x + 0.35, z + 0.35).some(k => k !== b && !k.walk && (k.building || k.ggId) && x > k.minX - 0.35 && x < k.maxX + 0.35 && z > k.minZ - 0.35 && z < k.maxZ + 0.35)) return false; } return true; };
+    let good = all.filter(clear);
+    // a house in a back row whose only door opens onto the back wall of the house in front of it: it is turned round
+    // to face its own open yard, door and all, so there is a way in that you can see and walk up to
+    if (!good.length && !b.flipped && b.carved === undefined && b.mesh && b.mesh.userData && b.mesh.userData.doors) {
+      // turned half round about the middle of its own plot, so it stands on exactly the same ground as before (only the
+      // model turns: the house's record is left alone, so it is put up the usual way next time and turned again here)
+      const m = b.mesh, cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2, px = m.position.x, pz = m.position.z, cells = b.cells;
+      const turn = () => { m.rotation.y += Math.PI; m.position.x = 2 * cx - m.position.x; m.position.z = 2 * cz - m.position.z; m.updateMatrixWorld(true);
+        if (b.cells) b.cells = b.cells.map(c => ({ ...c, minX: 2 * cx - c.maxX, maxX: 2 * cx - c.minX, minZ: 2 * cz - c.maxZ, maxZ: 2 * cz - c.minZ })); };
+      b.flipped = true; turn();
+      const F = intPadsRaw(h), fl = F && F.front ? [{ x: F.front.x, z: F.front.z, yaw: F.yaw }, ...(F.more || []).map(q => ({ x: q.x, z: q.z, yaw: q.yaw ?? F.yaw }))].filter(clear) : [];
+      if (fl.length) { good = fl; all.length = 0; all.push(...fl); }
+      else { m.rotation.y -= Math.PI; m.position.x = px; m.position.z = pz; m.updateMatrixWorld(true); b.cells = cells; }
+    }
+    const keep = good.length ? good : all.slice(0, 1);
     P.front = { x: keep[0].x, z: keep[0].z }; P.yaw = keep[0].yaw; P.more = keep.slice(1); }
   carveDoors(b, [{ x: P.front.x, z: P.front.z, yaw: P.yaw }, ...(P.more || []).map(q => ({ x: q.x, z: q.z, yaw: q.yaw ?? P.yaw }))]);
   return P;
