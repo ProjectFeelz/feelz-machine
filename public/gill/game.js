@@ -1570,9 +1570,18 @@ function roadJoins(r) {
     for (const o of others) { const q = nearOn(o, E[0], E[1]); if (q.d > o.width / 2 + 1) continue; if (Math.abs(q.ux * dx + q.uz * dz) > 0.9) { if (!along || q.d < along.q.d) along = { o, q }; } else if (!across || q.d < across.q.d) across = { o, q }; }
     // carrying on as another road right where a cross street meets them both: a junction, where each road keeps its own
     // width and the junction's rounded corners meet each one (a narrowing strip there left green spikes beside the corners)
-    if (along && across) continue;
+    // (its end is rounded, no further than the narrower road's half width, so it never pokes past the other road)
+    if (along && across) { ends.push({ x: E[0], z: E[1], dx, dz, ra: Math.min(r.width, across.o.width, along.o.width) / 2 }); continue; }
     if (along) {
       const w = along.o.width;
+      // a road that folds back over this one's end (it arrives here, then runs back along this road and turns off):
+      // not carrying on at all, so this end is rounded at its corners and the other road needs nothing here
+      { const AP = along.o.points, i0 = Math.hypot(AP[0][0] - E[0], AP[0][1] - E[1]) < 1.5 ? 0 : Math.hypot(AP[AP.length - 1][0] - E[0], AP[AP.length - 1][1] - E[1]) < 1.5 ? AP.length - 1 : -1;
+        if (i0 >= 0) { const st = i0 ? -1 : 1; let Q = null; for (let k = i0 + st; k >= 0 && k < AP.length; k += st) if (Math.hypot(AP[k][0] - E[0], AP[k][1] - E[1]) >= 3) { Q = AP[k]; break; }
+          if (Q && ((Q[0] - E[0]) * dx + (Q[1] - E[1]) * dz) < 0) { if (r.width >= w - 0.4) ends.push({ x: E[0], z: E[1], dx, dz, ra: Math.min(r.width / 2, 3) }); continue; } } }
+      // the same width carrying on at a slight angle: both ends are rounded, so the bend between them is smooth
+      // instead of two square ends with a corner of each poking out
+      if (Math.abs(w - r.width) <= 0.4) { ends.push({ x: E[0], z: E[1], dx, dz, ra: Math.min(w, r.width) / 2 }); continue; }
       if (w < r.width - 0.4) {
         // a wider road carrying on as a narrower one: its last stretch narrows to meet it instead of ending in a step
         let total = 0; for (let k = 1; k < n; k++) total += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
@@ -1582,16 +1591,27 @@ function roadJoins(r) {
         if (!keep) continue;
         pts = e ? keep.reverse() : keep;
         tapers.push({ x: E[0], z: E[1], dx, dz, w0: w, w1: r.width, len: Math.hypot(E[0] - cut[0], E[1] - cut[1]) });
-      } else if (w > r.width + 0.4) {   // into a wider road: widens to meet it, holding the wider road's full width for its half width
+        ends.push({ x: E[0], z: E[1], dx, dz, w, ra: w / 2 });   // rounded at the join, so a slight angle there shows no corner
+      } else if (w > r.width + 0.4) {
+        // the wider road ends right here and narrows itself to meet this one: this end only needs rounding to match
+        const AP = along.o.points, aLen = AP.reduce((t, q, k) => k ? t + Math.hypot(q[0] - AP[k - 1][0], q[1] - AP[k - 1][1]) : 0, 0);
+        if (aLen > 10 && [AP[0], AP[AP.length - 1]].some(q => Math.hypot(q[0] - E[0], q[1] - E[1]) < 1.5)) { ends.push({ x: E[0], z: E[1], dx, dz, w: r.width, ra: r.width / 2 }); continue; }   // into a wider road: widens to meet it, holding the wider road's full width for its half width
         // first (where the wider road turns a corner right there, its square corner reaches that far and a step showed)
         const hold = w / 2; tapers.push({ x: E[0], z: E[1], dx, dz, w0: w, w1: w, len: hold });
         tapers.push({ x: E[0] - dx * hold, z: E[1] - dz * hold, dx, dz, w0: w, w1: r.width, len: Math.min(18, L + 12) }); }
       continue;
     }
     // ending on a road that crosses its way: runs on under it, so no wedge of verge shows at the corner
-    if (across) { const ext = Math.min(across.o.width / 2, 14); const X = [E[0] + dx * ext, E[1] + dz * ext]; if (e) pts.push(X); else pts.unshift(X); continue; }
+    // two roads ending on the same corner, turning (an L, not a T): each gets a round end there instead of running
+    // on under the other, so the outside of the corner is rounded too, not a square of tar with a sharp kerb
+    if (across) { const P0 = across.o.points[0], P1 = across.o.points[across.o.points.length - 1], endsHere = [P0, P1].some(q => Math.hypot(q[0] - E[0], q[1] - E[1]) < Math.max(across.o.width, r.width) / 2 + 1);
+      if (endsHere && !others.some(o => o !== across.o && nearOn(o, E[0], E[1]).d < o.width / 2 + 1)) { ends.push({ x: E[0], z: E[1], dx, dz, ra: Math.min(r.width, across.o.width) / 2 }); continue; }
+      const ext = Math.min(across.o.width / 2, 14); const X = [E[0] + dx * ext, E[1] + dz * ext]; if (e) pts.push(X); else pts.unshift(X); continue; }
     // a dead end, touching no other road: it ends in a rounded turning circle, as the map draws it
-    if (!others.some(o => nearOn(o, E[0], E[1]).d < o.width / 2 + 3)) ends.push({ x: E[0], z: E[1], dx, dz });
+    // stopping just short of a road straight ahead: it runs on to meet it, then is rounded off
+    const ahead = others.find(o => { const q = nearOn(o, E[0], E[1]); if (q.d >= o.width / 2 + 3) return false; const s0 = Math.min(q.d, 12); return nearOn(o, E[0] + dx * s0, E[1] + dz * s0).d < o.width / 2 + 1; });
+    if (ahead) { const s0 = Math.min(nearOn(ahead, E[0], E[1]).d, 12), X = [E[0] + dx * s0, E[1] + dz * s0]; if (e) pts.push(X); else pts.unshift(X); ends.push({ x: X[0], z: X[1], dx, dz, ra: Math.min(r.width, ahead.width) / 2 }); continue; }
+    ends.push({ x: E[0], z: E[1], dx, dz });
   }
   return { pts, tapers, ends };
 }
@@ -1836,9 +1856,10 @@ function buildGround() {
   // every dead end's round end, all in one drawing for the kerb and one for the road
   if (DEAD_ENDS.length) for (const [extra, y, mat] of [[1.2, 0.03, kerbMat], [0, 0.05, roadMat]]) {
     const pos = [], idx = [], uv = [];
-    for (const d of DEAD_ENDS) { const R = (d.w + extra) / 2, base = pos.length / 3, N = 14, a0 = Math.atan2(d.dz, d.dx);
+    // a round end: a half circle the road's width across, reaching ra on along the road (less where it meets a narrower road)
+    for (const d of DEAD_ENDS) { const R = (d.w + extra) / 2, RA = d.ra != null ? Math.min(R, d.ra + extra / 2) : R, base = pos.length / 3, N = 14, ux = d.dx, uz = d.dz;
       pos.push(d.x, terrainAt(d.x, d.z) + y, d.z); uv.push(0.5, 0);
-      for (let i = 0; i <= N; i++) { const a = a0 - Math.PI / 2 + Math.PI * i / N, x = d.x + Math.cos(a) * R, z = d.z + Math.sin(a) * R; pos.push(x, terrainAt(x, z) + y, z); uv.push(0.5 + Math.cos(a - a0) * 0.5, Math.abs(Math.sin(a - a0)) * 0.5); }
+      for (let i = 0; i <= N; i++) { const t = -Math.PI / 2 + Math.PI * i / N, ca = Math.cos(t) * RA, sa = Math.sin(t) * R, x = d.x + ux * ca - uz * sa, z = d.z + uz * ca + ux * sa; pos.push(x, terrainAt(x, z) + y, z); uv.push(0.5 + Math.cos(t) * 0.5, Math.abs(Math.sin(t)) * 0.5); }
       for (let i = 0; i < N; i++) idx.push(base, base + 2 + i, base + 1 + i); }
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
     if (g.attributes.normal.getY(1) < 0) { for (let i = 0; i < idx.length; i += 3) { const t2 = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t2; } g.setIndex(idx); g.computeVertexNormals(); }
@@ -8567,7 +8588,9 @@ async function placeThing(name, x, z, yaw, size, { h = null, solid = true, walk 
   { // the whole footprint, corners and edges, stays off the road and kerb: step it back onto the pavement, or don't put it up
     const hx = (b2.max.x - b2.min.x) / 2, hz = (b2.max.z - b2.min.z) / 2;
     const atmNearBy = (px, pz) => { if (name === "atm") return false; try { return !!(BANK.atms && BANK.atms.some(a => Math.hypot(a.x - px, a.z - pz) < Math.max(hx, hz) + 2.2)); } catch (e) { return false; } };   // an ATM keeps its own space on the pavement
-    const clear = (px, pz) => { if (atmNearBy(px, pz)) return false; for (const [fx, fz] of [[-1,-1],[1,-1],[-1,1],[1,1],[0,-1],[0,1],[-1,0],[1,0],[0,0]]) if (onRoad(px + fx * hx, pz + fz * hz, 0.4)) return false; return true; };
+    // checked every few metres across it, so a road running between the corners of something big is seen too
+    const nx = Math.max(2, Math.ceil(hx * 2 / 4)), nz = Math.max(2, Math.ceil(hz * 2 / 4));
+    const clear = (px, pz) => { if (atmNearBy(px, pz)) return false; for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) if (onRoad(px - hx + 2 * hx * i / nx, pz - hz + 2 * hz * j / nz, 0.4)) return false; return true; };
     if (!clear(x, z)) {
       let ok = null;
       for (let ring = 1; ring <= 8 && !ok; ring++) for (let t = 0; t < 12 && !ok; t++) { const a = t / 12 * Math.PI * 2, px = x + Math.cos(a) * ring, pz = z + Math.sin(a) * ring;
@@ -8600,6 +8623,25 @@ async function placeThing(name, x, z, yaw, size, { h = null, solid = true, walk 
   STREET_PROPS.push({ id: "prop:" + name + ":" + Math.round(x) + "," + Math.round(z), name, m, blk, x, z, yaw, w: bb.max.x - bb.min.x, d: bb.max.z - bb.min.z, h: bb.max.y - bb.min.y });
   return { m, b: blk, x, z };
 }
+// Once every road is down (some arrive after the first things are put up), anything big that ended up standing on
+// one is taken away again: a building-sized piece over the tar, or a big tree with its trunk in the road.
+const PROP_SWEEP = { n: 0, roads: -1, t: 0, big: 6, tall: 2.5 };
+function propRoadSweep() {
+  if (typeof STREET_PROPS === "undefined" || !WD || !WD.roads) return;
+  if (WD.roads.length !== PROP_SWEEP.roads) { PROP_SWEEP.roads = WD.roads.length; PROP_SWEEP.n = 0; }
+  const ROADWARE = /barrier|jersey|bollard|cone|trafficlight|roadsign|stopsign|streetlight|streetlamp|signpost|busstop|parking/;
+  for (; PROP_SWEEP.n < STREET_PROPS.length; PROP_SWEEP.n++) { const sp = STREET_PROPS[PROP_SWEEP.n]; if (!sp || !sp.m || !sp.m.parent || ROADWARE.test(sp.name || "")) continue;
+    const bb = new THREE.Box3().setFromObject(sp.m), w = bb.max.x - bb.min.x, d = bb.max.z - bb.min.z, cx = (bb.min.x + bb.max.x) / 2, cz = (bb.min.z + bb.max.z) / 2;
+    let bad = false;
+    if (/^d-(acacia|baobab|deadtree)|tree/.test(sp.name || "")) bad = onRoad(cx, cz, 0.6);   // a tree: its trunk, under the middle of its crown
+    else if (bb.max.y - bb.min.y > PROP_SWEEP.tall && w * d > PROP_SWEEP.big) { let hit = 0; const nx = Math.max(2, Math.ceil(w / 4)), nz = Math.max(2, Math.ceil(d / 4));
+      for (let i = 1; i < nx; i++) for (let j = 1; j < nz; j++) if (onRoad(bb.min.x + w * i / nx, bb.min.z + d * j / nz, -0.5)) hit++;
+      bad = hit >= 2; }
+    if (!bad) continue;
+    sp.m.parent.remove(sp.m); sp.gone = true;
+    if (sp.blk) { const i = blockers.indexOf(sp.blk); if (i >= 0) { blockers.splice(i, 1); if (typeof navMark === "function") navMark(sp.blk); } } }
+}
+{ const _tps = townTick; townTick = function (dt) { _tps(dt); if ((PROP_SWEEP.t += dt) > 2) { PROP_SWEEP.t = 0; try { propRoadSweep(); } catch (e) { console.warn("props on roads", e); } } }; }
 // A tree that sways: a trunk and a few overlapping leaf clumps, each its own green.
 // Trees from the nature kit: five leafy kinds and five twisted ones (the dry places get the twisted
 // ones, like thorn trees), each a different shape, scaled to the height asked for.
@@ -12012,6 +12054,21 @@ function buildTrafficNet() {
   }
   // a stop line a few metres from a set of lights is part of that crossing: the lights run it, no stop sign there
   for (const n of nodes) if (!n.lit && n.stops.size && lit.some(o => Math.hypot(o.x - n.x, o.z - n.z) < 40)) n.stops.clear();
+  // Only the stops a driver would expect (a junction set in the map maker is kept as it was set):
+  //  - where two streets of the same kind cross and every way had to stop, the longer street runs through and only
+  //    the other one stops, so a drive along it is not a stop at every block;
+  //  - no stop on a stretch shorter than STOPS.minLeg (a short link between two junctions close together, where the
+  //    sign would stand right after the junction just left).
+  { const STOPS = { minLeg: 30 }, roadLen = new Map(), lenOf = r => { if (!roadLen.has(r)) { let t = 0; for (let k = 1; k < r.points.length; k++) t += Math.hypot(r.points[k][0] - r.points[k - 1][0], r.points[k][1] - r.points[k - 1][1]); roadLen.set(r, t); } return roadLen.get(r); };
+    for (const n of nodes) { if (n.lit || !n.stops.size || (n.ctrl && n.ctrl.saved)) continue;
+      const legs = n.ends.filter(en => en.e.road && !en.e.tunR);
+      if (legs.length >= 4 && legs.every(en => n.stops.has(en.e))) { const cnt = new Map(); for (const en of legs) cnt.set(en.e.road.name || en.e.road, (cnt.get(en.e.road.name || en.e.road) || 0) + 1);
+        const thr = [...cnt].filter(([, c]) => c >= 2).map(([k]) => k);
+        if (thr.length === 2) { const L = k => legs.filter(en => (en.e.road.name || en.e.road) === k).reduce((t, en) => Math.max(t, lenOf(en.e.road)), 0), RANK = { highway: 4, main: 3, street: 2, lane: 1, gravel: 1 }, rk = k => RANK[legs.find(en => (en.e.road.name || en.e.road) === k).e.road.cls] || 2;
+          const main = rk(thr[0]) !== rk(thr[1]) ? (rk(thr[0]) > rk(thr[1]) ? thr[0] : thr[1]) : (L(thr[0]) >= L(thr[1]) ? thr[0] : thr[1]);
+          for (const en of legs) if ((en.e.road.name || en.e.road) === main) n.stops.delete(en.e); } }
+      for (const en of legs) if (en.e.len < STOPS.minLeg) n.stops.delete(en.e);
+      if (n.ctrl) n.ctrl.stopLegs = (n.ctrl.stopLegs || []).filter(en => n.stops.has(en.e)); } }
 }
 // The rule is public/gill/junctions.js (shared with the map maker). A junction the map maker saved with the map
 // (GG.junctions: where it is, what it gets, which ways in stop) is used as it was saved.
@@ -12022,7 +12079,7 @@ function junctionControl(n) {
   const saved = GG && GG.junctions && GG.junctions.find(j => Math.abs(j.x - n.x) < 8 && Math.abs(j.z - n.z) < 8);
   if (saved) {
     const near = a => (saved.stops || []).some(b => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) < 0.5);
-    return { kind: saved.kind, stopLegs: saved.kind === "stop" ? legs.filter(en => near(ang(en))) : [] };
+    return { kind: saved.kind, saved: true, stopLegs: saved.kind === "stop" ? legs.filter(en => near(ang(en))) : [] };
   }
   const count = new Map(); for (const en of legs) count.set(en.e.road, (count.get(en.e.road) || 0) + 1);
   const r = window.GILL_JUNCTION(legs.map(en => ({ cls: en.e.road.cls, through: count.get(en.e.road) >= 2 })));
@@ -16233,10 +16290,10 @@ function forestTick() {
   // the far trees' pictures: taken a moment after their textures arrive (twice, so a late texture still makes it)
   for (const f of FOREST.far.concat(FOREST.grassFar || [])) if (f && !f.shot && f.shoot()) { f.shot = 1; f.im.visible = true; f.again = performance.now() + 4000; }
   for (const f of FOREST.far.concat(FOREST.grassFar || [])) if (f && f.shot === 1 && performance.now() > f.again && f.shoot()) f.shot = 2;
-  // the real trees and grass are laid out round where you're heading, not where you stand: pushed out ahead the
-  // way you face, and further when you're moving fast, so what's in front is already standing when you get there
   const c2 = typeof CITY2 !== "undefined" ? CITY2 : null, fx = c2 ? c2.fx : 0, fz = c2 ? c2.fz : 0, vx = c2 ? c2.vx : 0, vz = c2 ? c2.vz : 0;
-  const ahead = FOREST_NEAR * 0.35, p = { x: koda.pos.x + fx * ahead + vx * 1.5, z: koda.pos.z + fz * ahead + vz * 1.5 };
+  // centred on you, so the trees, grass and bushes stand all the way round you and are still there when you look
+  // back; only when you're moving does it lean a little the way you're going (never by the way you face)
+  const p = { x: koda.pos.x + vx * 0.8, z: koda.pos.z + vz * 0.8 };
   if (FOREST.ground) { const g = FOREST.ground; FOREST.ground = null; forestGround(g.x, g.z); return; }
   if (!FOREST.at || Math.hypot(p.x - FOREST.at.x, p.z - FOREST.at.z) > (phone ? 30 : 18)) forestFill(p.x, p.z);   // a phone redoes it less often
 }
@@ -17546,6 +17603,27 @@ function mayEnter(h) {
   if (typeof coop !== "undefined" && coop.ch) for (const id of coop.others.keys()) { const w = coopWho(id); if (w && w.welcome === h.id) return true; }
   return false;
 }
+// A window in a room shows the street outside: sky, the roofs and towers across the road, a tree, all in its frame
+// with the glazing bars; after dark, a night sky and lit windows. Drawn once each way, shared by every room.
+function roomWindowTex(night) {
+  const k = night ? "n" : "d"; roomWindowTex.c = roomWindowTex.c || {}; if (roomWindowTex.c[k]) return roomWindowTex.c[k];
+  const W = 320, H = 220, cv = document.createElement("canvas"); cv.width = W; cv.height = H; const g = cv.getContext("2d"), r = rng(night ? 77 : 33);
+  const sky = g.createLinearGradient(0, 0, 0, H); if (night) { sky.addColorStop(0, "#0b1030"); sky.addColorStop(1, "#2a2350"); } else { sky.addColorStop(0, "#7fb8ec"); sky.addColorStop(1, "#d8ecfa"); }
+  g.fillStyle = sky; g.fillRect(0, 0, W, H);
+  if (night) { g.fillStyle = "#fff"; for (let i = 0; i < 30; i++) g.fillRect(r() * W, r() * H * 0.5, 1.5, 1.5); g.fillStyle = "#f6f0d8"; g.beginPath(); g.arc(W * 0.78, H * 0.2, 12, 0, 7); g.fill(); }
+  else { g.fillStyle = "rgba(255,255,255,.85)"; for (const [x, y, s] of [[60, 40, 1], [210, 28, 0.8]]) { for (let i = 0; i < 4; i++) { g.beginPath(); g.ellipse(x + i * 14 * s, y + (i % 2) * 4, 18 * s, 10 * s, 0, 0, 7); g.fill(); } } }
+  // the buildings across the street, far ones paler
+  for (const [y0, col, lit] of [[0.42, night ? "#1c1d33" : "#a9b3c4", 0.3], [0.56, night ? "#14142a" : "#8a8f9e", 0.45]]) {
+    let x = -10; while (x < W) { const w = 30 + r() * 50, h = H * (0.25 + r() * 0.35), top = H * y0 + H * 0.45 - h; g.fillStyle = col; g.fillRect(x, top, w, H - top);
+      for (let yy = top + 8; yy < H - 30; yy += 14) for (let xx = x + 6; xx < x + w - 8; xx += 11) { g.fillStyle = night ? (r() < lit ? "#ffd27a" : "#24253d") : (r() < 0.5 ? "#c9dcef" : "#7d8798"); g.fillRect(xx, yy, 6, 8); }
+      x += w + 4 + r() * 10; } }
+  g.fillStyle = night ? "#10301a" : "#4f8a3a"; g.beginPath(); g.arc(W * 0.16, H * 0.72, 34, 0, 7); g.fill(); g.fillStyle = night ? "#2a1e14" : "#6b4a2a"; g.fillRect(W * 0.16 - 4, H * 0.72, 8, H * 0.3);
+  g.fillStyle = night ? "#2b2b33" : "#5a5a62"; g.fillRect(0, H * 0.9, W, H * 0.1);
+  // the frame and glazing bars, and a little glass shine
+  g.fillStyle = "#f1eee6"; g.fillRect(0, 0, W, 10); g.fillRect(0, H - 14, W, 14); g.fillRect(0, 0, 10, H); g.fillRect(W - 10, 0, 10, H); g.fillRect(W / 2 - 4, 0, 8, H); g.fillRect(0, H * 0.45 - 3, W, 6);
+  g.fillStyle = "rgba(255,255,255,.12)"; g.beginPath(); g.moveTo(30, 10); g.lineTo(80, 10); g.lineTo(20, H - 14); g.lineTo(10, H - 14); g.closePath(); g.fill();
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return (roomWindowTex.c[k] = t);
+}
 /* ---------- the room ---------- */
 function buildRoom(h) {
   // The room is the building's own size: as wide as its front and as deep as it goes back (less the walls), so a
@@ -17569,7 +17647,7 @@ function buildRoom(h) {
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ color: K.floor, map: typeof groundTexture === "function" ? (() => { const t = groundTexture(K.floor > 0x7f0000 && K.floor < 0x900000 ? "lc" : "uc"); t.repeat.set(W / 3, D / 3); return t; })() : null, roughness: 0.75 }));
   floor.rotation.x = -Math.PI / 2; floor.position.set(cx, y0 + 0.01, cz); floor.receiveShadow = true; g.add(floor);
   // windows: bright panes of daylight on the side walls (the sky beyond), no glass to look through
-  const pane = new THREE.MeshBasicMaterial({ color: 0xcfe6ff, toneMapped: false });
+  const pane = new THREE.MeshBasicMaterial({ map: roomWindowTex(typeof DAY !== "undefined" && DAY.light != null && DAY.light < 0.35), toneMapped: false });
   if (K.stained) for (const sd of [-1, 1]) for (const k of [-0.32, -0.08, 0.16, 0.38]) { const w = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 2.0), new THREE.MeshBasicMaterial({ map: stainedTex(Math.round((k + 1) * 10) + sd), toneMapped: false })); w.position.set(cx + sd * (W / 2 - 0.02), y0 + 1.95, cz + k * D); w.rotation.y = -sd * Math.PI / 2; g.add(w); }
   else if (!K.noWindows) for (const sd of [-1, 1]) for (const k of [-1, 1]) { const w = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.1), pane); w.position.set(cx + sd * (W / 2 - 0.02), y0 + 1.8, cz + k * D * 0.22); w.rotation.y = -sd * Math.PI / 2; g.add(w); }
   // light: a warm lamp in the ceiling and a soft fill, so the room reads at any hour
@@ -19332,18 +19410,27 @@ const streetOf = h => h.town + "|" + String(h.address || "").replace(/^\d+[a-z]?
   ggUnmake = function (h) { h.shown = undefined; h.batch = null; return _um.apply(this, arguments); };
 }
 function cityReveal(batch) {
-  const show = () => { for (const h of batch.ready) { h.batch = null; if (!h.made) continue; h.made.mesh.visible = true; const blk = h.made; cityFadeIn(blk, () => { if (h.made === blk) { h.shown = true; if (typeof CK !== "undefined") CK.dirty = true; } }); } };
+  // On a phone a street comes in solid, straight over its pictures, with no fade: turning a building see-through and
+  // back makes the graphics card build each kind of building's drawing twice, and the second time landed on the
+  // frame the fade ended, which was the freeze as a new street came into view.
+  const fade = !phone;
+  const show = () => { for (const h of batch.ready) { h.batch = null; if (!h.made) continue; h.made.mesh.visible = true; const blk = h.made;
+    if (fade) cityFadeIn(blk, () => { if (h.made === blk) { h.shown = true; if (typeof CK !== "undefined") CK.dirty = true; } });
+    else { h.shown = true; if (typeof CK !== "undefined") CK.dirty = true; } } };
   // THE CARD LEARNS THE STREET BEFORE THE STREET IS SHOWN. The first time a material is drawn, the graphics card
-  // has to build a program for it, and that stops the frame dead: it is the jolt you feel as a new street arrives.
-  // Here the street's buildings are made but still hidden, and compiling walks hidden things too, so this is the
-  // last moment it is free. Only materials never seen before are worth waiting for, so a street of the usual
-  // houses goes up at once. If the card takes too long, the street is shown anyway rather than kept waiting.
+  // has to build a program for it, and that stops the frame dead. The street's buildings are made but still hidden,
+  // and compiling walks hidden things too, so this is the last moment it is free. Both ways a building is drawn are
+  // learned here: solid (how it stands for good) and, where it fades in, see-through (how it arrives). Only
+  // materials never seen before are worth waiting for, so a street of the usual houses goes up at once. If the card
+  // takes too long, the street is shown anyway rather than kept waiting.
   const fresh = [];
-  for (const h of batch.ready) if (h.made && h.made.mats) { cityFadePrep(h.made); for (const m of h.made.mats) if (m && !CITY2.warmed.has(m)) { CITY2.warmed.add(m); fresh.push(m); } }
-  if (!fresh.length || !renderer.compileAsync) { show(); return; }
-  let done = false; const go = () => { if (done) return; done = true; show(); };
-  setTimeout(go, 1500);
-  try { renderer.compileAsync(scene, camera).then(go, go); } catch (e) { go(); }
+  for (const h of batch.ready) if (h.made && h.made.mats) for (const m of h.made.mats) if (m && !CITY2.warmed.has(m)) { CITY2.warmed.add(m); fresh.push(m); }
+  const prep = () => { if (fade) for (const h of batch.ready) if (h.made && h.made.mats) cityFadePrep(h.made); };
+  if (!fresh.length || !renderer.compileAsync) { prep(); show(); return; }
+  let done = false; const go = () => { if (done) return; done = true; prep(); show(); };
+  setTimeout(go, 2500);
+  try { renderer.compileAsync(scene, camera).then(() => { if (!fade || done) return go();
+      prep(); if (done) return; done = true; try { renderer.compile(scene, camera); } catch (e) { } show(); }, go); } catch (e) { go(); }
 }
 // ANYTHING NEW, LEARNED BEFORE IT IS DRAWN. A street warms itself up as it arrives, but a car, a person, the
 // weather or the inside of a room can still bring a material the graphics card has never seen, and the first
@@ -19394,7 +19481,9 @@ ggStreamTick = function (dt) {
   if ((ggT -= dt) > 0) return; ggT = PRELOAD.on ? 0.02 : 0.3 - fast * 0.18;
   const p = { x: koda.pos.x + CITY2.vx * CITY2.AHEAD, z: koda.pos.z + CITY2.vz * CITY2.AHEAD };   // where you'll be in a few seconds
   const makeR = GG_R * (1 - fast * 0.28);   // how far out the real ones are built; what is already built stays
-  for (const h of GG_HOUSES) if (h.made && !h.batch && cityReach(h, p) > GG_R + 60 && Math.hypot(h.x - koda.pos.x, h.z - koda.pos.z) > GG_R * 0.8) ggUnmake(h);
+  // what is built stays built anywhere inside your radius, whichever way you face: only the houses further than
+  // that from you in every direction go back to pictures, so turning round never shows a street being taken down
+  for (const h of GG_HOUSES) if (h.made && !h.batch && Math.hypot(h.x - koda.pos.x, h.z - koda.pos.z) > GG_R + 60) ggUnmake(h);
   if (!phone) { let swaps = 0; for (const h of GG_HOUSES) { if (swaps >= 2) break; if (!h.made || h.busy || h.batch || h.type === "trafficlight" || !CK_HI_SET.has((GG_MODEL[h.type] || [])[0])) continue;
     const want = h.hi ? ggWantHi(h, 30) : ggWantHi(h); if (want !== !!h.hi) { swaps++; ggSwap(h, want); } } }
   if (ggQueue > 0) return;
@@ -22643,7 +22732,7 @@ function farmLivery(c) {
   g.fillStyle = "#fff"; g.textAlign = "left"; g.font = "900 78px Inter, Arial, sans-serif"; g.fillText("FEELZ FARMS", 215, 132); g.fillStyle = "#ffd23f"; g.font = "800 46px Inter, Arial, sans-serif"; g.fillText(town.toUpperCase(), 218, 200);
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
   const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.1, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -4 });
-  c.g.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert(), bx = new THREE.Box3().setFromObject(c.body.children[0]).applyMatrix4(inv);
+  c.g.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert(), bx = carLocalBox(c);
   const L = (bx.max.z - bx.min.z) * 0.62, H = L * 320 / 1024, y = bx.min.y + (bx.max.y - bx.min.y) * 0.42, zc = (bx.max.z + bx.min.z) / 2 - 0.15;
   for (const s of [-1, 1]) { const p = carDecal(c, bx, L, H, y, zc, s, mat); c.body.add(p); }
 }
@@ -22695,6 +22784,13 @@ function cornerLegs(n) {
     let k = 1, L = 0; while (k < P.length - 1 && Math.hypot(P[k][0] - x0, P[k][1] - z0) < 8) k++;
     const dx = P[k][0] - x0, dz = P[k][1] - z0; L = Math.hypot(dx, dz); if (L < 3) continue;
     let len = 0; for (let i = 1; i < P.length; i++) len += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+    // how far the road really runs this way: on through the next junction when it carries straight on there, so a
+    // short stretch between two junctions close together still gets its rounded corners
+    { const N = typeof NET !== "undefined" ? NET : null, nodeOf = v => typeof v === "number" ? N.nodes[v] : v; let ce = e, far = N && nodeOf(at === 0 ? e.n1 : e.n0), ux = dx / L, uz = dz / L;
+      for (let hop = 0; hop < 4 && far && len < 60; hop++) { let nxt = null;
+        for (const o of far.ends) { if (o.e === ce || o.e.road !== r || o.e.pts.length < 2) continue; const Q = o.at === 0 ? o.e.pts : o.e.pts.slice().reverse(); const k2 = Math.min(Q.length - 1, 1), vx = Q[k2][0] - Q[0][0], vz = Q[k2][1] - Q[0][1], vl = Math.hypot(vx, vz) || 1;
+          if ((vx * ux + vz * uz) / vl > 0.9) { nxt = o; break; } }
+        if (!nxt) break; len += nxt.e.len || 0; ce = nxt.e; far = nodeOf(nxt.at === 0 ? nxt.e.n1 : nxt.e.n0); } }
     legs.push({ x: x0, z: z0, dx: dx / L, dz: dz / L, w: r.width || 7, len, a: Math.atan2(dz, dx), e });
   }
   return legs.sort((p, q) => p.a - q.a);
@@ -22702,7 +22798,7 @@ function cornerLegs(n) {
 // the rounded corner between two neighbouring ways out: the sharp corner P where their edges meet, and the arc
 function cornerFillet(A, B, n, R, out) {
   let gap = B.a - A.a; if (gap <= 0) gap += Math.PI * 2;
-  if (gap < 1.05 || gap > 2.1) return null;   // every corner from a sharp V (35 degrees) to a gentle bend (160): only a near-straight run keeps its plain edge
+  if (gap < 0.3 || gap > 2.6) return null;   // every corner from a sharp V (17 degrees) to a gentle bend (150): only a near-straight run keeps its plain edge
   const side = (d, toward) => { const nx = -d.dz, nz = d.dx; return nx * toward.dx + nz * toward.dz > 0 ? [nx, nz] : [-nx, -nz]; };
   const nA = side(A, B), nB = side(B, A);
   const meet = (oa, ob) => {   // where line A (pushed out oa) crosses line B (pushed out ob)
@@ -22713,12 +22809,68 @@ function cornerFillet(A, B, n, R, out) {
   };
   const P = meet(A.w / 2 + out, B.w / 2 + out), C = meet(A.w / 2 + R, B.w / 2 + R); if (!P || !C) return null;
   // the curve has to fit on both roads (and not be miles off the junction)
-  if (C.t < 0 || C.s < 0 || C.t > A.len - 2 || C.s > B.len - 2 || Math.hypot(P.x - n.x, P.z - n.z) > 25) return null;
+  if (C.t < 0 || C.s < 0 || C.t > A.len - 2 || C.s > B.len - 2 || Math.hypot(P.x - n.x, P.z - n.z) > Math.max(25, (A.w + B.w) / 2 + R + 8)) return null;   // wide roads meet further out
   const r = R - out, ta = { x: C.x - nA[0] * r, z: C.z - nA[1] * r }, tb = { x: C.x - nB[0] * r, z: C.z - nB[1] * r };
   let a0 = Math.atan2(ta.z - C.z, ta.x - C.x), a1 = Math.atan2(tb.z - C.z, tb.x - C.x), da = a1 - a0;
   while (da > Math.PI) da -= Math.PI * 2; while (da < -Math.PI) da += Math.PI * 2;
   const arc = []; const N = 10; for (let i = 0; i <= N; i++) { const a = a0 + da * i / N; arc.push([C.x + Math.cos(a) * r, C.z + Math.sin(a) * r]); }
   return { P: [P.x, P.z], arc };
+}
+// Round every junction, the finished tar is read on a half-metre grid, and any sliver of verge narrower than
+// GAP.w between two pieces of road (where curved roads overlap at a shallow angle) is filled with tar and edged
+// with kerb, so no thin green spike or notch shows in the road. Rules: GAP.
+const GAP = { cell: 0.5, h: 2, win: 26, kerb: 0.45 };   // fills verge gaps up to (2h+1) cells, about 2.5 m, wide
+function gapFill(parts, G) {
+  // the answer depends only on the roads, so once worked out it is kept on the device for the next visit
+  let key = null, fill = null;
+  try { let h = 0; for (const r of WD.roads) { h = (h * 31 + Math.round(r.width * 10) + r.points.length) | 0; for (const q of r.points) h = (h * 31 + Math.round(q[0] * 4) * 7 + Math.round(q[1] * 4)) | 0; }
+    key = "gill-gap1-" + CORNER.nodes.length + "-" + h; const got = localStorage.getItem(key); if (got) fill = JSON.parse(got); } catch (e) { }
+  if (!fill) { fill = gapCells(parts, G); try { if (key) localStorage.setItem(key, JSON.stringify(fill.map(([x, z]) => [Math.round(x * 4) / 4, Math.round(z * 4) / 4]))); } catch (e) { } }
+  gapDraw(parts, fill);
+}
+function gapCells(parts, G) {
+  const C = GAP.cell, H = GAP.h, B = 32, tris = new Map(), push = (x0, z0, x1, z1, x2, z2) => {
+    const i0 = Math.floor(Math.min(x0, x1, x2) / B), i1 = Math.floor(Math.max(x0, x1, x2) / B), j0 = Math.floor(Math.min(z0, z1, z2) / B), j1 = Math.floor(Math.max(z0, z1, z2) / B);
+    if (i1 - i0 > 8 || j1 - j0 > 8) return; const t = [x0, z0, x1, z1, x2, z2];
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const k = i * 65536 + j; let L = tris.get(k); if (!L) tris.set(k, L = []); L.push(t); } };
+  // every piece of ground-level tar already laid: the roads, their round ends and tapers, and the corners just built
+  const v = new THREE.Vector3();
+  scene.traverse(o => { if (!o.isMesh || o.material !== G.roadMat || o.userData.gapFill || !o.geometry || !o.geometry.attributes.position) return;
+    const P = o.geometry.attributes.position, I = o.geometry.index, n = I ? I.count : P.count; o.updateMatrixWorld(true); const M = o.matrixWorld, id = M.elements[0] === 1 && M.elements[5] === 1 && M.elements[10] === 1 && !M.elements[12] && !M.elements[13] && !M.elements[14];
+    const pt = k => { v.fromBufferAttribute(P, I ? I.getX(k) : k); if (!id) v.applyMatrix4(M); return [v.x, v.y, v.z]; };
+    for (let k = 0; k + 2 < n; k += 3) { const a = pt(k), b = pt(k + 1), c = pt(k + 2), cx = (a[0] + b[0] + c[0]) / 3, cz = (a[2] + b[2] + c[2]) / 3;
+      if ((a[1] + b[1] + c[1]) / 3 - terrainAt(cx, cz) > 1) continue;   // a bridge or a raised road
+      push(a[0], a[2], b[0], b[2], c[0], c[2]); } });
+  { const Q = parts.road; for (let k = 0; k < Q.idx.length; k += 3) { const a = Q.idx[k] * 3, b = Q.idx[k + 1] * 3, c = Q.idx[k + 2] * 3; push(Q.pos[a], Q.pos[a + 2], Q.pos[b], Q.pos[b + 2], Q.pos[c], Q.pos[c + 2]); } }
+  const done = new Set(), N = Math.round(GAP.win * 2 / C) + 2 * (H + 2), road = new Uint8Array(N * N), dil = new Uint8Array(N * N), tmp = new Uint8Array(N * N), fill = [];
+  for (const nd of CORNER.nodes) {
+    const ox = Math.floor((nd.x - GAP.win) / C) - H - 2, oz = Math.floor((nd.z - GAP.win) / C) - H - 2; road.fill(0);
+    // lay the tar on the grid (a cell is tar when its centre is)
+    const X0 = ox * C, Z0 = oz * C, X1 = X0 + N * C, Z1 = Z0 + N * C, seen = new Set();
+    for (let i = Math.floor(X0 / B); i <= Math.floor(X1 / B); i++) for (let j = Math.floor(Z0 / B); j <= Math.floor(Z1 / B); j++) { const L = tris.get(i * 65536 + j); if (!L) continue;
+      for (const t of L) { if (seen.has(t)) continue; seen.add(t); const [ax, az, bx, bz, cx, cz] = t, den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz); if (Math.abs(den) < 1e-9) continue;
+        const ci0 = Math.max(0, Math.floor((Math.min(ax, bx, cx) - X0) / C)), ci1 = Math.min(N - 1, Math.floor((Math.max(ax, bx, cx) - X0) / C)), cj0 = Math.max(0, Math.floor((Math.min(az, bz, cz) - Z0) / C)), cj1 = Math.min(N - 1, Math.floor((Math.max(az, bz, cz) - Z0) / C));
+        for (let cj = cj0; cj <= cj1; cj++) { const z = Z0 + (cj + 0.5) * C; for (let ci = ci0; ci <= ci1; ci++) { const x = X0 + (ci + 0.5) * C, l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / den, l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / den;
+          if (l1 >= -1e-6 && l2 >= -1e-6 && l1 + l2 <= 1 + 1e-6) road[cj * N + ci] = 1; } } } }
+    // close the tar: grow it by H cells each way, then shrink it back; what is left over is a gap too thin to be verge
+    const pass = (src, dst, grow, horiz) => { for (let r = 0; r < N; r++) { let cnt = 0; const at = k => horiz ? r * N + k : k * N + r;
+      for (let k = -H; k < N; k++) { const ad = k + H, rm = k - H - 1; if (ad < N) cnt += src[at(ad)] ? 1 : 0; if (rm >= 0) cnt -= src[at(rm)] ? 1 : 0;
+        if (k >= 0) { const span = Math.min(N - 1, k + H) - Math.max(0, k - H) + 1; dst[at(k)] = grow ? (cnt > 0 ? 1 : 0) : (cnt === span ? 1 : 0); } } } };
+    pass(road, tmp, true, true); pass(tmp, dil, true, false); pass(dil, tmp, false, true); pass(tmp, dil, false, false);
+    for (let cj = H + 2; cj < N - H - 2; cj++) for (let ci = H + 2; ci < N - H - 2; ci++) { const k = cj * N + ci; if (!dil[k] || road[k]) continue;
+      const gi = ox + ci, gj = oz + cj, key = gi * 100000 + gj; if (done.has(key)) continue; done.add(key); fill.push([(gi + 0.5) * C, (gj + 0.5) * C]); }
+  }
+  return fill;
+}
+function gapDraw(parts, fill) {
+  const C = GAP.cell;
+  // each filled cell is drawn as a small round patch of tar, with a wider one of kerb under it, so a filled gap
+  // has a smooth edge and the kerb line carries on round it
+  const S = 8; for (const [key, R, y] of [["kerb", C * 0.75 + GAP.kerb, 0.03], ["road", C * 0.75, 0.05]]) { const Q = parts[key];
+    for (const [x, z] of fill) { const base = Q.pos.length / 3; Q.pos.push(x, terrainAt(x, z) + y, z); Q.uv.push(x / 8, z / 8);
+      for (let i = 0; i < S; i++) { const a = i / S * Math.PI * 2, px = x + Math.cos(a) * R, pz = z + Math.sin(a) * R; Q.pos.push(px, terrainAt(px, pz) + y, pz); Q.uv.push(px / 8, pz / 8); }
+      for (let i = 0; i < S; i++) Q.idx.push(base, base + 1 + i, base + 1 + (i + 1) % S); } }
+  GAP.filled = fill.length;
 }
 function cornersBuild() {
   const NETo = typeof NET !== "undefined" ? NET : null; if (!NETo || !NETo.nodes || !NETo.nodes.length || CORNER.sig === NETo.sig) return;
@@ -22746,6 +22898,7 @@ function cornersBuild() {
     }
   }
   try { dashesBuild(NETo, G); } catch (e) { console.warn("centre lines", e); }
+  try { gapFill(parts, G); } catch (e) { console.warn("road gaps", e); }
   for (const [key, mat] of [["kerb", G.kerbMat], ["road", G.roadMat]]) {
     const Q = parts[key]; if (!Q.idx.length) continue;
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(Q.pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(Q.uv, 2));
@@ -23465,7 +23618,7 @@ farmLivery = function (c, word) {
   g.fillStyle = ink; g.textAlign = "left"; g.fillText(title, 215, 132); g.fillStyle = acc; g.font = "800 46px Inter, Arial, sans-serif"; g.fillText(town.toUpperCase(), 218, 200);
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
   const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.1, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -4 });
-  c.g.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert(), bx = new THREE.Box3().setFromObject(c.body.children[0]).applyMatrix4(inv);
+  c.g.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert(), bx = carLocalBox(c);
   const L = (bx.max.z - bx.min.z) * 0.62, H = L * 320 / 1024, y = bx.min.y + (bx.max.y - bx.min.y) * 0.42, zc = (bx.max.z + bx.min.z) / 2 - 0.15;
   c.liveryMeshes = []; for (const s of [-1, 1]) { const p = carDecal(c, bx, L, H, y, zc, s, mat); c.body.add(p); c.liveryMeshes.push(p); }
 };
@@ -23552,7 +23705,7 @@ function taxiFlagMat() {
 }
 function taxiFlag(c) {
   if (c.flag || !c.body || !c.body.children[0]) return; c.flag = true;
-  c.g.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert(), bx = new THREE.Box3().setFromObject(c.body.children[0]).applyMatrix4(inv);
+  c.g.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert(), bx = carLocalBox(c);
   const L = (bx.max.z - bx.min.z) * 0.78, H = (bx.max.y - bx.min.y) * 0.12, y = bx.min.y + (bx.max.y - bx.min.y) * 0.3, zc = (bx.max.z + bx.min.z) / 2 - 0.1;
   for (const s of [-1, 1]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(L, H), taxiFlagMat()); p.position.set(s * (bx.max.x + 0.012), y, zc); p.rotation.y = s * Math.PI / 2; if (s < 0) p.scale.x = -1; c.body.add(p); }
 }
@@ -24238,26 +24391,53 @@ function raceTick() {
   const _tt = townTick; townTick = function (dt) { _tt(dt); try { raceFlagTick(); raceTick(); } catch (e) { console.warn("race", e); } }; }
 
 /* ---------- stickers that sit on the car ----------
-   A livery on a car's side (the farm van, a company's name) is laid onto the body itself: a fine sheet the size of the
-   sticker is pressed in against the side, every point of it felt for along the car, so it follows the doors' curve
-   and sits a couple of millimetres off the paint instead of standing out flat beside the car. */
+   A livery on a car's side (the farm van, a company's name) is laid onto the body itself. The car's side is read from
+   its own triangles (the outermost paint at every point, on a 5 cm grid, in the car's own frame, whichever way it is
+   parked), the sticker goes on the band of smooth panel where most of it finds paint, and each point sits a hair off
+   that paint. A point over a window, an arch or a mirror takes the depth of the panel round it. Rules: DECAL. */
+// the car's size in its own frame (a box taken in the world round a car parked at an angle is bigger than the car)
+function carLocalBox(c) { c.body.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert(), M = new THREE.Matrix4(), box = new THREE.Box3();
+  c.body.children[0].traverse(o => { if (!o.isMesh || o.userData.decal) return; if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); box.union(o.geometry.boundingBox.clone().applyMatrix4(M.multiplyMatrices(inv, o.matrixWorld))); }); return box; }
 function carDecal(c, bx, L, H, y, zc, s, mat) {
-  const NU = 28, NV = 8, meshes = [];
-  c.body.traverse(o => { if (o.isMesh && !(c.liveryMeshes || []).includes(o) && !(o.material && o.material.map && o.material.map.isCanvasTexture)) meshes.push(o); });
+  const DECAL = { NU: 32, NV: 10, gap: 0.012, out: 0.06, band: [0.22, 0.62], cell: 0.05 };
+  const half = Math.max(Math.abs(bx.max.x), Math.abs(bx.min.x)), CS = DECAL.cell;
+  const z0 = bx.min.z, y0 = bx.min.y, NZ = Math.ceil((bx.max.z - z0) / CS) + 1, NY = Math.ceil((bx.max.y - y0) / CS) + 1, grid = new Float32Array(NZ * NY).fill(NaN);
   c.body.updateMatrixWorld(true);
-  const rc = new THREE.Raycaster(), P = new THREE.Vector3(), D = new THREE.Vector3(), pos = [], uv = [], idx = [], xs = [];
-  const outX = s * (bx.max.x + 1.5);
-  for (let j = 0; j <= NV; j++) for (let i = 0; i <= NU; i++) {
-    const u = i / NU, v = j / NV, lz = zc - L / 2 + u * L, ly = y - H / 2 + v * H;
-    P.set(outX, ly, lz); c.body.localToWorld(P); D.set(-s, 0, 0).transformDirection(c.body.matrixWorld);
-    rc.set(P, D); rc.far = bx.max.x * 2 + 3; const hit = rc.intersectObjects(meshes, false)[0];
-    let lx = null; if (hit) { const q = c.body.worldToLocal(hit.point.clone()); if (Math.abs(q.x) > bx.max.x * 0.55) lx = q.x + s * 0.025; }
-    xs.push(lx); pos.push(0, ly, lz); uv.push(s > 0 ? 1 - u : u, v);
-  }
-  // a point that found no paint (a wheel arch, a window) takes its neighbours' depth
-  const W = NU + 1, fallback = s * (bx.max.x + 0.015);
-  for (let k = 0; k < xs.length; k++) { let x = xs[k]; if (x === null) { const row = Math.floor(k / W), near = []; for (let d = 1; d < W && !near.length; d++) for (const kk of [k - d, k + d]) if (Math.floor(kk / W) === row && xs[kk] != null) near.push(xs[kk]); x = near.length ? near[0] : fallback; } pos[k * 3] = x; }
-  for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) { const a = j * W + i, b = a + 1, c2 = a + W, d = c2 + 1; if (s > 0) idx.push(a, c2, b, b, c2, d); else idx.push(a, b, c2, b, d, c2); }
+  const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert(), M = new THREE.Matrix4(), A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3();
+  c.body.traverse(o => {
+    if (!o.isMesh || o.userData.decal || (c.liveryMeshes || []).includes(o) || (o.material && o.material.map && o.material.map.isCanvasTexture)) return;
+    const pa = o.geometry.attributes.position, ix = o.geometry.index; if (!pa) return; M.multiplyMatrices(inv, o.matrixWorld);
+    const n = ix ? ix.count : pa.count;
+    for (let t = 0; t + 2 < n; t += 3) {
+      const ia = ix ? ix.getX(t) : t, ib = ix ? ix.getX(t + 1) : t + 1, ic = ix ? ix.getX(t + 2) : t + 2;
+      A.fromBufferAttribute(pa, ia).applyMatrix4(M); B.fromBufferAttribute(pa, ib).applyMatrix4(M); C.fromBufferAttribute(pa, ic).applyMatrix4(M);
+      if (s * A.x < half * 0.55 && s * B.x < half * 0.55 && s * C.x < half * 0.55) continue;
+      const ux = B.z - A.z, uy = B.y - A.y, vx = C.z - A.z, vy = C.y - A.y, den = ux * vy - vx * uy; if (Math.abs(den) < 1e-9) continue;
+      const i0 = Math.max(0, Math.floor((Math.min(A.z, B.z, C.z) - z0) / CS)), i1 = Math.min(NZ - 1, Math.ceil((Math.max(A.z, B.z, C.z) - z0) / CS));
+      const j0 = Math.max(0, Math.floor((Math.min(A.y, B.y, C.y) - y0) / CS)), j1 = Math.min(NY - 1, Math.ceil((Math.max(A.y, B.y, C.y) - y0) / CS));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const pz = z0 + i * CS - A.z, py = y0 + j * CS - A.y, b = (pz * vy - vx * py) / den, cc = (ux * py - pz * uy) / den; if (b < -0.02 || cc < -0.02 || b + cc > 1.02) continue;
+        const x = A.x + b * (B.x - A.x) + cc * (C.x - A.x); if (s * x < half * 0.55) continue; const k = j * NZ + i; if (!(s * x <= s * grid[k])) grid[k] = x; }
+    }
+  });
+  const depth = (ly, lz) => { const i = Math.round((lz - z0) / CS), j = Math.round((ly - y0) / CS); if (i < 0 || j < 0 || i >= NZ || j >= NY) return null; const v = grid[j * NZ + i]; return Number.isNaN(v) ? null : v; };
+  const Hc = bx.max.y - bx.min.y; let bestY = y, bestN = -1;
+  for (let f = DECAL.band[0]; f <= DECAL.band[1] + 1e-6; f += 0.02) { const yy = bx.min.y + Hc * f; if (yy - H / 2 < bx.min.y + Hc * 0.12) continue; const ds = [];
+    for (let j = 0; j <= 5; j++) for (let i = 0; i <= 16; i++) { const d = depth(yy - H / 2 + (j / 5) * H, zc - L / 2 + (i / 16) * L); if (d != null) ds.push(d * s); }
+    ds.sort((a, b) => a - b); const bm = ds.length ? ds[Math.floor(ds.length / 2)] : 0; const n = ds.filter(d => Math.abs(d - bm) < 0.05).length;   // points on one smooth panel, not seats seen through a window
+    if (n > bestN || (n === bestN && Math.abs(yy - y) < Math.abs(bestY - y))) { bestN = n; bestY = yy; } }
+  y = bestY;
+  const NU = DECAL.NU, NV = DECAL.NV, W = NU + 1, pos = [], uv = [], idx = [], xs = [];
+  for (let j = 0; j <= NV; j++) for (let i = 0; i <= NU; i++) { const u = i / NU, v = j / NV, lz = zc - L / 2 + u * L, ly = y - H / 2 + v * H;
+    xs.push(depth(ly, lz)); pos.push(0, ly, lz); uv.push(s > 0 ? 1 - u : u, v); }
+  const found = xs.filter(x => x != null).map(x => x * s).sort((a, b) => a - b), med = found.length ? found[Math.floor(found.length / 2)] : half;
+  for (let k = 0; k < xs.length; k++) if (xs[k] != null && (xs[k] * s > med + DECAL.out || xs[k] * s < med - DECAL.out * 1.5)) xs[k] = null;   // a mirror standing out, or the inside seen through a window
+  const fill = xs.slice();
+  for (let k = 0; k < xs.length; k++) { if (xs[k] != null) continue; const row = Math.floor(k / W); let got = null;
+    for (let d = 1; d < W && got == null; d++) for (const kk of [k - d, k + d]) if (got == null && Math.floor(kk / W) === row && kk >= 0 && kk < xs.length && xs[kk] != null) got = xs[kk];
+    fill[k] = got != null ? got : s * med; }
+  for (let k = 0; k < fill.length; k++) pos[k * 3] = fill[k] + s * DECAL.gap;
+  for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) { const a2 = j * W + i, b2 = a2 + 1, c2 = a2 + W, d = c2 + 1; if (s > 0) idx.push(a2, c2, b2, b2, c2, d); else idx.push(a2, b2, c2, b2, d, c2); }
   const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
   mat.side = THREE.DoubleSide; const m = new THREE.Mesh(g, mat); m.userData.decal = true; return m;
 }
