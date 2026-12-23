@@ -1850,7 +1850,7 @@ function buildGround() {
     for (const d of J.ends) DEAD_ENDS.push(Object.assign({ w: r.width }, d));
     keepLine(roundBends(J.pts, bendR(r), jk), r.width / 2 + 1.4);
     for (const t of J.tapers) ROAD_KEEP.push([t.x, t.z, t.x + t.dx * t.len, t.z + t.dz * t.len, Math.max(t.w0, t.w1) / 2 + 1.4]);
-    for (const d of J.ends) ROAD_KEEP.push([d.x, d.z, d.x, d.z, r.width / 2 + 1.4]);
+    for (const d of J.ends) ROAD_KEEP.push([d.x, d.z, d.x, d.z, Math.min(r.width / 2, d.ra != null ? d.ra : r.width / 2) + 1.4]);   // as far as its round end really reaches
   }
   window.GILL_GROUND.dashMat = dashMat;   // the centre lines are drawn with the corners (dashesBuild), once the junctions are known
   // every dead end's round end, all in one drawing for the kerb and one for the road
@@ -1870,7 +1870,7 @@ function buildGround() {
   const spots = [], rr = rng(31337);
   for (let z = 4; z < WORLD_H; z += 6) for (let x = 4; x < WORLD_W; x += 6) {
     const jx = x + (rr() - 0.5) * 5, jz = z + (rr() - 0.5) * 5, h = ridgeAt(jx, jz);
-    if (GG) { if (x % 12 < 6 && z % 12 < 6 && GGR.at(jx, jz) === "m" && rr() < 0.25 && spots.length < 2500) spots.push([jx, jz, 4]); continue; }
+    if (GG) { if (x % 12 < 6 && z % 12 < 6 && GGR.at(jx, jz) === "m" && rr() < 0.25 && spots.length < 2500 && !onRoad(jx, jz, 6)) spots.push([jx, jz, 4]); continue; }   // never on a road through the hills
     if (h > 3.5 && jx < 740 && rr() < 0.3) spots.push([jx, jz, h]);
   }
   const rocks = new THREE.InstancedMesh(rockGeo, rockMat, spots.length), M = new THREE.Matrix4(), Qr = new THREE.Quaternion(), E = new THREE.Euler(), Sv = new THREE.Vector3(), Pv = new THREE.Vector3();
@@ -5890,7 +5890,7 @@ function driveCar(dt) {
     const EDGE = 0.9, r1 = roadDist(koda.pos.x, koda.pos.z);
     const px = koda.pos.x, pz = koda.pos.z, onTrail = (typeof onTrailCell === "function" && onTrailCell(Math.floor(px / 16), Math.floor(pz / 16))) ||
       (typeof TRAIL_ROADS !== "undefined" && TRAIL_ROADS.some(r => { for (let k = 0; k + 1 < r.points.length; k++) { const [ax, az] = r.points[k], [qx, qz] = r.points[k + 1], vx = qx - ax, vz = qz - az, L = vx * vx + vz * vz || 1, t = clamp(((px - ax) * vx + (pz - az) * vz) / L, 0, 1); if (Math.hypot(ax + vx * t - px, az + vz * t - pz) < (r.width || 4.5) / 2 + 2) return true; } return false; }));
-    if (r1.d > r1.half - EDGE && !onTrail && !(typeof onBridge === "function" && onBridge(koda.pos.x, koda.pos.z))) {
+    if (r1.d > r1.half - EDGE && !onTrail && !(typeof onBridge === "function" && onBridge(koda.pos.x, koda.pos.z)) && !(typeof onTarAt === "function" && onTarAt(koda.pos.x, koda.pos.z, EDGE))) {
       const mx = koda.pos.x - bx, mz = koda.pos.z - bz; koda.pos.x = bx; koda.pos.z = bz;
       const ry = roadDirAt(bx, bz);
       if (ry !== null) { const tx = Math.sin(ry), tz = Math.cos(ry), along = mx * tx + mz * tz, nx = bx + tx * along, nz = bz + tz * along, r2 = roadDist(nx, nz);
@@ -16291,7 +16291,7 @@ function forestGround(cx, cz) {
       for (let q = 0; q < n; q++) { const rq = forestHash(i, j, 20 + q), gx = x + (rq - 0.5) * 7, gz = z + (forestHash(i, j, 30 + q) - 0.5) * 7, pick = rq < 0.55 ? 0 : rq < 0.75 ? 1 : rq < 0.85 ? 2 : rq < 0.93 ? 3 : rq < 0.97 ? 4 : 5;
         if (onRoad(gx, gz, 0.6) || noGrassAt(gx, gz)) continue; const h = pick < 3 ? 0.35 + forestHash(i, j, 40 + q) * 1.1 : 0.6 + forestHash(i, j, 40 + q) * 0.8; put(FOREST.grass[pick], gx, terrainAt(gx, gz) - 0.03, gz, h * 1.2, h, rq * 40); }
     }
-    if (d < RR && (g === "m" || (g === "h" && r < 0.15)) && r < (g === "m" ? 0.22 : 1)) { const big = 1.4 + forestHash(i, j, 14) * (g === "m" ? 4.5 : 2); put(FOREST.rocks[0], x, y - big * 0.2, z, big * 1.3, big, r * 50); }
+    if (d < RR && (g === "m" || (g === "h" && r < 0.15)) && r < (g === "m" ? 0.22 : 1) && !onRoad(x, z, 5)) { const big = 1.4 + forestHash(i, j, 14) * (g === "m" ? 4.5 : 2); put(FOREST.rocks[0], x, y - big * 0.2, z, big * 1.3, big, r * 50); }
   }
   for (const t of FOREST.grass.concat(FOREST.rocks)) for (const im of t.parts) { im.count = t.n; im.instanceMatrix.needsUpdate = true; }
   for (const f of FOREST.grassFar || []) if (f) { f.im.count = f.n; f.im.instanceMatrix.needsUpdate = true; }
@@ -22880,6 +22880,7 @@ function gapDraw(parts, fill) {
   // crumbly edge where a fill met the verge).
   const C = GAP.cell, K = (i, j) => i * 100000 + j, cells = new Set();
   for (const [x, z] of fill) cells.add(K(Math.round(x / C - 0.5), Math.round(z / C - 0.5)));
+  GAP.set = cells;   // the kerb counts these as road too (onTarAt)
   const seen = new Set();
   for (const k0 of cells) { if (seen.has(k0)) continue;
     // one gap: every cell joined to this one
@@ -22994,6 +22995,20 @@ function dashesBuild(NETo, G) {
   const m = new THREE.Mesh(g, G.dashMat); m.receiveShadow = false; m.renderOrder = 2; scene.add(m); CORNER.meshes.push(m);
 }
 // inside a junction (where the kerb lets the car swing round)
+// Is this spot on tar as it was actually laid? The roads' own lines don't cover everything that is drawn: the
+// stretch where a road runs on to meet another, its round end, the strip where it widens or narrows to meet the
+// next one, and the gaps filled at the joins. The kerb uses this, so it never stops a car on clear tar.
+const TAR = { n: -1, grid: new Map(), C: 32 };
+function onTarAt(x, z, edge = 0) {
+  if (typeof GAP !== "undefined" && GAP.set && GAP.set.has(Math.floor(x / GAP.cell) * 100000 + Math.floor(z / GAP.cell))) return true;
+  if (ROAD_KEEP.length !== TAR.n) { TAR.n = ROAD_KEEP.length; TAR.grid.clear();
+    for (const sg of ROAD_KEEP) { const [ax, az, bx, bz, r] = sg, i0 = Math.floor((Math.min(ax, bx) - r) / TAR.C), i1 = Math.floor((Math.max(ax, bx) + r) / TAR.C), j0 = Math.floor((Math.min(az, bz) - r) / TAR.C), j1 = Math.floor((Math.max(az, bz) + r) / TAR.C);
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const k = i * 100003 + j; const l = TAR.grid.get(k); if (l) l.push(sg); else TAR.grid.set(k, [sg]); } } }
+  const l = TAR.grid.get(Math.floor(x / TAR.C) * 100003 + Math.floor(z / TAR.C)); if (!l) return false;
+  for (const [ax, az, bx, bz, r] of l) { const vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz, t = L ? clamp(((x - ax) * vx + (z - az) * vz) / L, 0, 1) : 0;
+    if (Math.hypot(ax + vx * t - x, az + vz * t - z) < r - 1.4 - edge) return true; }   // ROAD_KEEP reaches 1.4 m past the tar
+  return false;
+}
 function cornerAt(x, z) { for (const n of CORNER.nodes) if (Math.abs(n.x - x) < n.r && Math.abs(n.z - z) < n.r && Math.hypot(n.x - x, n.z - z) < n.r) return n; return null; }
 // The slingshot: steering into a junction picks the road you're turning onto, and the car is pulled round a smooth
 // curve into its left lane, aiming a little way down it, until it's lined up; then it lets go.
