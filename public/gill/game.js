@@ -334,7 +334,25 @@ function joinStreets(list, q) {
   WD.roads.push(...out.filter(r => r.points.length >= 2));
 })();
 const zoneOrigin = q => new THREE.Vector2(q.x0, q.z0);
-const zoneCenter = q => new THREE.Vector2(q.x0 + q.w / 2, q.z0 + q.d / 2);
+// Where a place's mission things happen: the middle of the place, or (in the city, once the roads and houses are
+// settled) the nearest open ground to it with room round it, so nothing is set down in a street or inside a house.
+const zoneCenter = q => { return q.spot ? new THREE.Vector2(q.spot[0], q.spot[1]) : new THREE.Vector2(q.x0 + q.w / 2, q.z0 + q.d / 2); };
+function missionSpot(q) {
+  if (typeof GG === "undefined" || !GG || typeof ggTidy !== "function" || !ggTidy.done || typeof GG_HOUSES === "undefined") return;   // not yet: asked again later
+  const cx = q.x0 + q.w / 2, cz = q.z0 + q.d / 2;
+  if (!missionSpot.hg) { missionSpot.hg = new Map(); for (const h of GG_HOUSES) { if (h.gone || !GG_MODEL[h.type] || h.type === "trafficlight") continue; const k = Math.floor(h.x / 40) + "," + Math.floor(h.z / 40); const l = missionSpot.hg.get(k); if (l) l.push(h); else missionSpot.hg.set(k, [h]); } }
+  const house = (x, z, pad) => { const i = Math.floor(x / 40), j = Math.floor(z / 40); for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) for (const h of missionSpot.hg.get(a + "," + b) || []) { const f = ggFoot(GG_MODEL[h.type][2], h) / 2 + pad; if (Math.abs(h.x - x) < f && Math.abs(h.z - z) < f) return true; } return false; };
+  const ok = (px, pz) => !onRoad(px, pz, 1) && !house(px, pz, 1.5) && ridgeAt(px, pz) <= 0.5 && !onRiver(px, pz, 1);
+  const clear = (x, z, R) => { if (x < 30 || z < 30 || x > WORLD_W - 30 || z > WORLD_H - 30 || !ok(x, z)) return false;
+    for (let a = 0; a < 12; a++) if (!ok(x + Math.cos(a / 12 * 6.283) * R, z + Math.sin(a / 12 * 6.283) * R) || !ok(x + Math.cos(a / 12 * 6.283) * R / 2, z + Math.sin(a / 12 * 6.283) * R / 2)) return false;
+    return true; };
+  // never outside the place itself: a clear patch as big as fits, as near its middle as it can be
+  const inside = (x, z) => x >= q.x0 + 4 && x <= q.x0 + q.w - 4 && z >= q.z0 + 4 && z <= q.z0 + q.d - 4, far = Math.hypot(q.w, q.d) / 2;
+  for (const R of [9, 5, 3]) for (let d = 0; d <= far; d += 5) for (let a = 0; a < (d ? 12 : 1); a++) {
+    const x = cx + Math.cos(a / 12 * 6.283 + d) * d, z = cz + Math.sin(a / 12 * 6.283 + d) * d;
+    if (inside(x, z) && clear(x, z, R)) { q.spot = [x, z]; return; } }
+  q.spot = null;   // nowhere better: the middle it is
+}
 const Q = id => S.quadrants.find(q => q.id === id);
 const MUD = -999;   // groundAt's answer for open mud
 
@@ -1889,7 +1907,7 @@ function buildGround() {
     for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), n = 1 + 0.2 * Math.sin(x * 5.1 + y * 3.3) * Math.cos(z * 4.7 - y * 2.1) + 0.08 * Math.sin(x * 13 + z * 11);
       p.setXYZ(i, x * n, Math.max(-0.35, y * n * 0.78), z * n); uv.push(0.5 + Math.atan2(z, x) / 6.283, 0.5 + y * 0.45); }
     g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.translate(0, 0.25, 0); g.computeVertexNormals();
-    rocks.geometry.dispose(); rocks.geometry = g; const m = [].concat(best.material)[0].clone(); m.flatShading = true; rocks.material = m; }).catch(() => { });
+    rocks.geometry.dispose(); rocks.geometry = g; const m = [].concat(best.material)[0].clone(); m.flatShading = true; m.color.setHex(0x9b8a76); m.roughness = 1; m.metalness = 0; rocks.material = m; /* warm sandstone, not the sky's blue-white */ }).catch(() => { });
   // Lamps along every road, lit at night.
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1f, metalness: 0.6, roughness: 0.4 });
   const poleGeo = new THREE.CylinderGeometry(0.08, 0.12, 4.2, 8), bulbGeo = new THREE.SphereGeometry(0.24, 10, 8);
@@ -4381,6 +4399,7 @@ async function startMission(i, { showIntro = true } = {}) {
     quads: def.quadrants.map((id, k) => ({ q: Q(id), k, partName: names[k % names.length], done: false, seen: false, spawned: false, orb: null })),
     stats: { kos: 0, takedowns: 0, seenCount: 0, hurt: 0, onBeat: 0 }, order: [], finished: false
   };
+  if (typeof missionSpot === "function") for (const qd of mission.quads) if (qd.q && qd.q.spot === undefined) missionSpot(qd.q);   // this song's places: their open ground first
   mission.quads.forEach((qd, k) => { qd.focus = focusOf(mission, k); if (pads[qd.q.id]) pads[qd.q.id].mat.emissive.setHex(PART_COLOURS[k]).multiplyScalar(0.08); });   // the places a song adds on the Gauteng map have no ground of their own to light
   health = 5; drawHearts(); drawMixer();
   $("hud").classList.remove("hidden");
@@ -4857,33 +4876,70 @@ const FOCUS = {
   /* A rooftop course. Reach each checkpoint before the song moves into its next section. */
   race: {
     spawn(qd) {
-      const c = zoneCenter(qd.q);
-      const dir = koda.pos.z > c.y ? 1 : -1;   // start on the side Koda comes from
-      const course = [[0, 14, 0.9, 2.6], [0, 10, 1.8, 3], [1.5, 6, 1.8, 3], [1.5, 2, 2.4, 3], [-1, -3.5, 2.4, 3], [-1, -7.5, 1.8, 3], [0.5, -11.5, 1.8, 3], [0.5, -15.5, 0.9, 2.6]];
-      // The course is built from real things: shipping containers to run along and leap between,
-      // crates for the low steps.
-      qd.course = course.map(([x, z, h, s], i) => {
-        const b = addBlock(qd, boxBlock(c.x + x, c.y + z * dir, s, s, h, h < 1 ? PROPS[1].mat : roofTopMat));
-        if (h >= 1) staticModel("container").then(src => {
-          if (!src || !b.mesh || !b.mesh.parent) return;
-          const m = src.clone(true), box = new THREE.Box3().setFromObject(m), sz = box.getSize(new THREE.Vector3());
-          m.scale.set(s / sz.x, h / sz.y, s / sz.z); if (i % 2) m.rotation.y = Math.PI / 2;
-          const b2 = new THREE.Box3().setFromObject(m), cc = b2.getCenter(new THREE.Vector3());
-          m.position.set(b.mesh.position.x - cc.x, b.base - b2.min.y, b.mesh.position.z - cc.z);
-          m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-          b.mesh.visible = false; own(qd, m);
-        });
-        return { x: c.x + x, z: c.y + z * dir, top: b.top };
-      });
-      qd.start = freeSpot(c.x, c.y + 18.5 * dir, 1);
+      // A ROOFTOP RUN on a real building at the place: the biggest flat roof near its middle (flats, offices, a
+      // warehouse, the shops). A fire-escape ladder runs up its wall from the start ring; up top, an obstacle course
+      // across the roof: crates to vault, air-conditioner units and vent pipes to hop, a plant room to climb, a water
+      // tank to go round, the rings on the way. With no such building standing there yet, a row of flat roofs is put up.
+      const c = zoneCenter(qd.q), FLAT = /flats|apartments|office|warehouse|shopstrip|hostel|mall|hospital|library|school|clinic|firestation|gym|studio|radio|safety/;
+      const roofs = (typeof GG_HOUSES !== "undefined" ? GG_HOUSES : []).filter(h => h.made && !h.gone && FLAT.test(h.type) && h.made.top - h.made.base >= 4 && h.made.top - h.made.base <= 45 &&
+        Math.min(h.made.maxX - h.made.minX, h.made.maxZ - h.made.minZ) >= 9 && Math.hypot(h.x - c.x, h.z - c.y) < Math.max(qd.q.w, qd.q.d) * 0.6 + 30)
+        .map(h => ({ h, b: h.made, area: (h.made.maxX - h.made.minX) * (h.made.maxZ - h.made.minZ) - Math.hypot(h.x - c.x, h.z - c.y) * 4 - (h.made.top - h.made.base) * 3 })).sort((a, b) => b.area - a.area);   // big, near the middle, not too high
+      const crate = PROPS[1].mat, metal = new THREE.MeshStandardMaterial({ color: 0x9aa1a8, metalness: 0.5, roughness: 0.45 }), pipeMat = new THREE.MeshStandardMaterial({ color: 0x6e7378, metalness: 0.6, roughness: 0.4 });
+      // a solid box standing on the roof (its own base, not the ground's)
+      const onRoof = (x, z, w, d, h, mat, base, walk = true) => { const b = boxBlock(x, z, w, d, h, mat, walk); b.base = base; b.top = base + h; b.mesh.position.y = base + h / 2; return addBlock(qd, b); };
+      // a roof you can run on is flat: felt for straight down at 25 points across it (a pitched roof, or one with
+      // something tall on it, is passed over), and the course stands on that roof, not on the top of its box
+      const flatTop = bb => { if (!bb.mesh) return null; const ms = []; bb.mesh.traverse(o => { if (o.isMesh) ms.push(o); }); bb.mesh.updateMatrixWorld(true);
+        const rc = new THREE.Raycaster(), dn = new THREE.Vector3(0, -1, 0), hs = [];
+        for (let i = 1; i <= 5; i++) for (let j = 1; j <= 5; j++) { const x = bb.minX + (bb.maxX - bb.minX) * (0.1 + i * 0.13), z = bb.minZ + (bb.maxZ - bb.minZ) * (0.1 + j * 0.13); rc.set(new THREE.Vector3(x, bb.top + 2, z), dn); rc.far = bb.top - bb.base + 3; const h = rc.intersectObjects(ms, false)[0]; if (h) hs.push(h.point.y); }
+        if (hs.length < 20) return null; hs.sort((a, b) => a - b); if (hs[hs.length - 3] - hs[2] > 0.8) return null; return hs[Math.floor(hs.length / 2)]; };
+      for (const r of roofs) { r.top = flatTop(r.b); if (r.top != null) { roofs.unshift(r); break; } }
+      if (roofs.length && roofs[0].top == null) roofs.length = 0;
+      if (roofs.length) {
+        const { b } = roofs[0], top = roofs[0].top, along = (b.maxX - b.minX) >= (b.maxZ - b.minZ);
+        const L = along ? b.maxX - b.minX : b.maxZ - b.minZ, Wd = along ? b.maxZ - b.minZ : b.maxX - b.minX, cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
+        const P = (u, v) => along ? [cx + u, cz + v] : [cx + v, cz + u];   // u along the roof, v across it
+        { const sl = onRoof(cx, cz, b.maxX - b.minX - 0.4, b.maxZ - b.minZ - 0.4, 0.06, roofTopMat, top - 0.06); sl.mesh.visible = false; }   // the roof, stood on whatever the building is inside
+        const run = L / 2 - 2, n = clamp(Math.floor((2 * run - 4) / 3), 5, 7), items = [];   // about 3 m apart, as many as the roof takes
+        // the obstacles, from one end of the roof to the other, weaving a little side to side
+        const kinds = [["crate", 0.9, 1.2], ["ac", 1.2, 1.4], ["pipe", 0.55, 0.4], ["crate", 1.8, 1.3], ["room", 2.4, 3.2], ["ac", 1.2, 1.4], ["tank", 2.2, 1.8]].slice(7 - n);
+        for (let i = 0; i < n; i++) { const u = -run + 2 + (i + 0.5) * (2 * run - 4) / n, v = (i % 2 ? 1 : -1) * Math.min(Wd / 2 - 2.5, 1.6), [k, h, w] = kinds[i]; const [x, z] = P(u, v);
+          if (k === "pipe") { const bk = onRoof(x, z, along ? w : Wd - 3, along ? Wd - 3 : w, h, pipeMat, top, false); bk.low = true; items.push({ x, z, top: bk.top }); continue; }
+          const bk = onRoof(x, z, w, w, h, k === "crate" ? crate : k === "room" ? roofTopMat : metal, top, k !== "tank");
+          if (k === "tank") { bk.mesh.visible = false; const t = new THREE.Mesh(new THREE.CylinderGeometry(w / 2, w / 2, h, 18), new THREE.MeshStandardMaterial({ color: 0x2f5d8a, roughness: 0.6 })); t.position.set(x, top + h / 2, z); t.castShadow = true; own(qd, t); }
+          items.push({ x, z, top: bk.top }); }
+        qd.course = items;
+        // the way up: a fire-escape ladder on the wall nearest the place's middle, the start ring at its foot
+        const ends = [P(-L / 2, 0), P(L / 2, 0)].map(([x, z]) => ({ x, z, d: Math.hypot(x - c.x, z - c.y) })).sort((a, b) => a.d - b.d), foot = ends[0], ox = foot.x - cx, oz = foot.z - cz, ol = Math.hypot(ox, oz) || 1;
+        const gx = foot.x + ox / ol * 1.6, gz = foot.z + oz / ol * 1.6, g0 = terrainAt(gx, gz), lad = new THREE.Group(), rail = new THREE.MeshStandardMaterial({ color: 0x3b3f45, metalness: 0.6, roughness: 0.4 });
+        for (const sd of [-0.35, 0.35]) { const r = new THREE.Mesh(new THREE.BoxGeometry(0.07, top - g0 + 1, 0.07), rail); r.position.set(sd, (top - g0 + 1) / 2, 0); lad.add(r); }
+        for (let y = 0.3; y < top - g0 + 0.9; y += 0.35) { const r = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.04, 0.05), rail); r.position.set(0, y, 0); lad.add(r); }
+        lad.position.set(foot.x + ox / ol * 0.08, g0, foot.z + oz / ol * 0.08); lad.rotation.y = Math.atan2(ox, oz) + Math.PI / 2; own(qd, lad);
+        qd.start = { x: gx, z: gz }; qd.lift = { x: foot.x - ox / ol * 1.4, z: foot.z - oz / ol * 1.4, y: top };
+      } else {
+        // no building with a flat roof standing here yet: a short row of them
+        const H = [5.5, 6.2, 6.8, 7.4, 6.8, 6.2], W = 7, STEP = 9.2, LEN = (H.length - 1) * STEP + W;
+        const open = (x, z) => !onRoad(x, z, 1) && !onRiver(x, z, 1) && ridgeAt(x, z) <= 0.5 && !(typeof inBuilding === "function" && inBuilding(x, z, 0.5));
+        let best = null;
+        for (let d = 0; d <= 42 && !(best && best.bad === 0); d += 6) for (let a = 0; a < (d ? 10 : 1) && !(best && best.bad === 0); a++) for (const yaw of [0, Math.PI / 2]) {
+          const ox = c.x + Math.cos(a / 10 * 6.283) * d, oz = c.y + Math.sin(a / 10 * 6.283) * d, ux = Math.sin(yaw), uz = Math.cos(yaw);
+          let bad = 0; for (let t = -LEN / 2 - 7; t <= LEN / 2 && bad < 30; t += 2) for (const v of [-4, 0, 4]) if (!open(ox + ux * t - uz * v, oz + uz * t + ux * v)) bad++;
+          if (!best || bad < best.bad) best = { ox, oz, ux, uz, bad }; if (bad === 0) break; }
+        const { ox, oz, ux, uz } = best, at = t => [ox + ux * t, oz + uz * t], wallMat = new THREE.MeshStandardMaterial({ color: 0xa4644a, roughness: 0.9 });
+        qd.course = H.map((h, i) => { const [x, z] = at(-LEN / 2 + W / 2 + i * STEP), bk = addBlock(qd, boxBlock(x, z, W, W, h, wallMat)); return { x, z, top: bk.top }; });
+        const [sx, sz] = at(-LEN / 2 - 3.5); qd.start = freeSpot(sx, sz, 1); const f0 = qd.course[0]; qd.lift = { x: f0.x, z: f0.z, y: f0.top };
+      }
       qd.ring = ringAt(qd.start.x, qd.start.z, 1.8); own(qd, qd.ring);
-      qd.cps = [2, 4, 6].map(i => { const p = qd.course[i]; const r = ringAt(p.x, p.z, 1.3, p.top); r.visible = false; own(qd, r); return { ...p, ring: r }; });
+      const N = qd.course.length; qd.cps = [1, Math.floor(N / 2), N - 2].map(i => { const p = qd.course[i]; const r = ringAt(p.x, p.z, 1.3, p.top); r.visible = false; own(qd, r); return { ...p, ring: r }; });
       qd.cp = 0;
     },
     update(qd, dt) {
       if (qd.done) return;
       if (!race && qd.ring.visible && dist2(koda.pos, qd.ring.position) < 1.9) {
         qd.ring.visible = false; qd.cp = 0;
+        // up the fire escape to the roof
+        if (qd.lift && !koda.climb) { const L = qd.lift, dur = clamp((L.y - koda.pos.y) * 0.16, 1.2, 4); koda.play(koda.has("wallclimb") ? "wallclimb" : "jump", { once: true, speed: 1.2 });
+          koda.climb = { t: 0, dur, y0: koda.pos.y, y1: L.y, x0: koda.pos.x, z0: koda.pos.z, x1: L.x, z1: L.z }; attackLock = dur; }
         race = { qd, deadline: songClock() + (nextSection(songTime() + 10) - songTime()) };
         qd.cps[0].ring.visible = true;
         toast("Go! Reach the first rooftop ring before the song changes.", 2.5); tip("race");
@@ -8628,9 +8684,15 @@ async function placeThing(name, x, z, yaw, size, { h = null, solid = true, walk 
 const PROP_SWEEP = { n: 0, roads: -1, t: 0, big: 6, tall: 2.5 };
 function propRoadSweep() {
   if (typeof STREET_PROPS === "undefined" || !WD || !WD.roads) return;
+  if (typeof ggTidy === "function" && GG && !ggTidy.done) return;   // the houses settle first (moved off the roads)
   if (WD.roads.length !== PROP_SWEEP.roads) { PROP_SWEEP.roads = WD.roads.length; PROP_SWEEP.n = 0; }
+  // a road lamp left standing inside a house's plot once the houses have settled comes out, light and all
+  const inHouse = (x, z) => { if (typeof GG_HOUSES === "undefined") return false; if (!PROP_SWEEP.hg) { PROP_SWEEP.hg = new Map(); for (const h of GG_HOUSES) { if (h.gone || !GG_MODEL[h.type] || h.type === "trafficlight") continue; const k = Math.floor(h.x / 30) + "," + Math.floor(h.z / 30); const l = PROP_SWEEP.hg.get(k); if (l) l.push(h); else PROP_SWEEP.hg.set(k, [h]); } }
+    const i = Math.floor(x / 30), j = Math.floor(z / 30); for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) for (const h of PROP_SWEEP.hg.get(a + "," + b) || []) { const f = ggFoot(GG_MODEL[h.type][2], h) / 2 + 0.3; if (Math.abs(h.x - x) < f && Math.abs(h.z - z) < f) return true; } return false; };
   const ROADWARE = /barrier|jersey|bollard|cone|trafficlight|roadsign|stopsign|streetlight|streetlamp|signpost|busstop|parking/;
-  for (; PROP_SWEEP.n < STREET_PROPS.length; PROP_SWEEP.n++) { const sp = STREET_PROPS[PROP_SWEEP.n]; if (!sp || !sp.m || !sp.m.parent || ROADWARE.test(sp.name || "")) continue;
+  for (; PROP_SWEEP.n < STREET_PROPS.length; PROP_SWEEP.n++) { const sp = STREET_PROPS[PROP_SWEEP.n]; if (!sp || !sp.m || !sp.m.parent) continue;
+    if (sp.name === "streetlamp" && inHouse(sp.x, sp.z)) { sp.m.parent.remove(sp.m); sp.gone = true; if (sp.lamp && typeof lamps !== "undefined") { const li = lamps.indexOf(sp.lamp); if (li >= 0) lamps.splice(li, 1); } continue; }
+    if (ROADWARE.test(sp.name || "")) continue;
     const bb = new THREE.Box3().setFromObject(sp.m), w = bb.max.x - bb.min.x, d = bb.max.z - bb.min.z, cx = (bb.min.x + bb.max.x) / 2, cz = (bb.min.z + bb.max.z) / 2;
     let bad = false;
     if (/^d-(acacia|baobab|deadtree)|tree/.test(sp.name || "")) bad = onRoad(cx, cz, 0.6);   // a tree: its trunk, under the middle of its crown
@@ -8641,6 +8703,8 @@ function propRoadSweep() {
     sp.m.parent.remove(sp.m); sp.gone = true;
     if (sp.blk) { const i = blockers.indexOf(sp.blk); if (i >= 0) { blockers.splice(i, 1); if (typeof navMark === "function") navMark(sp.blk); } } }
 }
+// every other place's open ground, one a moment, once the houses are settled (so no single frame does them all)
+{ const _tms = townTick; townTick = function (dt) { _tms(dt); try { if (GG && ggTidy.done) { const q = S.quadrants.find(q => q.spot === undefined); if (q) missionSpot(q); } } catch (e) { } }; }
 { const _tps = townTick; townTick = function (dt) { _tps(dt); if ((PROP_SWEEP.t += dt) > 2) { PROP_SWEEP.t = 0; try { propRoadSweep(); } catch (e) { console.warn("props on roads", e); } } }; }
 // A tree that sways: a trunk and a few overlapping leaf clumps, each its own green.
 // Trees from the nature kit: five leafy kinds and five twisted ones (the dry places get the twisted
@@ -15472,6 +15536,26 @@ const AIR_KINDS = {
 };
 const FLY = { on: null, craft: [], cockpit: false, made: false, hud: null, lastHit: 0 };
 const AIR_CEIL = 320;
+// The main rotor of a helicopter model: everything in the top part of the model joined to its biggest piece (the
+// blades and hub), not the tail's fin up there too. Returns the body without it and the rotor centred on its hub.
+function heliRotorSplit(geo) {
+  try {
+    if (!geo.index) return null; const P = geo.attributes.position, I = geo.index, n = I.count; geo.computeBoundingBox();
+    const bb = geo.boundingBox, cut = bb.min.y + (bb.max.y - bb.min.y) * 0.86, tris = [];
+    for (let t = 0; t < n; t += 3) { const a = I.getX(t), b = I.getX(t + 1), c = I.getX(t + 2); if (P.getY(a) >= cut && P.getY(b) >= cut && P.getY(c) >= cut) tris.push(t); }
+    if (!tris.length) return null;
+    const key = v => Math.round(P.getX(v) * 2000) + "," + Math.round(P.getY(v) * 2000) + "," + Math.round(P.getZ(v) * 2000), par = new Map();
+    const find = k => { while (par.get(k) !== k) { par.set(k, par.get(par.get(k))); k = par.get(k); } return k; }, uni = (a, b) => { a = find(a); b = find(b); if (a !== b) par.set(a, b); };
+    for (const t of tris) { const ks = [0, 1, 2].map(i => key(I.getX(t + i))); for (const k of ks) if (!par.has(k)) par.set(k, k); uni(ks[0], ks[1]); uni(ks[1], ks[2]); }
+    const comp = new Map(); for (const t of tris) { const r = find(key(I.getX(t))); let c = comp.get(r); if (!c) comp.set(r, c = { t: [], sx: 0, sz: 0, n: 0 }); c.t.push(t); for (let i = 0; i < 3; i++) { c.sx += P.getX(I.getX(t + i)); c.sz += P.getZ(I.getX(t + i)); c.n++; } }
+    const L = [...comp.values()].sort((a, b) => b.t.length - a.t.length), big = L[0], hx = big.sx / big.n, hz = big.sz / big.n, len = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z);
+    const set = new Set(); for (const c of L) if (c === big || Math.hypot(c.sx / c.n - hx, c.sz / c.n - hz) < len * 0.08) for (const t of c.t) set.add(t);
+    const rot = [], keep = []; for (let t = 0; t < n; t += 3) (set.has(t) ? rot : keep).push(I.getX(t), I.getX(t + 1), I.getX(t + 2));
+    const body = geo.clone(); body.setIndex(keep);
+    const rotor = geo.clone(); rotor.setIndex(rot); rotor.translate(-hx, 0, -hz); rotor.computeBoundingSphere();
+    return { body, rotor, hx, hz };
+  } catch (e) { return null; }
+}
 async function makeCraft(kind, x, z, yaw) {
   const K = AIR_KINDS[kind], src = await staticModel(K.m); if (!src) return null;
   const m = src.clone(true), box = new THREE.Box3().setFromObject(m), size = box.getSize(new THREE.Vector3());
@@ -15486,9 +15570,14 @@ async function makeCraft(kind, x, z, yaw) {
     if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); const yb = o.geometry.boundingBox, hh = yb.max.y - yb.min.y;
     const band = kind === "plane" ? [0.38, 0.82] : [0.3, 0.9];
     o.material = [].concat(o.material).map(mt => { const t = tintMaterial(mt, { amt: 0, glass: [yb.min.y + hh * band[0], yb.min.y + hh * band[1]] }); t.side = THREE.DoubleSide; return t; })[0]; } });
+  // a helicopter's main rotor turns: its blades are cut out of the model into a piece of their own, spun about its hub
+  let rotorMesh = null;
+  if (kind === "heli") { let mesh = null; m.traverse(o => { if (o.isMesh && !mesh) mesh = o; });
+    if (mesh) { if (K.rot === undefined) K.rot = heliRotorSplit(mesh.geometry);
+      if (K.rot) { mesh.geometry = K.rot.body; rotorMesh = new THREE.Mesh(K.rot.rotor, mesh.material); rotorMesh.position.set(K.rot.hx, 0, K.rot.hz); rotorMesh.castShadow = !phone; mesh.add(rotorMesh); } } }
   const body = new THREE.Group(); body.add(m);
   const g = new THREE.Group(); g.add(body); scene.add(g);
-  const cr = { kind, K, g, body, h: b2.max.y - b2.min.y, x, z, y: groundAt(x, z), yaw, pitch: 0, roll: 0, v: 0, vy: 0, vx: 0, vz: 0, rotor: 0, ground: true, home: { x, z, yaw } };
+  const cr = { kind, K, g, body, rotorMesh, h: b2.max.y - b2.min.y, x, z, y: groundAt(x, z), yaw, pitch: 0, roll: 0, v: 0, vy: 0, vx: 0, vz: 0, rotor: 0, ground: true, home: { x, z, yaw } };
   // the rotor blur: a thin spinning disc over the helicopter
   if (kind === "heli") { const disc = new THREE.Mesh(new THREE.CircleGeometry(K.len * 0.48, 24), new THREE.MeshBasicMaterial({ color: 0x222228, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide })); disc.rotation.x = -Math.PI / 2; disc.position.y = cr.h * 0.98; g.add(disc); cr.disc = disc; }
   placeCraft(cr);
@@ -15599,6 +15688,7 @@ function flyStep(dt) {
     c.pitch += (-fwd / c.K.top * 0.22 - c.pitch) * Math.min(1, dt * 1.8); c.roll += (side / c.K.top * 0.22 - c.yawV * 0.08 - c.roll) * Math.min(1, dt * 1.8);
     if (c.ground && c.vy > 0.5) c.ground = false;
     if (c.disc) c.disc.rotation.z += dt * 40 * c.rotor;
+    if (c.rotorMesh) c.rotorMesh.rotation.y += dt * 26 * c.rotor;
   }
   let nx = c.x + c.vx * dt, nz = c.z + c.vz * dt, ny = c.y + c.vy * dt;
   const ngy = groundAt(nx, nz);
@@ -15697,7 +15787,7 @@ function flyHud(on) {
 function flyTick(dt) {
   if (!cityMode()) return;
   if (!FLY.made && state === "play") placeAircraft();
-  for (const c of FLY.craft) if (c !== FLY.on && c.kind === "heli" && c.disc) { c.rotor = Math.max(0, c.rotor - dt * 0.5); c.disc.rotation.z += dt * 40 * c.rotor; }
+  for (const c of FLY.craft) if (c !== FLY.on && c.kind === "heli" && c.disc) { c.rotor = Math.max(0, c.rotor - dt * 0.5); c.disc.rotation.z += dt * 40 * c.rotor; if (c.rotorMesh) c.rotorMesh.rotation.y += dt * 26 * c.rotor; }
   if (!FLY.on || state !== "play") return;
   flyStep(Math.min(dt, 0.05));
   if (FLY.cockpit && !FLY.on.dash) cockpitDash(FLY.on);
@@ -16187,9 +16277,11 @@ async function instSet(urls, per, shadow) {
 }
 async function forestInit() {
   if (!GG || FOREST.busy || FOREST.ready) return; FOREST.busy = true;
-  const names = ["commontree_1", "commontree_2", "commontree_3", "commontree_4", "commontree_5", "twistedtree_2"];
-  const per = phone ? 700 : 2200;
-  FOREST.near = (await instSet(names.map(n => "models/nature/" + n + ".glb"), per, !phone)).map((t, gi) => Object.assign(t, { trunk: names[gi].startsWith("twisted") ? 0.05 : 0.04 }));
+  // the trees of the highveld and the bushveld, the same as the big ones standing in the towns: flat-topped thorn
+  // acacias most of all, with baobabs among them (no round cartoon trees)
+  const names = ["d-acacia", "d-acacia", "d-acacia", "d-baobab"];
+  const per = phone ? 600 : 1800;
+  FOREST.near = (await instSet(names.map(n => "models/world/" + n + ".glb"), per, !phone)).map((t, gi) => Object.assign(t, { trunk: names[gi] === "d-baobab" ? 0.09 : 0.035 }));
   // the forest floor: grass of different heights and bushes and ferns; on the mountains, rocks and boulders
   FOREST.grass = await instSet(["grass_common_short", "grass_common_tall", "grass_wispy_short", "fern_1", "bush_common", "bush_common_flowers"].map(n => "models/nature/" + n + ".glb"), phone ? 300 : 1400, false);
   // boulders: a rough stone, knocked out of shape so no two read alike from the angles you see them
@@ -16197,7 +16289,7 @@ async function forestInit() {
     for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), n = 1 + 0.22 * Math.sin(x * 9.1 + y * 4.3) * Math.cos(z * 7.7 - y * 3.1) + 0.1 * Math.sin(x * 23 + z * 19);
       p.setXYZ(i, x * n, Math.max(-0.2, y * n * 0.8), z * n); const g = 0.36 + 0.12 * Math.sin(x * 13 + z * 11) + (y > 0.25 ? 0.06 : 0); col.push(g, g * 0.97, g * 0.92); }
     geo.translate(0, 0.2, 0); geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3)); geo.computeVertexNormals();
-    const im = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }), phone ? 60 : 220);
+    const im = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, color: 0xc7a98a, roughness: 1, flatShading: true }), phone ? 60 : 220);   // tinted warm, like the hills' own stone
     im.count = 0; im.frustumCulled = false; im.castShadow = !phone; im.receiveShadow = true; im.userData.base = new THREE.Matrix4(); scene.add(im);
     FOREST.rocks = [{ parts: [im], n: 0 }]; }
   // far off: the same kind of tree, as a picture of itself. Each tree model is photographed once from the side
@@ -16248,7 +16340,7 @@ function forestFill(cx, cz) {
   FOREST.gone = new Set((typeof placed !== "undefined" ? placed : []).filter(p => p.rec && p.rec.label && p.rec.label.startsWith("forest:")).map(p => p.rec.label.slice(7)));
   forestEach(cx, cz, FOREST_FAR, (x, z, y, r, d, town) => {
     if (FOREST.gone.size && FOREST.gone.has(Math.round(x) + "," + Math.round(z))) return;
-    const h = town ? 5 + r * 3.5 : 7 + r * 7, yaw = r * 40, wide = town ? 0.8 + r * 0.3 : 1.05 + r * 0.55;   // full, spreading canopies in the forest; yard trees sized to a house and to Koda
+    const h = town ? 4.5 + r * 2.5 : 6 + r * 5, yaw = r * 40, wide = town ? 0.6 + r * 0.2 : 0.65 + r * 0.3;   // acacias as they grow (their spread is in the model): smaller in yards, up to 11 m out in the veld
     const B = FADE.B;
     if (d < FOREST_NEAR + B) {
       const t = FOREST.near[Math.floor(r * 997) % FOREST.near.length]; if (!t || t.n >= t.parts[0].instanceMatrix.count) return;
@@ -21872,7 +21964,7 @@ try { homePrices(); } catch (e) { console.warn(e); }   // every price the same e
    wings that flap and glide. Each kind of part is one drawing for all of that kind together, so a yard full of
    hens costs about what one costs.
    Rules (tweak here): FAUNA.* how many of each, how near they come and go. */
-const FAUNA = { HERDS: phone ? 5 : 12, NEAR: 110, FAR: 240, YARD: phone ? 70 : 120, GONE: phone ? 120 : 190, FLOCKS: phone ? 2 : 4, BIRDS: phone ? 7 : 11,
+const FAUNA = { HERDS: phone ? 6 : 16, NEAR: 110, FAR: 240, YARD: phone ? 70 : 120, GONE: phone ? 120 : 190, FLOCKS: phone ? 2 : 4, BIRDS: phone ? 7 : 11,
   herdAt: 0, yardAt: 0, list: [], yards: new Map(), made: false };
 
 /* ---------- shapes, merged into one geometry with its colours painted in ---------- */
@@ -22103,8 +22195,8 @@ const FARM_HERD = [["cow", 3], ["bull", 1], ["horse", 2], ["donkey", 2], ["alpac
 const DOG_COATS = [null, 0x6e4a2a, 0x222020, 0xe2d6c0, 0xa86b3c];
 // wild animals keep to the wild: not in a town (with 150 m to spare) or anywhere with a few buildings close by
 function fzBuiltUp(x, z) {
-  if (GG.towns.some(tw => x > tw.x - 150 && x < tw.x + tw.w + 150 && z > tw.z - 150 && z < tw.z + tw.h + 150)) return true;
-  let n = 0; for (const h of GG_HOUSES) if (Math.abs(h.x - x) < 110 && Math.abs(h.z - z) < 110 && ++n >= 3) return true;
+  if (GG.towns.some(tw => x > tw.x - 70 && x < tw.x + tw.w + 70 && z > tw.z - 70 && z < tw.z + tw.h + 70)) return true;   // open veld a little way out of town has its herds too
+  let n = 0; for (const h of GG_HOUSES) if (Math.abs(h.x - x) < 70 && Math.abs(h.z - z) < 70 && ++n >= 4) return true;
   return false;
 }
 async function fzHerds() {
@@ -23099,7 +23191,8 @@ function stationCells(root, floor, box) {
   return out;
 }
 async function stationBuild(k) {
-  k.stBuilt = true; if (STATION.side === null) STATION.side = await stationSide();
+  // (the side the model's bulk measures on is the platform's, under its deep canopy: the building is the other way)
+  k.stBuilt = true; if (STATION.side === null) STATION.side = -(await stationSide());
   const S = stationSite(k); if (!S) { k.stBuilt = "nosite"; return; }
   const blk = await placeBuilding("trainstation", S.x, S.z, S.yaw, STATION.LEN * 0.61 / 1.9, STATION.LEN, true, true); if (!blk) return;
   const m = blk.mesh, base = blk.base, box = new THREE.Box3().setFromObject(m); m.updateMatrixWorld(true);
@@ -23152,7 +23245,7 @@ async function stationBuild(k) {
   const [rx, rz] = S.P(0, S.tv + STATION.side * 4.2), ry = groundAt(rx, rz);
   if (!STATION.ringMat) STATION.ringMat = new THREE.MeshBasicMaterial({ color: 0x7fd3ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
   const ring = new THREE.Group(), r1 = new THREE.Mesh(new THREE.RingGeometry(1.25, 1.5, 48), STATION.ringMat), r2 = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 1.2, 40, 1, true), STATION.ringMat.clone());
-  r1.rotation.x = -Math.PI / 2; r2.position.y = 0.6; r2.material.opacity = 0.18; ring.add(r1, r2); ring.position.set(rx, ry + 0.04, rz); ring.scale.setScalar(0.0001); scene.add(ring);   // the platform edge is where you take the train: no circle drawn
+  r1.rotation.x = -Math.PI / 2; r2.position.y = 0.6; r2.material.opacity = 0.18; ring.add(r1, r2); ring.position.set(rx, ry + 0.04, rz); scene.add(ring);   // where you take the train, glowing on the platform so you see it from the street
   k.ring = { x: rx, z: rz };
   // the M sign at the station's way in (the building's side)
   // on the street side (past the track, where you come from), on the pavement, never in the street
@@ -24343,16 +24436,24 @@ function raceSpots() {
   if (RACE.spots || !GG) return RACE.spots || [];
   const big = WD.roads.filter(r => r.cls !== "lane" && r.cls !== "driveway" && r.cls !== "gravel" && (r.level || "ground") === "ground" && r.points.length > 1);
   const out = []; let seed = 7; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
-  for (let t = 0; t < 400 && out.length < RACE.SPOTS; t++) {
+  // a start on a straight stretch of its own, well clear of any junction, with its flag on whichever verge is clear
+  const ready = typeof CORNER !== "undefined" && CORNER.nodes.length && typeof NET !== "undefined" && NET.nodes && NET.nodes.length;
+  const junc = (x, z) => ready && (cornerAt(x, z) || NET.nodes.some(n => n.ends.length >= 3 && Math.abs(n.x - x) < 40 && Math.abs(n.z - z) < 40 && Math.hypot(n.x - x, n.z - z) < 40));
+  for (let t = 0; t < 800 && out.length < RACE.SPOTS; t++) {
     const r = big[Math.floor(rnd() * big.length)]; if (!r) break; const i = Math.floor(rnd() * (r.points.length - 1)), [ax, az] = r.points[i], [bx, bz] = r.points[i + 1];
-    const x = (ax + bx) / 2, z = (az + bz) / 2; if (out.some(o => Math.hypot(o.x - x, o.z - z) < 700)) continue;
-    out.push({ x, z, id: out.length, yaw: Math.atan2(bx - ax, bz - az), half: (r.width || 7) / 2 });
+    if (Math.hypot(bx - ax, bz - az) < 50) continue;
+    const x = (ax + bx) / 2, z = (az + bz) / 2; if (out.some(o => Math.hypot(o.x - x, o.z - z) < 700) || junc(x, z)) continue;
+    const yaw = Math.atan2(bx - ax, bz - az), half = (r.width || 7) / 2, off = half + 2.6;
+    const side = [1, -1].find(sd => { const fx = x + Math.cos(yaw) * off * sd, fz = z - Math.sin(yaw) * off * sd; return !onRoad(fx, fz, 0.3) && !(typeof onTarAt === "function" && onTarAt(fx, fz, -0.6)) && !blocked(fx, fz, 0.6) && !onRiver(fx, fz, 1); });
+    if (!side) continue;
+    out.push({ x, z, id: out.length, yaw, half, side });
   }
+  if (!ready) return out;   // asked before the junctions are known: worked out again once they are
   return (RACE.spots = out);
 }
 // the flag at each race spot near you, and the spots on the map
 function raceFlagTick() {
-  if (!GG || !koda) return;
+  if (!GG || !koda) return; raceSpots(); if (!RACE.spots) return;   // flags only once the starts are settled
   for (const s of raceSpots()) {
     const d = Math.hypot(s.x - koda.pos.x, s.z - koda.pos.z);
     if (d < 300 && !s.g) {
@@ -24362,7 +24463,7 @@ function raceFlagTick() {
       for (const k of [-1, 1]) { const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 4, 8), new THREE.MeshStandardMaterial({ color: 0x222222 })); pole.position.set(k * 1.2, 2, 0); g.add(pole); }
       const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.3), new THREE.MeshStandardMaterial({ map: tex, side: THREE.DoubleSide })); flag.position.y = 3.4; g.add(flag);
       // on the verge beside the road, its banner turned to face the road so you read it driving past: the start of a race
-      const off = (s.half || 4) + 2.6, x = s.x + Math.cos(s.yaw) * off, z = s.z - Math.sin(s.yaw) * off;
+      const off = ((s.half || 4) + 2.6) * (s.side || 1), x = s.x + Math.cos(s.yaw) * off, z = s.z - Math.sin(s.yaw) * off;
       const sc = document.createElement("canvas"); sc.width = 256; sc.height = 64; const q = sc.getContext("2d"); q.fillStyle = "#111"; q.fillRect(0, 0, 256, 64); q.fillStyle = "#ffd84d"; q.font = "900 30px Impact, Arial Black, sans-serif"; q.textAlign = "center"; q.textBaseline = "middle"; q.fillText("RACE START", 128, 34);
       const st = new THREE.CanvasTexture(sc); st.colorSpace = THREE.SRGBColorSpace; const lab = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.6), new THREE.MeshBasicMaterial({ map: st, side: THREE.DoubleSide })); lab.position.y = 2.45; g.add(lab);
       g.position.set(x, groundAt(x, z), z); g.rotation.y = s.yaw + Math.PI / 2; scene.add(g); s.g = g;
@@ -24382,8 +24483,13 @@ function raceCourse(from, seed) {
   let way = []; try { way = roadRoute(from.x, from.z, to.x, to.z); } catch (e) { }
   if (!way || way.length < 2) way = [{ x: from.x, z: from.z }, { x: to.x, z: to.z }];
   const gates = []; let run = 0, px = from.x, pz = from.z;
-  for (const p of way) { run += Math.hypot(p.x - px, p.z - pz); px = p.x; pz = p.z; if (run >= RACE.GATE) { gates.push({ x: p.x, z: p.z }); run = 0; } }
-  const last = gates[gates.length - 1]; if (!last || Math.hypot(last.x - to.x, last.z - to.z) > 40) gates.push({ x: to.x, z: to.z }); else { last.x = to.x; last.z = to.z; }
+  // each gate stands across the road where it is, turned the way the road runs right there (from the route's own
+  // points either side of it), and sized to that road
+  const dirAt = i => { const a = way[Math.max(0, i - 1)], c = way[Math.min(way.length - 1, i + 1)]; return Math.atan2(c.x - a.x, c.z - a.z); };
+  way.forEach((p, i) => { run += Math.hypot(p.x - px, p.z - pz); px = p.x; pz = p.z; if (run >= RACE.GATE && i < way.length - 1 && !(typeof cornerAt === "function" && cornerAt(p.x, p.z))) { gates.push({ x: p.x, z: p.z, yaw: dirAt(i) }); run = 0; } });
+  const endYaw = way.length > 1 ? Math.atan2(way[way.length - 1].x - way[way.length - 2].x, way[way.length - 1].z - way[way.length - 2].z) : 0;
+  const last = gates[gates.length - 1]; if (!last || Math.hypot(last.x - to.x, last.z - to.z) > 40) gates.push({ x: to.x, z: to.z, yaw: endYaw }); else { last.x = to.x; last.z = to.z; last.yaw = endYaw; }
+  for (const g of gates) { const r = roadDist(g.x, g.z); g.r = clamp((r.half || 4) + 1.2, 4, 9); }
   return { from: from.id, to: to.id, key: from.id + ">" + to.id, gates };
 }
 function raceHud(html) {
@@ -24393,9 +24499,10 @@ function raceHud(html) {
 function raceGates(course) {
   for (const g of RACE.gates) scene.remove(g); RACE.gates = [];
   const mat = new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
-  course.gates.forEach((p, i) => { const g = new THREE.Mesh(new THREE.TorusGeometry(5, 0.35, 8, 40), i === course.gates.length - 1 ? new THREE.MeshBasicMaterial({ color: 0x7fe39a, toneMapped: false }) : mat);
-    const nx = course.gates[i + 1] || p, pv = course.gates[i - 1] || { x: p.x - 1, z: p.z }; g.rotation.y = Math.atan2((nx.x - pv.x), (nx.z - pv.z)) + Math.PI / 2;
-    g.position.set(p.x, terrainAt(p.x, p.z) + 4, p.z); g.visible = i < 2; scene.add(g); RACE.gates.push(g); });
+  // a ring standing on the road, its opening facing the way you drive, so you drive straight through it
+  course.gates.forEach((p, i) => { const R = p.r || 5, g = new THREE.Mesh(new THREE.TorusGeometry(R, 0.35, 8, 48), i === course.gates.length - 1 ? new THREE.MeshBasicMaterial({ color: 0x7fe39a, toneMapped: false }) : mat);
+    g.rotation.y = p.yaw != null ? p.yaw : 0;
+    g.position.set(p.x, terrainAt(p.x, p.z) + R + 0.2, p.z); g.visible = i < 2; scene.add(g); RACE.gates.push(g); });
 }
 function raceStart(course, at) {
   RACE.cur = { course, at, next: 0, done: false, times: [] }; raceGates(course);
