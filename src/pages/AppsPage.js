@@ -31,7 +31,7 @@ export default function AppsPage() {
   // WhispaCuts, the team's content app, only for people it lets in.
   const whispaOpen = useWhispaAccess();
   const list = whispaOpen
-    ? [...APPS, { id: 'whispacuts', name: 'WhispaCuts', icon: '/whispacuts-icon-192.png', color: '#8B5CF6', newTab: WHISPACUTS_URL, line: 'The team content studio. Only you and the team see this.' }]
+    ? [...APPS, { id: 'whispacuts', name: 'WhispaCuts', icon: '/whispacuts-icon-192.png', color: '#38BDF8', newTab: WHISPACUTS_URL, line: 'The team content studio. Only you and the team see this.' }]
     : APPS;
   const [canInstall, setCanInstall] = useState(null);
   const isIOS = typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent);
