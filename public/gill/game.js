@@ -2870,7 +2870,10 @@ const ggWantHi = (h, slack = 0) => !phone && CK_HI_SET.has((GG_MODEL[h.type] || 
 // a bigger building than its kind (a Feelz Supermarket): the same model, grown round its middle
 function ggGrow(h, blk) {
   if (!h.big || !blk || !blk.mesh) return; const m = blk.mesh, k = h.big; m.scale.multiplyScalar(k); m.position.x = h.x + (m.position.x - h.x) * k; m.position.z = h.z + (m.position.z - h.z) * k; m.position.y = blk.base + (m.position.y - blk.base) * k;
-  const i = blockers.indexOf(blk); if (i >= 0) blockers.splice(i, 1); const b = new THREE.Box3().setFromObject(m); Object.assign(blk, { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, cells: null }); blockers.push(blk);
+  const i = blockers.indexOf(blk); if (i >= 0) blockers.splice(i, 1); const b = new THREE.Box3().setFromObject(m); Object.assign(blk, { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, carved: undefined });
+  // its walls worked out again at its new size (not left as one solid block, which shut its doors)
+  try { blk.cells = GG && !OPEN_BUILDINGS.has(blk.building) ? yardCells(m, blk.base, b, blk.building + "|grown|" + Math.round(m.rotation.y / (Math.PI / 2)) + "|" + m.scale.x.toFixed(3), h.x, h.z) : buildingCells(m, blk.base, b, !OPEN_BUILDINGS.has(blk.building)); } catch (e) { blk.cells = null; }
+  blockers.push(blk);
 }
 async function ggMake(h) {
   if (!ggTidy.done) ggTidy();
@@ -17331,8 +17334,43 @@ function intLayout(h) {
   return K.items.map(it => it.slice());
 }
 // the two beam pads outside a building: at its front (toward its street) and at its back
+// A clear way in at every door: the building's solid area (worked out from its walls, filled in between them) can
+// join an awning's posts to the shop front and close off the paving and the doorway under it. From each door out
+// past its mat, a walkway as wide as the door is cut out of it, so you always walk right up to the door.
+function carveDoors(b, mats) {
+  if (!b || !b.cells || !b.cells.length || b.carved === mats.length) return; b.carved = mats.length;
+  for (const q of mats) { const ox = Math.round(Math.sin(q.yaw)), oz = Math.round(Math.cos(q.yaw));   // the way out from the door
+    // the doorway: from well inside the front wall, out past the mat
+    const a0 = -3.2, a1 = 3.5, w = 1.05;   // from inside a recessed entrance out past any step or canopy post in front of it
+    const R = ox ? { minX: Math.min(q.x + ox * a0, q.x + ox * a1), maxX: Math.max(q.x + ox * a0, q.x + ox * a1), minZ: q.z - w, maxZ: q.z + w }
+                 : { minX: q.x - w, maxX: q.x + w, minZ: Math.min(q.z + oz * a0, q.z + oz * a1), maxZ: Math.max(q.z + oz * a0, q.z + oz * a1) };
+    const out = [];
+    for (const c of b.cells) {
+      if (c.maxX <= R.minX || c.minX >= R.maxX || c.maxZ <= R.minZ || c.minZ >= R.maxZ) { out.push(c); continue; }
+      // the cell minus the walkway: what's left on each side of it
+      if (c.minX < R.minX) out.push({ minX: c.minX, maxX: R.minX, minZ: c.minZ, maxZ: c.maxZ });
+      if (c.maxX > R.maxX) out.push({ minX: R.maxX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ });
+      const x0 = Math.max(c.minX, R.minX), x1 = Math.min(c.maxX, R.maxX);
+      if (c.minZ < R.minZ) out.push({ minX: x0, maxX: x1, minZ: c.minZ, maxZ: R.minZ });
+      if (c.maxZ > R.maxZ) out.push({ minX: x0, maxX: x1, minZ: R.maxZ, maxZ: c.maxZ });
+    }
+    b.cells = out; }
+}
 function intPads(h) {
   if (h.pads) return h.pads;   // a bunker: the ring sits on its hatch
+  const b = h.made; if (!b) return null;
+  const P = intPadsRaw(h); if (!P || !P.front) return P;
+  if (!P.checked) { P.checked = true;
+    // a side door that opens straight onto the wall of the building next door (closer than a couple of metres) is
+    // no way in: its mat isn't put down, so every mat you see is one you can walk up to
+    const all = [{ x: P.front.x, z: P.front.z, yaw: P.yaw }, ...(P.more || []).map(q => ({ x: q.x, z: q.z, yaw: q.yaw ?? P.yaw }))];
+    const clear = q => { const ox = Math.sin(q.yaw), oz = Math.cos(q.yaw); for (let s = 0.6; s <= 2.4; s += 0.3) { const k = blocked(q.x + ox * s, q.z + oz * s, 0.35, groundAt(q.x + ox * s, q.z + oz * s), true); if (k && k !== b && !k.walk) return false; } return true; };
+    const good = all.filter(clear), keep = good.length ? good : all.slice(0, 1);
+    P.front = { x: keep[0].x, z: keep[0].z }; P.yaw = keep[0].yaw; P.more = keep.slice(1); }
+  carveDoors(b, [{ x: P.front.x, z: P.front.z, yaw: P.yaw }, ...(P.more || []).map(q => ({ x: q.x, z: q.z, yaw: q.yaw ?? P.yaw }))]);
+  return P;
+}
+function intPadsRaw(h) {
   const b = h.made; if (!b) return null;
   // a code-built building knows where its front door is: the mat goes right in front of that door
   const cd = b.mesh && b.mesh.userData && b.mesh.userData.doors;
@@ -19514,10 +19552,9 @@ const streetOf = h => h.town + "|" + String(h.address || "").replace(/^\d+[a-z]?
   ggUnmake = function (h) { h.shown = undefined; h.batch = null; return _um.apply(this, arguments); };
 }
 function cityReveal(batch) {
-  // On a phone a street comes in solid, straight over its pictures, with no fade: turning a building see-through and
-  // back makes the graphics card build each kind of building's drawing twice, and the second time landed on the
-  // frame the fade ended, which was the freeze as a new street came into view.
-  const fade = !phone;
+  // Every street fades in over its pictures. Both ways its buildings are drawn (see-through as they arrive, solid for
+  // good) are learned by the graphics card before it's shown, so the end of the fade costs nothing.
+  const fade = true;
   const show = () => { for (const h of batch.ready) { h.batch = null; if (!h.made) continue; h.made.mesh.visible = true; const blk = h.made;
     if (fade) cityFadeIn(blk, () => { if (h.made === blk) { h.shown = true; if (typeof CK !== "undefined") CK.dirty = true; } });
     else { h.shown = true; if (typeof CK !== "undefined") CK.dirty = true; } } };
@@ -19534,7 +19571,10 @@ function cityReveal(batch) {
   let done = false; const go = () => { if (done) return; done = true; prep(); show(); };
   setTimeout(go, 2500);
   try { renderer.compileAsync(scene, camera).then(() => { if (!fade || done) return go();
-      prep(); if (done) return; done = true; try { renderer.compile(scene, camera); } catch (e) { } show(); }, go); } catch (e) { go(); }
+      prep(); if (done) return;
+      // the see-through form too, before it is shown: on a computer straight away, on a phone in the background
+      if (!phone) { done = true; try { renderer.compile(scene, camera); } catch (e) { } show(); }
+      else { const fin = () => { if (done) return; done = true; show(); }; try { renderer.compileAsync(scene, camera).then(fin, fin); } catch (e) { fin(); } } }, go); } catch (e) { go(); }
 }
 // ANYTHING NEW, LEARNED BEFORE IT IS DRAWN. A street warms itself up as it arrives, but a car, a person, the
 // weather or the inside of a room can still bring a material the graphics card has never seen, and the first
@@ -19587,7 +19627,9 @@ ggStreamTick = function (dt) {
   const makeR = GG_R * (1 - fast * 0.28);   // how far out the real ones are built; what is already built stays
   // what is built stays built anywhere inside your radius, whichever way you face: only the houses further than
   // that from you in every direction go back to pictures, so turning round never shows a street being taken down
-  for (const h of GG_HOUSES) if (h.made && !h.batch && Math.hypot(h.x - koda.pos.x, h.z - koda.pos.z) > GG_R + 60) ggUnmake(h);
+  // (a phone, which can't draw a whole radius of real buildings, keeps the old way: the ones behind you go back to their
+  // pictures once they're well behind, so it draws a third less and runs cool; the pictures still stand there)
+  for (const h of GG_HOUSES) if (h.made && !h.batch && (phone ? cityReach(h, p) > GG_R + 60 && Math.hypot(h.x - koda.pos.x, h.z - koda.pos.z) > GG_R * 0.8 : Math.hypot(h.x - koda.pos.x, h.z - koda.pos.z) > GG_R + 60)) ggUnmake(h);
   if (!phone) { let swaps = 0; for (const h of GG_HOUSES) { if (swaps >= 2) break; if (!h.made || h.busy || h.batch || h.type === "trafficlight" || !CK_HI_SET.has((GG_MODEL[h.type] || [])[0])) continue;
     const want = h.hi ? ggWantHi(h, 30) : ggWantHi(h); if (want !== !!h.hi) { swaps++; ggSwap(h, want); } } }
   if (ggQueue > 0) return;
@@ -23328,8 +23370,11 @@ function frontDress(h) {
   // the front wall: felt for with a ray in from the street at chest height, so the board sits on the wall, not in the air
   const rc = new THREE.Raycaster(), meshes = []; mesh.traverse(o => { if (o.isMesh) meshes.push(o); }); mesh.updateMatrixWorld(true);
   const base = blk.base ?? terrainAt(cx, cz), r = Math.abs(Math.sin(h.x * 12.9898 + h.z * 78.233) * 43758.5453) % 1;
+  // where the doors are on this wall (a code-built building knows its own): no board goes over one
+  const doors = []; { const cd = mesh.userData && mesh.userData.doors; if (cd) for (const d of cd) { const w = mesh.localToWorld(new THREE.Vector3(d.x, d.y, d.z)); doors.push(Math.abs(fx) ? w.z : w.x); } }
   const put = (geo, mat, along, y) => {
     const px = cx + fx * (half + 3) + (Math.abs(fx) ? 0 : along), pz = cz + fz * (half + 3) + (Math.abs(fx) ? along : 0);
+    { const at = Math.abs(fx) ? pz : px, gw0 = geo.parameters.width / 2; if (doors.some(dl => Math.abs(dl - at) < gw0 + 0.9)) return false; }
     // felt for at its four corners and its middle: it goes up only where the wall is flat behind all of it (no
     // window recess, pillar or corner cutting it off), standing just proud of the furthest-out point
     const gw = geo.parameters.width / 2, gh = geo.parameters.height / 2, sx = Math.abs(fx) ? 0 : 1, sz = Math.abs(fx) ? 1 : 0;
@@ -23339,11 +23384,12 @@ function frontDress(h) {
       near = Math.min(near, h2.distance); far = Math.max(far, h2.distance); if (!hit || h2.distance < hit.distance) hit = h2; }
     if (far - near > 0.35) return;
     const p = new THREE.Mesh(geo, mat), w = new THREE.Vector3(px + sx * 0, base + y, pz).addScaledVector(new THREE.Vector3(-fx, 0, -fz), near - 0.05);
-    p.position.copy(mesh.worldToLocal(w)); p.scale.setScalar(1 / mesh.scale.x); p.rotation.y = Math.atan2(fx, fz) - mesh.rotation.y; mesh.add(p);
+    p.position.copy(mesh.worldToLocal(w)); p.scale.setScalar(1 / mesh.scale.x); p.rotation.y = Math.atan2(fx, fz) - mesh.rotation.y; mesh.add(p); return true;
   };
+  const sd = r < 0.5 ? 1 : -1, tryAt = (geo, mat, spots, y) => { for (const a of spots) if (put(geo, mat, wide * a, y)) return true; return false; };
   const type = FRONT_MENUS[h.type] ? h.type : null;
-  if (type) put(FRONT_GEO.menu, frontMat(type, frontMenuTex(type)), wide * (r < 0.5 ? 0.55 : -0.55), 1.35);
-  if (r < FRONTS.FM || (!type && r < FRONTS.FM * 2)) put(FRONT_GEO.fm, frontMat("fm", frontFmTex()), wide * (r < 0.5 ? -0.35 : 0.35), 1.5);
+  if (type) tryAt(FRONT_GEO.menu, frontMat(type, frontMenuTex(type)), [0.55 * sd, -0.55 * sd, 0.75 * sd, -0.75 * sd, 0.35 * sd, -0.35 * sd], 1.35);
+  if (r < FRONTS.FM || (!type && r < FRONTS.FM * 2)) tryAt(FRONT_GEO.fm, frontMat("fm", frontFmTex()), [-0.35 * sd, 0.35 * sd, -0.7 * sd, 0.7 * sd], 1.5);
 }
 function frontsTick() {
   if (!GG || !koda || state !== "play") return;
@@ -24622,6 +24668,10 @@ function walkInTick(dt) {
     if (Math.hypot(R.front.x - koda.pos.x, R.front.z - koda.pos.z) < 1.1 && fz > 0.5) { WALKIN.cool = 2; walkFade(() => beamOut("front")); }
     return;
   }
+  // a clothing store (Koda's Threads): walking into its doorway takes you into the store, the same as any door
+  { const W = typeof wardNear === "function" ? wardNear() : null;
+    if (W && !WARD.open) { const dx = W.x - koda.pos.x, dz = W.z - koda.pos.z, l = Math.hypot(dx, dz) || 1;
+      if (l < 2 && (fx * dx + fz * dz) / l > 0.4) { WALKIN.cool = 2; walkFade(() => wardShow(true)); return; } } }
   const P = padNear(); if (!P) return;
   const yaw = P.yaw || 0;
   if (fx * -Math.sin(yaw) + fz * -Math.cos(yaw) < 0.5) return;   // only walking toward the door, not past it

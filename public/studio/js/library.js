@@ -168,7 +168,7 @@ function explorerTree() {
         const byF = {}; pk.fm_studio_pack_sounds.forEach(snd => { const f = snd.folder || 'Sounds'; (byF[f] = byF[f] || []).push({ kind: 'comm', s: snd, pk }); });
         const names = Object.keys(byF).sort((a, b) => LOCAL_SORT.compare(a, b));
         return { id: 'fpack:' + pk.id, label: pk.title, pack: { name: pk.title, by: 'Feelz Machine', color: '#8AA82C', coverUrl: COMMUNITY.urls[pk.cover_path] }, children: names.length > 1 ? names.map(f => ({ id: 'fpack:' + pk.id + ':' + f, label: f, items: byF[f].sort((a, b) => LOCAL_SORT.compare(a.s.name, b.s.name)) })) : undefined, items: names.length > 1 ? [] : (byF[names[0]] || []) };
-      }), empty: 'Loading the Feelz packs...' },
+      }), empty: COMMUNITY.loaded ? 'The Feelz packs did not load. Check your connection and reopen FM Studio.' : 'Loading the Feelz packs...' },
     { id: 'Community Packs', pill: 'SOUNDS', children: COMMUNITY.packs.filter(pk => !pk.is_official).map(pk => ({ id: 'cpack:' + pk.id, label: pk.title, pack: { name: pk.title, by: pk.author_name || 'Producer', color: '#8AA82C', coverUrl: COMMUNITY.urls[pk.cover_path] }, items: pk.fm_studio_pack_sounds.map(snd => ({ kind: 'comm', s: snd, pk })) })), empty: 'Approved producer packs show up here. Pro producers can submit theirs from the Project menu.' },
     { id: 'On this PC', pill: 'MINE', pc: true, children: pcNodes },
     { id: 'Sounds', pill: 'SOUNDS', children: merge('sounds', sf, 'sound') },

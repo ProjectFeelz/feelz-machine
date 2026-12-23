@@ -140,18 +140,34 @@ async function openReview() {
   m.classList.add('open');
 }
 
-/* ---- Community packs in the explorer ---- */
-async function loadCommunityPacks() {
+/* ---- Community packs in the explorer ----
+   A phone on a slow connection, or a sign-in that is still refreshing, can bring the packs back empty.
+   So errors are caught, the load tries again, and it reloads once the sign-in is ready. */
+let packsWatch = false;
+async function loadCommunityPacks(tries = 4) {
   if (!fmDb) return;
+  if (!packsWatch) {
+    packsWatch = true;
+    fmDb.auth.onAuthStateChange(ev => { if ((ev === 'SIGNED_IN' || ev === 'TOKEN_REFRESHED') && !COMMUNITY.packs.some(p => p.is_official)) loadCommunityPacks(2); });
+  }
+  let ok = false;
   try {
-    const { data } = await fmDb.from('fm_studio_packs').select('id,title,author_name,cover_path,is_official,sort,fm_studio_pack_sounds(id,name,path,folder,duration,kind,bpm,music_key)').eq('status', 'approved').order('is_official', { ascending: false }).order('sort', { ascending: true, nullsFirst: false }).order('reviewed_at', { ascending: false }).limit(80);
+    const { data, error } = await fmDb.from('fm_studio_packs').select('id,title,author_name,cover_path,is_official,sort,fm_studio_pack_sounds(id,name,path,folder,duration,kind,bpm,music_key)').eq('status', 'approved').order('is_official', { ascending: false }).order('sort', { ascending: true, nullsFirst: false }).order('reviewed_at', { ascending: false }).limit(80);
+    if (error) throw error;
     COMMUNITY.packs = data || [];
     // Official Feelz Packs keep their covers with the app (library/feelz-packs), so no signing is needed.
     COMMUNITY.packs.forEach(p => { if (p.cover_path && p.cover_path.startsWith('library/')) COMMUNITY.urls[p.cover_path] = p.cover_path; });
     const covers = COMMUNITY.packs.map(p => p.cover_path).filter(c => c && !c.startsWith('library/'));
     if (covers.length) { const { data: urls } = await fmDb.storage.from('fm-studio-community').createSignedUrls(covers, 3600); (urls || []).forEach(u => { if (u.signedUrl) COMMUNITY.urls[u.path] = u.signedUrl; }); }
-  } catch (e) { COMMUNITY.packs = []; }
-  COMMUNITY.loaded = true;
+    ok = true;
+    COMMUNITY.error = null;
+  } catch (e) {
+    console.warn('[FM Studio] sound packs did not load', e);
+    COMMUNITY.error = (e && e.message) || 'did not load';
+  }
+  const gotOfficial = COMMUNITY.packs.some(p => p.is_official);
+  if (!gotOfficial && tries > 1) { setTimeout(() => loadCommunityPacks(tries - 1), 3000); }
+  COMMUNITY.loaded = ok || tries <= 1;
   if (typeof renderSamples === 'function') renderSamples();
 }
 async function communityBlob(s) { const { data, error } = await fmDb.storage.from('fm-studio-community').download(s.path); if (error) throw error; return data; }

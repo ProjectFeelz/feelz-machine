@@ -2,9 +2,8 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
-  X, Trophy, Radio, ListMusic, MessagesSquare, BarChart3, Link, Pencil, Settings, Sparkles, Inbox, GraduationCap, User, SlidersHorizontal,
+  X, Trophy, Radio, ListMusic, MessagesSquare, BarChart3, Link, Pencil, Settings, Sparkles, Inbox, GraduationCap, User, Gamepad2, LayoutGrid,
 } from 'lucide-react';
-import useStudioAccess, { STUDIO_URL } from '../hooks/useStudioAccess';
 import { useTier } from '../contexts/useTier';
 import useSchoolSessions from '../hooks/useSchoolSessions';
 import useLiveStreams, { liveStreamsLine } from '../hooks/useLiveStreams';
@@ -33,7 +32,6 @@ export default function ListenerCreateMenu({ onClose }) {
   const isPro = isListenerPro;
   // Which folded group is open (one at a time); Create and Happening now never fold.
   const [openGroup, setOpenGroup] = useState(null);
-  const studioOpen = useStudioAccess();
 
   // The id is passed so the two menus report in the same shape, which is the
   // only way to compare what a listener uses against what an artist uses.
@@ -61,7 +59,8 @@ export default function ListenerCreateMenu({ onClose }) {
       tint: MENU_TINTS.create,
       items: [
         { id: 'playlist', icon: ListMusic, label: 'Create Playlist', sub: 'Start a new playlist', onClick: go('/library/playlists?create=1', 'playlist') },
-        ...(studioOpen ? [{ id: 'studio', icon: SlidersHorizontal, label: 'FM Studio', sub: 'Make beats in your browser, free', onClick: () => { tap('menu_studio'); onClose(); window.location.assign(STUDIO_URL); } }] : []),
+        { id: 'games', icon: Gamepad2, label: 'Feelz Games', sub: 'Feelz Run and G.I.L.L., free to play', onClick: go('/games', 'games') },
+        { id: 'apps', icon: LayoutGrid, label: 'All Feelz apps', sub: 'Studio, Games and Retail, each with its own icon', onClick: go('/apps', 'apps') },
       ],
     },
     {

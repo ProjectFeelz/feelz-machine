@@ -9,7 +9,7 @@ import useSchoolSessions from '../hooks/useSchoolSessions';
 import useLiveStreams, { liveStreamsLine } from '../hooks/useLiveStreams';
 import useDirectLive from '../hooks/useDirectLive';
 import {
-  X, ChevronDown, Loader, Check, Send, Music, Youtube, Search, Radio, Plus, Disc3,
+  X, ChevronDown, Loader, Check, Send, Music, Youtube, Search, Radio, Plus, Disc3, Gamepad2, LayoutGrid,
 } from 'lucide-react';
 import { VoiceMemoUpload } from './VoiceMemo';
 import { StoryUpload } from './ArtistStories';
@@ -23,9 +23,8 @@ import CreateMenuSection, { MENU_TINTS } from './CreateMenuSection';
 import {
   Trophy, Camera, Mic, TrendingUp, HeartHandshake, Store, Coins, Wallet,
   Megaphone, MessagesSquare, Mail, Radar, Pencil, Star, ShoppingBag, User,
-  Settings, Inbox, GraduationCap, Calendar, Shield, SlidersHorizontal, Wrench,
+  Settings, Inbox, GraduationCap, Calendar, Shield, Wrench,
 } from 'lucide-react';
-import useStudioAccess, { STUDIO_URL } from '../hooks/useStudioAccess';
 
 // Exact copy of the "+" create menu from ArtistProfilePage.js — same
 // dimensions (maxWidth 360, maxHeight 85vh), same styling, same tab flow.
@@ -67,7 +66,6 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
   // Once direct streaming is switched on it is the first choice.
   useEffect(() => { if (directCfg.canHost) setLiveMode(m => (m === 'youtube' ? 'direct' : m)); }, [directCfg.canHost]); // eslint-disable-line react-hooks/exhaustive-deps
   const { isAdmin } = useAuth();
-  const studioOpen = useStudioAccess();
   const liveKinds = isAdmin ? [...LIVE_KINDS, MUSIC_DEV_KIND] : LIVE_KINDS;
   // Story, voice memo and message fans share one panel, with a switch at the top.
   const [shareTab, setShareTab] = useState('story');
@@ -536,7 +534,8 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
                   tint: MENU_TINTS.create,
                   items: [
                     { id: 'upload', icon: Music, label: 'Upload Track', sub: 'Add new music to your profile' },
-                    ...(studioOpen ? [{ id: 'studio', icon: SlidersHorizontal, label: 'FM Studio', sub: 'Make beats in your browser, free' }] : []),
+                    { id: 'games', icon: Gamepad2, label: 'Feelz Games', sub: 'Feelz Run and G.I.L.L., free to play' },
+                    { id: 'apps', icon: LayoutGrid, label: 'All Feelz apps', sub: 'Studio, Games and Retail, each with its own icon' },
                     gated('live_streaming', { id: 'live', icon: Radio, label: 'Go Live', sub: 'Start a live session' }),
                     // Story, voice memo and message to fans share one panel.
                     (hasFeature('stories') || hasFeature('voice_memo') || hasFeature('fan_broadcast'))
@@ -629,7 +628,8 @@ export default function CreateMenuModal({ artist, user, onClose, primaryColor = 
                       else if (id === 'share') { setShareTab(hasFeature('stories') ? 'story' : hasFeature('voice_memo') ? 'memo' : 'dm'); setCreateTab('share'); }
                       else if (id === 'live_streams') { close(); navigate('/live'); }
                       else if (id === 'upload') { close(); navigate('/dashboard?tab=upload'); }
-                      else if (id === 'studio') { close(); window.location.assign(STUDIO_URL); }
+                      else if (id === 'games') { close(); navigate('/games'); }
+                      else if (id === 'apps') { close(); navigate('/apps'); }
                       else if (id === 'edit') { close(); navigate('/profile/edit'); }
                       // The account page, not the bio form. See the Account group above.
                       else if (id === 'hub') { close(); navigate('/hub'); }

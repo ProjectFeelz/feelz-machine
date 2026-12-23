@@ -1,6 +1,7 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Home, Search, Library, Sparkles, Plus, Gamepad2 } from 'lucide-react';
+import { Home, Search, Library, Sparkles, Plus, Gamepad2, SlidersHorizontal } from 'lucide-react';
+import useStudioAccess, { STUDIO_URL } from '../../hooks/useStudioAccess';
 import { useAuth } from '../../contexts/AuthContext';
 import { useHaptics } from '../../hooks/useHaptics';
 import { useKeyboardOpen } from '../../hooks/useKeyboardInset';
@@ -28,10 +29,13 @@ export default function MobileNav({ onOpenCreateMenu }) {
   const keyboardOpen = useKeyboardOpen();
 
   const { tap }         = useHaptics();
+  const studioOpen      = useStudioAccess();
 
   const handleNav = (path) => {
     tap();
     if (path === '/library' && !user) { navigate('/login'); return; }
+    // FM Studio is its own app outside the React router, so it opens with a full page load.
+    if (path === STUDIO_URL) { window.location.assign(STUDIO_URL); return; }
     navigate(path);
   };
 
@@ -45,10 +49,12 @@ export default function MobileNav({ onOpenCreateMenu }) {
     // listeners see different menus (handled at render time below)
     { special: 'plus', tourKey: 'nav-create' },
     { path: '/library',      icon: Library,         label: 'Library',   tourKey: 'nav-library'  },
-    // Games for everyone, so there are 5 items and the plus sits at a true
-    // centre. The Hub (or Studio) and the Affiliate Programme are in the
-    // create menu behind the plus.
-    { path: '/games', icon: Gamepad2, label: 'Games', tourKey: 'nav-games' },
+    // FM Studio takes the fifth spot for anyone it is open to (admins until
+    // launch, everyone after). Games is in the create menu behind the plus for
+    // everyone, and keeps this spot for people FM Studio is not open to yet.
+    studioOpen
+      ? { path: STUDIO_URL, icon: SlidersHorizontal, label: 'Studio', tourKey: 'nav-studio' }
+      : { path: '/games', icon: Gamepad2, label: 'Games', tourKey: 'nav-games' },
   ];
 
   return (
