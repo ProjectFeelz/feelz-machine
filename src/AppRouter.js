@@ -42,6 +42,8 @@ const GuidePage = React.lazy(() => import('./pages/GuidePage'));
 const FaqPage = React.lazy(() => import('./pages/FaqPage'));
 const SplitsPage = React.lazy(() => import('./pages/SplitsPage'));
 const AdminAppUsage = React.lazy(() => import('./pages/AdminAppUsage'));
+const WrappedPage = React.lazy(() => import('./pages/WrappedPage'));
+const AdminWrapped = React.lazy(() => import('./pages/AdminWrapped'));
 const GamesPage = React.lazy(() => import('./pages/GamesPage'));
 const AppsPage = React.lazy(() => import('./pages/AppsPage'));
 const ComingSoonPage = React.lazy(() => import('./pages/ComingSoonPage'));
@@ -546,6 +548,9 @@ export default function AppRouter() {
               <Route path="/terms" element={<Navigate to="/terms-of-use" replace />} />
 
               <Route path="/login" element={<LoginPage />} />
+              {/* Wrapped plays full screen, outside the app frame like the login page */}
+              <Route path="/wrapped/:code" element={<WrappedPage />} />
+              <Route path="/wrapped" element={<Navigate to="/wrapped/me" replace />} />
               <Route path="/reset-password" element={<ResetPasswordPage />} />
               <Route path="/chat/:roomId" element={<ChatRoomView />} />
               <Route path="/competition/:competitionId" element={<CompetitionRoomPage />} />
@@ -803,6 +808,7 @@ export default function AppRouter() {
                 <Route path="/studio-soon" element={<ComingSoonPage app="studio" />} />
                 <Route path="/retail-soon" element={<ComingSoonPage app="retail" />} />
                 <Route path="/admin/app-usage" element={<RequireAdmin><AdminAppUsage /></RequireAdmin>} />
+                <Route path="/admin/wrapped" element={<RequireAdmin><AdminWrapped /></RequireAdmin>} />
                 <Route path="/admin/home-hero" element={<RequireAdmin><AdminHomeHero /></RequireAdmin>} />
                 <Route path="/admin/news" element={<RequireAdmin><AdminNews /></RequireAdmin>} />
                 <Route path="/admin/cold-start" element={<RequireAdmin><AdminColdStart /></RequireAdmin>} />

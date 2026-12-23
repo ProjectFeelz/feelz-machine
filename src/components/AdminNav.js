@@ -107,6 +107,7 @@ const GROUPS = [
     icon: Activity,
     items: [
       ['How it is used', '/admin/app-usage'],
+      ['Wrapped',        '/admin/wrapped'],
       ['Engagement',     '/admin/engagement'],
     ],
   },

@@ -111,6 +111,7 @@ const TYPE_CONFIG = {
   competition_winner: { icon: Award,         color: 'text-yellow-400', bg: 'bg-yellow-500/10',  label: 'Winner!' },
   engagement:         { icon: Zap,           color: 'text-purple-400', bg: 'bg-purple-500/10',  label: 'For You' },
   monthly_wrapped:    { icon: Gift,          color: 'text-pink-400',   bg: 'bg-pink-500/10',    label: 'Monthly Wrapped' },
+  year_wrapped:       { icon: Gift,          color: 'text-lime-400',   bg: 'bg-lime-500/10',    label: 'Wrapped' },
   top_supporter:      { icon: Heart,         color: 'text-orange-400', bg: 'bg-orange-500/10',  label: 'Top Supporter' },
   streak:             { icon: Zap,           color: 'text-yellow-400', bg: 'bg-yellow-500/10',  label: 'Streak' },
   session_live:       { icon: Radio,         color: 'text-red-400',    bg: 'bg-red-500/10',     label: 'Live Now' },
@@ -219,7 +220,7 @@ const MONEY = ['tip','download','payout_pending','beat_purchase','purchase','sal
 // All three are the same kind of thing as the rest of this list: something
 // the platform is telling you that you achieved.
 const MILESTONES = ['top_supporter','streak','first_listener','competition_winner',
-                    'weekly_report','monthly_wrapped','fan_leaderboard','challenge_xp',
+                    'weekly_report','monthly_wrapped','year_wrapped','fan_leaderboard','challenge_xp',
                     'featured_placement','wheel_winner','competition_result'];
 
 function filterMatch(type, filter) {
@@ -1152,6 +1153,8 @@ export default function NotificationsPage() {
 
     const type = notif.type;
     const meta = notif.metadata || {};
+
+    if (type === 'year_wrapped') { navigate(meta.url || (meta.code ? '/wrapped/' + meta.code : '/wrapped/me')); return; }
 
     if (type === 'session_live') {
       if (meta.url) { navigate(meta.url); return; }

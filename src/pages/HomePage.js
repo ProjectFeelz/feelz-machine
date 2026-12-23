@@ -15,6 +15,7 @@ import { usePullToRefresh } from '../hooks/usePullToRefresh';
 import PullToRefreshIndicator from '../components/PullToRefreshIndicator';
 import { HomeSkeleton } from '../components/SkeletonLoader';
 import { StoriesRail } from '../components/ArtistStories';
+import WrappedRail from '../components/WrappedRail';
 import { CollabRail } from '../components/CollaborationsSpotlight';
 import WrappedCard from '../components/WrappedCard';
 import OnThisDay from '../components/OnThisDay';
@@ -995,6 +996,8 @@ export default function HomePage() {
 
 
       {/* Stories rail, followed artists' 24hr clips */}
+      {/* Everyone's Wrapped for the year, December to February */}
+      <WrappedRail userId={user?.id} />
       <StoriesRail userId={user?.id} />
 
 
