@@ -145,7 +145,8 @@ function GamePicker({ open }) {
         <span className="hidden md:inline text-[11px] text-white/40">Got a controller? Use the d-pad and A.</span>
       </div>
       <div className="mt-4 grid md:grid-cols-[1.35fr_1fr] gap-4 md:gap-5">
-        {/* G.I.L.L.: violet and teal, the open city */}
+        {/* G.I.L.L.: violet and teal, the open city. Its map builder sits right under it. */}
+        <div className="flex flex-col gap-3 min-w-0">
         <button type="button" data-pad onClick={() => open(gill)}
           className="gl-card relative block text-left rounded-3xl overflow-hidden aspect-[4/5] md:aspect-auto md:h-[520px] focus:outline-none">
           <GillScenes className="absolute inset-0 w-full h-full" shown={shown} />
@@ -174,6 +175,8 @@ function GamePicker({ open }) {
             <p className="mt-2 text-[10px] text-white/55">{PLAY_NOTE} <PlayingNow className="ml-1" /></p>
           </div>
         </button>
+        <MapBuilderButton className="w-full md:w-auto md:self-start" />
+        </div>
         {/* Feelz Run: amber, the platformer */}
         <button type="button" data-pad onClick={() => open(run)}
           className="fr-card relative block text-left rounded-3xl overflow-hidden aspect-[4/5] md:aspect-auto md:h-[520px] focus:outline-none">
@@ -200,7 +203,6 @@ function GamePicker({ open }) {
           </div>
         </button>
       </div>
-      <div className="mt-3"><MapBuilderButton className="w-full md:w-auto" /></div>
     </section>
   );
 }
@@ -225,8 +227,8 @@ function MapBuilderButton({ className = '' }) {
   if (!admin) return null;
   return (
     <a href={`${PLAY_GILL}mapmaker.html`} data-pad onClick={(e) => e.stopPropagation()}
-      className={`inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-black/60 backdrop-blur border border-amber-300/50 text-amber-200 text-sm font-black tracking-wide hover:bg-black/80 ${className}`}>
-      <MapIcon className="w-4 h-4" /> MAP BUILDER
+      className={`inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-black/60 backdrop-blur border border-[#59f0d0]/50 text-[#59f0d0] text-sm font-black tracking-wide hover:bg-black/80 ${className}`}>
+      <MapIcon className="w-4 h-4" /> G.I.L.L. MAP BUILDER
     </a>
   );
 }
