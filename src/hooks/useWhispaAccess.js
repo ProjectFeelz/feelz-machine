@@ -11,7 +11,8 @@ import React, { useEffect, useState } from 'react';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../contexts/AuthContext';
 
-export const WHISPACUTS_URL = 'https://www.projectfeelz.com/whispacuts';
+// Straight to the app's own address, so it opens in its own window or installed app.
+export const WHISPACUTS_URL = 'https://pjf-whispacuts.netlify.app/';
 const CHECK = 'https://whispacuts-api.onrender.com/api/access/whispacuts?app=fm';
 const KEEP_MS = 6 * 60 * 60 * 1000;
 
