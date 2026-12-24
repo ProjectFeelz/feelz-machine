@@ -1,3 +1,36 @@
+# ---------------------------------------------------------------------------
+# NODE AND THE LOCKFILE. Read this before changing either.
+#
+# This site builds on Node 22 with npm 10. .nvmrc pins it. Do not raise it to
+# match whatever is on your laptop: the lockfile has to be readable by the npm
+# that builds here, and that is npm 10.
+#
+# npm 12 and npm 10 resolve nested dependencies differently, and npm 12 can
+# write a package-lock.json that npm 10 cannot resolve at all:
+#
+#   npm error Missing: yaml@2.9.1 from lock file
+#
+# So regenerate the lockfile with the npm that deploys, not the one you have:
+#
+#   npx --yes npm@10.9.9 install --package-lock-only
+#
+# That rewrites only the lockfile. It does not touch node_modules and does not
+# change the npm you use day to day.
+#
+# WHY THIS HID FOR MONTHS: Netlify restores a cached node_modules (about 1GB)
+# on every build, so npm reports "up to date in 2s" and never resolves the
+# lockfile. The repo sat one "Clear cache and deploy" away from a build that
+# fails at install with nothing in the diff to blame. Locally, npm install
+# reports on node_modules rather than on the lockfile, so it said "up to date"
+# too. Only npm ci, which deletes node_modules and builds purely from the
+# lockfile, can see it. GitHub Actions runs npm ci on every push for exactly
+# this reason. If it fails at Install, the lockfile is the suspect, not your
+# change.
+#
+# Found 24 December 2026. Full story:
+# claude/node-versions-and-the-lockfile-24-dec.md
+# ---------------------------------------------------------------------------
+
 [build]
   command = "sed -i \"s/feelz-v[0-9]*/feelz-$(date +%Y%m%d%H%M)/g\" public/service-worker.js && NODE_OPTIONS=--max-old-space-size=4096 npm run build"
   publish = "build"

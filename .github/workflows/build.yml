@@ -1,4 +1,20 @@
-﻿name: Build the app
+﻿# Builds the app the way Netlify does, before it reaches Netlify.
+#
+# NODE VERSION: 22, because that is what Netlify runs (Node 22.24.0, npm
+# 10.9.9). Pin this to Netlify, never to your laptop. A green tick only means
+# something if it ran what ships. See .nvmrc and the header of netlify.toml.
+#
+# IF THIS FAILS AT "Install": suspect the lockfile, not your change. npm 12
+# can write a package-lock.json that npm 10 cannot resolve. Fix it with
+#   npx --yes npm@10.9.9 install --package-lock-only
+# Netlify never catches this itself because it restores a cached node_modules
+# and never resolves the lockfile at all.
+#
+# CI is set to 'false' on purpose. CI=true makes react-scripts treat every
+# warning as an error. Netlify does not, so turning it on would fail builds
+# that ship fine, and a CI that cries wolf gets ignored within a week.
+
+name: Build the app
 
 on:
   push:
@@ -16,7 +32,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version-file: '.nvmrc'
           cache: 'npm'
       - name: Install
         run: npm ci
