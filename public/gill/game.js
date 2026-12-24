@@ -1361,8 +1361,8 @@ function chFilling(r, F, HT) {   // a filling station: a forecourt canopy over t
   chSign(g, "FUEL", 1.4, 0.7, 7.8, 4.7, 7.82, brand[0], "#ffffff");
   for (const [i, t] of ["ULP 95", "ULP 93", "DIESEL"].entries()) chSign(g, t, 1.4, 0.45, 7.8, 3.7 - i * 0.6, 7.82, "#111111", "#f2b544");
   const air = chBox(0.5, 1.1, 0.4, chStd(0x1f5aa6, 0.5)); air.position.set(2.6, 0.55, -7.6); g.add(air);
-  const ice = chBox(1.4, 1.0, 0.8, chStd(0xffffff, 0.5)); ice.position.set(3.4, 0.5, -0.4); g.add(ice);
-  chSign(g, "ICE", 0.9, 0.3, 3.4, 0.75, 0.01, "#1f5aa6", "#ffffff");
+  const ice = chBox(1.4, 1.0, 0.8, chStd(0xffffff, 0.5)); ice.position.set(7.9, 0.5, 0.4); g.add(ice);   // by the shop, clear of the pump lanes
+  chSign(g, "ICE", 0.9, 0.3, 7.9, 0.75, 0.81, "#1f5aa6", "#ffffff");
   return g;
 }
 function chTrainStation(r, F, HT) {   // a train station: a long face-brick building under a corrugated roof, the platform canopy along the front on iron posts, a footbridge stair at the end
@@ -2104,7 +2104,7 @@ async function placeBuilding(name, x, z, yaw, height, maxFoot = 13, force = fals
   });
   scene.add(m); FAR_CULL.push(m);
   const b = box2.clone().translate(moved);
-  const blk = { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, base, mesh: m, mats, faded: false, building: name, cells: GG && !OPEN_BUILDINGS.has(name) ? yardCells(m, base, b, name + "|" + (hi ? 1 : 0) + "|" + Math.round(m.rotation.y / (Math.PI / 2)) + "|" + k.toFixed(3), x, z) : buildingCells(m, base, b, !OPEN_BUILDINGS.has(name)), paintKey: PAINTABLE.has(name) ? paintKey(x, z) : null };
+  const blk = { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, base, mesh: m, mats, faded: false, building: name, cells: GG && !OPEN_BUILDINGS.has(name) ? yardCells(m, base, b, name + "|" + (hi ? 1 : 0) + "|" + Math.round(m.rotation.y / (Math.PI / 2)) + "|" + k.toFixed(3), x, z) : buildingCells(m, base, b, !OPEN_BUILDINGS.has(name), name === "filling" ? 0.25 : 0.6), paintKey: PAINTABLE.has(name) ? paintKey(x, z) : null };
   blockers.push(blk);
   // (no added roller doors: a building shows its own doors, as it was made)
   return blk;
@@ -2119,8 +2119,9 @@ const OPEN_BUILDINGS = new Set(["rankbig", "ranksmall", "carwash", "filling", "t
 // Buildings with a garage: its door width and how many (see addGarage).
 function garageSpec(name) { return { firestation: { w: 4.2, n: 2 }, ghosthouse: { w: 4.6, n: 1 }, gym: { w: 3.6, n: 1 }, studio: { w: 3.2, n: 1 } }[name] || null; }
 const GARAGE_DOORS = [];
-function buildingCells(root, base, box, solid = false) {
-  const C = 0.6, lo = base + 0.35, hi = base + 1.9;
+// cell: how fine the walls are measured; a forecourt is measured finely, so the lanes between the pumps are as wide as they look
+function buildingCells(root, base, box, solid = false, cell = 0.6) {
+  const C = cell, lo = base + 0.35, hi = base + 1.9;
   const nx = Math.max(1, Math.ceil((box.max.x - box.min.x) / C)), nz = Math.max(1, Math.ceil((box.max.z - box.min.z) / C));
   const grid = new Uint8Array(nx * nz);
   const A = new THREE.Vector3(), B = new THREE.Vector3(), Cc = new THREE.Vector3(), P = new THREE.Vector3();
@@ -2918,7 +2919,7 @@ function ggGrow(h, blk) {
   if (!h.big || !blk || !blk.mesh) return; const m = blk.mesh, k = h.big; m.scale.multiplyScalar(k); m.position.x = h.x + (m.position.x - h.x) * k; m.position.z = h.z + (m.position.z - h.z) * k; m.position.y = blk.base + (m.position.y - blk.base) * k;
   const i = blockers.indexOf(blk); if (i >= 0) blockers.splice(i, 1); const b = new THREE.Box3().setFromObject(m); Object.assign(blk, { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y, carved: undefined });
   // its walls worked out again at its new size (not left as one solid block, which shut its doors)
-  try { blk.cells = GG && !OPEN_BUILDINGS.has(blk.building) ? yardCells(m, blk.base, b, blk.building + "|grown|" + Math.round(m.rotation.y / (Math.PI / 2)) + "|" + m.scale.x.toFixed(3), h.x, h.z) : buildingCells(m, blk.base, b, !OPEN_BUILDINGS.has(blk.building)); } catch (e) { blk.cells = null; }
+  try { blk.cells = GG && !OPEN_BUILDINGS.has(blk.building) ? yardCells(m, blk.base, b, blk.building + "|grown|" + Math.round(m.rotation.y / (Math.PI / 2)) + "|" + m.scale.x.toFixed(3), h.x, h.z) : buildingCells(m, blk.base, b, !OPEN_BUILDINGS.has(blk.building), blk.building === "filling" ? 0.25 : 0.6); } catch (e) { blk.cells = null; }
   blockers.push(blk);
 }
 async function ggMake(h) {
@@ -3629,6 +3630,7 @@ function retargetClips(src, dst, keepOwn, all, armFwd = 0) {
 }
 const ualMoves = {};
 const ARM_FWD = 0.26;   // about 15 degrees
+let KODA_STEP_OFF = false;
 async function makeActor(file, metres) {
   if (/p_(girl|soccerboy)\.glb$/.test(file)) metres = Math.min(metres, 1.32);   // the children of the city stand child-height
   const own = NATIVE[file], from = !own && MOVES_FROM(file);
@@ -3648,11 +3650,14 @@ async function makeActor(file, metres) {
   if (file !== "koda.glb") try {
     if (!moveSource.ual) moveSource.ual = loadGLB("models/ual.glb");
     const ual = await moveSource.ual;
-    if (!ualMoves[file]) ualMoves[file] = retargetClips(ual, g, null, true, ARM_FWD).filter(c => ual.animations.some(u => u.name === c.name));
+    // People who wear Koda's moves keep his standing, walking and running: his easy, grounded step.
+    const KEEP = from === "koda.glb" && !KODA_STEP_OFF ? new Set(["idle", "walk", "run"]) : null;
+    if (!ualMoves[file]) ualMoves[file] = retargetClips(ual, g, null, true, ARM_FWD).filter(c => ual.animations.some(u => u.name === c.name) && !(KEEP && KEEP.has(c.name) && g.animations.some(o => o.name === c.name)));
     g.animations = ualMoves[file].map(c => c.clone()).concat(g.animations.filter(c => !ualMoves[file].some(u => u.name === c.name)));
   } catch (e) { console.warn("ual", file, e); }
   const a = new Actor(g, metres);
   a.native = !!own || !!from;
+  if (file === "koda.glb") try { kodaMask(a); } catch (e) { console.warn("mask", e); }
   a.borrowed = !!ENEMIES[file.replace(/\.glb$/, "")];   // the enforcers wear the guard's moves on bulky armour: their arms are kept out of the chest
   return a;
 }
@@ -5555,7 +5560,7 @@ function currentTarget() {
 // A spot you picked on the map: the route and the marker take you there (free roam), until you arrive.
 let WAYPOINT = null;
 const objectiveTarget = () => {
-  if (WAYPOINT && koda && Math.hypot(WAYPOINT.x - koda.pos.x, WAYPOINT.z - koda.pos.z) < 8) { WAYPOINT = null; popText("YOU'RE THERE"); }
+  if (WAYPOINT && !WAYPOINT.track && koda && Math.hypot(WAYPOINT.x - koda.pos.x, WAYPOINT.z - koda.pos.z) < 8) { WAYPOINT = null; popText("YOU'RE THERE"); }
   return (WAYPOINT && mission && cityMode()) ? WAYPOINT : currentTarget();
 };
 function refreshObjective() {
@@ -9714,7 +9719,7 @@ try { coop.colour = +(localStorage.getItem("gill.coopColour") || 0) % COOP_COLOU
 function coopName() { return ["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][coop.colour]; }
 // Who's in the room comes from the room's own list, so it counts people still on the start screen too.
 // What everyone in the room knows about you: your colour, when you came, your account, your horse.
-const coopMeta = () => ({ welcome: typeof INSIDE !== "undefined" ? INSIDE.welcome || null : null, colour: coop.colour, at: coop.joinedAt, uid: typeof myUid !== "undefined" ? myUid : null, horse: typeof life !== "undefined" ? life.ownedHorse || null : null, name: coopName(), car: typeof coopCarMeta === "function" ? coopCarMeta() : null });
+const coopMeta = () => ({ trk: !!(save && save.letTrack), welcome: typeof INSIDE !== "undefined" ? INSIDE.welcome || null : null, colour: coop.colour, at: coop.joinedAt, uid: typeof myUid !== "undefined" ? myUid : null, horse: typeof life !== "undefined" ? life.ownedHorse || null : null, name: coopName(), car: typeof coopCarMeta === "function" ? coopCarMeta() : null });
 function coopWho(id) { try { const v = coop.ch && coop.ch.presenceState()[id]; return (v && v[0]) || null; } catch (e) { return null; } }
 const coopCount = () => Math.max(coop.present, coop.others.size);
 function coopRender() {
@@ -10027,6 +10032,14 @@ function coopUnpiece(key) {
   // and who you are: a look picker in the same menu
   { const lb = document.createElement("button"); lb.className = "ghost hidden"; lb.id = "lookBtn"; lb.textContent = "Change look";
     $("pauseBtns").insertBefore(lb, $("coopBtn")); lb.addEventListener("click", () => lookPicker()); }
+  // and the whole screen: no browser bars or borders round the city (Esc or the same button brings them back)
+  { const el = document.documentElement, req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (req) { const fb = document.createElement("button"); fb.className = "ghost"; fb.id = "fullBtn";
+      const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+      const label = () => { fb.textContent = isFull() ? "Leave full screen" : "Full screen"; };
+      label(); $("pauseBtns").insertBefore(fb, $("coopBtn"));
+      fb.addEventListener("click", () => { try { if (isFull()) (document.exitFullscreen || document.webkitExitFullscreen).call(document); else { const r = req.call(el); if (r && r.catch) r.catch(() => {}); } } catch (e) { } });
+      document.addEventListener("fullscreenchange", label); document.addEventListener("webkitfullscreenchange", label); } }
   setInterval(() => { const lb = $("lookBtn"); if (lb && !$("pause").classList.contains("hidden")) lb.classList.toggle("hidden", !(mission && mission.def && mission.def.free)); }, 400);
   setInterval(() => { const b = $("coopBtn"); if (!b || $("pause").classList.contains("hidden")) return;
     const free = !!(mission && mission.def && mission.def.free) && !(typeof myWorld !== "undefined" && myWorld);
@@ -11914,13 +11927,12 @@ const CAR_KINDS = [
   { m: "v-escort", len: 4.1, name: "old-school two-door" },
   { m: "v-sierra", len: 4.4, name: "V8 hatch" },
   { m: "v-cortina", len: 4.9, name: "classic bakkie" },
-  { m: "v-ranger", len: 5.4, name: "double-cab bakkie" },
   { m: "v-hilux", len: 4.8, name: "work bakkie" },
   { m: "v-1400", len: 4.3, name: "small bakkie" },
   { m: "v-190e", len: 4.4, name: "boxy sedan" },
   { m: "v-w123", len: 4.7, name: "heritage sedan" },
-  { m: "v-conquest", len: 4.0, name: "rally hatch" },
-  { m: "v-r8", len: 4.4, name: "supercar" }
+  { m: "v-conquest", len: 4.0, name: "rally hatch" }
+  // the double-cab bakkie and the supercar come back when they're remade with see-through windows
 ];
 const HOVER = 0.42;   // how high a car floats: low enough that its underglow lights the road
 // Every car its own paint: light bodies take a colour, coloured ones turn round the wheel.
@@ -12779,7 +12791,7 @@ async function updateTraffic(dt) {
       else if (near < 12) want = Math.min(want, 3); }
     // you, in your car or on foot: in front of it, or right beside it on a turn, it stops and waits (never drives through you)
     if (koda) { const ox = koda.pos.x - cx, oz = koda.pos.z - cz, a = ox * fx + oz * fz, sd = Math.abs(ox * fz - oz * fx), d = Math.hypot(ox, oz);
-      if ((a > -0.5 && a < 7.5 && sd < (driving ? 3.4 : 2.4)) || (!driving && d < 2.6) || (driving && a > -1 && d < 3.2)) want = 0; else if (a > 0 && a < 14 && sd < 3.4) want = Math.min(want, 2.5);
+      if ((a > -0.5 && a < 7.5 && sd < (driving ? 3.4 : 2.4)) || (!driving && d < 2.6) || (driving && a > -1 && d < 4.6)) want = 0;   // beside you on a turn it keeps a door's width off else if (a > 0 && a < 14 && sd < 3.4) want = Math.min(want, 2.5);
       // you on foot in its way while it's moving: it brakes hard and hoots at you
       if (!driving && a > 0 && a < 16 && sd < 2.6 && (c.v || 0) > 2.5) { c.v = Math.max(0, (c.v || 0) - dtc * 14); if (!(c.hootNext > performance.now())) { carHorn(c); c.hootNext = performance.now() + 4000 + Math.random() * 3000; } } }
     // stuck behind you in your car: a couple of seconds, then the driver hoots (and again if you still don't move)
@@ -12868,7 +12880,8 @@ function carsSolid() {
         const d = dx * ax + dz * az, o = rMe + rO - Math.abs(d); if (o <= 0) { best = null; break; }
         if (!best || o < best.o) best = { o, ax: ax * Math.sign(d || 1), az: az * Math.sign(d || 1) };
       }
-      if (best) { koda.pos.x += best.ax * best.o; koda.pos.z += best.az * best.o; }
+      // a light touch is eased apart over a few frames (no shudder when a car pulls up close on a turn); a real knock is pushed out at once
+      if (best) { const k = best.o > 0.4 ? 1 : 0.3; koda.pos.x += best.ax * best.o * k; koda.pos.z += best.az * best.o * k; }
     }
   }
   if (me) {
@@ -13727,6 +13740,67 @@ function faceFrame(actor) {
     actor.faceF = { cx, eyeY, front, width: Math.max(0.1, Math.min(0.24, x1 - x0)), earY: eyeY - 0.045, earZ: front - 0.11 };
   } catch (e) { actor.faceF = null; }
   return actor.faceF;
+}
+// Koda's mask, as drawn on his card: a hard black shell from the bridge of his nose to under his chin, its top edge
+// running just under his eyes and peaking over his nose, trimmed in gold with a gold slash on each cheek. It's made
+// from his own face (the skin there, lifted a few millimetres), so it fits him and moves with his head and jaw.
+// in face widths, so it fits whatever size he's drawn at
+const MASK_SHAPE = { under: 0.16, peak: 0.11, peakW: 0.18, low: 0.8, depth: 0.6, lift: 0.03, rim: 0.038, slash: 0.034 };
+function kodaMask(actor) {
+  const F = faceFrame(actor); if (!F || actor.mask) return actor.mask || null;
+  const K = Object.fromEntries(Object.entries(MASK_SHAPE).map(([k, x]) => [k, x * F.width])), v = new THREE.Vector3(), out = [];
+  // a little more of his skin than the mask needs is lifted; the exact outline is cut when it's drawn, so it's clean
+  const loose = (x, y, z) => { const dx = x - F.cx, m = F.width * 0.1; return y < F.eyeY - K.under + K.peak + m && y > F.eyeY - K.low - m && z > F.front - K.depth - Math.abs(dx) * 0.25 - m && Math.abs(dx) < F.width * 0.56 + m; };
+  actor.root.traverse(o => {
+    if (!o.isSkinnedMesh || o.userData.isMask) return;
+    const g = o.geometry, P = g.attributes.position, N = g.attributes.normal, idx = g.index; if (!N) return;
+    const inn = new Uint8Array(P.count), bp = new Float32Array(P.count * 3);
+    for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(o.bindMatrix); bp[i * 3] = v.x; bp[i * 3 + 1] = v.y; bp[i * 3 + 2] = v.z; inn[i] = loose(v.x, v.y, v.z) ? 1 : 0; }
+    const tris = [], n = idx ? idx.count : P.count;
+    for (let t = 0; t < n; t += 3) { const a = idx ? idx.getX(t) : t, b = idx ? idx.getX(t + 1) : t + 1, c = idx ? idx.getX(t + 2) : t + 2; if (inn[a] && inn[b] && inn[c]) tris.push(a, b, c); }
+    if (tris.length < 30) return;
+    const used = [...new Set(tris)], map = new Map(used.map((k, i) => [k, i]));
+    const pos = new Float32Array(used.length * 3), nor = new Float32Array(used.length * 3), mp = new Float32Array(used.length * 3);
+    const SI = g.attributes.skinIndex, SW = g.attributes.skinWeight, si = new Uint16Array(used.length * 4), sw = new Float32Array(used.length * 4);
+    const nm = new THREE.Vector3();
+    used.forEach((k, i) => {
+      v.fromBufferAttribute(P, k); nm.fromBufferAttribute(N, k).normalize(); v.addScaledVector(nm, K.lift);
+      pos.set([v.x, v.y, v.z], i * 3); nor.set([nm.x, nm.y, nm.z], i * 3); mp.set([bp[k * 3], bp[k * 3 + 1], bp[k * 3 + 2]], i * 3);
+      for (let j = 0; j < 4; j++) { si[i * 4 + j] = SI.getComponent(k, j); sw[i * 4 + j] = SW.getComponent(k, j); }
+    });
+    const mg = new THREE.BufferGeometry();
+    mg.setAttribute("position", new THREE.BufferAttribute(pos, 3)); mg.setAttribute("normal", new THREE.BufferAttribute(nor, 3)); mg.setAttribute("maskPos", new THREE.BufferAttribute(mp, 3));
+    mg.setAttribute("skinIndex", new THREE.BufferAttribute(si, 4)); mg.setAttribute("skinWeight", new THREE.BufferAttribute(sw, 4));
+    mg.setIndex(tris.map(k => map.get(k)));
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.3, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    mat.userData.base = new THREE.Color(0x0b0b0d);
+    mat.onBeforeCompile = sh => {
+      sh.uniforms.mF = { value: new THREE.Vector4(F.cx, F.eyeY, F.front, F.width) };
+      sh.uniforms.mK = { value: new THREE.Vector4(K.under, K.peak, K.peakW, K.low) };
+      sh.uniforms.mR = { value: new THREE.Vector3(K.depth, K.rim, K.slash) };
+      sh.uniforms.mBase = { value: mat.userData.base };
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute vec3 maskPos; varying vec3 vMp;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvMp = maskPos;");
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vMp; uniform vec4 mF; uniform vec4 mK; uniform vec3 mR; uniform vec3 mBase;")
+        .replace("#include <color_fragment>", `#include <color_fragment>
+          float dx = vMp.x - mF.x, ax = abs(dx);
+          float top = mF.y - mK.x + max(0.0, mK.z - ax) / mK.z * mK.y;
+          float eTop = top - vMp.y, eLow = vMp.y - (mF.y - mK.w), eSide = mF.w * 0.56 - ax, eZ = vMp.z - (mF.z - mR.x - ax * 0.25);
+          if (eTop < 0.0 || eLow < 0.0 || eSide < 0.0 || eZ < 0.0) discard;
+          float edge = min(min(eTop, eSide), eZ);
+          float sl = abs((ax - mF.w * 0.27) + (mF.y - mF.w * 0.36 - vMp.y) * 0.4);
+          float slash = (vMp.y < mF.y - mF.w * 0.3 && vMp.y > mF.y - mF.w * 0.5) ? 1.0 - smoothstep(mR.z * 0.6, mR.z, sl) : 0.0;
+          float gold = max(1.0 - smoothstep(mR.y * 0.7, mR.y, edge), slash);
+          diffuseColor.rgb = mix(mBase, vec3(0.86, 0.64, 0.24), gold);`)
+        .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.45, gold);")
+        .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(0.30, 0.21, 0.07) * gold;")   // the gold catches the light even in the dark
+        .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.3, gold);");
+    };
+    const m = new THREE.SkinnedMesh(mg, mat); m.userData.isMask = true; m.castShadow = false; m.frustumCulled = false;
+    o.parent.add(m); m.bind(o.skeleton, o.bindMatrix); m.position.copy(o.position); m.quaternion.copy(o.quaternion); m.scale.copy(o.scale);
+    out.push(m);
+  });
+  actor.mask = out.length ? out : null;
+  return actor.mask;
 }
 // Each piece's place, worked out from the region it sits on (bind space: up is +y, he faces +z).
 const HEAD_FIT = { cap: 0.82, headphones: 0.74, shades: 0.78, beanie: 0.84, bucket: 0.82, headband: 0.84, specs: 0.8, earrings: 0.8 };
@@ -14940,7 +15014,7 @@ async function callCityCar() {
 // with room for its rotor), and the one you called before goes back to the helipad.
 async function callHeli() {
   if (!koda || !cityMode() || (typeof carDriving === "function" && carDriving()) || (typeof FLY !== "undefined" && FLY.on) || typeof makeCraft !== "function") return;
-  if (callHeli.last && callHeli.last !== FLY.on) { const i = FLY.craft.indexOf(callHeli.last); if (i >= 0) { FLY.craft.splice(i, 1); scene.remove(callHeli.last.g); } }
+  if (callHeli.last && callHeli.last !== FLY.on) { const i = FLY.craft.indexOf(callHeli.last); if (i >= 0) { FLY.craft.splice(i, 1); scene.remove(callHeli.last.g); } if (callHeli.last.beam) { scene.remove(callHeli.last.beam); callHeli.last.beam = null; } }
   const need = AIR_KINDS.heli.len * 0.6; let at = null;
   for (let t = 0; t < 90 && !at; t++) { const a = t * 0.9, d = 8 + t * 1.5, x = koda.pos.x + Math.cos(a) * d, z = koda.pos.z + Math.sin(a) * d;
     if (!onRoad(x, z, need) && !onRiver(x, z, need) && !blocked(x, z, need) && !(typeof inPlace === "function" && inPlace(x, z) && blocked(x, z, need + 2))) at = { x, z }; }
@@ -14948,8 +15022,15 @@ async function callHeli() {
   const c = await makeCraft("heli", at.x, at.z, koda.yaw); if (!c) return;
   FLY.craft.push(c); callHeli.last = c;
   if (typeof warpFx === "function") warpFx(at.x, groundAt(at.x, at.z), at.z);
-  popText("YOUR RIDE"); pushMsg("note", "Your helicopter is waiting " + Math.round(Math.hypot(at.x - koda.pos.x, at.z - koda.pos.z)) + " m away. Walk up to it and press ACTION.", 5);
+  // easy to find: a tall beam of light over it, and the route on your map and the arrow lead to it, until you're in
+  { const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 60, 16, 1, true), new THREE.MeshBasicMaterial({ color: 0x8be9ff, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    beam.position.set(at.x, groundAt(at.x, at.z) + 30, at.z); beam.renderOrder = 5; scene.add(beam); c.beam = beam; }
+  WAYPOINT = { x: at.x, z: at.z, label: "HELICOPTER", heli: true };
+  popText("YOUR RIDE"); pushMsg("note", "Your helicopter is waiting " + Math.round(Math.hypot(at.x - koda.pos.x, at.z - koda.pos.z)) + " m away, under the beam of light. Follow the route, walk up to it and press ACTION.", 6);
 }
+setInterval(() => { const c = callHeli.last; if (!c || !c.beam) return;
+  const gone = !FLY.craft.includes(c), inIt = typeof FLY !== "undefined" && FLY.on === c;
+  if (gone || inIt) { scene.remove(c.beam); c.beam = null; if (WAYPOINT && WAYPOINT.heli) WAYPOINT = null; } }, 500);
 /* ---------- favours for the locals, and the park clean-up ----------
    People wait for you at fixed places all over town (outside the spazas and tuck shops, the clinics, schools,
    churches and taxi ranks, and here and there at a house), each with a yellow ! over their head. Walk up and press
@@ -25679,3 +25760,120 @@ try { if (new URLSearchParams(location.search).get("dev") === "1") window.GILL_D
     }, 500);
   }
 }
+
+/* ---------- the pause menu, laid out as cards ----------
+   Resume on top, then six cards: Music, Look, Friends, Talks, Settings and Leave. Friends, Settings and Leave open
+   their own page in the same column (with a back arrow), so nothing is squeezed: Friends has playing together, who's
+   here and tracking; Settings has the sliders and full screen; Leave has back to the title and out to the games.
+   Tracking: you can follow a friend on the map only if they've switched on "Friends can find me". */
+(function pauseCards() {
+  const bar = document.querySelector("#pause .pause-bar"), home = $("pauseBtns"); if (!bar || !home) return;
+  const ICON = {
+    music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+    look: '<circle cx="12" cy="7" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/>',
+    friends: '<circle cx="8" cy="8" r="3.2"/><circle cx="17" cy="9" r="2.6"/><path d="M2 20c0-3.6 2.7-6 6-6s6 2.4 6 6"/><path d="M14.5 14.5c.8-.4 1.6-.5 2.5-.5 2.8 0 5 2 5 5"/>',
+    talks: '<path d="M4 5h16v10H9l-5 4z"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+    leave: '<path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4M6 12h10"/>',
+    back: '<path d="M15 5l-7 7 7 7"/>'
+  };
+  const svg = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
+  const css = document.createElement("style");
+  css.textContent = `
+  #pause .pause-bar .pm-home { display: grid !important; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  #pause .pause-bar .pm-home.hidden { display: none !important; }
+  #pause .pause-bar .pm-home > * { width: auto !important; }
+  #pause .pause-bar .pm-home > #resumeBtn { grid-column: 1 / -1; padding: 12px; font-size: 16px; }
+  #pause .pause-bar .pm-home > .pm-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 78px; padding: 10px 4px !important; font-size: 12px !important; line-height: 1.15; border-radius: 14px; white-space: normal; }
+  #pause .pm-tile svg, .pm-back svg { width: 26px; height: 26px; flex: none; }
+  #pause .pm-tile[data-icon]::before { content: ""; width: 26px; height: 26px; background: currentColor; -webkit-mask: var(--ico) center / contain no-repeat; mask: var(--ico) center / contain no-repeat; }
+  #pause .pause-bar .pm-home > .pm-tile.hidden { display: none; }
+  #pause .pm-page { display: flex; flex-direction: column; gap: 8px; }
+  #pause .pm-page.hidden, #pause .pause-bar.closed .pm-page { display: none; }
+  #pause .pm-page > button, #pause .pm-page > a { width: 100%; box-sizing: border-box; text-align: center; }
+  #pause .pm-head { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
+  #pause .pm-head b { font: 900 14px Inter, Arial, sans-serif; letter-spacing: .12em; color: #f3ecff; }
+  #pause .pm-back { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0 !important; min-width: 0 !important; border-radius: 12px; }
+  #pause .pm-page .vol { flex-direction: column; flex-wrap: nowrap; align-items: stretch; margin: 0; gap: 8px; }
+  #pause .pm-note { margin: 0; font-size: 12px; line-height: 1.35; color: rgba(255,255,255,.62); }
+  #pause .pm-people { display: flex; flex-direction: column; gap: 6px; }
+  #pause .pm-person { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1); }
+  #pause .pm-person i { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+  #pause .pm-person span { flex: 1; min-width: 0; font-weight: 800; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #pause .pm-person small { display: block; font-weight: 600; font-size: 11px; color: rgba(255,255,255,.55); }
+  #pause .pm-person button { padding: 6px 10px !important; min-width: 0 !important; font-size: 12px !important; border-radius: 10px; }
+  #pause .pm-person button.on { background: #a3e635; color: #0b0b0d; border-color: #a3e635; }
+  #pause .pm-switch { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); font-weight: 800; font-size: 13px; cursor: pointer; text-align: left; }
+  #pause .pm-switch em { font-style: normal; flex: none; width: 42px; height: 24px; border-radius: 999px; background: rgba(255,255,255,.2); position: relative; transition: background .2s; }
+  #pause .pm-switch em::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: left .2s; }
+  #pause .pm-switch.on em { background: #6a32c9; } #pause .pm-switch.on em::after { left: 21px; }`;
+  document.head.appendChild(css);
+  const mk = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+  const pages = {};
+  const page = (key, title) => { const pg = mk("div", "pm-page hidden"); pg.dataset.page = key;
+    const head = mk("div", "pm-head"); const back = mk("button", "ghost pm-back", svg("back")); back.setAttribute("aria-label", "Back"); back.onclick = () => show(null);
+    head.append(back, mk("b", "", title)); pg.appendChild(head); home.after(pg); pages[key] = pg; return pg; };
+  const tileIcon = (el, k) => { el.classList.add("pm-tile"); el.dataset.icon = k; el.style.setProperty("--ico", `url("data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>${ICON[k]}</svg>`)}")`); };
+  const tile = (k, label, onClick) => { const b = mk("button", "ghost"); b.textContent = label; tileIcon(b, k); b.onclick = onClick; return b; };
+  function show(key) {
+    home.classList.toggle("hidden", !!key);
+    for (const k in pages) pages[k].classList.toggle("hidden", k !== key);
+    const vol = bar.querySelector(".vol"); if (vol && key !== "settings") vol.classList.add("pm-parked");
+    if (key === "friends") drawFriends();
+  }
+  // Settings: full screen, then the sliders
+  const set = page("settings", "SETTINGS");
+  const full = $("fullBtn"); if (full) set.appendChild(full);
+  const vol = bar.querySelector(".vol"); if (vol) set.appendChild(vol);
+  // Leave: back to the title, or out to the games
+  const leave = page("leave", "LEAVE");
+  const quit = $("quitBtn"), exit = home.querySelector(".exit-link"); if (quit) leave.appendChild(quit); if (exit) leave.appendChild(exit);
+  // Friends: play together (a private room), who's here, tracking
+  const fr = page("friends", "FRIENDS");
+  const coopB = $("coopBtn");
+  const note = mk("p", "pm-note");
+  const people = mk("div", "pm-people");
+  const consent = mk("button", "pm-switch", `<span>Friends can find me on the map</span><em></em>`);
+  consent.onclick = () => { save.letTrack = !save.letTrack; writeSave(); if (typeof coopRetrack === "function") coopRetrack(); drawFriends(); };
+  fr.append(consent); if (coopB) fr.append(coopB); fr.append(note, people);
+  people.addEventListener("click", e => { const b = e.target.closest("button[data-track]"); if (!b) return; trackToggle(b.dataset.track, b.dataset.name); drawFriends(); });
+  function drawFriends() {
+    consent.classList.toggle("on", !!save.letTrack);
+    const esc = t => String(t || "").replace(/[<>&"]/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" })[c]);
+    let st = {}; try { st = coop.ch ? coop.ch.presenceState() : {}; } catch (e) { }
+    const others = Object.entries(st).filter(([k]) => k !== coop.id).map(([k, v]) => ({ k, m: v[0] || {} }));
+    const pub = coop.ch && PUBLIC_CODES.has(coop.code);
+    note.textContent = !coop.ch ? "You're not online right now." : pub
+      ? "Grown-ups and younger players are in separate public sessions. To play with family or friends of any age, make it private and share the room code."
+      : `Room ${coop.code}: friends join with this code (Play together, on the start screen).`;
+    people.innerHTML = others.length ? others.map(({ k, m }) => {
+      const o = coop.others.get(k), d = o && o.tx !== undefined && koda ? Math.round(Math.hypot(o.tx - koda.pos.x, o.tz - koda.pos.z)) : null, on = TRACK.id === k;
+      return `<div class="pm-person"><i style="background:${hexCol(COOP_COLOURS[m.colour || 0])}"></i><span>${esc(m.name || "Player")}<small>${d !== null ? d + " m away" : "just arrived"}</small></span>${m.trk ? `<button class="ghost${on ? " on" : ""}" data-track="${esc(k)}" data-name="${esc(m.name || "Player")}">${on ? "Tracking" : "Track"}</button>` : `<small>private</small>`}</div>`;
+    }).join("") : `<p class="pm-note">Nobody else here yet.</p>`;
+  }
+  // the home cards, in order
+  const resume = $("resumeBtn"), mute = $("muteBtn"), look = $("lookBtn"), talks = $("talksBtn");
+  if (mute) tileIcon(mute, "music"); if (look) tileIcon(look, "look"); if (talks) tileIcon(talks, "talks");
+  const friendsT = tile("friends", "Friends", () => show("friends")), setT = tile("settings", "Settings", () => show("settings")), leaveT = tile("leave", "Leave", () => show("leave"));
+  home.classList.add("pm-home");
+  for (const el of [resume, mute, look, friendsT, talks, setT, leaveT]) if (el) home.appendChild(el);
+  // Friends only means something online in free roam
+  setInterval(() => { if ($("pause").classList.contains("hidden")) { if (!home.classList.contains("hidden") || Object.values(pages).some(p => !p.classList.contains("hidden"))) show(null); return; }
+    friendsT.classList.toggle("hidden", !(mission && mission.def && mission.def.free));
+    if (!pages.friends.classList.contains("hidden")) drawFriends(); }, 1000);
+})();
+// Following a friend: the route on the map and the arrow lead to them, wherever they go, until you stop it (or they
+// stop letting friends find them, or leave).
+const TRACK = { id: null, name: "" };
+function trackToggle(id, name) {
+  if (TRACK.id === id) { TRACK.id = null; if (WAYPOINT && WAYPOINT.track) WAYPOINT = null; toast("Stopped tracking " + name + ".", 2); return; }
+  TRACK.id = id; TRACK.name = name; trackTick(); toast("Tracking " + name + ". Follow the route on your map.", 3);
+}
+function trackTick() {
+  if (!TRACK.id) return;
+  const m = typeof coopWho === "function" ? coopWho(TRACK.id) : null, o = coop.others.get(TRACK.id);
+  if (!m || !m.trk || !o) { if (WAYPOINT && WAYPOINT.track) WAYPOINT = null; toast(m ? TRACK.name + " stopped sharing where they are." : TRACK.name + " left.", 3); TRACK.id = null; return; }
+  if (o.tx === undefined) return;
+  WAYPOINT = { x: o.tx, z: o.tz, label: String(TRACK.name || "FRIEND").toUpperCase().slice(0, 16), track: TRACK.id };
+}
+setInterval(trackTick, 700);
