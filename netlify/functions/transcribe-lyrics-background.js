@@ -101,6 +101,13 @@ const GAP_BREAK   = 0.70;   // seconds of silence that always ends a line
 const SOFT_GAP    = 0.28;   // a smaller gap, good enough once a line is long
 const MAX_WORDS   = 9;
 const MAX_SECONDS = 6.0;
+// AND A LINE THAT HAS TO END. The two rules above both need a gap to break on, and
+// a verse delivered fast has no gaps worth the name: the first draft of GAS came
+// back with a line of thirty words because no pause ever reached a quarter of a
+// second. Past this, the line ends at the widest gap it can find, and if there is
+// no gap at all it ends anyway. A lyric is lines; a paragraph is not a lyric.
+const HARD_WORDS   = 14;
+const HARD_SECONDS = 9.0;
 
 function toLines(words) {
   const lines = [];
@@ -112,7 +119,19 @@ function toLines(words) {
     const gap  = next.start - words[i].end;
     const span = words[i].end - cur[0].start;
     const longEnough = cur.length >= MAX_WORDS || span >= MAX_SECONDS;
-    if (gap >= GAP_BREAK || (longEnough && gap >= SOFT_GAP)) { lines.push(cur); cur = []; }
+    const tooLong    = cur.length >= HARD_WORDS || span >= HARD_SECONDS;
+    if (gap >= GAP_BREAK || (longEnough && gap >= SOFT_GAP)) { lines.push(cur); cur = []; continue; }
+    if (tooLong) {
+      // break at the widest gap in the back half of the line, so the split lands
+      // between phrases rather than in the middle of one
+      let at = cur.length - 1, best = -1;
+      for (let k = Math.floor(cur.length / 2); k < cur.length - 1; k++) {
+        const g = cur[k + 1].start - cur[k].end;
+        if (g > best) { best = g; at = k; }
+      }
+      lines.push(cur.slice(0, at + 1));
+      cur = cur.slice(at + 1);
+    }
   }
   if (cur.length) lines.push(cur);
   return lines;
