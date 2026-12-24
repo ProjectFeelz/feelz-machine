@@ -3635,7 +3635,7 @@ async function makeActor(file, metres) {
   } catch (e) { console.warn("ual", file, e); }
   const a = new Actor(g, metres);
   a.native = !!own || !!from;
-  a.borrowed = !own || !/koda\.glb$/.test(file);   // moves made for another body, or a body other than Koda's
+  a.borrowed = !!ENEMIES[file.replace(/\.glb$/, "")];   // the enforcers wear the guard's moves on bulky armour: their arms are kept out of the chest
   return a;
 }
 const forward = a => new THREE.Vector2(Math.sin(a.yaw), Math.cos(a.yaw));

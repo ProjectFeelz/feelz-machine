@@ -156,11 +156,33 @@
     # half old, half new (which showed as slow motion and glitches until the cache was cleared).
     Cache-Control = "no-cache, must-revalidate"
 
+# G.I.L.L.: the game's code and pages are always fetched fresh, so an update never runs half old,
+# half new. Its 3D models are kept for a day and refreshed quietly in the background, so a visit
+# doesn't wait on the server for each of them. (Rules don't overlap: each path matches one rule.)
 [[headers]]
-  for = "/gill/*"
+  for = "/gill/"
   [headers.values]
-    # G.I.L.L.: same as Feelz Run, phones always fetch the newest game files.
     Cache-Control = "no-cache, must-revalidate"
+
+[[headers]]
+  for = "/gill/*.html"
+  [headers.values]
+    Cache-Control = "no-cache, must-revalidate"
+
+[[headers]]
+  for = "/gill/*.js"
+  [headers.values]
+    Cache-Control = "no-cache, must-revalidate"
+
+[[headers]]
+  for = "/gill/*.css"
+  [headers.values]
+    Cache-Control = "no-cache, must-revalidate"
+
+[[headers]]
+  for = "/gill/models/*"
+  [headers.values]
+    Cache-Control = "public, max-age=86400, stale-while-revalidate=604800"
 
 [[headers]]
   for = "/studio/*"
