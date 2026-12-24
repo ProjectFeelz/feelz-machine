@@ -69,7 +69,8 @@ const ENEMIES = { sentinel: 2.1, guard: 1.85, "street-warden": 1.9, hunter: 1.85
 const TOWNSFOLK = ["neighbour_1_elder", "neighbour_2_woman", "neighbour_3_man", "family_mother", "dock_foreman",
   "musician_street", "musician_can_drum", "musician_wire_guitar", "koda_brother", "crew_4_heavy",
   // the city's own people: the same faces players can pick to be online, out walking, working and behind counters
-  "p_puffer", "p_tracksuit", "p_headwrap", "p_grandpa", "p_hijab", "p_jersey", "p_beanie", "p_mechanic", "p_camo", "p_skater", "p_leather", "p_auntie"];
+  "p_puffer", "p_tracksuit", "p_headwrap", "p_grandpa", "p_hijab", "p_jersey", "p_beanie", "p_mechanic", "p_camo", "p_skater", "p_leather", "p_auntie",
+  "p_driver", "p_vwclub", "p_dj", "p_braai", "p_carwash", "p_marshal", "p_gogo", "p_girl", "p_soccerboy", "p_guard", "p_nurse", "p_rankmarshal", "p_business", "p_farmer", "p_fruitseller"];
 const PART_COLOURS = [0x5ad1ff, 0xf2b544, 0xd58cff, 0x7fe39a];
 
 /* ---------- small helpers ---------- */
@@ -614,7 +615,7 @@ async function loadGLB1(url) {
 }
 const staticCache = {};
 // G.I.L.L.'s own pieces (from the F.I.L.L. kit) live with the game; the rest come from Feelz Run.
-const OWN_MODELS = new Set(["v-truck", "v-ambulance", "v-fire", "v-police", "v-motorbike", "barrier", "roadsign", "x-dash-modern", "x-dash-classic", "x-dash-van", "x-dash-bakkie", "x-seat-front", "x-seat-bench", "x-door", "v-plane", "v-heli", "x-cockpit-plane", "x-cockpit-heli", "v-polo", "w-berrybush", "firestation", "safetystation", "library", "apartments", "shopstrip", "hospital", "watertower", "studio", "radiostation", "gym", "x-tunnel", "x-cave", "x-cliff", "x-hill", "x-roadbridge", "x-railbridge", "x-station", "x-train", "ghosthouse", "x-stairs", "mk-board", "w-hen", "w-beehive", "w-mushrooms", "w-log", "w-boulders", "int-kitchen", "int-bathroom", "int-bookshelf", "int-lamp", "int-plant", "int-rug", "int-shopcounter", "int-grocershelf", "int-barcounter", "int-pooltable", "int-arcade", "int-djbooth", "int-studiodesk", "v-quantum", "v-kombi", "v-golf", "v-jetta", "v-citi", "v-corolla", "phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "dt-large", "dt-medium", "dt-small", "d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
+const OWN_MODELS = new Set(["v-e30","v-e46","v-beetle","v-golf2","v-kadett","v-escort","v-sierra","v-cortina","v-ranger","v-hilux","v-1400","v-190e","v-w123","v-conquest","v-r8", "v-truck", "v-ambulance", "v-fire", "v-police", "v-motorbike", "barrier", "roadsign", "x-dash-modern", "x-dash-classic", "x-dash-van", "x-dash-bakkie", "x-seat-front", "x-seat-bench", "x-door", "v-plane", "v-heli", "x-cockpit-plane", "x-cockpit-heli", "v-polo", "w-berrybush", "firestation", "safetystation", "library", "apartments", "shopstrip", "hospital", "watertower", "studio", "radiostation", "gym", "x-tunnel", "x-cave", "x-cliff", "x-hill", "x-roadbridge", "x-railbridge", "x-station", "x-train", "ghosthouse", "x-stairs", "mk-board", "w-hen", "w-beehive", "w-mushrooms", "w-log", "w-boulders", "int-kitchen", "int-bathroom", "int-bookshelf", "int-lamp", "int-plant", "int-rug", "int-shopcounter", "int-grocershelf", "int-barcounter", "int-pooltable", "int-arcade", "int-djbooth", "int-studiodesk", "v-quantum", "v-kombi", "v-golf", "v-jetta", "v-citi", "v-corolla", "phoneshop", "shisanyama", "churchhall", "hostelblock", "mall", "rankbig", "ranksmall", "fence2", "substation", "signpost", "mieliestand", "hawker", "atm", "aloe", "parkbench", "tap", "streetlight", "junglegym", "bleacher", "goal", "fridge", "couchset", "doublebed", "kitchentable", "desk", "shebeen", "tuckshop", "barbershop", "wendy", "rdp2", "clinic", "school", "hall", "carwash", "office", "trainstation", "braai", "palisade", "trafficlight", "wheeliebin", "trolley", "fruitcart", "canopy", "bunkbed", "wardrobe", "tvunit", "v-bakkie", "v-bus", "v-scooter", "dt-large", "dt-medium", "dt-small", "d-cactus", "d-cactus2", "d-aloe", "d-aloe2", "d-succulent", "d-acacia", "d-baobab", "d-tumbleweed", "d-grasstuft", "d-deadtree", "d-bush", "d-springbok", "d-gemsbok", "d-ostrich", "d-jackal", "d-hyena", "d-camel", "d-tortoise", "d-lizard", "d-scorpion", "d-snake", "d-vulture", "stall", "booth", "billboard", "container", "carriage", "hedge", "mast", "turnstile", "valve", "filter", "shrine", "cage", "scanner", "glass",
   "mc-b3", "uc-b5", "de-b2", "generator", "handcart", "washline", "chimney", "vent", "hauler", "shuttle", "skiff", "conveyor", "fountain", "firepit", "rocks",
   "commtower", "lockup", "shelter", "station", "elevator", "skydeck", "tenement2", "hostel2",
   "k-corner", "k-pillar", "k-wall", "k-win-open", "k-win-closed", "k-win-half", "k-roof-flat", "k-roof-gentle", "k-roof-steep", "k-switchback", "k-walkway", "k-lift", "k-washpost",
@@ -3611,6 +3612,7 @@ function retargetClips(src, dst, keepOwn, all) {
 }
 const ualMoves = {};
 async function makeActor(file, metres) {
+  if (/p_(girl|soccerboy)\.glb$/.test(file)) metres = Math.min(metres, 1.32);   // the children of the city stand child-height
   const own = NATIVE[file], from = !own && MOVES_FROM(file);
   const g = await loadGLB(own || MODELS + file);
   if (from) {
@@ -9856,9 +9858,10 @@ function updateCoop(dt) {
    In the story you are Koda. Out in free roam, and online, you can be anyone in the city: pick a look and that is
    who you play as and who everyone in the session sees. New players get a look picked for them, so a full session
    is a crowd of different people, not sixteen Kodas. */
-const PLAYER_LOOKS = ["koda", "p_puffer", "p_tracksuit", "p_headwrap", "p_grandpa", "p_hijab", "p_jersey", "p_beanie", "p_mechanic", "p_camo", "p_skater", "p_leather", "p_auntie"];
+const PLAYER_LOOKS = ["koda", "p_puffer", "p_tracksuit", "p_headwrap", "p_grandpa", "p_hijab", "p_jersey", "p_beanie", "p_mechanic", "p_camo", "p_skater", "p_leather", "p_auntie", "p_driver", "p_vwclub", "p_dj", "p_braai", "p_carwash", "p_marshal", "p_gogo", "p_girl", "p_soccerboy", "p_guard", "p_nurse", "p_rankmarshal", "p_business", "p_farmer", "p_fruitseller"];
 const LOOK_NAMES = { koda: "Koda", p_puffer: "Lerato", p_tracksuit: "Sipho", p_headwrap: "Thandi", p_grandpa: "Bra Joe", p_hijab: "Aisha",
-  p_jersey: "Kagiso", p_beanie: "Naledi", p_mechanic: "Mpho", p_camo: "Thabo", p_skater: "Ryan", p_leather: "Dumi", p_auntie: "Auntie Rose" };
+  p_jersey: "Kagiso", p_beanie: "Naledi", p_mechanic: "Mpho", p_camo: "Thabo", p_skater: "Ryan", p_leather: "Dumi", p_auntie: "Auntie Rose",
+  p_driver: "Tumi", p_vwclub: "Uncle Pieter", p_dj: "DJ Zinhle", p_braai: "Big Sbu", p_carwash: "Lwazi", p_marshal: "Bongani", p_gogo: "Gogo Nomsa", p_girl: "Amahle", p_soccerboy: "Lebo", p_guard: "Officer Themba", p_nurse: "Sister Palesa", p_rankmarshal: "Bra Vusi", p_business: "Ms Dlamini", p_farmer: "Oom Jabu", p_fruitseller: "Mama Grace" };
 const lookFile = k => (!k || k === "koda" || !PLAYER_LOOKS.includes(k)) ? "koda.glb" : "townsfolk/" + k + ".glb";
 function myLook() {
   try { let k = localStorage.getItem("gill.look");
@@ -11828,7 +11831,23 @@ const CAR_KINDS = [
   { m: "v-corolla", len: 4.3, name: "family sedan" }, { m: "v-bakkie", len: 5.3, name: "bakkie" },
   { m: "v-bus", len: 10.5, name: "city bus", eye: 1.9, seat: 3.6 }, { m: "v-scooter", len: 2.1, name: "scooter", ride: true, eye: 1.45, seat: -0.1 },
   { m: "v-truck", len: 7.5, name: "delivery truck" }, { m: "v-ambulance", len: 5.6, name: "ambulance" }, { m: "v-fire", len: 8.5, name: "fire engine" },
-  { m: "v-police", len: 4.7, name: "police car" }, { m: "v-motorbike", len: 2.2, name: "motorbike", ride: true, eye: 1.45, seat: -0.1 }
+  { m: "v-police", len: 4.7, name: "police car" }, { m: "v-motorbike", len: 2.2, name: "motorbike", ride: true, eye: 1.45, seat: -0.1 },
+  // the car-meet classics, rebuilt to fly
+  { m: "v-e30", len: 4.3, name: "spinning coupe" },
+  { m: "v-e46", len: 4.5, name: "sport coupe" },
+  { m: "v-beetle", len: 4.1, name: "beetle" },
+  { m: "v-golf2", len: 4.0, name: "classic GTI" },
+  { m: "v-kadett", len: 4.3, name: "super sedan" },
+  { m: "v-escort", len: 4.1, name: "old-school two-door" },
+  { m: "v-sierra", len: 4.4, name: "V8 hatch" },
+  { m: "v-cortina", len: 4.9, name: "classic bakkie" },
+  { m: "v-ranger", len: 5.4, name: "double-cab bakkie" },
+  { m: "v-hilux", len: 4.8, name: "work bakkie" },
+  { m: "v-1400", len: 4.3, name: "small bakkie" },
+  { m: "v-190e", len: 4.4, name: "boxy sedan" },
+  { m: "v-w123", len: 4.7, name: "heritage sedan" },
+  { m: "v-conquest", len: 4.0, name: "rally hatch" },
+  { m: "v-r8", len: 4.4, name: "supercar" }
 ];
 const HOVER = 0.42;   // how high a car floats: low enough that its underglow lights the road
 // Every car its own paint: light bodies take a colour, coloured ones turn round the wheel.
@@ -11896,7 +11915,7 @@ const glowTex = (() => {
 })();
 const glowMat = new THREE.MeshBasicMaterial({ color: 0x5fe8ff, map: glowTex, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 });
 // Cars remade in Meshy with real open windows and their own interior: no painted-glass guessing, no added cabin.
-const OPEN_CARS = new Set(["v-golf", "v-polo", "v-jetta", "v-corolla", "v-citi", "v-bus", "v-bakkie", "v-quantum", "v-kombi", "v-scooter", "v-truck", "v-ambulance", "v-fire", "v-police", "v-motorbike"]);
+const OPEN_CARS = new Set(["v-golf", "v-polo", "v-jetta", "v-corolla", "v-citi", "v-bus", "v-bakkie", "v-quantum", "v-kombi", "v-scooter", "v-truck", "v-ambulance", "v-fire", "v-police", "v-motorbike", "v-e30","v-e46","v-beetle","v-golf2","v-kadett","v-escort","v-sierra","v-cortina","v-ranger","v-hilux","v-1400","v-190e","v-w123","v-conquest","v-r8"] );
 /* ---------- the inside of every car ----------
    Meshy's cars are shells: nothing inside, and from the driver's seat you saw straight out through
    the far side. Each kind of car is measured once (rays from inside find the windscreen, the roof,
@@ -12063,7 +12082,8 @@ function fitCabin(c) {
 }
 // Close up (the car you drive, and the ones right beside you) the dashboard and seats are Meshy's detailed ones,
 // a different dashboard for each sort of vehicle; further off the simple ones stand in, so a street of cars stays quick.
-const CAB_DASH = { "v-polo": "x-dash-modern", "v-golf": "x-dash-modern", "v-corolla": "x-dash-modern", "v-jetta": "x-dash-classic", "v-citi": "x-dash-classic", "v-quantum": "x-dash-van", "v-kombi": "x-dash-van", "v-bus": "x-dash-van", "v-bakkie": "x-dash-bakkie" };
+const CAB_DASH = { "v-polo": "x-dash-modern", "v-golf": "x-dash-modern", "v-corolla": "x-dash-modern", "v-jetta": "x-dash-classic", "v-citi": "x-dash-classic", "v-quantum": "x-dash-van", "v-kombi": "x-dash-van", "v-bus": "x-dash-van", "v-bakkie": "x-dash-bakkie",
+  "v-e30": "x-dash-classic", "v-e46": "x-dash-modern", "v-beetle": "x-dash-classic", "v-golf2": "x-dash-classic", "v-kadett": "x-dash-classic", "v-escort": "x-dash-classic", "v-sierra": "x-dash-classic", "v-cortina": "x-dash-bakkie", "v-ranger": "x-dash-bakkie", "v-hilux": "x-dash-bakkie", "v-1400": "x-dash-bakkie", "v-190e": "x-dash-classic", "v-w123": "x-dash-classic", "v-conquest": "x-dash-modern", "v-r8": "x-dash-modern" };
 function fitModel(src, width, rotY) {
   const m = src.clone(true); m.rotation.y = rotY;
   const b0 = new THREE.Box3().setFromObject(m), s0 = b0.getSize(new THREE.Vector3()); m.scale.setScalar(width / Math.max(0.01, s0.x));
