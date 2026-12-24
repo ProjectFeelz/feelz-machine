@@ -85,9 +85,20 @@ begin
     raise exception 'That song could not be found.';
   end if;
 
+  -- NULL IS NOT "NO". auth.uid() is null for a caller with no identity, and
+  -- `v_owner <> null` is null, not true, so `v_owner is null or v_owner <> auth.uid()`
+  -- came out null and the IF was skipped: the ownership check passed for exactly
+  -- the caller it was written to stop. The grant below is `to authenticated`, so
+  -- anon could not reach it in the first place, but a gate that depends on a
+  -- second gate to work is not a gate. `is distinct from` compares nulls properly,
+  -- and no identity is refused before anything else is read.
+  if auth.uid() is null then
+    raise exception 'Sign in first.';
+  end if;
+
   select a.user_id into v_owner from public.artists a where a.id = v_track.artist_id;
 
-  if v_owner is null or v_owner <> auth.uid() then
+  if v_owner is distinct from auth.uid() then
     if not exists (select 1 from public.admins ad where ad.user_id = auth.uid()) then
       raise exception 'You can only do this on your own songs.';
     end if;
