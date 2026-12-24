@@ -63,7 +63,9 @@ async function finishTake() {
   // What you sang at clock time T was heard by you as the beat at T minus the round trip.
   // The measured round trip for this device when there is one; the browser's guess otherwise.
   const lat = (typeof measuredRoundTrip === 'function' && measuredRoundTrip()) || (inputLatency() + (ctx.baseLatency || 0) + (ctx.outputLatency || 0));
-  const from = REC.t0 + lat;
+  // Slow plugins hold the whole mix back by the same amount, so you sang to a later beat too.
+  const lat2 = lat + (typeof PDC !== 'undefined' && PDC.sec ? PDC.sec : 0);
+  const from = REC.t0 + lat2;
   const chs = blocks[0].ch.length, pick = AUDIO_SET.inputChannel;
   const useCh = pick === 'both' || pick == null || chs === 1 ? null : Math.min(chs - 1, +pick);
   const first = Math.max(0, Math.round((from - blocks[0].t) * sr));
@@ -84,7 +86,7 @@ async function finishTake() {
   const bars = Math.max(1, Math.ceil(out.duration / secondsBetween(rec.startBar, rec.startBar + 1)));
   placeAudioClip(tr, rec.startBar, id, bars, 0);
   renderAll(); markDirty();
-  showToast('Take added to ' + tr.name + ' (lined up, ' + Math.round(lat * 1000) + ' ms taken off)');
+  showToast('Take added to ' + tr.name + ' (lined up, ' + Math.round(lat2 * 1000) + ' ms taken off)');
 }
 
 /* Arming opens the input chain straight away, so the first word of the take is not lost. */

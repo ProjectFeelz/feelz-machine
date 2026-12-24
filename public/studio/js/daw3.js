@@ -1274,7 +1274,7 @@ function pdcUpdate() {
     const d = Math.max(0, (max - path[tr.id]) / sr);
     if (Math.abs(st.pdc.delayTime.value - d) > 0.0005) { st.pdc.delayTime.cancelScheduledValues(0); st.pdc.delayTime.value = d; }
   });
-  PDC.ms = Math.round(max / sr * 1000);
+  PDC.ms = Math.round(max / sr * 1000); PDC.sec = max / sr;
 }
 function wirePdc() {
   const _bs = window.buildStrip;
@@ -1293,6 +1293,8 @@ function wirePdc() {
   const _ds = window.disposeStrip;
   window.disposeStrip = function (s) { try { s && s.pdc && s.pdc.disconnect(); } catch (e) {} return _ds.apply(this, arguments); };
   setInterval(pdcUpdate, 1000);
+  // You hear the mix later by the plugin delay too: the playhead and recorded MIDI follow it.
+  if (typeof heardDelay === 'function') { const _hd = window.heardDelay; window.heardDelay = function () { return _hd.apply(this, arguments) + (PDC.on && PDC.sec ? PDC.sec : 0); }; }
 }
 
 // ── Steady screen on phones, tablets and PC ────────────────────────────

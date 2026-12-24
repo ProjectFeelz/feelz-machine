@@ -5,6 +5,24 @@ const supabaseKey = process.env.REACT_APP_SUPABASE_ANON_KEY;
 
 let client = null;
 
+// Many parts of a page ask the database the very same question at the same moment
+// (the player and a card both checking a like, two banners checking the live show).
+// Identical reads that are already on their way share one answer instead of going twice.
+const inFlight = new Map();
+function sharedFetch(input, init = {}) {
+  const method = (init.method || 'GET').toUpperCase();
+  const url = typeof input === 'string' ? input : input.url;
+  if ((method !== 'GET' && method !== 'HEAD') || !/\/rest\/v1\//.test(url) || init.signal) return fetch(input, init);
+  const h = new Headers(init.headers || {});
+  const key = [method, url, h.get('Authorization'), h.get('Accept'), h.get('Prefer'), h.get('Range'), h.get('Accept-Profile')].join('|');
+  let p = inFlight.get(key);
+  if (!p) {
+    p = fetch(input, init).finally(() => inFlight.delete(key));
+    inFlight.set(key, p);
+  }
+  return p.then(r => r.clone());
+}
+
 export const supabase = (() => {
   if (client) return client;
 
@@ -14,6 +32,7 @@ export const supabase = (() => {
       persistSession: true,
       detectSessionInUrl: true,
     },
+    global: { fetch: sharedFetch },
   });
 
   return client;
