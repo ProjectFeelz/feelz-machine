@@ -3,6 +3,8 @@
 //   Videos:  every video the team posted, playing right here, with who made it,
 //            which pitch and version it came from, and its views. Mark Seen or Featured.
 //   Pitches: make a new pitch, and see how each one is doing (videos, views, creators).
+//            Email the team about a live pitch: preview, test to me, then send. Each person
+//            is handed one version (packs KB makes from trending videos land here too).
 //   Answers: everyone's questionnaire, with their stats screenshots and videos.
 //   Invite:  the invite email (preview, test to me, then send).
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -29,6 +31,50 @@ const STATUS = {
   approved: ['Seen', 'bg-white/15 text-white/70'],
   featured: ['Featured', 'bg-lime-500 text-black'],
 };
+
+async function callIdea(ideaId, mode, extra = {}) {
+  const { data: { session } } = await supabase.auth.getSession();
+  const res = await fetch('/.netlify/functions/send-creator-idea', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session ? session.access_token : ''}` },
+    body: JSON.stringify({ idea_id: ideaId, mode, ...extra }),
+  });
+  return res.json().catch(() => ({ error: 'No answer from the server' }));
+}
+
+function EmailTeam({ idea }) {
+  const [preview, setPreview] = useState(null);
+  const [show, setShow] = useState(false);
+  const [tested, setTested] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const load = () => callIdea(idea.id, 'preview').then(setPreview);
+  useEffect(() => { load(); }, [idea.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const test = async () => { setBusy('test'); const r = await callIdea(idea.id, 'test'); setBusy(''); setMsg(r.ok ? `Test sent to ${r.to}` : `Test failed: ${r.error}`); if (r.ok) setTested(true); };
+  const send = async () => {
+    if (!preview || !window.confirm(`Email this pitch to ${preview.recipients} affiliates?`)) return;
+    setBusy('send'); const r = await callIdea(idea.id, 'send', { confirm: 'SEND' }); setBusy('');
+    setMsg(r.error ? `Failed: ${r.error}` : `Sent ${r.sent}${r.failed ? `, ${r.failed} failed` : ''}`);
+    load();
+  };
+  const left = preview ? preview.recipients : null;
+  return (
+    <div className="rounded-xl bg-white/[0.03] border border-lime-400/20 p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-2 font-bold text-sm"><Mail className="w-4 h-4 text-lime-300" />Email the team</span>
+        <span className="text-xs text-white/40">{left == null ? '...' : left ? `${left} not told yet` : 'Everyone has it'}</span>
+      </div>
+      {show && preview && preview.html && <iframe title="Pitch email preview" srcDoc={preview.html} className="w-full h-[440px] rounded-xl border border-white/10 bg-black" />}
+      <div className="flex flex-wrap gap-2">
+        <button onClick={() => setShow(s => !s)} className="px-3 py-2 rounded-lg bg-white/10 text-sm">{show ? 'Hide email' : 'See the email'}</button>
+        <button onClick={test} disabled={!!busy} className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 text-sm font-bold"><Eye className="w-4 h-4" />{busy === 'test' ? 'Sending...' : 'Test to me'}</button>
+        <button onClick={send} disabled={!tested || !!busy || !left} className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-lime-500 text-black text-sm font-black disabled:opacity-30"><Send className="w-4 h-4" />{busy === 'send' ? 'Sending...' : `Send to ${left || 0}`}</button>
+      </div>
+      {!tested && left > 0 && <p className="text-xs text-white/40">A test to yourself unlocks Send. Each person gets their own version.</p>}
+      {msg && <p className="text-sm text-lime-300">{msg}</p>}
+    </div>
+  );
+}
 
 async function callInvite(mode, extra = {}) {
   const { data: { session } } = await supabase.auth.getSession();
@@ -208,7 +254,9 @@ function PitchCard({ idea, posts, nameOf, onStatus }) {
               : <Video className="w-10 h-10 text-white/20" />}
           </div>
           <div className="p-4 space-y-3">
+            {idea.source_url && <a href={idea.source_url} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 text-xs text-white/50"><ExternalLink className="w-3.5 h-3.5" />Made by KB from your video{idea.source_views ? ` on ${Number(idea.source_views).toLocaleString()} views` : ''}</a>}
             {idea.hook && <p className="text-sm text-white/70"><span className="text-lime-300 font-bold">Hook: </span>{idea.hook}</p>}
+            {idea.status === 'active' && <EmailTeam idea={idea} />}
             {vars.map((v, i) => (
               <div key={i} className="rounded-xl bg-black/40 border border-white/[0.06] p-3 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -354,7 +402,7 @@ function InviteTab({ invited, answered, inTeam }) {
 
 // ── Page ────────────────────────────────────────────────────────────────────
 export default function AdminCreators() {
-  const [tab, setTab] = useState('videos');
+  const [tab, setTab] = useState(() => { const t = new URLSearchParams(window.location.search).get('tab'); return ['videos', 'pitches', 'answers', 'invite'].includes(t) ? t : 'videos'; });
   const [apps, setApps] = useState([]);
   const [posts, setPosts] = useState([]);
   const [ideas, setIdeas] = useState([]);
@@ -366,7 +414,7 @@ export default function AdminCreators() {
     const [a, p, i, inv] = await Promise.all([
       supabase.from('creator_applications').select('*').order('created_at', { ascending: false }),
       supabase.from('creator_posts').select('*').order('created_at', { ascending: false }).limit(500),
-      supabase.from('creator_ideas').select('id,title,hook,status,variations,example_path,reference_url,created_at').order('created_at', { ascending: false }),
+      supabase.from('creator_ideas').select('id,title,hook,status,variations,example_path,reference_url,created_at,source_url,source_views,emailed_at').order('created_at', { ascending: false }),
       supabase.from('creator_invites').select('user_id', { count: 'exact', head: true }),
     ]);
     const A = a.data || [], P = p.data || [];

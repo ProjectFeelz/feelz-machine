@@ -1,6 +1,7 @@
 // src/components/AffiliateVideos.js
 // The media team tabs on the affiliate dashboard:
 //   VideoIdeas: Steve's example video plus script variations, each ready to film.
+//               Everyone opens on their own version, so the team's videos don't all match.
 //   MyVideos:   paste the TikTok, Short or Reel you posted, and keep its views up to date.
 import React, { useEffect, useState, useCallback } from 'react';
 import { supabase } from '../supabaseClient';
@@ -21,6 +22,16 @@ const PLAT = {
   facebook: { label: 'Facebook Reels', cls: 'from-blue-600/30 to-blue-400/10' },
   other: { label: 'Video', cls: 'from-white/10 to-white/5' },
 };
+
+// A steady pick per person and idea, spread evenly over the versions.
+// The same as versionFor() in netlify/functions/send-creator-idea.js, which names it in the email.
+export function versionFor(userId, ideaId, count) {
+  if (!count || !userId) return 0;
+  const s = String(userId) + ':' + String(ideaId);
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h % count;
+}
 
 function CopyBtn({ text }) {
   const [done, setDone] = useState(false);
@@ -57,11 +68,13 @@ function PasteLink({ ideaId, variation, onDone }) {
   );
 }
 
-function IdeaCard({ idea, onPosted }) {
-  const [videoUrl, setVideoUrl] = useState(null);
-  const [pick, setPick] = useState(0);
-  const [posting, setPosting] = useState(false);
+function IdeaCard({ idea, userId, onPosted }) {
   const vars = idea.variations || [];
+  const mineV = versionFor(userId, idea.id, vars.length);
+  const [videoUrl, setVideoUrl] = useState(null);
+  const [pick, setPick] = useState(mineV);
+  const [posting, setPosting] = useState(false);
+  useEffect(() => { setPick(mineV); }, [mineV]);
   useEffect(() => {
     if (!idea.example_path) return;
     supabase.storage.from('creator-examples').createSignedUrl(idea.example_path, 3600).then(({ data }) => data && setVideoUrl(data.signedUrl));
@@ -79,13 +92,14 @@ function IdeaCard({ idea, onPosted }) {
           <div className="flex items-center gap-2"><Sparkles className="w-4 h-4 text-lime-300" /><h3 className="font-black text-lg">{idea.title}</h3></div>
           {idea.hook && <p className="text-sm text-white/70"><span className="text-lime-300 font-bold">Hook: </span>{idea.hook}</p>}
           {idea.tips && <p className="text-xs text-white/50">{idea.tips}</p>}
+          {vars.length > 1 && <p className="text-xs text-lime-300/80">Your version is picked for you so the team's videos all look different. You can still film another one.</p>}
           {vars.length > 0 && (
             <>
               <div className="flex gap-1.5 overflow-x-auto pb-1">
-                {vars.map((x, i) => (
+                {[mineV, ...vars.map((_, i) => i).filter(i => i !== mineV)].map(i => [vars[i], i]).map(([x, i]) => (
                   <button key={i} onClick={() => setPick(i)}
                     className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-bold border ${i === pick ? 'bg-lime-500/20 border-lime-400/60 text-lime-200' : 'bg-white/[0.04] border-white/10 text-white/60'}`}>
-                    {i + 1}. {x.style || 'Version'}
+                    {i === mineV ? 'Yours: ' : (i + 1) + '. '}{x.style || 'Version'}
                   </button>
                 ))}
               </div>
@@ -94,7 +108,10 @@ function IdeaCard({ idea, onPosted }) {
                   <div className="flex items-center justify-between gap-2"><p className="font-bold text-sm">{v.hook}</p><CopyBtn text={v.hook + '\n\n' + v.script} /></div>
                   <p className="text-sm text-white/80 whitespace-pre-line">{v.script}</p>
                   {v.shots && v.shots.length > 0 && (
-                    <ol className="text-xs text-white/55 space-y-1 list-decimal pl-4">{v.shots.map((s, i) => <li key={i}>{s}</li>)}</ol>
+                    <div className="pt-1">
+                      <p className="text-[10px] uppercase tracking-wide font-bold text-white/40 mb-1">Shot list</p>
+                      <ol className="text-xs text-white/65 space-y-1 list-decimal pl-4">{v.shots.map((s, i) => <li key={i}>{s}</li>)}</ol>
+                    </div>
                   )}
                   {v.caption && <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/[0.06]"><p className="text-xs text-white/60">{v.caption}</p><CopyBtn text={v.caption} /></div>}
                 </div>
@@ -113,7 +130,9 @@ function IdeaCard({ idea, onPosted }) {
 
 export function VideoIdeas({ onPosted }) {
   const [ideas, setIdeas] = useState(null);
+  const [userId, setUserId] = useState(null);
   useEffect(() => {
+    supabase.auth.getUser().then(({ data }) => setUserId(data && data.user ? data.user.id : null));
     supabase.from('creator_ideas').select('*').eq('status', 'active').order('created_at', { ascending: false })
       .then(({ data }) => setIdeas(data || []));
   }, []);
@@ -125,7 +144,7 @@ export function VideoIdeas({ onPosted }) {
       <p className="text-sm text-white/50">Each one comes with an example and scripts you can film your way.</p>
     </div>
   );
-  return <div className="space-y-4">{ideas.map(i => <IdeaCard key={i.id} idea={i} onPosted={onPosted} />)}</div>;
+  return <div className="space-y-4">{ideas.map(i => <IdeaCard key={i.id} idea={i} userId={userId} onPosted={onPosted} />)}</div>;
 }
 
 export function MyVideos() {
