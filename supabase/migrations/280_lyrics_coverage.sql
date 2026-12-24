@@ -32,12 +32,24 @@ alter table public.tracks
   add column if not exists lyrics_coverage numeric,
   add column if not exists lyrics_gap      numeric;
 
--- songs that already have a machine draft count as done from when they were asked
-update public.tracks
-   set lyrics_done_at = lyrics_asked_at
- where lyrics_status = 'done'
-   and lyrics_done_at is null
-   and lyrics_asked_at is not null;
+-- Songs that already have a machine draft count as done from when they were asked.
+--
+-- This sits inside a DO block on purpose. Postgres parses every statement in a
+-- batch before it runs any of them, so an UPDATE written plainly here would be
+-- parsed against the table as it was BEFORE the ALTER above added the column,
+-- and the whole migration fails with "column lyrics_done_at does not exist" on a
+-- database that does not have it yet — which is every database this has not run
+-- on. EXECUTE is parsed when it runs, by which time the column is there.
+do $backfill$
+begin
+  execute $sql$
+    update public.tracks
+       set lyrics_done_at = lyrics_asked_at
+     where lyrics_status = 'done'
+       and lyrics_done_at is null
+       and lyrics_asked_at is not null
+  $sql$;
+end $backfill$;
 
 create index if not exists idx_tracks_lyrics_done
   on public.tracks (artist_id, lyrics_done_at desc)

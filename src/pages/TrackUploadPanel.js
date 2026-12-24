@@ -633,7 +633,16 @@ function LyricsEditor({ lyrics, onChange, audioFile, audioUrl, trackId }) {
   // "Write them for me": the machine listens to the song and puts a draft with
   // timings in the box. Only on a song that already exists, because the audio
   // has to be in storage for anything to listen to it.
-  const [draft, setDraft]         = React.useState({ busy: false, error: '', heard: null, coverage: null, gap: null });
+  const [draft, setDraft]         = React.useState({ busy: false, error: '', heard: null, coverage: null, gap: null, source: null });
+  // Pressing the button on a song whose words the artist typed themselves would
+  // replace them, with no undo. Ten of Steve's own songs are in that state.
+  // Ask once before doing it, and only when there is something to lose.
+  const [confirmOverwrite, setConfirmOverwrite] = React.useState(false);
+  // How long the machine has been listening. There is no real progress to
+  // report: Deepgram answers once, at the end, and says nothing in between.
+  // So the bar is drawn from elapsed time against how long this song should
+  // take, and it is honest about that rather than inventing percentages.
+  const [waited, setWaited] = React.useState(0);
   const [rawText, setRawText]     = React.useState(lyrics || '');
   const [lines, setLines]         = React.useState([]);
   const [stamped, setStamped]     = React.useState([]);
@@ -767,7 +776,7 @@ function LyricsEditor({ lyrics, onChange, audioFile, audioUrl, trackId }) {
         .eq('id', trackId).maybeSingle();
       if (gone || !data || data.lyrics_status !== 'done') return;
       if (!String(data.lyrics_source || '').startsWith('machine')) return;   // their own words need no warning
-      setDraft(d => (d.busy ? d : { busy: false, error: '', heard: data.lyrics_confidence, coverage: data.lyrics_coverage, gap: data.lyrics_gap }));
+      setDraft(d => (d.busy ? d : { busy: false, error: '', heard: data.lyrics_confidence, coverage: data.lyrics_coverage, gap: data.lyrics_gap, source: data.lyrics_source }));
     })();
     return () => { gone = true; };
   }, [trackId]);
@@ -778,10 +787,14 @@ function LyricsEditor({ lyrics, onChange, audioFile, audioUrl, trackId }) {
   // song's own row is watched until the draft lands.
   const writeThemForMe = async () => {
     if (!trackId || draft.busy) return;
-    setDraft({ busy: true, error: '', heard: null, coverage: null, gap: null });
+    // A machine draft can be replaced freely. Words the artist typed cannot.
+    const theirs = String(rawText || '').trim() && !String(draft.source || '').startsWith('machine');
+    if (theirs && !confirmOverwrite) { setConfirmOverwrite(true); return; }
+    setConfirmOverwrite(false);
+    setDraft({ busy: true, error: '', heard: null, coverage: null, gap: null, source: null });
     try {
       const { error: gateError } = await supabase.rpc('request_lyrics_draft', { p_track_id: trackId });
-      if (gateError) { setDraft({ busy: false, error: gateError.message, heard: null, coverage: null, gap: null }); return; }
+      if (gateError) { setDraft({ busy: false, error: gateError.message, heard: null, coverage: null, gap: null, source: null }); return; }
 
       const { data: { session } } = await supabase.auth.getSession();
       fetch('/.netlify/functions/transcribe-lyrics-background', {
@@ -792,21 +805,27 @@ function LyricsEditor({ lyrics, onChange, audioFile, audioUrl, trackId }) {
 
       // it answers 202 at once and finishes in its own time, so watch the row
       const started = Date.now();
+      setWaited(0);
+      const clock = setInterval(() => setWaited(Math.round((Date.now() - started) / 1000)), 500);
+      const stop = () => clearInterval(clock);
       const tick = async () => {
         if (Date.now() - started > 5 * 60 * 1000) {
-          setDraft({ busy: false, error: 'That took longer than it should have. Try again.', heard: null, coverage: null, gap: null });
+          stop();
+          setDraft({ busy: false, error: 'That took longer than it should have. Try again.', heard: null, coverage: null, gap: null, source: null });
           return;
         }
         const { data } = await supabase.from('tracks')
-          .select('lyrics, lyrics_status, lyrics_confidence, lyrics_coverage, lyrics_gap').eq('id', trackId).maybeSingle();
+          .select('lyrics, lyrics_status, lyrics_confidence, lyrics_coverage, lyrics_gap, lyrics_source').eq('id', trackId).maybeSingle();
         if (data?.lyrics_status === 'done') {
+          stop();
           setRawText(data.lyrics || '');
           onChange(data.lyrics || '');
-          setDraft({ busy: false, error: '', heard: data.lyrics_confidence, coverage: data.lyrics_coverage, gap: data.lyrics_gap });
+          setDraft({ busy: false, error: '', heard: data.lyrics_confidence, coverage: data.lyrics_coverage, gap: data.lyrics_gap, source: data.lyrics_source });
           return;
         }
         if (data?.lyrics_status === 'failed') {
-          setDraft({ busy: false, error: 'The machine could not hear this one. The words are still yours to paste.', heard: null, coverage: null, gap: null });
+          stop();
+          setDraft({ busy: false, error: 'The machine could not hear this one. The words are still yours to paste.', heard: null, coverage: null, gap: null, source: null });
           return;
         }
         setTimeout(tick, 4000);
@@ -837,9 +856,16 @@ function LyricsEditor({ lyrics, onChange, audioFile, audioUrl, trackId }) {
             </label>
             {trackId && (
               <button type="button" onClick={writeThemForMe} disabled={draft.busy}
-                className="flex items-center space-x-1 text-[10px] text-purple-400 hover:text-purple-300 transition font-medium disabled:opacity-50">
+                aria-label={confirmOverwrite ? 'Replace your lyrics with a machine draft' : 'Write the lyrics for me'}
+                className={`flex items-center space-x-1 text-[10px] transition font-medium disabled:opacity-50 ${confirmOverwrite ? 'text-amber-300 hover:text-amber-200' : 'text-purple-400 hover:text-purple-300'}`}>
                 {draft.busy ? <Loader className="w-3 h-3 animate-spin" /> : <Zap className="w-3 h-3" />}
-                <span>{draft.busy ? 'Listening…' : 'Write them for me'}</span>
+                <span>{draft.busy ? 'Listening…' : confirmOverwrite ? 'Replace what I wrote?' : 'Write them for me'}</span>
+              </button>
+            )}
+            {confirmOverwrite && !draft.busy && (
+              <button type="button" onClick={() => setConfirmOverwrite(false)}
+                className="text-[10px] text-white/40 hover:text-white/70 transition font-medium">
+                Keep mine
               </button>
             )}
             {(audioFile || audioUrl) && rawText.trim() && (
@@ -862,11 +888,36 @@ function LyricsEditor({ lyrics, onChange, audioFile, audioUrl, trackId }) {
             <AlertCircle className="w-2.5 h-2.5 mt-0.5 shrink-0" /><span>{draft.error}</span>
           </p>
         )}
-        {draft.busy && (
-          <p className="text-[10px] text-white/40 mt-1">
-            Listening to your song. A few minutes on a long one, and you can carry on filling this in meanwhile.
-          </p>
-        )}
+        {draft.busy && (() => {
+          // Two passes: a quick one, then a slower, better one on songs the
+          // quick pass could not hear through. So budget for the slow path and
+          // let it finish early, rather than promising a time it then misses.
+          // Hold at 95 until the row actually says done: a bar that sits on
+          // 100 while nothing happens is worse than one that waits.
+          const expected = 150;
+          const pct = Math.min(95, Math.round((waited / expected) * 100));
+          const mm = String(Math.floor(waited / 60)), ss = String(waited % 60).padStart(2, '0');
+          return (
+            <div className="mt-2" role="status" aria-live="polite"
+                 aria-label={`Writing your lyrics, ${waited} seconds so far`}>
+              <div className="h-1 w-full bg-white/[0.08] rounded-full overflow-hidden">
+                <div className="h-full bg-purple-400 rounded-full transition-all duration-500 ease-out"
+                     style={{ width: pct + '%' }} />
+              </div>
+              <p className="text-[10px] text-white/40 mt-1.5 flex items-center justify-between">
+                <span>
+                  {waited < 45
+                    ? 'Listening to your song.'
+                    : waited < 100
+                      ? 'The music is busy, so it is listening again more carefully.'
+                      : 'Still going. Long songs take the longest.'}
+                  {' '}You can carry on filling this in meanwhile.
+                </span>
+                <span className="tabular-nums text-white/30 shrink-0 ml-2">{mm}:{ss}</span>
+              </p>
+            </div>
+          );
+        })()}
         {/* WHAT IS MISSING, NOT HOW SURE IT IS. This used to warn when confidence
             was low. GAS came back at 0.98 with half the song missing, so that
             warning would never have shown and the artist would have been handed
@@ -3681,13 +3732,13 @@ export default function TrackUploadPanel() {
                           await reloadAlbumTracks(album.id);
                         }}
                           className="p-2 bg-white/[0.04] rounded-lg hover:bg-white/[0.08] transition"
-                          title="Edit album">
+                          aria-label={`Edit album ${album.title}`} title={`Edit album ${album.title}`}>
                           <Edit className="w-4 h-4 text-white/40" />
                         </button>
                         <button type="button"
                           onClick={() => deleteAlbum(album)}
                           className="p-2 bg-red-500/[0.06] rounded-lg hover:bg-red-500/[0.14] transition"
-                          title="Delete album">
+                          aria-label={`Delete album ${album.title}`} title={`Delete album ${album.title}`}>
                           <Trash2 className="w-4 h-4 text-red-400/60 hover:text-red-400" />
                         </button>
                       </div>
@@ -3879,6 +3930,7 @@ export default function TrackUploadPanel() {
                                   </div>
                                 </div>
                                 <button type="button" onClick={() => { startEdit(track); setShowAddTrackToAlbum(false); }}
+                                  aria-label={`Edit ${track.title}`} title={`Edit ${track.title}`}
                                   className="p-1.5 bg-white/[0.04] rounded-lg hover:bg-white/[0.08] transition flex-shrink-0">
                                   <Edit className="w-3.5 h-3.5 text-white/40" />
                                 </button>
@@ -4095,10 +4147,12 @@ export default function TrackUploadPanel() {
                                 )
                               )}
                               <button type="button" onClick={() => startEdit(track)}
+                                aria-label={`Edit ${track.title}`} title={`Edit ${track.title}`}
                                 className="p-2 bg-white/[0.04] rounded-lg hover:bg-white/[0.08] transition">
                                 <Edit className="w-4 h-4 text-white/40" />
                               </button>
                               <button type="button" onClick={() => deleteTrack(track.id, track.title)}
+                                aria-label={`Delete ${track.title}`} title={`Delete ${track.title}`}
                                 className="p-2 bg-red-500/[0.06] rounded-lg hover:bg-red-500/[0.12] transition">
                                 <Trash2 className="w-4 h-4 text-red-400/60" />
                               </button>

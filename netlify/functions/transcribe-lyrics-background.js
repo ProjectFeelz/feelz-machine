@@ -262,7 +262,21 @@ exports.handler = async (event) => {
     // middle big enough to be a missing verse, listen again with Whisper and
     // keep whichever heard more. Two passes cost about two cents instead of one,
     // and only on the songs that need it.
-    const MODELS = ['nova-3', 'whisper-large'];
+    // WHISPER FIRST, MEASURED NOT GUESSED.
+    //
+    // Nova ran first at the start, because it is cheaper and faster. Three
+    // songs in, it has not won once:
+    //
+    //   GAS                 nova 0.345 coverage  ->  whisper 0.862
+    //   Sauce & Dip         nova poor            ->  whisper 0.771
+    //   Roses & Butterflies nova poor            ->  whisper 0.938
+    //
+    // Every one needed the second pass, so Nova was costing a wasted cent and
+    // a wasted minute on every single song. This platform is entirely music,
+    // which is the case Whisper is good at and Nova is not. So lead with
+    // Whisper and keep Nova as the fallback for the rare song Whisper cannot
+    // hear. If Nova starts winning, the order should move back.
+    const MODELS = ['whisper-large', 'nova-3'];
     let best = null;
     for (const model of MODELS) {
       let attempt;

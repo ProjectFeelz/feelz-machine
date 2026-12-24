@@ -6,8 +6,9 @@
 
 import React, { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle, X, ExternalLink, Gift, Plus, Copy, Radio, Gamepad2 } from 'lucide-react';
+import { CheckCircle, X, ExternalLink, Gift, Plus, Copy, Radio, Gamepad2, SlidersHorizontal } from 'lucide-react';
 import { tap } from '../utils/track';
+import useStudioAccess, { STUDIO_URL } from '../hooks/useStudioAccess';
 
 const BASE_URL = 'https://www.feelzmachine.com';
 
@@ -45,6 +46,9 @@ function NudgeTile({ icon: Icon, title, line, cta, tint, onClick }) {
 export default function UploadDoneCard({ done, onClose }) {
   const navigate = useNavigate();
   const [copied, setCopied] = React.useState(false);
+  // FM Studio is not a route in this app and is not open to everybody yet, so
+  // ask the same gate the sidebar asks rather than linking into a closed door.
+  const studioOpen = useStudioAccess();
 
   useEffect(() => {
     if (!done) return undefined;
@@ -101,10 +105,37 @@ export default function UploadDoneCard({ done, onClose }) {
     navigate(`/dashboard?tab=catalog&manage=${done.trackId}`);
   };
 
-  // Only live things are worth shouting about, and only a song can be a
-  // level. A draft gets neither nudge.
+  // FM Studio is the browser studio. The moment a song is up is the moment an
+  // artist is thinking about the next one, so this is where that door belongs.
+  // It is its own page rather than a route, so it is a real link, not navigate.
+  const goStudio = () => {
+    tap('upload_done_studio', done.kind);
+    onClose();
+    window.location.assign(STUDIO_URL);
+  };
+
+  // Only live things are worth shouting about, and only a song can be a level.
+  // A draft gets neither. The studio is useful either way, so it shows on a
+  // draft too.
   const canGoLive = !!done.published;
   const canRun = !!done.published && done.kind === 'track' && !!done.trackId;
+
+  // Two across, and an odd one out runs the full width rather than leaving a
+  // hole beside it.
+  const tiles = [
+    canGoLive && { key: 'live', icon: Radio, tint: '#DC2626',
+      title: 'Go live about it',
+      line: 'Play it, talk about it, take requests. Your followers get a heads up.',
+      cta: 'Open live studio', onClick: goLive },
+    canRun && { key: 'run', icon: Gamepad2, tint: '#60A5FA',
+      title: 'Put it in the game',
+      line: 'Fans run a level to your song in Feelz Run, start to finish.',
+      cta: 'Set it up', onClick: goRun },
+    studioOpen && { key: 'studio', icon: SlidersHorizontal, tint: '#A3B1C6',
+      title: 'Make the next one here',
+      line: 'FM Studio is a full studio in your browser. Record, mix and finish a track without leaving Feelz Machine.',
+      cta: 'Open FM Studio', onClick: goStudio },
+  ].filter(Boolean);
 
   return (
     <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -150,28 +181,14 @@ export default function UploadDoneCard({ done, onClose }) {
         )}
 
         {/* Now do something with it */}
-        {(canGoLive || canRun) && (
-          <div className={`mt-3 grid gap-2 ${canGoLive && canRun ? 'grid-cols-2' : 'grid-cols-1'}`}>
-            {canGoLive && (
-              <NudgeTile
-                icon={Radio}
-                tint="#DC2626"
-                title="Go live about it"
-                line="Play it, talk about it, take requests. Your followers get a heads up."
-                cta="Open live studio"
-                onClick={goLive}
-              />
-            )}
-            {canRun && (
-              <NudgeTile
-                icon={Gamepad2}
-                tint="#60A5FA"
-                title="Put it in the game"
-                line="Fans run a level to your song in Feelz Run, start to finish."
-                cta="Set it up"
-                onClick={goRun}
-              />
-            )}
+        {tiles.length > 0 && (
+          <div className={`mt-3 grid gap-2 ${tiles.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {tiles.map((t, i) => (
+              <div key={t.key}
+                className={tiles.length > 1 && tiles.length % 2 === 1 && i === tiles.length - 1 ? 'col-span-2' : ''}>
+                <NudgeTile icon={t.icon} tint={t.tint} title={t.title} line={t.line} cta={t.cta} onClick={t.onClick} />
+              </div>
+            ))}
           </div>
         )}
 
