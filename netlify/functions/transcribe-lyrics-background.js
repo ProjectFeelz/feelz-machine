@@ -42,7 +42,7 @@ const supabase = createClient(
 // Returns { words: [{ word, start, end, confidence }], confidence }
 async function transcribe(audioUrl) {
   const key = process.env.DEEPGRAM_API_KEY;
-  if (!key) throw new Error('DEEPGRAM_API_KEY is not set');
+  if (!key) throw new Error('DEEPGRAM_API_KEY is not set in the Netlify environment');
 
   // smart_format off: it adds punctuation and capitals meant for speech, which
   // read oddly in a lyric. punctuate off for the same reason.
@@ -123,10 +123,14 @@ function toLrc(lines) {
 }
 
 // ── the job ─────────────────────────────────────────────────────────────────
+// The artist gets a sentence they can act on. The real reason goes in
+// lyrics_error, because a missing key, an unreadable file, a provider refusing
+// the request and a song that genuinely cannot be heard all look identical from
+// outside, and without this every failure is mute.
 async function fail(trackId, why) {
   console.error('lyrics draft failed for', trackId, why);
   await supabase.from('tracks')
-    .update({ lyrics_status: 'failed', lyrics_confidence: null })
+    .update({ lyrics_status: 'failed', lyrics_confidence: null, lyrics_error: String(why || '').slice(0, 400) })
     .eq('id', trackId);
 }
 
@@ -176,7 +180,7 @@ exports.handler = async (event) => {
       return { statusCode: 409, body: 'Nothing is queued for this song' };
     }
 
-    await supabase.from('tracks').update({ lyrics_status: 'running' }).eq('id', trackId);
+    await supabase.from('tracks').update({ lyrics_status: 'running', lyrics_error: null }).eq('id', trackId);
 
     // the audio, as a link the provider can read for the next ten minutes
     const match = String(track.file_url || '').match(/\/object\/public\/feelz-samples\/(.+)/);
@@ -202,6 +206,7 @@ exports.handler = async (event) => {
       lyrics_status: 'done',
       lyrics_source: 'machine',
       lyrics_confidence: confidence,
+      lyrics_error: null,
     }).eq('id', trackId);
 
     if (saveError) { await fail(trackId, saveError.message); return { statusCode: 202, body: '' }; }
