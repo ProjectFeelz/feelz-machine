@@ -3521,7 +3521,7 @@ const UE_BONES = { pelvis: "Hips", spine_01: "Spine", spine_02: "Spine1", spine_
   clavicle_l: "LeftShoulder", upperarm_l: "LeftArm", lowerarm_l: "LeftForeArm", hand_l: "LeftHand", thigh_l: "LeftUpLeg", calf_l: "LeftLeg", foot_l: "LeftFoot", ball_l: "LeftToeBase",
   clavicle_r: "RightShoulder", upperarm_r: "RightArm", lowerarm_r: "RightForeArm", hand_r: "RightHand", thigh_r: "RightUpLeg", calf_r: "RightLeg", foot_r: "RightFoot", ball_r: "RightToeBase" };
 const boneKey = n => UE_BONES[n] || n.replace(/^mixamorig\d*:?/, "");
-function retargetClips(src, dst, keepOwn, all) {
+function retargetClips(src, dst, keepOwn, all, armFwd = 0) {
   const S = src.scene, D = dst.scene;
   // A source that has a T-pose move is measured in it, so its rest matches the Mixamo T-pose.
   const tp = src.animations.find(c => c.name === "tpose");
@@ -3549,13 +3549,21 @@ function retargetClips(src, dst, keepOwn, all) {
   // to point where its twin points, keeping its own twist, so elbows and knees bend the right way.
   const swing = new Map(), SWING = new Set(["Spine", "Spine1", "Spine2", "Neck", "LeftShoulder", "LeftArm", "LeftForeArm", "RightShoulder", "RightArm", "RightForeArm", "LeftUpLeg", "LeftLeg", "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot"]);
   const STILL = new Set(["LeftHand", "RightHand"]);
-  let Qsd = null;
+  let Qsd = null, armMap = null;
+  const ARMS = new Set(["LeftShoulder", "LeftArm", "LeftForeArm", "RightShoulder", "RightArm", "RightForeArm"]);
   if (tp) {
     const at = (root, bones, key) => { const o = bones(key); if (!o) return null; o.getWorldPosition(tv); root.worldToLocal(tv); return tv.clone(); };
     const sAt = key => at(S, k2 => sb[k2], key), dAt = key => at(D, k2 => db.find(o => boneKey(o.name) === k2), key);
     const basis = (L, Rr, H, N) => { const x = Rr.clone().sub(L).normalize(), up = N.clone().sub(H); up.sub(x.clone().multiplyScalar(up.dot(x))).normalize(); const z = new THREE.Vector3().crossVectors(x, up); return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, up, z)); };
     const sB = basis(sAt("LeftUpLeg"), sAt("RightUpLeg"), sAt("Hips"), sAt("Neck")), dB = basis(dAt("LeftUpLeg"), dAt("RightUpLeg"), dAt("Hips"), dAt("Neck"));
     Qsd = dB.clone().multiply(sB.clone().invert());
+    // The arms hang from the chest as his do from his: measured against the chest (its shoulders and neck)
+    // rather than the whole body, so a chest that sits a little forward doesn't leave the arms behind it.
+    const sC = sb.Spine2, dC = db.find(o => boneKey(o.name) === "Spine2");
+    const inC = (c, o) => o && c.worldToLocal(o.getWorldPosition(new THREE.Vector3()));
+    const cBasis = (c, find) => { const L = inC(c, find("LeftShoulder")), R = inC(c, find("RightShoulder")), N = inC(c, find("Neck")); return L && R && N ? basis(L, R, new THREE.Vector3(), N) : null; };
+    const bS = sC && cBasis(sC, k2 => sb[k2]), bD = dC && cBasis(dC, k2 => db.find(o => boneKey(o.name) === k2));
+    if (bS && bD) armMap = { dC, sC, x: new THREE.Vector3(1, 0, 0).applyQuaternion(bD), m: bD.clone().multiply(bS.invert()) };
     for (const bn of db) {
       const key = boneKey(bn.name), s0 = sb[key]; if (!s0 || !SWING.has(key)) continue;
       const c = bn.children.find(o => o.isBone && sb[boneKey(o.name)]); if (!c) continue;
@@ -3585,7 +3593,16 @@ function retargetClips(src, dst, keepOwn, all) {
         if (sw && parentW) {
           const cand = parentW.clone().multiply(sw.rest);
           tvA.copy(sw.dDir).applyQuaternion(cand);
-          tvB.copy(sw.sDir).applyQuaternion(rel(sw.s0, sRoot)).applyQuaternion(Qsd).normalize();
+          tvB.copy(sw.sDir).applyQuaternion(rel(sw.s0, sRoot));
+          const chestW = armMap && ARMS.has(boneKey(b.name)) && want.get(armMap.dC);
+          if (chestW) {
+            tvB.applyQuaternion(rel(armMap.sC, sRoot).invert()).applyQuaternion(armMap.m);
+            // the shared moves hang the arms a little behind the body (it reads as shoulders pulled back,
+            // a bodybuilder's chest): the upper arms hang a touch forward instead, as people's do
+            if (armFwd && /Arm$/.test(boneKey(b.name))) tvB.applyAxisAngle(armMap.x, armFwd);
+            tvB.applyQuaternion(chestW).normalize();
+          }
+          else tvB.applyQuaternion(Qsd).normalize();
           w = tqS.setFromUnitVectors(tvA, tvB).clone().multiply(cand);
         } else if (Qsd && STILL.has(boneKey(b.name)) && parentW) w = parentW.clone().multiply(b.quaternion);
         else if (Qsd && w) {   // hips and head: the source's turn since rest, seen from the target's side
@@ -3611,6 +3628,7 @@ function retargetClips(src, dst, keepOwn, all) {
   return out.concat(dst.animations.filter(c => !out.some(o => o.name === c.name)));
 }
 const ualMoves = {};
+const ARM_FWD = 0.26;   // about 15 degrees
 async function makeActor(file, metres) {
   if (/p_(girl|soccerboy)\.glb$/.test(file)) metres = Math.min(metres, 1.32);   // the children of the city stand child-height
   const own = NATIVE[file], from = !own && MOVES_FROM(file);
@@ -3630,7 +3648,7 @@ async function makeActor(file, metres) {
   if (file !== "koda.glb") try {
     if (!moveSource.ual) moveSource.ual = loadGLB("models/ual.glb");
     const ual = await moveSource.ual;
-    if (!ualMoves[file]) ualMoves[file] = retargetClips(ual, g, null, true).filter(c => ual.animations.some(u => u.name === c.name));
+    if (!ualMoves[file]) ualMoves[file] = retargetClips(ual, g, null, true, ARM_FWD).filter(c => ual.animations.some(u => u.name === c.name));
     g.animations = ualMoves[file].map(c => c.clone()).concat(g.animations.filter(c => !ualMoves[file].some(u => u.name === c.name)));
   } catch (e) { console.warn("ual", file, e); }
   const a = new Actor(g, metres);
@@ -8707,7 +8725,17 @@ addEventListener("contextmenu", e => { if (state === "build") e.preventDefault()
    its district's own life: washing lines and hand carts in the Lower City, a freight
    depot in the Middle City, fountains and planted beds up the hill, gardens in the
    Restored City, rock spires and a fuel stop in the desert. */
-const stalls = [];      // { x, z, yaw, q }: someone stands behind each one
+const stalls = [];      // { x, z, yaw, q, look? }: someone stands behind each one (look: who works there)
+// Someone works every kiosk, cart and table: they stand behind it, facing their customers.
+// back: how far behind the middle they stand; looks: who you find there.
+const POST_LOOKS = { booth: ["p_business", "p_vwclub", "neighbour_2_woman"], fruitcart: ["p_fruitseller"], hawker: ["p_fruitseller", "p_gogo", "p_braai"],
+  mieliestand: ["p_gogo", "p_braai"], produce: ["p_farmer", "p_fruitseller"], stall: ["p_braai", "p_fruitseller", "p_dj", "neighbour_2_woman", "p_carwash"] };
+function workPost(t, kind, q, back) {
+  if (!t || !t.m) return;
+  const yaw = t.m.rotation.y, fx = Math.sin(yaw), fz = Math.cos(yaw);
+  const looks = POST_LOOKS[kind] || POST_LOOKS.stall;
+  stalls.push({ x: t.x - fx * back, z: t.z - fz * back, yaw: yaw + Math.PI, q, look: looks[Math.floor(Math.random() * looks.length)], post: kind, m: t.m });
+}
 const swayers = [];     // trees and plants that move in the wind
 const leafMats = [0x3f6a34, 0x4f7d3a, 0x5d8f43, 0x2f5a2c].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, flatShading: true }));
 const flowerMats = [0xd9475a, 0xf2b544, 0xe7e1f2, 0xb16cd9, 0xf58b3c].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 }));
@@ -8922,12 +8950,12 @@ async function buildTownPlan() {
           tintStall(t.m, Math.floor(r() * STALL_TINTS.length));
           if (!q.hasTrade && t.b) { q.hasTrade = true; t.b.store = { lc: "wood", mc: "metal", uc: "glass", rc: "stone", de: "sand" }[dist] || "general"; }
           const fx = -nx * side, fz = -nz * side;   // the seller stands on the far side, facing the road
-          stalls.push({ x: x - fx * 2.2, z: z - fz * 2.2, yaw: Math.atan2(fx, fz) + Math.PI, q });
+          stalls.push({ x: x - fx * 2.2, z: z - fz * 2.2, yaw: Math.atan2(fx, fz) + Math.PI, q, look: POST_LOOKS.stall[Math.floor(r() * POST_LOOKS.stall.length)] });
         }));
       }
     }
     // Every place has a general store (the kiosk), and its first stall is its own trade.
-    jobs.push(placeThing("booth", cx + 20, cz - 15, face(cx + 20, cz - 15), 2.6).then(t => { if (t && t.b) t.b.store = "general"; }));
+    jobs.push(placeThing("booth", cx + 20, cz - 15, face(cx + 20, cz - 15), 2.6).then(t => { if (t && t.b) t.b.store = "general"; workPost(t, "booth", q, 1.6); }));
     jobs.push(placeThing("billboard", cx - 24, cz - 20, face(cx - 24, cz - 20), 12, { h: 10 }));
     if (dist === "lc") {
       for (let i = 0; i < 3; i++) { const x = q.x0 + 14 + r() * (q.w - 28), z = q.z0 + 14 + r() * (q.d - 28); if (Math.hypot(x - cx, z - cz) > 22) jobs.push(placeThing("washline", x, z, r() * 3, 5, { solid: false })); }
@@ -8968,13 +8996,13 @@ async function buildTownPlan() {
     if (runs.length) { const { st, ax, az, bx, bz, L } = runs[0], ux = (bx - ax) / L, uz = (bz - az) / L, off = st.width / 2 + 2.2;
       const x = ax + ux * L * 0.72 + uz * off, z = az + uz * L * 0.72 - ux * off; jobs.push(placeThing("busstop", x, z, Math.atan2(-uz, ux) + Math.PI / 2, 4, { h: 3, pad: 0.3 })); }
     jobs.push(placeThing("phonebox", cx + 16, cz - 19, face(cx + 16, cz - 19), 1.2, { h: 2.4 }));
-    jobs.push(placeThing("fruitcart", cx + 20, cz - 15, face(cx + 20, cz - 15), 2.4, { h: 2.4, pad: 0.3 }));
+    jobs.push(placeThing("fruitcart", cx + 20, cz - 15, face(cx + 20, cz - 15), 2.4, { h: 2.4, pad: 0.3 }).then(t => workPost(t, "fruitcart", q, 1.3)));
     jobs.push(placeThing("wheeliebin", cx + 14, cz - 21, face(cx + 14, cz - 21), 0.8, { h: 1.1, pad: 0.2 }));
     jobs.push(placeThing("trolley", cx + 25, cz - 9, r() * 6, 1, { h: 1, walk: true, pad: 0.2 }));
-    jobs.push(placeThing("hawker", cx + 12, cz - 14, face(cx + 12, cz - 14), 2, { h: 2.3, pad: 0.3 }));
+    jobs.push(placeThing("hawker", cx + 12, cz - 14, face(cx + 12, cz - 14), 2, { h: 2.3, pad: 0.3 }).then(t => workPost(t, "hawker", q, 1.2)));
     jobs.push(placeThing("parkbench", cx - 8, cz + 21, face(cx - 8, cz + 21), 1.8, { h: 0.9, walk: true, pad: 0.2 }));
     jobs.push(placeThing("substation", cx + 27, cz + 20, face(cx + 27, cz + 20), 2, { h: 1.9, pad: 0.3 }));
-    if (dist === "lc" || dist === "de") { jobs.push(placeThing("tap", cx - 21, cz - 6, 0, 1, { h: 1.2, walk: true, pad: 0.2 })); jobs.push(placeThing("mieliestand", cx + 9, cz - 22, face(cx + 9, cz - 22), 1.6, { h: 1.1, walk: true, pad: 0.2 })); }
+    if (dist === "lc" || dist === "de") { jobs.push(placeThing("tap", cx - 21, cz - 6, 0, 1, { h: 1.2, walk: true, pad: 0.2 })); jobs.push(placeThing("mieliestand", cx + 9, cz - 22, face(cx + 9, cz - 22), 1.6, { h: 1.1, walk: true, pad: 0.2 }).then(t => workPost(t, "mieliestand", q, 1.1))); }
     if (dist === "mc" || dist === "uc") { jobs.push(placeThing("atm", cx - 14, cz - 20, face(cx - 14, cz - 20), 1, { h: 2.2, pad: 0.2 })); jobs.push(placeThing("aloe", cx + 6, cz + 24, 0, 1.2, { h: 1.8, pad: 0.2 })); jobs.push(placeThing("aloe", cx - 6, cz + 24, 0, 1.2, { h: 1.8, pad: 0.2 })); }
     // a kickabout pitch: two goals facing each other, a little stand, and a jungle gym for the small ones
     if (dist === "lc" || dist === "mc") {
@@ -9494,17 +9522,58 @@ const HAILERS = new Set();   // people at the kerb waving down a taxi; a passing
 function boardTaxi(p, c) { HAILERS.delete(p); p.mode = null; p.wait = 0; if (c && typeof taxiBoard === "function") return taxiBoard(p, c); p.gone = 40 + Math.random() * 60; p.a.root.visible = false; }
 const SELLER_LINES = ["Fresh bread, still warm.", "Two for one, today only.", "You look hungry. Sit, eat.", "Best spice on the street.", "Mind the Veil wardens. They don't pay.", "Music's back on the radio. Good sign."];
 let ambientQ = null, ambientBusy = false;
-async function updateAmbient(dt) {
+// A spot on a pavement of this place's streets (near a point, if given): where people walk and stand,
+// rather than out in the middle of the grass.
+function zonePavement(q, near = null, dMin = 0, dMax = 1e9) {
+  if (typeof NET === "undefined" || !NET.edges.length) return null;
+  const inQ = (x, z, m = 2) => x > q.x0 + m && x < q.x0 + q.w - m && z > q.z0 + m && z < q.z0 + q.d - m;
+  const es = q._pave || (q._pave = NET.edges.filter(e => e.len > 6 && !(e.road && (e.road.cls === "highway" || e.road.cls === "driveway")) && inQ(...(p => [p.x, p.z])(edgeAt(e, e.len / 2)), 0)));
+  if (!es.length) return null;
+  for (let t = 0; t < 30; t++) {
+    const e = es[Math.floor(Math.random() * es.length)], sp = edgeAt(e, Math.random() * e.len), side = Math.random() < 0.5 ? -1 : 1, off = e.width / 2 + 1.4 + Math.random() * 0.8;
+    const x = sp.x - sp.uz * off * side, z = sp.z + sp.ux * off * side;
+    if (!inQ(x, z)) continue;
+    if (near) { const d = Math.hypot(x - near.x, z - near.z); if (d < dMin || d > dMax) continue; }
+    if (!blocked(x, z, 0.5) && !onRoad(x, z, 0.4) && !(typeof inBuilding === "function" && inBuilding(x, z, 0.5))) return { x, z };
+  }
+  return null;
+}
+// The map maker's towns have no market of their own: the place you come into gets a few, on the pavements
+// of its streets nearest you (food stalls, a fruit cart, a hawker's table), each with someone working it.
+const MARKET_SETS = [["stall", "fruitcart", "hawker"], ["mieliestand", "stall", "hawker"], ["hawker", "stall", "fruitcart"]];
+const MARKET_BACK = { stall: 2.2, booth: 1.6, fruitcart: 1.3, hawker: 1.2, produce: 1.2, mieliestand: 1.1 };
+const MARKET_SIZE = { stall: [4.2, null], booth: [2.4, null], fruitcart: [2.4, 2.4], hawker: [2, 2.3], produce: [2, 1.4], mieliestand: [1.6, 1.1] };
+async function ggMarket(q) {
+  if (!GG || typeof NET === "undefined") return;
+  const mid = e => edgeAt(e, e.len / 2);
+  const es = NET.edges.filter(e => e.len > 26 && e.width >= 6 && !(e.road && (e.road.cls === "highway" || e.road.cls === "driveway")))
+    .map(e => ({ e, m: mid(e) })).filter(o => o.m.x > q.x0 + 8 && o.m.x < q.x0 + q.w - 8 && o.m.z > q.z0 + 8 && o.m.z < q.z0 + q.d - 8)
+    .sort((a, b) => Math.hypot(a.m.x - koda.pos.x, a.m.z - koda.pos.z) - Math.hypot(b.m.x - koda.pos.x, b.m.z - koda.pos.z));
+  const picked = [];
+  for (const o of es) { if (picked.length >= 3) break; if (picked.every(p => Math.hypot(p.m.x - o.m.x, p.m.z - o.m.z) > 45)) picked.push(o); }
+  const jobs = [];
+  picked.forEach(({ e }, k) => {
+    const set = MARKET_SETS[(k + q.id.length) % MARKET_SETS.length], side = k % 2 ? 1 : -1;
+    set.forEach((kind, i) => {
+      const sp = edgeAt(e, e.len / 2 + (i - 1) * 5), nx = -sp.uz * side, nz = sp.ux * side, off = e.width / 2 + (kind === "stall" ? 3 : 2.4);
+      const x = sp.x + nx * off, z = sp.z + nz * off, yaw = Math.atan2(-nx, -nz);   // facing the road
+      const [size, h] = MARKET_SIZE[kind];
+      jobs.push(placeThing(kind, x, z, yaw, size, { h, pad: 0.2 }).then(t => { if (!t) return; if (kind === "stall") tintStall(t.m, Math.floor(Math.random() * STALL_TINTS.length)); if (kind === "booth" && t.b) t.b.store = "general"; workPost(t, kind, q, MARKET_BACK[kind]); const st = stalls[stalls.length - 1]; if (st) st.street = true; }).catch(() => null));
+    });
+  });
+  await Promise.all(jobs);
+}async function updateAmbient(dt) {
   const q = zoneAt(koda.pos.x, koda.pos.z) || null;
   if (q !== ambientQ && !ambientBusy) {
     ambientBusy = true; ambientQ = q;
     for (const p of ambient.splice(0)) scene.remove(p.a.root);
     HAILERS.clear();
-    if (q) {
+    if (q && GG && !q._mk) { q._mk = true; await ggMarket(q).catch(e => console.warn("market", e)); }
+    if (q && ambientQ === q) {
       const r = rng(q.id.charCodeAt(2) * 77 + Math.floor(performance.now() / 60000));
       const jobs = [];
-      for (const st of stalls.filter(s => s.q === q)) jobs.push(makeActor("townsfolk/" + TOWNSFOLK[Math.floor(r() * TOWNSFOLK.length)] + ".glb", 1.65).then(a => { if (!a || ambientQ !== q) return; a.pos.set(st.x, floorAt(st.x, st.z), st.z); a.face(st.yaw + Math.PI, 1); a.play("idle"); scene.add(a.root); ambient.push({ a, job: "sell", q, line: SELLER_LINES[Math.floor(r() * SELLER_LINES.length)] }); }).catch(() => null));
-      for (let i = 0; i < (phone ? 6 : BUSY ? 22 : 10); i++) jobs.push(makeActor("townsfolk/" + TOWNSFOLK[Math.floor(r() * TOWNSFOLK.length)] + ".glb", 1.65).then(a => { if (!a || ambientQ !== q) return; const s = freeSpot(q.x0 + 10 + r() * (q.w - 20), q.z0 + 10 + r() * (q.d - 20), 0.8, r); a.pos.set(s.x, floorAt(s.x, s.z), s.z); a.play("idle"); scene.add(a.root); ambient.push({ a, job: "walk", q, to: null, wait: r() * 3 }); }).catch(() => null));
+      for (const st of stalls.filter(s => s.q === q && (!s.m || s.m.parent))) jobs.push(makeActor("townsfolk/" + (st.look || TOWNSFOLK[Math.floor(r() * TOWNSFOLK.length)]) + ".glb", 1.65).then(a => { if (!a || ambientQ !== q) return; a.pos.set(st.x, floorAt(st.x, st.z), st.z); a.face(st.yaw + Math.PI, 1); a.play("idle"); scene.add(a.root); ambient.push({ a, job: "sell", q, line: SELLER_LINES[Math.floor(r() * SELLER_LINES.length)] }); }).catch(() => null));
+      for (let i = 0; i < (phone ? 6 : BUSY ? 22 : 10); i++) jobs.push(makeActor("townsfolk/" + TOWNSFOLK[Math.floor(r() * TOWNSFOLK.length)] + ".glb", 1.65).then(a => { if (!a || ambientQ !== q) return; const s = zonePavement(q) || freeSpot(q.x0 + 10 + r() * (q.w - 20), q.z0 + 10 + r() * (q.d - 20), 0.8, r); a.pos.set(s.x, floorAt(s.x, s.z), s.z); a.play("idle"); scene.add(a.root); ambient.push({ a, job: "walk", q, to: null, wait: r() * 3 }); }).catch(() => null));
       await Promise.all(jobs);
     }
     ambientBusy = false;
@@ -9514,7 +9583,7 @@ async function updateAmbient(dt) {
     if (p.board) { taxiBoardStep(p, dt); continue; }
     if (p.job === "walk") {
       // Away in a taxi: back in a while somewhere else in the place, as if home from the shops.
-      if (p.gone) { p.gone -= dt; if (p.gone <= 0) { p.gone = 0; const sp = freeSpot(p.q.x0 + 10 + Math.random() * (p.q.w - 20), p.q.z0 + 10 + Math.random() * (p.q.d - 20), 0.8); a.pos.set(sp.x, floorAt(sp.x, sp.z), sp.z); a.root.visible = true; p.mode = null; } continue; }
+      if (p.gone) { p.gone -= dt; if (p.gone <= 0) { p.gone = 0; const sp = zonePavement(p.q) || freeSpot(p.q.x0 + 10 + Math.random() * (p.q.w - 20), p.q.z0 + 10 + Math.random() * (p.q.d - 20), 0.8); a.pos.set(sp.x, floorAt(sp.x, sp.z), sp.z); a.root.visible = true; p.mode = null; } continue; }
       if (p.wait > 0) {
         p.wait -= dt; a.play("idle");
         if (p.mode === "shop" && p.stall) a.faceTo(p.stall.x, p.stall.z, Math.min(1, dt * 4));
@@ -9528,6 +9597,7 @@ async function updateAmbient(dt) {
           else if (roll < RT.shop + RT.hail && typeof NET !== "undefined" && NET.edges.length) {
             for (let t = 0; t < 20 && !p.to; t++) { const e = NET.edges[Math.floor(Math.random() * NET.edges.length)], sp = edgeAt(e, Math.random() * e.len), off = e.width / 2 + 1.1, kx = sp.x - sp.uz * off, kz = sp.z + sp.ux * off; if (kx > p.q.x0 && kx < p.q.x0 + p.q.w && kz > p.q.z0 && kz < p.q.z0 + p.q.d && !blocked(kx, kz, 0.6)) { p.to = { x: kx, z: kz }; p.mode = "hail"; p.kerbYaw = Math.atan2(sp.uz, -sp.ux); } }
           }
+          if (!p.to) { p.mode = null; p.to = zonePavement(p.q, a.pos, 8, 40); }
           if (!p.to) { p.mode = null; for (let t = 0; t < 12; t++) { const s = freeSpot(p.q.x0 + 8 + Math.random() * (p.q.w - 16), p.q.z0 + 8 + Math.random() * (p.q.d - 16), 0.8); if (!onRoad(s.x, s.z, 1)) { p.to = s; break; } } }
           if (!p.to) { p.wait = 2; continue; }
         }
