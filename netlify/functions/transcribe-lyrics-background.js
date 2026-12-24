@@ -40,7 +40,7 @@ const supabase = createClient(
 // Swapping provider is this block and nothing else.
 //
 // Returns { words: [{ word, start, end, confidence }], confidence }
-async function transcribe(audioUrl) {
+async function transcribe(audioUrl, model) {
   const key = process.env.DEEPGRAM_API_KEY;
   if (!key) throw new Error('DEEPGRAM_API_KEY is not set in the Netlify environment');
 
@@ -51,7 +51,7 @@ async function transcribe(audioUrl) {
   // to get a polite empty answer instead of an error. The music here is sung in
   // English, so say so.
   const q = new URLSearchParams({
-    model: 'nova-3',
+    model,
     language: 'en',
     punctuate: 'false',
     smart_format: 'false',
@@ -249,15 +249,47 @@ exports.handler = async (event) => {
       .storage.from('feelz-samples').createSignedUrl(match[1], 600);
     if (signError || !signed?.signedUrl) { await fail(trackId, 'could not sign the audio URL'); return { statusCode: 202, body: '' }; }
 
-    const { words, confidence, heard } = await transcribe(signed.signedUrl);
+    // A SECOND LISTEN WHEN THE FIRST ONE MISSED TOO MUCH.
+    //
+    // Nova is quick, cheap and excellent on speech. On GAS it came back at 0.98
+    // confidence having heard a third of the song: the drums did not make the
+    // words wrong, they made whole passages inaudible to it. Whisper is slower
+    // and costs a little more, and it is far better at a voice buried in music,
+    // because it was trained on a great deal of it.
+    //
+    // So: Nova first, because most of the time it is right and it is cheapest.
+    // If what comes back covers too little of the song, or has a hole in the
+    // middle big enough to be a missing verse, listen again with Whisper and
+    // keep whichever heard more. Two passes cost about two cents instead of one,
+    // and only on the songs that need it.
+    const MODELS = ['nova-3', 'whisper-large'];
+    let best = null;
+    for (const model of MODELS) {
+      let attempt;
+      try {
+        const { words, confidence, heard } = await transcribe(signed.signedUrl, model);
+        const { coverage, gap } = coverageOf(words, heard.seconds);
+        attempt = { model, words, confidence, heard, coverage, gap };
+      } catch (e) {
+        console.warn('lyrics draft:', model, 'failed —', e.message);
+        if (best) break;           // the first pass already gave us something usable
+        if (model === MODELS[MODELS.length - 1]) throw e;
+        continue;
+      }
+      if (!attempt.words.length) { if (!best) { best = attempt; } continue; }
+      // keep the one that heard more of the song
+      if (!best || !best.words.length || attempt.coverage > best.coverage) best = attempt;
+      const goodEnough = attempt.coverage !== null && attempt.coverage >= 0.5 && (attempt.gap === null || attempt.gap < 25);
+      if (goodEnough) break;       // no reason to pay for a second listen
+    }
 
-    if (!words.length) {
-      await fail(trackId, 'no words came back — ' + JSON.stringify(heard));
+    const { words, confidence, heard, coverage, gap, model } = best || {};
+    if (!words || !words.length) {
+      await fail(trackId, 'no words came back — ' + JSON.stringify(heard || {}));
       return { statusCode: 202, body: '' };
     }
 
     const lrc = toLrc(toLines(words));
-    const { coverage, gap } = coverageOf(words, heard.seconds);
 
     // The draft goes in, whatever it is, with how well it was heard beside it.
     // A low number means the mix was busy, and the app says so above the editor
@@ -267,7 +299,7 @@ exports.handler = async (event) => {
     const { error: saveError } = await supabase.from('tracks').update({
       lyrics: lrc,
       lyrics_status: 'done',
-      lyrics_source: 'machine',
+      lyrics_source: 'machine:' + model,
       lyrics_confidence: confidence,
       lyrics_coverage: coverage,
       lyrics_gap: gap,
@@ -277,7 +309,7 @@ exports.handler = async (event) => {
 
     if (saveError) { await fail(trackId, saveError.message); return { statusCode: 202, body: '' }; }
 
-    console.log('lyrics draft written for', trackId, words.length, 'words, confidence', confidence, 'coverage', coverage, 'biggest gap', gap);
+    console.log('lyrics draft written for', trackId, 'by', model + ':', words.length, 'words, confidence', confidence, 'coverage', coverage, 'biggest gap', gap);
     return { statusCode: 202, body: '' };
   } catch (e) {
     if (trackId) await fail(trackId, e.message);

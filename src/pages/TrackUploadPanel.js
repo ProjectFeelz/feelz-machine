@@ -753,6 +753,25 @@ function LyricsEditor({ lyrics, onChange, audioFile, audioUrl, trackId }) {
     e.target.value = '';
   };
 
+  // THE WARNING HAS TO SURVIVE CLOSING THE PAGE. It used to live only in this
+  // component's state, so it appeared in the session where you pressed the button
+  // and nowhere else: come back tomorrow to finish editing and you would see a
+  // third of a song with nothing telling you so. The measurements are on the row,
+  // so read them when the editor opens.
+  React.useEffect(() => {
+    let gone = false;
+    if (!trackId) return;
+    (async () => {
+      const { data } = await supabase.from('tracks')
+        .select('lyrics_status, lyrics_confidence, lyrics_coverage, lyrics_gap, lyrics_source')
+        .eq('id', trackId).maybeSingle();
+      if (gone || !data || data.lyrics_status !== 'done') return;
+      if (!String(data.lyrics_source || '').startsWith('machine')) return;   // their own words need no warning
+      setDraft(d => (d.busy ? d : { busy: false, error: '', heard: data.lyrics_confidence, coverage: data.lyrics_coverage, gap: data.lyrics_gap }));
+    })();
+    return () => { gone = true; };
+  }, [trackId]);
+
   // Ask the database first: it is the thing that decides whether this artist may,
   // and it answers with a sentence worth showing. Then the background function
   // does the listening, which takes longer than a page wants to wait, so the
