@@ -9933,9 +9933,12 @@ const LOOK_NAMES = { koda: "Koda", p_puffer: "Lerato", p_tracksuit: "Sipho", p_h
   p_jersey: "Kagiso", p_beanie: "Naledi", p_mechanic: "Mpho", p_camo: "Thabo", p_skater: "Ryan", p_leather: "Dumi", p_auntie: "Auntie Rose",
   p_driver: "Tumi", p_vwclub: "Uncle Pieter", p_dj: "DJ Zinhle", p_braai: "Big Sbu", p_carwash: "Lwazi", p_marshal: "Bongani", p_gogo: "Gogo Nomsa", p_girl: "Amahle", p_soccerboy: "Lebo", p_guard: "Officer Themba", p_nurse: "Sister Palesa", p_rankmarshal: "Bra Vusi", p_business: "Ms Dlamini", p_farmer: "Oom Jabu", p_fruitseller: "Mama Grace" };
 const lookFile = k => (!k || k === "koda" || !PLAYER_LOOKS.includes(k)) ? "koda.glb" : "townsfolk/" + k + ".glb";
+// Who you picked is part of your save, so signed in it's the same on every device; a first visit gets someone at random.
 function myLook() {
-  try { let k = localStorage.getItem("gill.look");
-    if (!k || !PLAYER_LOOKS.includes(k)) { k = PLAYER_LOOKS[1 + Math.floor(Math.random() * (PLAYER_LOOKS.length - 1))]; localStorage.setItem("gill.look", k); }
+  try { if (save && save.look && PLAYER_LOOKS.includes(save.look)) { localStorage.setItem("gill.look", save.look); return save.look; }
+    let k = localStorage.getItem("gill.look");
+    if (!k || !PLAYER_LOOKS.includes(k)) { k = PLAYER_LOOKS[1 + Math.floor(Math.random() * (PLAYER_LOOKS.length - 1))]; localStorage.setItem("gill.look", k); localStorage.setItem("gill.lookRandom", "1"); }
+    else if (save && !localStorage.getItem("gill.lookRandom") && (CLOUD.pulled || !CLOUD.uid)) { save.look = k; writeSave(); }   // picked on this device before looks were saved with the account
     return k; } catch (e) { return "koda"; }
 }
 const LOOK = { busy: false };
@@ -9983,7 +9986,7 @@ function lookPicker() {
     document.body.appendChild(box);
     $("lookX").addEventListener("click", () => box.classList.add("hidden"));
     $("lookGrid").addEventListener("click", async e => { const t = e.target.closest("[data-look]"); if (!t) return;
-      const k = t.dataset.look; try { localStorage.setItem("gill.look", k); } catch (er) { }
+      const k = t.dataset.look; try { localStorage.setItem("gill.look", k); save.look = k; localStorage.removeItem("gill.lookRandom"); writeSave(); } catch (er) { }
       lookPickerDraw(); box.classList.add("hidden");
       if (mission && mission.def && mission.def.free) { await playerLook(k); toast("You're " + LOOK_NAMES[k] + " now.", 2.5); }
       else toast("You'll be " + LOOK_NAMES[k] + " in free roam. In the story you're Koda.", 3); });
@@ -25190,6 +25193,7 @@ async function cloudPull() {
     CLOUD.quiet = true; writeSave(); lifeSave(); CLOUD.quiet = false;
     try { if (koda && save.gear && save.gear._ward) wardApply(koda, save.gear._ward); } catch (e) { }
     try { drawHotbar(); drawInventory(); } catch (e) { }
+    try { if (mission && mission.def && mission.def.free && koda && save.look && (koda._look || "koda") !== save.look) playerLook(save.look); } catch (e) { }   // the look this account picked
     try { if (typeof stackDraw === "function") { stackDraw("main"); stackDraw("more"); } } catch (e) { }
   } catch (e) { console.warn("cloud save", e); }
   finally { CLOUD.busy = false; }
