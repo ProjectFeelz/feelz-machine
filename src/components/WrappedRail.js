@@ -3,6 +3,10 @@
 // Everyone's Wrapped for the year, as a row of story bubbles on Home. Your
 // own comes first. Tapping one plays it, then carries on to the next person's,
 // the way stories do. Shown from December until the end of February.
+//
+// WrappedPill is the "Your 2026" button for screens without the rail: the phone
+// top bar (every page) and the For You feed on desktop. It only shows for
+// people who have a Wrapped, in the same season.
 
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -16,17 +20,56 @@ function wrappedYear(now = new Date()) {
   return null;
 }
 
-export default function WrappedRail({ userId }) {
-  const navigate = useNavigate();
+// One fetch per signed-in person, shared by the rail and the pill
+const feedCache = { key: null, promise: null };
+function loadFeed(year, userId) {
+  const key = year + ':' + (userId || 'anon');
+  if (feedCache.key !== key) {
+    feedCache.key = key;
+    feedCache.promise = supabase.rpc('wrapped_feed', { p_year: year, p_limit: 30 })
+      .then(({ data }) => (Array.isArray(data) ? data : []), () => []);
+  }
+  return feedCache.promise;
+}
+
+function useWrappedFeed(userId) {
   const [items, setItems] = useState([]);
   const year = wrappedYear();
-
   useEffect(() => {
     if (!year) return;
     let off = false;
-    supabase.rpc('wrapped_feed', { p_year: year, p_limit: 30 }).then(({ data }) => { if (!off && Array.isArray(data)) setItems(data); }, () => {});
+    loadFeed(year, userId).then(d => { if (!off) setItems(d); });
     return () => { off = true; };
   }, [year, userId]);
+  return { items, year };
+}
+
+export function WrappedPill({ userId, className = '' }) {
+  const navigate = useNavigate();
+  const { items, year } = useWrappedFeed(userId);
+  const mine = items.find(x => x.mine);
+  if (!year || !userId || !mine) return null;
+  const queue = items.map(x => x.code);
+  return (
+    <button onClick={() => navigate('/wrapped/' + mine.code, { state: { queue } })}
+      aria-label={'Your ' + year + ' Wrapped'}
+      className={`pointer-events-auto flex items-center gap-2 pl-1 pr-3 h-9 rounded-full bg-black/55 border border-white/10 active:scale-95 transition ${className}`}
+      style={{ backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' }}>
+      <span className="p-[2px] rounded-full bg-gradient-to-tr from-[#8AA82C] via-[#14b8a6] to-[#3b82f6]">
+        <span className="block w-7 h-7 rounded-full overflow-hidden bg-[#111] border border-black">
+          {mine.avatar
+            ? <img src={mine.avatar} alt="" className="w-full h-full object-cover" />
+            : <span className="w-full h-full flex items-center justify-center"><Sparkles className="w-3.5 h-3.5 text-[#a3c23a]" /></span>}
+        </span>
+      </span>
+      <span className="text-xs font-bold text-white whitespace-nowrap">Your {year}</span>
+    </button>
+  );
+}
+
+export default function WrappedRail({ userId }) {
+  const navigate = useNavigate();
+  const { items, year } = useWrappedFeed(userId);
 
   if (!year || !items.length) return null;
   const queue = items.map(x => x.code);

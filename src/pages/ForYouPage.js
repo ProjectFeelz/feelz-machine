@@ -29,6 +29,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { usePlayer } from '../contexts/PlayerContext';
 import VinylRecord from '../components/VinylRecord';
 import HomeAsideCard from '../components/HomeAsideCard';
+import { WrappedPill } from '../components/WrappedRail';
 import FeedTransportBar from '../components/FeedTransportBar';
 import PreorderTag from '../components/PreorderTag';
 
@@ -2639,6 +2640,18 @@ export default function ForYouPage() {
           </button>
         ))}
       </div>
+
+      {/* "Your 2026" Wrapped, December to February, for anyone who has one.
+          For You is where everyone lands (phone and desktop), and the Wrapped
+          rail only lives on Home, so this is how listeners find theirs. Top
+          left on the phone, where the top bar has nothing; on desktop it sits
+          just right of the sidebar. */}
+      {user && (
+        <div className="fixed z-[61] left-4 md:left-[272px]"
+          style={{ top: 'calc(max(env(safe-area-inset-top, 0px), 12px) + 4px)' }}>
+          <WrappedPill userId={user.id} />
+        </div>
+      )}
 
       {/* Sign-in nudge for unauthenticated users. Not shown inside the phone
           preview on the sign-in page (src/pages/LoginPage.js), where the
