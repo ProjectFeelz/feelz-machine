@@ -628,8 +628,12 @@ function StemsUploader({ stems, setStems, uploadFile, showMessage }) {
 //
 // The result is saved to trackForm.lyrics as either plain text or LRC.
 
-function LyricsEditor({ lyrics, onChange, audioFile, audioUrl }) {
+function LyricsEditor({ lyrics, onChange, audioFile, audioUrl, trackId }) {
   const [mode, setMode]           = React.useState('paste');
+  // "Write them for me": the machine listens to the song and puts a draft with
+  // timings in the box. Only on a song that already exists, because the audio
+  // has to be in storage for anything to listen to it.
+  const [draft, setDraft]         = React.useState({ busy: false, error: '', heard: null });
   const [rawText, setRawText]     = React.useState(lyrics || '');
   const [lines, setLines]         = React.useState([]);
   const [stamped, setStamped]     = React.useState([]);
@@ -749,6 +753,51 @@ function LyricsEditor({ lyrics, onChange, audioFile, audioUrl }) {
     e.target.value = '';
   };
 
+  // Ask the database first: it is the thing that decides whether this artist may,
+  // and it answers with a sentence worth showing. Then the background function
+  // does the listening, which takes longer than a page wants to wait, so the
+  // song's own row is watched until the draft lands.
+  const writeThemForMe = async () => {
+    if (!trackId || draft.busy) return;
+    setDraft({ busy: true, error: '', heard: null });
+    try {
+      const { error: gateError } = await supabase.rpc('request_lyrics_draft', { p_track_id: trackId });
+      if (gateError) { setDraft({ busy: false, error: gateError.message, heard: null }); return; }
+
+      const { data: { session } } = await supabase.auth.getSession();
+      fetch('/.netlify/functions/transcribe-lyrics-background', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (session?.access_token || '') },
+        body: JSON.stringify({ track_id: trackId }),
+      }).catch(() => {});
+
+      // it answers 202 at once and finishes in its own time, so watch the row
+      const started = Date.now();
+      const tick = async () => {
+        if (Date.now() - started > 5 * 60 * 1000) {
+          setDraft({ busy: false, error: 'That took longer than it should have. Try again.', heard: null });
+          return;
+        }
+        const { data } = await supabase.from('tracks')
+          .select('lyrics, lyrics_status, lyrics_confidence').eq('id', trackId).maybeSingle();
+        if (data?.lyrics_status === 'done') {
+          setRawText(data.lyrics || '');
+          onChange(data.lyrics || '');
+          setDraft({ busy: false, error: '', heard: data.lyrics_confidence });
+          return;
+        }
+        if (data?.lyrics_status === 'failed') {
+          setDraft({ busy: false, error: 'The machine could not hear this one. The words are still yours to paste.', heard: null });
+          return;
+        }
+        setTimeout(tick, 4000);
+      };
+      setTimeout(tick, 4000);
+    } catch (e) {
+      setDraft({ busy: false, error: e.message || 'Something went wrong.', heard: null });
+    }
+  };
+
   if (mode === 'paste') {
     return (
       <div>
@@ -767,6 +816,13 @@ function LyricsEditor({ lyrics, onChange, audioFile, audioUrl }) {
               <Upload className="w-3 h-3" />
               <span>Import .lrc</span>
             </label>
+            {trackId && (
+              <button type="button" onClick={writeThemForMe} disabled={draft.busy}
+                className="flex items-center space-x-1 text-[10px] text-purple-400 hover:text-purple-300 transition font-medium disabled:opacity-50">
+                {draft.busy ? <Loader className="w-3 h-3 animate-spin" /> : <Zap className="w-3 h-3" />}
+                <span>{draft.busy ? 'Listening…' : 'Write them for me'}</span>
+              </button>
+            )}
             {(audioFile || audioUrl) && rawText.trim() && (
               <button type="button" onClick={enterSyncMode}
                 className="flex items-center space-x-1 text-[10px] text-purple-400 hover:text-purple-300 transition font-medium">
@@ -778,8 +834,31 @@ function LyricsEditor({ lyrics, onChange, audioFile, audioUrl }) {
         </div>
         <textarea rows={4} value={rawText}
           onChange={e => { setRawText(e.target.value); onChange(e.target.value); }}
-          placeholder={"Paste lyrics here, one line per row…\n\nOr use LRC Studio above to AI-transcribe and sync your track, then import the .lrc file."}
+          placeholder={trackId
+            ? "Paste lyrics here, one line per row…\n\nOr press Write them for me and the machine will listen to your song and put a first draft here, timed. Fix what it got wrong."
+            : "Paste lyrics here, one line per row…\n\nOnce the song is saved you can have the machine write a first draft for you."}
           className="w-full px-3 py-2.5 bg-white/[0.06] rounded-lg text-white text-sm outline-none resize-none font-mono leading-relaxed" />
+        {draft.error && (
+          <p className="text-[10px] text-amber-400 mt-1 flex items-start space-x-1">
+            <AlertCircle className="w-2.5 h-2.5 mt-0.5 shrink-0" /><span>{draft.error}</span>
+          </p>
+        )}
+        {draft.busy && (
+          <p className="text-[10px] text-white/40 mt-1">
+            Listening to your song. A few minutes on a long one, and you can carry on filling this in meanwhile.
+          </p>
+        )}
+        {/* A sung voice inside a full mix is a hard listen. When it heard badly, say
+            so plainly rather than handing over a mangled draft as finished work. */}
+        {draft.heard !== null && draft.heard < 0.6 && (
+          <p className="text-[10px] text-amber-400 mt-1 flex items-start space-x-1">
+            <AlertCircle className="w-2.5 h-2.5 mt-0.5 shrink-0" />
+            <span>Your mix is busy, so this draft needs more fixing than usual. The timings are still right.</span>
+          </p>
+        )}
+        {draft.heard !== null && draft.heard >= 0.6 && (
+          <p className="text-[10px] text-white/40 mt-1">Draft written. Read it through and fix what it got wrong.</p>
+        )}
         {rawText.includes('[0') && (
           <p className="text-[10px] text-purple-400 mt-1 flex items-center space-x-1">
             <Zap className="w-2.5 h-2.5" /><span>LRC timestamps detected, lyrics will sync to audio on every platform</span>
@@ -4087,6 +4166,7 @@ export default function TrackUploadPanel() {
                               onChange={val => setEditForm({ ...editForm, lyrics: val })}
                               audioFile={editAudioFile}
                               audioUrl={editForm.file_url || null}
+                              trackId={track.id}
                             />
                           </div>
 

@@ -43,7 +43,7 @@ export async function ensureFreshSession() {
   const { data: { session }, error } = await supabase.auth.getSession();
   
   if (error || !session) {
-    console.log('Token expiring soon, refreshing...');
+    // no session at all — nothing to refresh, and the caller decides what to do about it
     return null;
   }
 
