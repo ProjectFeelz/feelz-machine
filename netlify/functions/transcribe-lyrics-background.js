@@ -46,9 +46,13 @@ async function transcribe(audioUrl) {
 
   // smart_format off: it adds punctuation and capitals meant for speech, which
   // read oddly in a lyric. punctuate off for the same reason.
+  // language is named rather than detected. Deepgram's language detection is not
+  // offered on every model, and asking for it where it is not supported is a way
+  // to get a polite empty answer instead of an error. The music here is sung in
+  // English, so say so.
   const q = new URLSearchParams({
     model: 'nova-3',
-    detect_language: 'true',
+    language: 'en',
     punctuate: 'false',
     smart_format: 'false',
     filler_words: 'false',
@@ -67,7 +71,16 @@ async function transcribe(audioUrl) {
 
   const json = await res.json();
   const alt = json?.results?.channels?.[0]?.alternatives?.[0];
-  if (!alt) throw new Error('Nothing came back from the transcriber');
+  // what it thought it was listening to, kept for when the answer comes back empty:
+  // a transcriber that read no audio and one that read audio and heard no words are
+  // two very different problems and they look the same from here.
+  const heard = {
+    seconds: json?.metadata?.duration ?? null,
+    channels: json?.metadata?.channels ?? null,
+    models: (json?.metadata?.models || []).length,
+    transcript: typeof alt?.transcript === 'string' ? alt.transcript.length : null,
+  };
+  if (!alt) throw new Error('Nothing came back from the transcriber. ' + JSON.stringify(heard));
 
   const words = (alt.words || []).map(w => ({
     word: String(w.punctuated_word || w.word || '').trim(),
@@ -76,7 +89,7 @@ async function transcribe(audioUrl) {
     confidence: typeof w.confidence === 'number' ? w.confidence : null,
   })).filter(w => w.word && isFinite(w.start) && isFinite(w.end));
 
-  return { words, confidence: typeof alt.confidence === 'number' ? alt.confidence : null };
+  return { words, confidence: typeof alt.confidence === 'number' ? alt.confidence : null, heard };
 }
 
 // ── words into lines ────────────────────────────────────────────────────────
@@ -190,9 +203,12 @@ exports.handler = async (event) => {
       .storage.from('feelz-samples').createSignedUrl(match[1], 600);
     if (signError || !signed?.signedUrl) { await fail(trackId, 'could not sign the audio URL'); return { statusCode: 202, body: '' }; }
 
-    const { words, confidence } = await transcribe(signed.signedUrl);
+    const { words, confidence, heard } = await transcribe(signed.signedUrl);
 
-    if (!words.length) { await fail(trackId, 'no words came back'); return { statusCode: 202, body: '' }; }
+    if (!words.length) {
+      await fail(trackId, 'no words came back — ' + JSON.stringify(heard));
+      return { statusCode: 202, body: '' };
+    }
 
     const lrc = toLrc(toLines(words));
 
