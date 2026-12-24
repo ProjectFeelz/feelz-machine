@@ -1010,6 +1010,7 @@ function wireDaw3() {
   try { wireMyTemplates(); } catch (e) { console.warn('[my templates]', e); }
   try { wireThemes(); } catch (e) { console.warn('[themes]', e); }
   try { wireLockedFiles(); } catch (e) { console.warn('[locked files]', e); }
+  try { if (typeof wireTune === 'function') wireTune(); } catch (e) { console.warn('[tune]', e); }
   const css = document.createElement('style');
   css.textContent =
     '.d3-ctx{display:flex;align-items:center;gap:6px;padding:4px 10px;min-height:30px;border-top:1px solid var(--border);background:linear-gradient(180deg,var(--bg-surface),var(--bg-panel));overflow-x:auto;scrollbar-width:none;white-space:nowrap}.d3-ctx:empty{display:none}' +
