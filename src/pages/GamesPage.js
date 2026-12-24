@@ -61,10 +61,13 @@ const GAMES = [
 ];
 
 // G.I.L.L.'s own scenes, shot in the game: Koda at it, each with its word, taking turns behind the banner.
+// `pos` keeps Koda in view when a phone shows the scene as a tall card.
 const GILL_SCENES = [
-  { src: `${GILL}posters/a-drive.webp`, word: 'Drive', line: 'Take any car on the street' },
-  { src: `${GILL}posters/a-ride.webp`, word: 'Ride & farm', line: 'Horses, fields, your own farm' },
-  { src: `${GILL}posters/a-fight.webp`, word: 'Fight', line: 'Take the city back' },
+  { src: `${GILL}posters/a-drive.webp`, pos: '66% 50%', word: 'Drive', line: 'Take any car on the street' },
+  { src: `${GILL}posters/a-ride.webp`, pos: '38% 50%', word: 'Ride', line: 'Horseback across the land' },
+  { src: `${GILL}posters/a-farm.webp`, pos: '62% 50%', word: 'Farm', line: 'Grow and harvest your own' },
+  { src: `${GILL}posters/a-fight.webp`, pos: '32% 50%', word: 'Fight', line: 'Take the city back' },
+  { src: `${GILL}posters/a-fly.webp`, pos: '38% 50%', word: 'Fly', line: 'Helicopters over the city' },
 ];
 
 function useScene(n, ms = 4500) {
@@ -80,7 +83,7 @@ function useScene(n, ms = 4500) {
 
 function GillScenes({ className = '', shown }) {
   return GILL_SCENES.map((s, i) => (
-    <img key={s.src} src={s.src} alt="" loading={i < 2 ? 'eager' : 'lazy'}
+    <img key={s.src} src={s.src} alt="" loading={i < 2 ? 'eager' : 'lazy'} style={{ objectPosition: s.pos }}
       className={`${className} object-cover transition-opacity duration-[1200ms] ${i === shown ? 'opacity-100 fg-kenburns' : 'opacity-0'}`} />
   ));
 }
