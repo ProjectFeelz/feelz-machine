@@ -633,7 +633,7 @@ function LyricsEditor({ lyrics, onChange, audioFile, audioUrl, trackId }) {
   // "Write them for me": the machine listens to the song and puts a draft with
   // timings in the box. Only on a song that already exists, because the audio
   // has to be in storage for anything to listen to it.
-  const [draft, setDraft]         = React.useState({ busy: false, error: '', heard: null });
+  const [draft, setDraft]         = React.useState({ busy: false, error: '', heard: null, coverage: null, gap: null });
   const [rawText, setRawText]     = React.useState(lyrics || '');
   const [lines, setLines]         = React.useState([]);
   const [stamped, setStamped]     = React.useState([]);
@@ -759,10 +759,10 @@ function LyricsEditor({ lyrics, onChange, audioFile, audioUrl, trackId }) {
   // song's own row is watched until the draft lands.
   const writeThemForMe = async () => {
     if (!trackId || draft.busy) return;
-    setDraft({ busy: true, error: '', heard: null });
+    setDraft({ busy: true, error: '', heard: null, coverage: null, gap: null });
     try {
       const { error: gateError } = await supabase.rpc('request_lyrics_draft', { p_track_id: trackId });
-      if (gateError) { setDraft({ busy: false, error: gateError.message, heard: null }); return; }
+      if (gateError) { setDraft({ busy: false, error: gateError.message, heard: null, coverage: null, gap: null }); return; }
 
       const { data: { session } } = await supabase.auth.getSession();
       fetch('/.netlify/functions/transcribe-lyrics-background', {
@@ -775,26 +775,26 @@ function LyricsEditor({ lyrics, onChange, audioFile, audioUrl, trackId }) {
       const started = Date.now();
       const tick = async () => {
         if (Date.now() - started > 5 * 60 * 1000) {
-          setDraft({ busy: false, error: 'That took longer than it should have. Try again.', heard: null });
+          setDraft({ busy: false, error: 'That took longer than it should have. Try again.', heard: null, coverage: null, gap: null });
           return;
         }
         const { data } = await supabase.from('tracks')
-          .select('lyrics, lyrics_status, lyrics_confidence').eq('id', trackId).maybeSingle();
+          .select('lyrics, lyrics_status, lyrics_confidence, lyrics_coverage, lyrics_gap').eq('id', trackId).maybeSingle();
         if (data?.lyrics_status === 'done') {
           setRawText(data.lyrics || '');
           onChange(data.lyrics || '');
-          setDraft({ busy: false, error: '', heard: data.lyrics_confidence });
+          setDraft({ busy: false, error: '', heard: data.lyrics_confidence, coverage: data.lyrics_coverage, gap: data.lyrics_gap });
           return;
         }
         if (data?.lyrics_status === 'failed') {
-          setDraft({ busy: false, error: 'The machine could not hear this one. The words are still yours to paste.', heard: null });
+          setDraft({ busy: false, error: 'The machine could not hear this one. The words are still yours to paste.', heard: null, coverage: null, gap: null });
           return;
         }
         setTimeout(tick, 4000);
       };
       setTimeout(tick, 4000);
     } catch (e) {
-      setDraft({ busy: false, error: e.message || 'Something went wrong.', heard: null });
+      setDraft({ busy: false, error: e.message || 'Something went wrong.', heard: null, coverage: null, gap: null });
     }
   };
 
@@ -848,15 +848,25 @@ function LyricsEditor({ lyrics, onChange, audioFile, audioUrl, trackId }) {
             Listening to your song. A few minutes on a long one, and you can carry on filling this in meanwhile.
           </p>
         )}
-        {/* A sung voice inside a full mix is a hard listen. When it heard badly, say
-            so plainly rather than handing over a mangled draft as finished work. */}
-        {draft.heard !== null && draft.heard < 0.6 && (
+        {/* WHAT IS MISSING, NOT HOW SURE IT IS. This used to warn when confidence
+            was low. GAS came back at 0.98 with half the song missing, so that
+            warning would never have shown and the artist would have been handed
+            half a song and told nothing. Confidence rates what was heard; it is
+            silent about what was not. So the thing worth saying is how much of
+            the song has words in it, and whether there is a hole in the middle. */}
+        {draft.gap !== null && draft.gap >= 25 && (
           <p className="text-[10px] text-amber-400 mt-1 flex items-start space-x-1">
             <AlertCircle className="w-2.5 h-2.5 mt-0.5 shrink-0" />
-            <span>Your mix is busy, so this draft needs more fixing than usual. The timings are still right.</span>
+            <span>There is a {Math.round(draft.gap)} second stretch with no words in it. If you sing there, the music was too loud to hear through and that part is missing.</span>
           </p>
         )}
-        {draft.heard !== null && draft.heard >= 0.6 && (
+        {draft.coverage !== null && draft.coverage < 0.45 && (draft.gap === null || draft.gap < 25) && (
+          <p className="text-[10px] text-amber-400 mt-1 flex items-start space-x-1">
+            <AlertCircle className="w-2.5 h-2.5 mt-0.5 shrink-0" />
+            <span>Only about {Math.round(draft.coverage * 100)}% of this song came back with words. Read it against the track before you keep it.</span>
+          </p>
+        )}
+        {draft.coverage !== null && draft.coverage >= 0.45 && (draft.gap === null || draft.gap < 25) && (
           <p className="text-[10px] text-white/40 mt-1">Draft written. Read it through and fix what it got wrong.</p>
         )}
         {rawText.includes('[0') && (

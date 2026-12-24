@@ -137,6 +137,33 @@ function toLines(words) {
   return lines;
 }
 
+// HOW MUCH OF THE SONG ACTUALLY HAS WORDS IN IT.
+//
+// GAS came back at 0.984 confidence with half the song missing: three sections,
+// the whole second chorus among them, simply absent. Confidence cannot see that
+// — it rates what was heard, not what was not. So the song's running time is cut
+// into five second slices and we count how many hold a word, and we measure the
+// longest stretch with none. An instrumental intro, a break and an outro are
+// normal and will always keep this under 1; a hole in the middle of a verse is
+// the thing worth telling an artist about.
+const SLICE = 5;
+function coverageOf(words, seconds) {
+  if (!words.length || !(seconds > 0)) return { coverage: null, gap: null };
+  const slices = Math.max(1, Math.ceil(seconds / SLICE));
+  const hit = new Uint8Array(slices);
+  for (const w of words) {
+    const a = Math.max(0, Math.floor(w.start / SLICE)), b = Math.min(slices - 1, Math.floor(w.end / SLICE));
+    for (let i = a; i <= b; i++) hit[i] = 1;
+  }
+  let on = 0; for (const h of hit) on += h;
+  // the longest run of silence between the first word and the last, which is
+  // where a missing verse shows up (silence before the first word or after the
+  // last is an intro and an outro, not a hole)
+  let gap = 0;
+  for (let i = 1; i < words.length; i++) gap = Math.max(gap, words[i].start - words[i - 1].end);
+  return { coverage: +(on / slices).toFixed(3), gap: +gap.toFixed(1) };
+}
+
 const stamp = (t) => {
   const s = Math.max(0, t);
   const m = Math.floor(s / 60);
@@ -230,6 +257,7 @@ exports.handler = async (event) => {
     }
 
     const lrc = toLrc(toLines(words));
+    const { coverage, gap } = coverageOf(words, heard.seconds);
 
     // The draft goes in, whatever it is, with how well it was heard beside it.
     // A low number means the mix was busy, and the app says so above the editor
@@ -241,12 +269,15 @@ exports.handler = async (event) => {
       lyrics_status: 'done',
       lyrics_source: 'machine',
       lyrics_confidence: confidence,
+      lyrics_coverage: coverage,
+      lyrics_gap: gap,
+      lyrics_done_at: new Date().toISOString(),   // the month is counted from drafts that arrived
       lyrics_error: null,
     }).eq('id', trackId);
 
     if (saveError) { await fail(trackId, saveError.message); return { statusCode: 202, body: '' }; }
 
-    console.log('lyrics draft written for', trackId, words.length, 'words, confidence', confidence);
+    console.log('lyrics draft written for', trackId, words.length, 'words, confidence', confidence, 'coverage', coverage, 'biggest gap', gap);
     return { statusCode: 202, body: '' };
   } catch (e) {
     if (trackId) await fail(trackId, e.message);
