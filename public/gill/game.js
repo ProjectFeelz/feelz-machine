@@ -18079,6 +18079,103 @@ for (const [k, [w, d, wall, floor, light]] of Object.entries({ salon: [8, 8, 0xf
   INT_KIND[k] = { w, d, wall, floor, light, lay: ROOM_LAY[k], items: ROOM_LAY[k](w, d) };
 // a shop on a parade is whatever its sign says
 const UNIT_KIND = { "HAIR & BEAUTY": "salon", PHONES: "phoneshop", BUTCHERY: "butchery", HARDWARE: "hardware", TAKEAWAYS: "takeaway", CLOTHING: "boutique", PHARMACY: "pharmacy", BAKERY: "bakery", SHOES: "shoes", REPAIRS: "repairs" };
+/* ---------- the church and the library, built as they really are ----------
+   The church is tall (a 6 m ceiling under the stained glass), with a raised sanctuary at the front: two steps up,
+   the altar under its cloth, the pulpit to one side, the lectern to the other, a communion rail along the edge and
+   a big cross on the wall behind. Pews fill the nave in two blocks either side of a red carpet aisle, with columns
+   and hanging lamps down the sides. The library is rows of tall book stacks with reading tables and green lamps
+   between them, an issue desk by the door, a reading corner with armchairs, and QUIET PLEASE on the wall.
+   Rules (tweak here): the room heights in INT_KIND.church.h and INT_KIND.library.h. */
+const libBooksTex = () => { const k = "lib-books"; if (RF_TEX[k]) return RF_TEX[k];
+  const c = document.createElement("canvas"); c.width = 512; c.height = 128; const x = c.getContext("2d"), r = rng(41);
+  x.fillStyle = "#3a2616"; x.fillRect(0, 0, 512, 128); let px = 2;
+  while (px < 510) { const w = 6 + Math.floor(r() * 9), h = 80 + Math.floor(r() * 44), col = ["#7d1d2c", "#1f3a8a", "#0f5132", "#b8742a", "#22242a", "#6b2b7a", "#d9c08a", "#c0392b", "#2c6e8a", "#5c3d2e"][Math.floor(r() * 10)];
+    x.fillStyle = col; x.fillRect(px, 128 - h, w, h); x.fillStyle = "rgba(255,255,255,.35)"; x.fillRect(px + 1, 128 - h + 10, w - 2, 2); x.fillRect(px + 1, 128 - h + 16, w - 2, 1);
+    x.fillStyle = "rgba(0,0,0,.25)"; x.fillRect(px + w - 1, 128 - h, 1, h); px += w + (r() < 0.08 ? 6 : 0); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.wrapS = THREE.RepeatWrapping; return (RF_TEX[k] = t); };
+const libWood = () => rfm(0x6b4428, { roughness: 0.6 });
+function libShelfFace(g, L, H, z, flip) {   // the books on one face of a stack: five shelves of spines
+  for (let r = 0; r < 5; r++) { const y = 0.12 + r * (H - 0.2) / 5, t = libBooksTex().clone(); t.needsUpdate = true; t.repeat.set(L / 2.2, 1); t.offset.set((r * 0.37 + (flip ? 0.5 : 0)) % 1, 0);
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(L - 0.08, (H - 0.2) / 5 - 0.05), new THREE.MeshStandardMaterial({ map: t, roughness: 0.85 })); f.position.set(0, y + ((H - 0.2) / 5) / 2, z); if (flip) f.rotation.y = Math.PI; g.add(f);
+    rfBox(g, L, 0.03, 0.62, 0, y - 0.015, 0, libWood()); } }
+Object.assign(ROOM_PIECES, {
+  // a tall library stack, books on both faces
+  "cf-libstack": () => { const g = new THREE.Group(), L = 3.0, H = 2.4; for (const x of [-L / 2, L / 2]) rfBox(g, 0.05, H, 0.62, x, 0, 0, libWood()); rfBox(g, L + 0.05, 0.05, 0.64, 0, H, 0, libWood()); rfBox(g, L, H, 0.03, 0, 0, 0, rfm(0x4a2e1a));
+    libShelfFace(g, L, H, 0.31, false); libShelfFace(g, L, H, -0.31, true);
+    rfPanel(g, 0.5, 0.16, 0, H - 0.15, 0.33, rfSign(["FICTION", "HISTORY", "SCIENCE", "MUSIC", "ART", "KIDS"][Math.floor(Math.random() * 6)], "#d9c08a", "#2a1608", 256, 80, 44)); return g; },
+  // a wall of books (against a wall, books on one face)
+  "cf-libwall": () => { const g = new THREE.Group(), L = 3.0, H = 2.6; rfBox(g, L, H, 0.05, 0, 0, -0.29, rfm(0x4a2e1a)); for (const x of [-L / 2, L / 2]) rfBox(g, 0.05, H, 0.62, x, 0, 0, libWood()); rfBox(g, L + 0.05, 0.05, 0.64, 0, H, 0, libWood());
+    libShelfFace(g, L, H, 0.2, false); return g; },
+  // a reading table: four chairs, two green banker's lamps, a few open books
+  "cf-readtable": () => { const g = new THREE.Group(), wood = rfm(0x8a5a32, { roughness: 0.5 });
+    rfBox(g, 2.4, 0.06, 1.1, 0, 0.74, 0, wood); for (const [x, z] of [[-1.1, -0.45], [1.1, -0.45], [-1.1, 0.45], [1.1, 0.45]]) rfBox(g, 0.07, 0.74, 0.07, x, 0, z, wood);
+    for (const x of [-0.6, 0.6]) { rfChair(g, x, -0.85, 0, 0x5a3a22); rfChair(g, x, 0.85, Math.PI, 0x5a3a22);
+      const lamp = new THREE.Group(); rfCyl(lamp, 0.07, 0.08, 0.02, 0, 0, 0, rfm(0xc9a24a, { metalness: 0.8, roughness: 0.3 })); rfCyl(lamp, 0.01, 0.01, 0.3, 0, 0.02, 0, rfm(0xc9a24a, { metalness: 0.8 }));
+      const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 0.32, 12, 1, false, 0, Math.PI), rfm(0x1f6f3a, { emissive: 0x0a3a1a, roughness: 0.3 })); shade.rotation.z = Math.PI / 2; shade.rotation.y = Math.PI / 2; shade.position.y = 0.34; lamp.add(shade);
+      rfBox(lamp, 0.26, 0.01, 0.1, 0, 0.27, 0, rfGlow(0xfff2c8)); lamp.position.set(x, 0.77, 0); g.add(lamp);
+      const book = rfBox(g, 0.3, 0.03, 0.22, x + 0.3, 0.77, 0.25, rfm(0xf6f1e6)); book.rotation.y = 0.3; }
+    return g; },
+  "cf-libdesk": () => { const g = new THREE.Group(), wood = rfm(0x6b4428, { roughness: 0.5 });
+    rfBox(g, 2.6, 1.05, 0.7, 0, 0, 0, wood); rfBox(g, 2.66, 0.05, 0.76, 0, 1.05, 0, rfm(0x2a1a10)); rfPanel(g, 1.4, 0.3, 0, 0.6, 0.36, rfSign("ISSUE DESK", "#2a1a10", "#d9c08a", 512, 110, 60));
+    rfBox(g, 0.45, 0.3, 0.05, 0.6, 1.1, -0.1, rfm(0x22242a)); rfBox(g, 0.4, 0.25, 0.01, 0.6, 1.12, -0.07, rfm(0x3a6aa8, { emissive: 0x1a3a6a }));
+    for (let i = 0; i < 5; i++) rfBox(g, 0.22, 0.05, 0.3, -0.8 + (i % 2) * 0.03, 1.1 + i * 0.05, 0, rfm([0x7d1d2c, 0x1f3a8a, 0x0f5132, 0xb8742a, 0x22242a][i])); return g; },
+  "cf-quiet": () => { const g = new THREE.Group(); rfBox(g, 0.02, 0.02, 0.02, 0, 0, 0, new THREE.MeshBasicMaterial({ visible: false }));   /* keeps it up off the floor */ rfPanel(g, 1.8, 0.45, 0, 2.3, 0.02, rfSign("QUIET PLEASE", "#1f3a2a", "#e8f2e8", 512, 128, 64)); return g; },
+  // ---- the church ----
+  // the sanctuary: a raised floor two steps up, the altar, pulpit and lectern on it, the communion rail along its edge
+  "cf-sanctuary": () => { const g = new THREE.Group(), W = 9, Dp = 4.2, rise = 0.36, stone = rfm(0xe8dcc8, { roughness: 0.7 }), carpet = rfm(0x7a1f2b, { roughness: 1 }), wood = rfm(0x5a3a22, { roughness: 0.5 });
+    rfBox(g, W, rise, Dp, 0, 0, 0, stone); rfBox(g, W - 0.6, 0.01, Dp - 0.6, 0, rise, -0.1, carpet);
+    rfBox(g, W, rise / 2, 0.4, 0, 0, Dp / 2 + 0.2, stone); rfBox(g, 2.0, 0.01, 0.42, 0, rise / 2, Dp / 2 + 0.2, carpet);
+    // the altar, cloth and candles
+    const at = new THREE.Group(); rfBox(at, 2.8, 1.0, 1.0, 0, 0, 0, wood); rfBox(at, 2.9, 0.04, 1.06, 0, 1.0, 0, rfm(0xf6f1e6)); rfBox(at, 0.6, 0.9, 1.08, 0, 0.12, 0, rfm(0xc9a24a, { roughness: 0.6 }));
+    for (const x of [-1.0, 1.0]) { rfCyl(at, 0.06, 0.08, 0.06, x, 1.04, 0, rfm(0xc9a24a, { metalness: 0.8 })); rfCyl(at, 0.035, 0.035, 0.42, x, 1.1, 0, rfm(0xfff8e8, { emissive: 0xffe2a0, emissiveIntensity: 0.3 }));
+      const f = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), rfGlow(0xffc04a)); f.scale.y = 1.6; f.position.set(x, 1.56, 0); at.add(f); }
+    rfBox(at, 0.3, 0.06, 0.22, 0.3, 1.04, 0, rfm(0x2a1a10)); at.position.set(0, rise, -0.9); g.add(at);
+    // the pulpit (left) and the lectern (right)
+    const pu = new THREE.Group(); rfCyl(pu, 0.55, 0.6, 1.25, 0, 0, 0, wood, 8); const top = rfBox(pu, 0.8, 0.05, 0.55, 0, 1.25, 0.12, wood); top.rotation.x = 0.35; rfCyl(pu, 0.56, 0.56, 0.08, 0, 1.0, 0, rfm(0xc9a24a, { metalness: 0.6 }), 8);
+    pu.position.set(-3.2, rise, 0.6); g.add(pu);
+    const le = new THREE.Group(); rfCyl(le, 0.05, 0.05, 1.1, 0, 0, 0, rfm(0xc9a24a, { metalness: 0.8, roughness: 0.3 })); const bk = rfBox(le, 0.5, 0.04, 0.4, 0, 1.1, 0, rfm(0xc9a24a, { metalness: 0.8 })); bk.rotation.x = 0.4; rfBox(le, 0.42, 0.06, 0.32, 0, 1.15, 0.02, rfm(0xf6f1e6)).rotation.x = 0.4;
+    rfCyl(le, 0.25, 0.3, 0.05, 0, 0, 0, rfm(0xc9a24a, { metalness: 0.8 })); le.position.set(3.2, rise, 0.6); g.add(le);
+    // the communion rail along the front, open in the middle
+    for (const s of [-1, 1]) { rfBox(g, 3.4, 0.08, 0.12, s * 2.4, rise + 0.75, Dp / 2 - 0.15, wood); for (let i = 0; i < 9; i++) rfCyl(g, 0.03, 0.03, 0.75, s * (0.9 + i * 0.38), rise, Dp / 2 - 0.15, wood, 8); rfBox(g, 3.4, 0.12, 0.35, s * 2.4, 0.0, Dp / 2 + 0.05, carpet); }
+    // flowers either side
+    for (const x of [-1.9, 1.9]) { rfCyl(g, 0.18, 0.13, 0.5, x, rise, -0.9, rfm(0xf2f2f0)); for (let i = 0; i < 7; i++) { const b = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), rfm([0xffffff, 0xf2b544, 0xe84393][i % 3])); b.position.set(x + Math.cos(i) * 0.15, rise + 0.62 + (i % 3) * 0.08, -0.9 + Math.sin(i) * 0.15); g.add(b); } }
+    return g; },
+  "cf-bigcross": () => { const g = new THREE.Group(), m = rfm(0xc89a4a, { metalness: 0.6, roughness: 0.35 }); rfBox(g, 0.02, 0.02, 0.02, 0, 0, 0, new THREE.MeshBasicMaterial({ visible: false }));   /* keeps it up off the floor */ rfBox(g, 0.28, 3.6, 0.12, 0, 1.3, 0, m); rfBox(g, 1.9, 0.28, 0.12, 0, 3.8, 0, m);
+    const halo = new THREE.Mesh(new THREE.RingGeometry(0.75, 0.82, 40), rfGlow(0xffe2a0)); halo.position.set(0, 3.92, -0.04); g.add(halo); return g; },
+  "cf-pew": () => { const g = new THREE.Group(), m = rfm(0x6b4428, { roughness: 0.55 }), L = 4.2;
+    rfBox(g, L, 0.07, 0.48, 0, 0.44, 0, m); const back = rfBox(g, L, 0.62, 0.06, 0, 0.5, -0.24, m); back.rotation.x = 0.1; rfBox(g, L, 0.06, 0.14, 0, 1.08, -0.27, rfm(0x7b5233));
+    for (const x of [-L / 2 + 0.04, L / 2 - 0.04]) { rfBox(g, 0.08, 1.05, 0.66, x, 0, -0.02, m); const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.08, 16, 1, false, 0, Math.PI), m); cap.rotation.z = Math.PI / 2; cap.position.set(x, 1.05, -0.02); g.add(cap); }
+    rfBox(g, L - 0.2, 0.1, 0.18, 0, 0.12, -0.5, rfm(0x7a1f2b, { roughness: 1 }));   // the kneeler of the pew in front
+    rfBox(g, L - 0.4, 0.04, 0.12, 0, 0.82, -0.32, rfm(0x5a3a22)); return g; },   // the hymn book shelf
+  "cf-aisle": () => { const g = new THREE.Group(); rfBox(g, 1.6, 0.015, 1, 0, 0, 0, rfm(0x8a1f2b, { roughness: 1 })); rfBox(g, 1.3, 0.017, 1, 0, 0, 0, rfm(0xa82a38, { roughness: 1 })); return g; },
+  "cf-column": () => { const g = new THREE.Group(), st = rfm(0xefe6d6, { roughness: 0.6 }); rfBox(g, 0.7, 0.3, 0.7, 0, 0, 0, st); rfCyl(g, 0.26, 0.28, 5.2, 0, 0.3, 0, st, 16); rfBox(g, 0.7, 0.3, 0.7, 0, 5.5, 0, st); return g; },
+  "cf-hanglamp": () => { const g = new THREE.Group(); rfBox(g, 0.02, 0.02, 0.02, 0, 0, 0, new THREE.MeshBasicMaterial({ visible: false }));   /* keeps it up off the floor */ rfCyl(g, 0.01, 0.01, 2.2, 0, 4.0, 0, rfm(0x22242a)); const ring = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.03, 8, 24), rfm(0xc9a24a, { metalness: 0.8, roughness: 0.3 })); ring.rotation.x = Math.PI / 2; ring.position.y = 4.0; g.add(ring);
+    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2, b = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), rfGlow(0xfff0c8)); b.position.set(Math.cos(a) * 0.45, 4.08, Math.sin(a) * 0.45); g.add(b); } return g; },
+  "cf-hymnboard": () => { const g = new THREE.Group(); rfBox(g, 0.02, 0.02, 0.02, 0, 0, 0, new THREE.MeshBasicMaterial({ visible: false }));   /* keeps it up off the floor */ rfBox(g, 0.8, 1.2, 0.06, 0, 1.4, 0, rfm(0x5a3a22)); for (let i = 0; i < 4; i++) rfPanel(g, 0.6, 0.18, 0, 2.3 - i * 0.26, 0.04, rfSign(String([23, 145, 302, 88][i]), "#1a1a1a", "#fff", 128, 40, 32)); return g; },
+});
+// the church: the sanctuary at the front, pews in two blocks down the nave with the aisle between, columns down the sides
+ROOM_LAY.church = (W, D) => {
+  const out = [rL("cf-sanctuary", 0, -D / 2 + 2.3, 0, 0.5), rL("cf-bigcross", 0, -D / 2 + 0.12, 0, 0.2), rL("cf-hymnboard", W / 2 - 0.1, -D / 2 + 4.8, -RHALF, 0.2)];
+  const z0 = -D / 2 + 5.4, z1 = D / 2 - 1.6, half = Math.min(2.4, (W - 2.4) / 4);
+  for (let z = z0; z <= z1; z += 1.15) for (const s of [-1, 1]) out.push(rL("cf-pew", s * (half + 0.95), z, RPI, 1.05));
+  for (let z = -D / 2 + 4.6; z < D / 2 - 0.4; z += 1) out.push(rL("cf-aisle", 0, z, 0, 0.02));
+  for (let z = -D / 2 + 5.0; z < D / 2 - 1.0; z += 3.2) for (const s of [-1, 1]) out.push(rL("cf-column", s * (W / 2 - 0.5), z, 0, 5.8), rL("cf-hanglamp", s * (W / 4), z + 1.6, 0, 0.01));
+  out.push(rL("int-plant", -W / 2 + 0.6, -D / 2 + 0.6, 0, 1.4), rL("int-plant", W / 2 - 0.6, -D / 2 + 0.6, 0, 1.4));
+  return out; };
+// the library: stacks in rows on one side, reading tables down the other, books round the walls, the desk by the door
+ROOM_LAY.library = (W, D) => {
+  const out = [rL("cf-libdesk", W / 2 - 2.0, D / 2 - 1.6, RPI, 1.1), rL("cf-quiet", 0, -D / 2 + 0.05, 0, 0.01)];
+  for (let x = -W / 2 + 1.7; x <= W / 2 - 1.7; x += 3.2) out.push(rL("cf-libwall", x, -D / 2 + 0.35, 0, 2.6));
+  for (let z = -D / 2 + 2.4; z <= D / 2 - 3.6; z += 3.2) { out.push(rL("cf-libwall", -W / 2 + 0.35, z, RHALF, 2.6)); out.push(rL("cf-libwall", W / 2 - 0.35, z, -RHALF, 2.6)); }
+  const sx0 = -W / 2 + 2.4, sx1 = -0.6;
+  for (let z = -D / 2 + 2.8; z <= D / 2 - 3.2; z += 2.0) for (let x = sx0 + 1.5; x <= -0.5; x += 3.3) out.push(rL("cf-libstack", x, z, 0, 2.4));
+  for (let z = -D / 2 + 2.8; z <= D / 2 - 3.0; z += 2.6) out.push(rL("cf-readtable", W / 4 + 0.4, z, 0, 0.8));
+  out.push(rL("couchset", -W / 2 + 2.2, D / 2 - 1.6, RPI, 0.9), rL("int-rug", -W / 2 + 2.2, D / 2 - 2.2, 0, 0.05), rL("int-plant", -W / 2 + 0.6, D / 2 - 0.6, 0, 1.4), rL("int-plant", W / 2 - 0.6, -D / 2 + 1.6, 0, 1.4));
+  return out; };
+for (const k of ["church", "library"]) if (INT_KIND[k]) { INT_KIND[k].lay = ROOM_LAY[k]; INT_KIND[k].items = ROOM_LAY[k](INT_KIND[k].w, INT_KIND[k].d); }
+if (INT_KIND.church) INT_KIND.church.h = 6.2;
+if (INT_KIND.library) INT_KIND.library.h = 4.0;
+
 /* ---------- the shops, dressed properly ----------
    Every shop is made in code, so every shop can look like the real thing: the clothing store has shirts and
    jackets on hangers, dressed mannequins, folded stacks, caps and a curtained fitting room; the shoe shop has
@@ -18831,7 +18928,7 @@ function buildRoom(h) {
   // inside, the walls are the colour the building is painted outside (lighter, as plaster indoors is)
   try { const paint = PAINTABLE.has(h.type) && typeof housePaintFor === "function" ? housePaintFor(h.type, h.x, h.z) : null;
     const col = paint && (paint.wall || paint.color || paint); if (col && typeof col === "string" && /^#|^rgb/.test(col)) K.wall = new THREE.Color(col).lerp(new THREE.Color(0xffffff), 0.35).getHex(); } catch (e) { }
-  const H = 3.3, cx = h.x, cz = h.z, y0 = INT_Y;
+  const H = K0.h || 3.3, cx = h.x, cz = h.z, y0 = INT_Y;   // most rooms 3.3 m; a church and a library stand taller
   const g = new THREE.Group(), room = { h, g, blocks: [], items: [], K, W, D, cx, cz, y0, lights: [] };
   // walls and ceiling face inward only: from inside they're solid; from the camera above, you look in over them
   const wallMat = new THREE.MeshStandardMaterial({ color: K.wall, roughness: 0.92, side: THREE.BackSide });
@@ -18840,7 +18937,7 @@ function buildRoom(h) {
   floor.rotation.x = -Math.PI / 2; floor.position.set(cx, y0 + 0.01, cz); floor.receiveShadow = true; g.add(floor);
   // windows: bright panes of daylight on the side walls (the sky beyond), no glass to look through
   const pane = new THREE.MeshBasicMaterial({ map: roomWindowTex(typeof DAY !== "undefined" && DAY.light != null && DAY.light < 0.35), toneMapped: false });
-  if (K.stained) for (const sd of [-1, 1]) for (const k of [-0.32, -0.08, 0.16, 0.38]) { const w = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 2.0), new THREE.MeshBasicMaterial({ map: stainedTex(Math.round((k + 1) * 10) + sd), toneMapped: false })); w.position.set(cx + sd * (W / 2 - 0.02), y0 + 1.95, cz + k * D); w.rotation.y = -sd * Math.PI / 2; g.add(w); }
+  if (K.stained) for (const sd of [-1, 1]) for (const k of [-0.32, -0.08, 0.16, 0.38]) { const tall = H > 4.5, w = new THREE.Mesh(new THREE.PlaneGeometry(tall ? 1.4 : 1.1, tall ? 3.4 : 2.0), new THREE.MeshBasicMaterial({ map: stainedTex(Math.round((k + 1) * 10) + sd), toneMapped: false })); w.position.set(cx + sd * (W / 2 - 0.02), y0 + (tall ? 3.3 : 1.95), cz + k * D); w.rotation.y = -sd * Math.PI / 2; g.add(w); }
   else if (!K.noWindows) for (const sd of [-1, 1]) for (const k of [-1, 1]) { const w = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.1), pane); w.position.set(cx + sd * (W / 2 - 0.02), y0 + 1.8, cz + k * D * 0.22); w.rotation.y = -sd * Math.PI / 2; g.add(w); }
   // light: a warm lamp in the ceiling and a soft fill, so the room reads at any hour
   // (the same two lights serve every room, moved in and turned up, so going in never makes the game rebuild its shaders)
@@ -19664,6 +19761,27 @@ async function addKeeper(room) {
   if (!a || !INSIDE.in || INSIDE.in.room !== room) return;
   a.pos.set(room.cx, INT_Y, room.cz - (kind === "tavern" ? 4.0 : 3.5)); a.face(0, 1); a.play("idle"); room.g.add(a.root); room.keeper = a;
 }
+/* Someone works the counter in every shop, café, tavern, clinic, library and office front desk, standing behind
+   their own counter (wherever the room's layout put it), facing the customers. They
+   used to stand at one fixed spot in the middle of the room, facing the same way whatever the counter did, and
+   the parade shops had nobody. Rules (tweak here): KEEPER_AT, which fitting a worker stands at, best first. */
+const KEEPER_AT = /cf-libdesk|cf-till|shopcounter|cf-counter|barcounter|cafecounter|tuckcounter|dispensary|frontdesk|nursestation|marshalbooth|ticketwindow|meatcase|cakecase|cf-grill/;
+const KEEPER_LOOK = { clinic: "p_nurse", hospital: "p_nurse", safety: "p_guard", taxirank: "p_rankmarshal", train: "p_marshal" };
+addKeeper = async function (room) {
+  const kind = room.h._kind || INT_OF[room.h.type]; if (HOME_TYPES.has(room.h.type) || kind === "church" || kind === "school") return;
+  // the counter's place: its collision box is made once the piece is in, so wait for it
+  let pick = null; for (let i = 0; i < 40 && !pick; i++) { pick = room.items.filter(e => e.blk && KEEPER_AT.test(e.it[0])).sort((a, b) => KEEPER_RANK(a) - KEEPER_RANK(b))[0]; if (!pick) await new Promise(r => setTimeout(r, 120)); if (!INSIDE.in || INSIDE.in.room !== room) return; }
+  if (!pick) return;
+  const look = KEEPER_LOOK[kind] && TOWNSFOLK.includes(KEEPER_LOOK[kind]) ? KEEPER_LOOK[kind] : (() => { const staff = TOWNSFOLK.filter(n => !/musician|crew/.test(n)); return staff[Math.floor(Math.abs(Math.sin(room.h.x * 7.1 + room.h.z)) * staff.length)]; })();
+  const a = await makeActor("townsfolk/" + look + ".glb", 1.65).catch(() => null);
+  if (!a || !INSIDE.in || INSIDE.in.room !== room) return;
+  const b = pick.blk, cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2, r = +pick.it[3] || 0, fx = Math.sin(r), fz = Math.cos(r);
+  // every fitting is made facing its customers, so the worker stands on its other side, looking the way it faces
+  const depth = Math.abs(fx) > 0.5 ? (b.maxX - b.minX) : (b.maxZ - b.minZ), off = depth / 2 + 0.5;
+  const behind = [cx - fx * off, cz - fz * off], at = { x: Math.min(room.cx + room.W / 2 - 0.4, Math.max(room.cx - room.W / 2 + 0.4, behind[0])), z: Math.min(room.cz + room.D / 2 - 0.4, Math.max(room.cz - room.D / 2 + 0.4, behind[1])) };
+  a.pos.set(at.x, INT_Y, at.z); a.face(Math.atan2(cx - at.x, cz - at.z), 1); a.play("idle"); room.g.add(a.root); room.keeper = a;
+};
+const KEEPER_RANK = e => { const n = e.it[0]; return /cf-libdesk|cf-till|shopcounter|cf-counter|barcounter|cafecounter|tuckcounter|frontdesk|dispensary|nursestation/.test(n) ? 0 : 1; };
 
 /* ---------- crops on the farms ---------- */
 // The farm blocks are planted in rows: tall maize, low cabbages and bright sunflowers, a kind to each field,
@@ -25115,12 +25233,24 @@ farmLivery = function (c, word) {
   g.fillStyle = acc; g.beginPath(); g.arc(120, 160, 70, 0, 7); g.fill(); g.fillStyle = bg; g.font = "900 " + (mono.length > 1 ? 64 : 86) + "px Inter, Arial, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(mono, 120, 165);
   const title = ((O ? O.name : "FEELZ") + " " + w).toUpperCase(); let fs = 78; g.font = `900 ${fs}px Inter, Arial, sans-serif`; while (g.measureText(title).width > 780 && fs > 30) { fs -= 2; g.font = `900 ${fs}px Inter, Arial, sans-serif`; }
   g.fillStyle = ink; g.textAlign = "left"; g.fillText(title, 215, 132); g.fillStyle = acc; g.font = "800 46px Inter, Arial, sans-serif"; g.fillText(town.toUpperCase(), 218, 200);
-  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  // only the band itself goes on the car (the canvas had empty rows above and below it, which made it sit high)
+  const band = document.createElement("canvas"); band.width = 1024; band.height = 190; band.getContext("2d").drawImage(cv, 0, 66, 1024, 190, 0, 0, 1024, 190);
+  const tex = new THREE.CanvasTexture(band); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
   const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.1, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -4 });
-  c.g.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert(), bx = carLocalBox(c);
-  const L = (bx.max.z - bx.min.z) * 0.62, H = L * 320 / 1024, y = bx.min.y + (bx.max.y - bx.min.y) * 0.42, zc = (bx.max.z + bx.min.z) / 2 - 0.15;
-  c.liveryMeshes = []; for (const s of [-1, 1]) { const p = carDecal(c, bx, L, H, y, zc, s, mat); c.body.add(p); c.liveryMeshes.push(p); }
+  c.g.updateMatrixWorld(true); const bx = carLocalBox(c), len = bx.max.z - bx.min.z, hgt = bx.max.y - bx.min.y;
+  // where it goes on each vehicle: on the body panel below the windows (the bakkie on its load bed, the truck on its
+  // box), as long as that panel is, and never taller than the panel. Rules (tweak here): STICKER_AT, per vehicle:
+  // y the middle of the sticker as a share of the height, len its length as a share of the vehicle's, z its middle
+  // along the vehicle (+ toward the front), h its tallest as a share of the height.
+  const at = STICKER_AT[c.kind.m] || STICKER_AT.default;
+  let L = len * at.len, H = L * 190 / 1024; if (H > hgt * at.h) { H = hgt * at.h; L = H * 1024 / 190; }
+  const y = bx.min.y + hgt * at.y, zc = (bx.max.z + bx.min.z) / 2 + len * at.z;
+  c.liveryMeshes = []; for (const s of [-1, 1]) { const p = carDecal(c, bx, L, H, y, zc, s, mat, true); c.body.add(p); c.liveryMeshes.push(p); }
 };
+const STICKER_AT = {
+  "v-kombi": { y: 0.34, len: 0.56, z: -0.02, h: 0.16 }, "v-quantum": { y: 0.36, len: 0.56, z: -0.04, h: 0.15 },
+  "v-bakkie": { y: 0.44, len: 0.36, z: -0.2, h: 0.13 }, "v-truck": { y: 0.6, len: 0.58, z: -0.12, h: 0.2 },
+  "v-bus": { y: 0.3, len: 0.5, z: -0.22, h: 0.13 }, default: { y: 0.36, len: 0.5, z: 0, h: 0.15 } };
 // your own taxi (and bakkie, truck, bus) carries your name too, once you've registered
 { const _st = storeTick; storeTick = function () { _st(); if (!ORG.loaded) orgLoad();
     const d = typeof GILL_CARS !== "undefined" && GILL_CARS.driving; if (d && ORG.me && ORG.WORDS[d.kind.m] && d.kind.m !== "v-kombi") { d.own = true; farmLivery(d); }
@@ -25931,7 +26061,7 @@ function raceTick() {
 // the car's size in its own frame (a box taken in the world round a car parked at an angle is bigger than the car)
 function carLocalBox(c) { c.body.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert(), M = new THREE.Matrix4(), box = new THREE.Box3();
   c.body.children[0].traverse(o => { if (!o.isMesh || o.userData.decal) return; if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); box.union(o.geometry.boundingBox.clone().applyMatrix4(M.multiplyMatrices(inv, o.matrixWorld))); }); return box; }
-function carDecal(c, bx, L, H, y, zc, s, mat) {
+function carDecal(c, bx, L, H, y, zc, s, mat, fixed) {
   const DECAL = { NU: 32, NV: 10, gap: 0.012, out: 0.06, band: [0.22, 0.62], cell: 0.05 };
   const half = Math.max(Math.abs(bx.max.x), Math.abs(bx.min.x)), CS = DECAL.cell;
   const z0 = bx.min.z, y0 = bx.min.y, NZ = Math.ceil((bx.max.z - z0) / CS) + 1, NY = Math.ceil((bx.max.y - y0) / CS) + 1, grid = new Float32Array(NZ * NY).fill(NaN);
@@ -25955,7 +26085,7 @@ function carDecal(c, bx, L, H, y, zc, s, mat) {
   });
   const depth = (ly, lz) => { const i = Math.round((lz - z0) / CS), j = Math.round((ly - y0) / CS); if (i < 0 || j < 0 || i >= NZ || j >= NY) return null; const v = grid[j * NZ + i]; return Number.isNaN(v) ? null : v; };
   const Hc = bx.max.y - bx.min.y; let bestY = y, bestN = -1;
-  for (let f = DECAL.band[0]; f <= DECAL.band[1] + 1e-6; f += 0.02) { const yy = bx.min.y + Hc * f; if (yy - H / 2 < bx.min.y + Hc * 0.12) continue; const ds = [];
+  if (!fixed) for (let f = DECAL.band[0]; f <= DECAL.band[1] + 1e-6; f += 0.02) { const yy = bx.min.y + Hc * f; if (yy - H / 2 < bx.min.y + Hc * 0.12) continue; const ds = [];
     for (let j = 0; j <= 5; j++) for (let i = 0; i <= 16; i++) { const d = depth(yy - H / 2 + (j / 5) * H, zc - L / 2 + (i / 16) * L); if (d != null) ds.push(d * s); }
     ds.sort((a, b) => a - b); const bm = ds.length ? ds[Math.floor(ds.length / 2)] : 0; const n = ds.filter(d => Math.abs(d - bm) < 0.05).length;   // points on one smooth panel, not seats seen through a window
     if (n > bestN || (n === bestN && Math.abs(yy - y) < Math.abs(bestY - y))) { bestN = n; bestY = yy; } }
@@ -26027,7 +26157,7 @@ try { if (new URLSearchParams(location.search).get("dev") === "1") window.GILL_D
 { const _uc = updateCamera; updateCamera = function (dt, snap) { const r = _uc.apply(this, arguments);
     try { const I = typeof INSIDE !== "undefined" && INSIDE.in && INSIDE.in.room; if (I && koda && !window.GILL_NOCAM) {
       const m = 0.35, x0 = I.cx - I.W / 2 + m, x1 = I.cx + I.W / 2 - m, z0 = I.cz - I.D / 2 + m, z1 = I.cz + I.D / 2 - m, p = camera.position;
-      const nx = Math.min(x1, Math.max(x0, p.x)), nz = Math.min(z1, Math.max(z0, p.z)), ny = Math.min(I.y0 + 3.05, Math.max(I.y0 + 0.6, p.y));
+      const nx = Math.min(x1, Math.max(x0, p.x)), nz = Math.min(z1, Math.max(z0, p.z)), ny = Math.min(I.y0 + ((I.K && I.K.h) || 3.3) - 0.25, Math.max(I.y0 + 0.6, p.y));
       // eased, so walking between aisles or along a wall the picture glides instead of jumping from frame to frame
       const S = INSIDE.camS && INSIDE.camS.room === I && !snap ? INSIDE.camS : (INSIDE.camS = { room: I, x: nx, y: ny, z: nz }), k = Math.min(1, (dt || 0.016) * 6);
       S.x += (nx - S.x) * k; S.y += (ny - S.y) * k; S.z += (nz - S.z) * k;
