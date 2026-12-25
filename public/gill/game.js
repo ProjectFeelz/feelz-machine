@@ -24754,7 +24754,10 @@ function wardEnter(s) {
   if (s && s.h && s.h.made && INT_OF[s.h.type] && typeof beamIn === "function") beamIn(s.h, "front"); else wardShow(true);
 }
 { const _bi = beamIn; beamIn = function () { const r = _bi.apply(this, arguments);
-    try { if (INSIDE.in && INSIDE.in.unit === WARD_UNIT) pushMsg("note", "Koda's Threads. Walk up to a rail, the mirror or the fitting room and press ACTION to pick your colours.", 6); } catch (e) { }
+    try { if (INSIDE.in && INSIDE.in.unit === WARD_UNIT) {
+      // you come in just inside the door, past the two mannequins, looking into the store
+      const R = INSIDE.in.room; koda.pos.set(R.cx, INT_Y, R.cz + R.D / 2 - 2.1); lastSafe.copy(koda.pos); koda.face(Math.PI, 1); cam.heading = koda.yaw; updateCamera(0, true);
+      pushMsg("note", "Koda's Threads. Walk up to a rail, the mirror or the fitting room and press ACTION to pick your colours.", 6); } } catch (e) { }
     return r; }; }
 // the store's name on the back wall, over the mirror
 { const _br = buildRoom; buildRoom = function (h) { const room = _br.apply(this, arguments);
