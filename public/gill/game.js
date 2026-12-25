@@ -1287,7 +1287,23 @@ function chRank(r, F, HT) {   // a taxi rank: a long open canopy on steel posts,
   const steel = chStd(0xf2c230, 0.5, 0.4);
   for (let x = -W / 2 + 0.5; x <= W / 2 - 0.4; x += 4) for (const z of [-D / 2 + 0.5, D / 2 - 0.5]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, H, 8), steel); p.position.set(x, H / 2, z); g.add(p); }
   for (let x = -W / 2 + 2; x < W / 2 - 2; x += 4) { const b = chBox(2.4, 0.08, 0.45, chStd(0x6b4428, 0.7)); b.position.set(x, 0.45, -D / 2 + 1); g.add(b); const l = chBox(2.4, 0.4, 0.06, chStd(0x3a3d42, 0.5)); l.position.set(x, 0.22, -D / 2 + 1); g.add(l); }
-  const booth = chBox(2.4, 2.6, 2, chWallMat({ walls: "plaster", paint: 0x45a36a })); booth.position.set(W / 2 - 2, 1.3, -D / 2 + 1.5); g.add(booth);
+  // the ticket booth: a little office with a sliding window and a counter on the waiting side, TICKETS over it,
+  // a door at the side and a roof that overhangs, so it reads as a booth and not a block
+  { const bx = W / 2 - 2, bz = -D / 2 + 1.5, fz = bz + 1.0, booth = chBox(2.4, 2.6, 2, chWallMat({ walls: "plaster", paint: 0x2f7a4a })); booth.position.set(bx, 1.3, bz); g.add(booth);
+    const trim = chStd(0xf2efe6, 0.5), glass = chStd(0x1c2a33, 0.15, 0.3);
+    const win = chBox(1.5, 0.95, 0.04, glass); win.position.set(bx, 1.55, fz + 0.02); g.add(win);
+    for (const [w, h, x, y] of [[1.62, 0.07, 0, 2.06], [1.62, 0.07, 0, 1.04], [0.07, 1.0, -0.78, 1.55], [0.07, 1.0, 0.78, 1.55], [0.05, 0.95, 0.1, 1.55]]) { const f = chBox(w, h, 0.06, trim); f.position.set(bx + x, y, fz + 0.03); g.add(f); }
+    const ledge = chBox(1.8, 0.06, 0.34, chStd(0x6b4428, 0.6)); ledge.position.set(bx, 1.0, fz + 0.17); g.add(ledge);
+    const slot = chBox(0.4, 0.12, 0.02, chStd(0x111111, 0.5)); slot.position.set(bx, 1.1, fz + 0.045); g.add(slot);
+    chSign(g, "TICKETS", 1.7, 0.36, bx, 2.36, fz + 0.04, "#111111", "#f2c230");
+    const door = chBox(0.04, 2.0, 0.85, chStd(0x3a3d42, 0.5, 0.3)); door.position.set(bx - 1.22, 1.0, bz - 0.3); g.add(door);
+    const knob = chBox(0.04, 0.05, 0.12, chStd(0xd9dde3, 0.3, 0.8)); knob.position.set(bx - 1.25, 1.0, bz + 0.02); g.add(knob);
+    const cap = chBox(2.7, 0.12, 2.3, chStd(0x3a3d42, 0.6, 0.3)); cap.position.set(bx, 2.66, bz + 0.1); g.add(cap);
+    // the back faces the street: the routes board, so from the road it says where the taxis go
+    chSign(g, "ROUTES", 1.9, 0.34, bx, 2.2, bz - 1.04, "#f2c230", "#111111", Math.PI);
+    chSign(g, "BREE  ·  BARA  ·  NOORD", 2.1, 0.3, bx, 1.75, bz - 1.04, "#111111", "#ffffff", Math.PI);
+    chSign(g, "SOWETO  ·  TEMBISA", 2.1, 0.3, bx, 1.38, bz - 1.04, "#111111", "#ffffff", Math.PI);
+    const sw = chBox(0.04, 0.6, 0.9, glass); sw.position.set(bx + 1.22, 1.6, bz); g.add(sw); }
   chSign(g, "TAXI RANK", 4, 0.7, 0, H + 0.6, D / 2 - 0.3, "#f2c230", "#111111");
   chGround(g, F, F * 0.7, 0, 0.02);
   return g;
@@ -18649,12 +18665,15 @@ function doorKit(style = "panel", o = {}) {
     const W = o.w || 0.9, H = o.h || 2.1, col = o.color ?? woods[seed % woods.length];
     g.add(dkArchitrave(W, H + 0.42, o.trim ?? 0xf3efe6));
     // a fanlight over the door: glass in a slim frame, with two glazing bars
-    const fan = new THREE.Mesh(new THREE.PlaneGeometry(W, 0.36), dkGlassMat()); fan.position.set(0, H + 0.23, -0.02); g.add(fan);
+    // Shut, the door sits flush on the wall's face: most walls aren't cut out behind it, so a leaf set back into the
+    // opening vanished inside the bricks and left an empty frame.
+    const fz = open ? 0 : 0.03;
+    const fan = new THREE.Mesh(new THREE.PlaneGeometry(W, 0.36), open ? dkGlassMat() : dkStd(0x1c2a33, 0.15, 0.3)); fan.position.set(0, H + 0.23, open ? -0.02 : 0.012); g.add(fan);
     const fr = dkStd(o.trim ?? 0xf3efe6, 0.5);
-    const tr = dkSlab(W, 0.06, 0.06, 0.004, 0.004, fr); tr.position.set(0, H + 0.03, -0.01); g.add(tr);
-    for (const k of [-1 / 6, 1 / 6]) { const bar = dkSlab(0.025, 0.36, 0.03, 0.004, 0.004, fr); bar.position.set(k * W * 2, H + 0.23, -0.015); g.add(bar); }
+    const tr = dkSlab(W, 0.06, 0.06, 0.004, 0.004, fr); tr.position.set(0, H + 0.03, -0.01 + fz); g.add(tr);
+    for (const k of [-1 / 6, 1 / 6]) { const bar = dkSlab(0.025, 0.36, 0.03, 0.004, 0.004, fr); bar.position.set(k * W * 2, H + 0.23, -0.015 + fz); g.add(bar); }
     const dark = new THREE.Mesh(new THREE.PlaneGeometry(W, H), holeMat()); dark.position.set(0, H / 2, hz ?? -0.12); g.add(dark);
-    const leaf = dkPanelLeaf(W - 0.01, H - 0.01, col); const hinge = new THREE.Group(); hinge.position.set(-W / 2, 0.005, -0.06); hinge.add(leaf); hinge.rotation.y = open ? 1.25 * sw : 0; g.add(hinge);
+    const leaf = dkPanelLeaf(W - 0.01, H - 0.01, col); const hinge = new THREE.Group(); hinge.position.set(-W / 2, 0.005, open ? -0.06 : 0.026); hinge.add(leaf); hinge.rotation.y = open ? 1.25 * sw : 0; g.add(hinge);
     const step = dkSlab(W + 0.5, 0.12, 0.45, 0.02, 0.015, dkStd(0x9a948a, 0.85)); step.position.set(0, 0.06, 0.22); g.add(step);
     if (style === "trellis") {   // the steel gate in front: a frame, diagonal bars both ways, a lock box; swung open with the door
       const steel = dkStd(0x1d1d20, 0.45, 0.6), gate = new THREE.Group(), GW = W + 0.06, GH = H + 0.02;
