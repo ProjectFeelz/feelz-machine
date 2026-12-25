@@ -3457,7 +3457,7 @@ class Actor {
     restoreRest(this.model);
     this.mixer.update(dt);
     const name = this.current ? this.current.getClip().name : "";
-    if (this.native) { if (this.armIn) armsIn(this.model, this.armIn); if (this.reach > 0.01 && !this.seated) armsReach(this.model, this.reach);
+    if (this.native) { if (this.armIn) armsIn(this.model, this.armIn); if (this.reach > 0.01 && !this.seated) armsReach(this.model, this.reach, true);
       // a body wearing another body's moves (guards' moves on bulky armour, Koda's on the city's people): the arms
       // are kept out of the chest and belly, except mid-strike where they're meant to cross
       if (this.borrowed && !window.GILL_RAW && !/^(punch|combo|kick|takedown|hit|hit_body|ko|flykick|jump|spinkick|pickup|push|interact|drive|sit|swim|tread|dance)$/.test(name)) armClear(this.model, /^crouch/.test(name)); }
@@ -3497,15 +3497,15 @@ function armsIn(root, ang) {
 }
 // Hands out in front on the cart's handles while he walks it: upper arms swing forward,
 // elbows bend a little. `amt` 0 to 1 eases in and out.
-function armsReach(root, amt) {
+function armsReach(root, amt, low) {
   if (!root.userData.reach) root.userData.reach = ["Arm", "ForeArm"].map(part => ["Left", "Right"].map(sd => { let f = null; root.traverse(o => { if (!f && o.isBone && new RegExp("mixamorig:?" + sd + part + "$").test(o.name)) f = o; }); return f; }));
   root.updateMatrixWorld(true);
   root.getWorldQuaternion(_ai.rq);
   _ai.f.set(1, 0, 0).applyQuaternion(_ai.rq).normalize();   // across his body
   const [uppers, fores] = root.userData.reach;
   const turn = (bone, ang) => { if (!bone) return; bone.parent.getWorldQuaternion(_ai.pq); _ai.q.setFromAxisAngle(_ai.f, ang); bone.quaternion.premultiply(_ai.pq.clone().invert().multiply(_ai.q).multiply(_ai.pq)); bone.updateMatrixWorld(true); };
-  for (const b of uppers) turn(b, -0.3 * amt);
-  for (const b of fores) turn(b, -0.85 * amt);
+  for (const b of uppers) turn(b, (low ? -0.4 : -0.3) * amt);   // low: holding cart handles at hip height
+  for (const b of fores) turn(b, (low ? 0.3 : -0.85) * amt);
 }
 // Characters re-rigged in Mixamo with moves made for their own bodies live with the game.
 const NATIVE = { "koda.glb": "models/koda.glb?v=10", "guard.glb": "models/guard.glb" };   // ?v= changes with each new set of moves, so browsers fetch the new one
@@ -4801,7 +4801,12 @@ function makeCart(x, z) {
     group.add(m); load.position.y = 0.05;
   });
   const cart = { group, x, z, yaw: 0, loads: 0,
-    place() { group.position.set(cart.x, terrainAt(cart.x, cart.z), cart.z); group.rotation.y = cart.yaw; },
+    // Held, it tips forward onto its wheel like a real barrow: the handles come up to his hands and the back
+    // leg lifts off the ground. Let go, it settles back down on its leg. (Tweak: TIP is the tilt in radians.)
+    place() { const TIP = 0.34, ay = 0.42, az = 0.72; cart._l = (cart._l || 0) + ((koda && koda.pushing === cart ? 1 : 0) - (cart._l || 0)) * 0.2;
+      const t = TIP * cart._l, c = Math.cos(t), sn = Math.sin(t), dy = ay - (ay * c - az * sn), dz = az - (ay * sn + az * c), cy = Math.cos(cart.yaw), sy = Math.sin(cart.yaw);
+      group.rotation.order = "YXZ"; group.rotation.y = cart.yaw; group.rotation.x = t;
+      group.position.set(cart.x + sy * dz, terrainAt(cart.x, cart.z) + dy, cart.z + cy * dz); },
     roll(d) { wheel.rotation.x += d / 0.28; },
     refresh() { load.children.forEach((m, i) => { m.visible = i < cart.loads * 2; }); } };
   cart.place(); cart.refresh();
@@ -5138,7 +5143,7 @@ const FOCUS = {
       // Pushing: the cart rolls just ahead of him and goes where he goes.
       if (cart && koda.pushing === cart && Math.hypot(koda.pos.x - cart.x, koda.pos.z - cart.z) > 3) koda.pushing = null;   // too far away: he's let go
       if (cart && koda.pushing === cart) {
-        const f = forward(koda), tx = koda.pos.x + f.x * 1.05, tz = koda.pos.z + f.y * 1.05;
+        const f = forward(koda), tx = koda.pos.x + f.x * 1.24, tz = koda.pos.z + f.y * 1.24;   // the handle ends just in front of his hands
         const before = { x: cart.x, z: cart.z };
         const pos = { x: cart.x, y: terrainAt(cart.x, cart.z), z: cart.z };
         moveWithCollision(pos, tx - cart.x, tz - cart.z, 0.7);
@@ -5148,7 +5153,7 @@ const FOCUS = {
         if (sd > 0.6) { const k = Math.min(sd, 0.5) / sd * 0.6; moveWithCollision(koda.pos, -sx * k, -sz * k, 0.45, true); }
         cart.yaw = koda.yaw; cart.place();
         if (Math.hypot(cart.x - before.x, cart.z - before.z) > 0.001) cart.roll(Math.hypot(cart.x - before.x, cart.z - before.z));
-      }
+      } else if (cart && cart._l > 0.01) cart.place();   // let go: it settles back down on its leg
       const p = qd.piles.find(p => p.loads > 0 && Math.hypot(koda.pos.x - p.x, koda.pos.z - p.z) < 2.8);
       qd.near = p;
       if (p && input.actionHeld && !air && !koda.pushing) {
@@ -18424,6 +18429,30 @@ if (INT_KIND.boutique) { INT_KIND.boutique.floor = 0xb89870; INT_KIND.boutique.w
       const mat = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.0), rfm(new THREE.Color(look.col).multiplyScalar(0.55).getHex(), { roughness: 1 })); mat.rotation.x = -Math.PI / 2; mat.position.set(cx, y0 + 0.015, cz + D / 2 - 0.7); g.add(mat);
     } } catch (e) { console.warn("shop dressing", e); }
     return room; }; }
+
+// The shop counter: the till at one end with its screen and card machine facing the cashier behind it, a sweets rack
+// at the other end facing the customers, PAY HERE on the front. One piece, so nothing sits half inside anything else.
+// Clinics get a reception desk built the same way, stations their ticket window; the cashier stands behind each.
+Object.assign(ROOM_PIECES, {
+  "cf-shopcounter": () => { const g = new THREE.Group(), wood = rfm(0x8a6a48, { roughness: 0.6 });
+    rfBox(g, 2.6, 1.0, 0.7, 0, 0, 0, wood); rfBox(g, 2.66, 0.05, 0.78, 0, 1.0, 0, rfm(0xe8e6e0, { roughness: 0.35 }));
+    rfPanel(g, 1.2, 0.3, -0.2, 0.62, 0.36, rfSign("PAY HERE", "#c8102e", "#fff", 512, 120, 70));
+    // the till, its screen turned to the cashier's side
+    rfBox(g, 0.42, 0.12, 0.36, 0.75, 1.05, -0.08, rfm(RF_BLACK)); const scr = rfBox(g, 0.36, 0.26, 0.04, 0.75, 1.2, -0.02, rfm(0x22242a)); scr.rotation.x = 0.25;
+    rfBox(g, 0.32, 0.22, 0.01, 0.75, 1.22, -0.045, rfm(0x2a5a8a, { emissive: 0x153a5a }));
+    rfBox(g, 0.12, 0.05, 0.2, 1.15, 1.05, 0.1, rfm(0x1a1a1a));   // the card machine, out for the customer
+    // the sweets rack at the customer end
+    const rk = new THREE.Group(); rfBox(rk, 0.7, 0.04, 0.3, 0, 0, 0, wood); for (let r = 0; r < 3; r++) { rfBox(rk, 0.7, 0.03, 0.1, 0, 0.1 + r * 0.12, 0.1 - r * 0.08, wood);
+      for (let i = 0; i < 6; i++) rfBox(rk, 0.09, 0.1, 0.05, -0.28 + i * 0.112, 0.13 + r * 0.12, 0.1 - r * 0.08, rfm([0xe84393, 0xf2b544, 0x2e86de, 0x2a9d3a, 0xc8102e, 0x8e44ad][(i + r) % 6])); }
+    rk.position.set(-0.8, 1.05, 0.12); g.add(rk); return g; },
+  "cf-reception": () => { const g = new THREE.Group(); rfBox(g, 2.8, 1.1, 0.75, 0, 0, 0, rfm(0xeaf3f2)); rfBox(g, 2.86, 0.05, 0.82, 0, 1.1, 0, rfm(0x5aa8a0));
+    rfPanel(g, 1.6, 0.34, 0, 0.66, 0.39, rfSign("RECEPTION", "#5aa8a0", "#fff", 512, 110, 66));
+    rfBox(g, 0.5, 0.32, 0.04, 0.6, 1.15, -0.15, rfm(0x22242a)); rfBox(g, 0.45, 0.27, 0.01, 0.6, 1.17, -0.125, rfm(0x2a5a8a, { emissive: 0x153a5a })); rfBox(g, 0.4, 0.02, 0.15, 0.6, 1.15, -0.32, rfm(0x1a1a1a));
+    rfBox(g, 0.3, 0.02, 0.22, -0.7, 1.15, 0.1, rfm(0xf6f1e6)); return g; },
+});
+for (const k in INT_KIND) { const K = INT_KIND[k], swap = n => n !== "int-shopcounter" ? n : (k === "clinic" || k === "hospital") ? "cf-reception" : /station|rank|train/.test(k) ? "cf-ticketwindow" : "cf-shopcounter";
+  if (K.items) K.items = K.items.map(it => { const c = it.slice(); c[0] = swap(c[0]); return c; });
+  if (K.lay) { const lay = K.lay; K.lay = (W, D) => lay(W, D).map(it => { const c = it.slice(); c[0] = swap(c[0]); return c; }); } }
 const INT_OF = { rdp: "rdp", rdp2: "matchbox", matchbox: "matchbox", wendy: "wendy", townhouse: "townhouse", tuscan: "villa", apartments: "flat", flats: "flat", hostelblock: "hostel",
   spaza: "shop", tuckshop: "shop", shopstrip: "grocer", mall: "supermarket", filling: "shop", shebeen: "tavern", studio: "studio", gym: "gym", office: "office", warehouse: "warehouse",
   church: "church", clinic: "clinic", school: "school", library: "library", hospital: "hospital", firestation: "firestation", taxirank: "taxirank", trainstation: "train", ghosthouse: "hq",
@@ -18964,6 +18993,7 @@ function buildRoom(h) {
   return room;
 }
 function intPosters(room, H) {
+  const pk = room.h && (room.h._kind || INT_OF[room.h.type]); if (pk === "church" || pk === "library") return;   // no game posters on church windows or over the bookshelves
   const { W, D, cx, cz, y0, g } = room, list = (window.GILL_POSTERS || ["posters/p1.webp", "posters/p2.webp"]).slice(0, 6);
   const at = [[cx - W / 2 + 0.03, cz, Math.PI / 2], [cx + W / 2 - 0.03, cz, -Math.PI / 2], [cx - W * 0.3, cz - D / 2 + 0.03, 0], [cx + W * 0.3, cz - D / 2 + 0.03, 0]];
   const seed = Math.abs(Math.round(cx * 7 + cz * 13));
@@ -19765,7 +19795,7 @@ async function addKeeper(room) {
    their own counter (wherever the room's layout put it), facing the customers. They
    used to stand at one fixed spot in the middle of the room, facing the same way whatever the counter did, and
    the parade shops had nobody. Rules (tweak here): KEEPER_AT, which fitting a worker stands at, best first. */
-const KEEPER_AT = /cf-libdesk|cf-till|shopcounter|cf-counter|barcounter|cafecounter|tuckcounter|dispensary|frontdesk|nursestation|marshalbooth|ticketwindow|meatcase|cakecase|cf-grill/;
+const KEEPER_AT = /cf-reception|cf-libdesk|cf-till|shopcounter|cf-counter|barcounter|cafecounter|tuckcounter|dispensary|frontdesk|nursestation|marshalbooth|ticketwindow|meatcase|cakecase|cf-grill/;
 const KEEPER_LOOK = { clinic: "p_nurse", hospital: "p_nurse", safety: "p_guard", taxirank: "p_rankmarshal", train: "p_marshal" };
 addKeeper = async function (room) {
   const kind = room.h._kind || INT_OF[room.h.type]; if (HOME_TYPES.has(room.h.type) || kind === "church" || kind === "school") return;
@@ -19781,7 +19811,7 @@ addKeeper = async function (room) {
   const behind = [cx - fx * off, cz - fz * off], at = { x: Math.min(room.cx + room.W / 2 - 0.4, Math.max(room.cx - room.W / 2 + 0.4, behind[0])), z: Math.min(room.cz + room.D / 2 - 0.4, Math.max(room.cz - room.D / 2 + 0.4, behind[1])) };
   a.pos.set(at.x, INT_Y, at.z); a.face(Math.atan2(cx - at.x, cz - at.z), 1); a.play("idle"); room.g.add(a.root); room.keeper = a;
 };
-const KEEPER_RANK = e => { const n = e.it[0]; return /cf-libdesk|cf-till|shopcounter|cf-counter|barcounter|cafecounter|tuckcounter|frontdesk|dispensary|nursestation/.test(n) ? 0 : 1; };
+const KEEPER_RANK = e => { const n = e.it[0]; return /cf-reception|cf-libdesk|cf-till|shopcounter|cf-counter|barcounter|cafecounter|tuckcounter|frontdesk|dispensary|nursestation/.test(n) ? 0 : 1; };
 
 /* ---------- crops on the farms ---------- */
 // The farm blocks are planted in rows: tall maize, low cabbages and bright sunflowers, a kind to each field,
