@@ -9160,6 +9160,9 @@ function updateFlyers(dt) {
     f.g.rotation.set(0, f.yaw, 0); f.g.rotateZ(f.bank);
     if (f.car) f.car.body.rotation.set(0, 0, 0);
     const st = f.g.userData.strobe; if (st) st.visible = (f.t % 1.4) < 0.12;
+    // far off in the sky a flying car is a speck: only its lights are drawn (the body is fifty thousand triangles)
+    if (koda) { const near = Math.hypot(f.x - koda.pos.x, f.z - koda.pos.z) < (phone ? 320 : 450);
+      if (near !== f.near) { f.near = near; for (const ch of f.g.children) if (ch.geometry !== navGeo) ch.visible = near; } }
   }
 }
 
@@ -9728,7 +9731,7 @@ try { coop.colour = +(localStorage.getItem("gill.coopColour") || 0) % COOP_COLOU
 function coopName() { return ["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][coop.colour]; }
 // Who's in the room comes from the room's own list, so it counts people still on the start screen too.
 // What everyone in the room knows about you: your colour, when you came, your account, your horse.
-const coopMeta = () => ({ trk: !!(save && save.letTrack), welcome: typeof INSIDE !== "undefined" ? INSIDE.welcome || null : null, colour: coop.colour, at: coop.joinedAt, uid: typeof myUid !== "undefined" ? myUid : null, horse: typeof life !== "undefined" ? life.ownedHorse || null : null, name: coopName(), car: typeof coopCarMeta === "function" ? coopCarMeta() : null });
+const coopMeta = () => ({ voice: typeof voice !== "undefined" && !!voice.on, trk: !!(save && save.letTrack), welcome: typeof INSIDE !== "undefined" ? INSIDE.welcome || null : null, colour: coop.colour, at: coop.joinedAt, uid: typeof myUid !== "undefined" ? myUid : null, horse: typeof life !== "undefined" ? life.ownedHorse || null : null, name: coopName(), car: typeof coopCarMeta === "function" ? coopCarMeta() : null });
 function coopWho(id) { try { const v = coop.ch && coop.ch.presenceState()[id]; return (v && v[0]) || null; } catch (e) { return null; } }
 const coopCount = () => Math.max(coop.present, coop.others.size);
 function coopRender() {
@@ -10304,11 +10307,21 @@ $("chatInput").addEventListener("keydown", e => { e.stopPropagation(); if (e.key
 addEventListener("keydown", e => { if (e.code === "KeyT" && coop.ch && (state === "play" || state === "build") && document.activeElement !== $("chatInput") && (!document.activeElement || document.activeElement.id !== "phoneChat")) { e.preventDefault(); if (typeof togglePlayer === "function") { RADIO.style = "phone"; RADIO.app = "chat"; togglePlayer(true); setTimeout(() => { const c = $("phoneChat"); if (c) c.focus(); }, 50); } else chatOpen(); } });
 // Voice: a direct audio link to each other adult in the room who has their voice on.
 const voice = { ok: false, on: false, stream: null, peers: new Map() };
+// The relay for voice (the same one FM Studio jams use): short-lived details from the site, so a call connects on
+// any network, not only where a direct link between two players gets through. Kept for a few hours.
+const VOICE_ICE = { list: [{ urls: "stun:stun.cloudflare.com:3478" }, { urls: "stun:stun.l.google.com:19302" }], at: 0 };
+async function voiceIce() {
+  if (Date.now() - VOICE_ICE.at < 4 * 3600e3) return VOICE_ICE.list;
+  try { const { data } = await ONLINE.auth.getSession(); const tok = data && data.session && data.session.access_token; if (!tok) return VOICE_ICE.list;
+    const r = await fetch("/.netlify/functions/jam-ice", { method: "POST", headers: { Authorization: "Bearer " + tok } }), j = await r.json();
+    if (r.ok && Array.isArray(j.iceServers) && j.iceServers.length) { VOICE_ICE.list = j.iceServers; VOICE_ICE.at = Date.now(); } } catch (e) { console.warn("[voice] relay", e); }
+  return VOICE_ICE.list;
+}
 async function voiceCheck() { if (!ONLINE) return false; try { const { data } = await ONLINE.rpc("gill_voice_ok"); voice.ok = data === true; } catch (e) { voice.ok = false; } return voice.ok; }
 function voicePeer(id) {
   let pc = voice.peers.get(id);
   if (pc) return pc;
-  pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+  pc = new RTCPeerConnection({ iceServers: VOICE_ICE.list });
   voice.peers.set(id, pc);
   if (voice.stream) for (const t of voice.stream.getTracks()) pc.addTrack(t, voice.stream);
   pc.onicecandidate = ev => { if (ev.candidate && coop.ch) coop.ch.send({ type: "broadcast", event: "rtc", payload: { from: coop.id, to: id, cand: ev.candidate } }); };
@@ -10321,10 +10334,11 @@ async function voiceToggle() {
     voice.on = false; for (const pc of voice.peers.values()) pc.close(); voice.peers.clear();
     if (voice.stream) voice.stream.getTracks().forEach(t => t.stop()); voice.stream = null;
     document.querySelectorAll("audio[id^=va-]").forEach(a => a.remove());
-    coop.ch.track({ colour: coop.colour, voice: false });
+    coop.ch.track(coopMeta());   // the whole card, with voice off (sending only the colour wiped your name and "find me")
   } else {
     try { voice.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch (e) { toast("Your browser didn't allow the microphone.", 2.5); return; }
-    voice.on = true; coop.ch.track({ colour: coop.colour, voice: true });
+    await voiceIce();
+    voice.on = true; coop.ch.track(coopMeta());
     coop.ch.send({ type: "broadcast", event: "voice-hello", payload: { from: coop.id } });
   }
   $("btnVoice").classList.toggle("on", voice.on);
@@ -10335,6 +10349,7 @@ function voiceWire(ch) {
   ch.on("broadcast", { event: "chat" }, ({ payload: m }) => { const text = String(m.text || "").slice(0, 120).replace(CHAT_BAD, x => "*".repeat(x.length)); chatShow(["Gold", "Sky", "Rose", "Mint", "Violet", "Flame"][m.c % 6], COOP_COLOURS[m.c % COOP_COLOURS.length], text, m.id); });
   // Someone switched voice on: if mine is on too, call them (the one with the lower id calls).
   ch.on("broadcast", { event: "voice-hello" }, async ({ payload: m }) => {
+    if (voice.on) await voiceIce();
     if (!voice.on || m.from === coop.id) return;
     if (coop.id < m.from) { const pc = voicePeer(m.from); const offer = await pc.createOffer(); await pc.setLocalDescription(offer); ch.send({ type: "broadcast", event: "rtc", payload: { from: coop.id, to: m.from, sdp: pc.localDescription } }); }
     else ch.send({ type: "broadcast", event: "voice-hello", payload: { from: coop.id } });
@@ -17574,8 +17589,17 @@ async function ckMake(key, cap) {
   sc.remove(g); g.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) m.dispose && m.dispose(); });
   const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute("normal", new THREE.Float32BufferAttribute(nrm, 3)); geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx);
   const mat = new THREE.MeshStandardMaterial({ map: rt.texture, alphaTest: 0.5, roughness: 0.9, metalness: 0 });
+  // Each picture can fade out on its own while its real building fades in on the same spot: the two swap through a
+  // fine screen of dots (the picture keeps the dots the building hasn't taken yet), so at no moment are both drawn
+  // whole, one in front of the other. 1 is the whole picture, 0 is none of it.
+  const fade = new THREE.InstancedBufferAttribute(new Float32Array(cap).fill(1), 1); fade.setUsage(THREE.DynamicDrawUsage); geo.setAttribute("aCkFade", fade);
+  mat.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute float aCkFade; varying float vCkFade;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvCkFade = aCkFade;");
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vCkFade;").replace("#include <clipping_planes_fragment>", "#include <clipping_planes_fragment>\nif (vCkFade < 0.999 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > vCkFade) discard;");
+  };
+  mat.customProgramCacheKey = () => "ckfade";
   const im = new THREE.InstancedMesh(geo, mat, cap); im.count = 0; im.frustumCulled = false; im.receiveShadow = true; scene.add(im);
-  return { im, box, n: 0 };
+  return { im, box, n: 0, fade };
 }
 // where a house stands, worked out just as placeBuilding stands the real one
 function ckPlace(h, k) {
@@ -17605,9 +17629,12 @@ function ckFill(p) {
     const key = h.ck || (h.ck = ckKey(h)), k = CK.keys.get(key);
     if (!k) { want.set(key, (want.get(key) || 0) + 1); continue; }
     if (!k.im || k.n >= k.im.instanceMatrix.count) continue;
+    // a picture whose building is fading in fades out by the same amount (cityFadeTick keeps it in step every frame)
+    const fe = h.made && h.made._fadeE != null ? h.made._fadeE : 0;
+    if (k.fade) k.fade.setX(k.n, 1 - fe); h._ckSlot = { k, i: k.n };
     k.im.setMatrixAt(k.n++, ckPlace(h, k));
   }
-  for (const k of CK.keys.values()) if (k && k.im) { k.im.count = k.n; k.im.instanceMatrix.needsUpdate = true; }
+  for (const k of CK.keys.values()) if (k && k.im) { k.im.count = k.n; k.im.instanceMatrix.needsUpdate = true; if (k.fade) k.fade.needsUpdate = true; }
   // kinds of house seen far off for the first time: photograph them (a couple at a time), then fill again
   for (const key of want.keys()) {
     if (CK.loading.has(key) || CK.loading.size >= 2) continue;
@@ -18052,6 +18079,254 @@ for (const [k, [w, d, wall, floor, light]] of Object.entries({ salon: [8, 8, 0xf
   INT_KIND[k] = { w, d, wall, floor, light, lay: ROOM_LAY[k], items: ROOM_LAY[k](w, d) };
 // a shop on a parade is whatever its sign says
 const UNIT_KIND = { "HAIR & BEAUTY": "salon", PHONES: "phoneshop", BUTCHERY: "butchery", HARDWARE: "hardware", TAKEAWAYS: "takeaway", CLOTHING: "boutique", PHARMACY: "pharmacy", BAKERY: "bakery", SHOES: "shoes", REPAIRS: "repairs" };
+/* ---------- the shops, dressed properly ----------
+   Every shop is made in code, so every shop can look like the real thing: the clothing store has shirts and
+   jackets on hangers, dressed mannequins, folded stacks, caps and a curtained fitting room; the shoe shop has
+   real pairs of shoes and boxes; the bakery has loaves in baskets and iced cakes; the butchery has cuts and
+   boerewors under glass; the pharmacy and phone shop have their products on show. Over the back wall every shop
+   has its name, lit, and track lights run along the ceiling. Nothing here is a light the scene has to rebuild
+   its shaders for: the glow is painted on (emissive), so walking in never stalls the frame.
+   Rules (tweak here): SHOP_LOOK, each shop's name, colour and the stock it shows. */
+const SHOP_LOOK = {
+  boutique: { name: "CLOTHING", col: "#6a32c9" }, shoes: { name: "SHOES", col: "#e0452b" }, bakery: { name: "BAKERY", col: "#b8742a" },
+  butchery: { name: "BUTCHERY", col: "#b3121c" }, pharmacy: { name: "PHARMACY", col: "#1f9d55" }, hardware: { name: "HARDWARE", col: "#f2a516" },
+  phoneshop: { name: "PHONES", col: "#1f5aa6" }, takeaway: { name: "TAKEAWAYS", col: "#e0452b" }, salon: { name: "HAIR & BEAUTY", col: "#d63384" },
+  repairs: { name: "REPAIRS", col: "#37474f" }, barber: { name: "BARBER", col: "#22242a" }, cafe: { name: "CAFÉ", col: "#6b4428" },
+};
+const SG = {};   // shared shapes, made once
+function sgShirt(long) {
+  const k = long ? "jacket" : "shirt"; if (SG[k]) return SG[k];
+  const s = new THREE.Shape(), w = 0.2, h = long ? 0.82 : 0.6, sl = long ? 0.48 : 0.2;
+  s.moveTo(-0.07, 0); s.lineTo(-w, -0.04); s.lineTo(-w - 0.1, -sl); s.lineTo(-w - 0.02, -sl - 0.03); s.lineTo(-w + 0.02, -0.16);
+  s.lineTo(-w + 0.03, -h); s.lineTo(w - 0.03, -h); s.lineTo(w - 0.02, -0.16); s.lineTo(w + 0.02, -sl - 0.03); s.lineTo(w + 0.1, -sl); s.lineTo(w, -0.04); s.lineTo(0.07, 0);
+  s.quadraticCurveTo(0, -0.06, -0.07, 0);
+  return (SG[k] = new THREE.ExtrudeGeometry(s, { depth: long ? 0.05 : 0.03, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.012, bevelSegments: 2, curveSegments: 6 }));
+}
+function sgDress() {
+  if (SG.dress) return SG.dress; const s = new THREE.Shape();
+  s.moveTo(-0.06, 0); s.lineTo(-0.13, -0.02); s.lineTo(-0.12, -0.3); s.lineTo(-0.26, -0.95); s.lineTo(0.26, -0.95); s.lineTo(0.12, -0.3); s.lineTo(0.13, -0.02); s.lineTo(0.06, 0); s.quadraticCurveTo(0, -0.07, -0.06, 0);
+  return (SG.dress = new THREE.ExtrudeGeometry(s, { depth: 0.03, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.01, bevelSegments: 2 }));
+}
+const SHOP_COLS = [0x1f3a8a, 0xb3121c, 0xf2b544, 0x0f5132, 0x6b2b7a, 0xf3ead6, 0x22242a, 0xe0452b, 0x38bdf8, 0x7d1d2c, 0x14b8a6, 0xff7a1a, 0xd9c08a, 0x5c3d2e, 0xff5d8f];
+const cloth = c => rfm(c, { roughness: 0.95 });
+const chrome = () => rfm(0xd8dde4, { metalness: 0.9, roughness: 0.18 });
+function sgHanger(g, x, y, z) {   // a hanger: the hook and the shoulders
+  const hook = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.006, 6, 12, Math.PI * 1.4), chrome()); hook.position.set(x, y + 0.05, z); hook.rotation.y = Math.PI / 2; g.add(hook);
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.4, 6), rfm(RF_DARKWOOD)); bar.rotation.z = Math.PI / 2; bar.rotation.y = Math.PI / 2; bar.position.set(x, y, z); g.add(bar);
+}
+function sgFold(g, x, y, z, w, d, col, n) {   // a stack of folded clothes, each a little different
+  const lite = new THREE.Color(col).lerp(new THREE.Color(0xffffff), 0.16).getHex();
+  for (let i = 0; i < n; i++) { const t = rfBox(g, w * (0.96 + ((i * 7) % 5) * 0.01), 0.042, d, x + ((i * 3) % 3 - 1) * 0.006, y + i * 0.047, z, cloth(i % 2 ? lite : col));
+    t.rotation.y = ((i * 5) % 3 - 1) * 0.02; }
+  rfBox(g, w * 0.5, 0.004, d * 0.98, x, y + n * 0.047 - 0.002, z, cloth(0xffffff)).material = rfm(0xffffff, { roughness: 0.9, transparent: true, opacity: 0.18 });
+}
+function sgCap(g, x, y, z, col, ry = 0) {
+  const c = new THREE.Group(); const crown = new THREE.Mesh(new THREE.SphereGeometry(0.1, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), cloth(col)); c.add(crown);
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.008, 14, 1, false, -Math.PI / 2, Math.PI), cloth(col)); brim.position.set(0, 0.004, 0.08); brim.scale.set(1.1, 1, 1.3); c.add(brim);
+  const btn = new THREE.Mesh(new THREE.SphereGeometry(0.012, 6, 4), cloth(col)); btn.position.y = 0.1; c.add(btn);
+  c.position.set(x, y, z); c.rotation.y = ry; g.add(c); return c;
+}
+function sgShoe(g, x, y, z, col, sole = 0xf4f4f0, ry = 0, tilt = 0) {
+  const s = new THREE.Group();
+  const so = rfBox(s, 0.1, 0.025, 0.27, 0, 0, 0, rfm(sole, { roughness: 0.7 }));
+  const up = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.15, 4, 10), rfm(col, { roughness: 0.65 })); up.rotation.x = Math.PI / 2; up.scale.set(1, 1, 0.8); up.position.set(0, 0.055, 0.01); s.add(up);
+  const heel = rfBox(s, 0.09, 0.08, 0.07, 0, 0.02, -0.1, rfm(col, { roughness: 0.65 })); heel.rotation.x = 0.1;
+  rfBox(s, 0.07, 0.01, 0.1, 0, 0.1, 0.02, rfm(0xffffff, { roughness: 0.9 }));   // the laces
+  s.position.set(x, y, z); s.rotation.set(tilt, ry, 0); g.add(s); return s;
+}
+// pictures of the goods on a shelf: a row of product fronts drawn once, put on the shelf face
+function sgStockTex(kind) {
+  const k = "stock-" + kind; if (RF_TEX[k]) return RF_TEX[k];
+  const c = document.createElement("canvas"); c.width = 1024; c.height = 128; const x = c.getContext("2d"), r = rng(kind.length * 31 + 7);
+  x.fillStyle = "#f4f4f2"; x.fillRect(0, 0, 1024, 128);
+  let px = 4;
+  while (px < 1010) {
+    const w = kind === "phones" ? 46 : 34 + Math.floor(r() * 30), h = kind === "phones" ? 92 : 60 + Math.floor(r() * 60), y = 128 - h;
+    if (kind === "pharmacy") { const col = ["#2e86de", "#27ae60", "#e84393", "#f39c12", "#ffffff", "#8e44ad", "#16a085"][Math.floor(r() * 7)];
+      x.fillStyle = col; x.fillRect(px, y, w, h); x.fillStyle = "rgba(255,255,255,.9)"; x.fillRect(px + 4, y + h * 0.35, w - 8, h * 0.28);
+      x.fillStyle = "#27ae60"; x.fillRect(px + w / 2 - 3, y + h * 0.38, 6, h * 0.22); x.fillRect(px + w / 2 - 9, y + h * 0.46, 18, 6);
+      x.fillStyle = "rgba(0,0,0,.25)"; x.fillRect(px + w - 3, y, 3, h); }
+    else if (kind === "phones") { x.fillStyle = "#15161a"; x.beginPath(); x.roundRect ? x.roundRect(px, y, w, h, 8) : x.rect(px, y, w, h); x.fill();
+      const sg = x.createLinearGradient(px, y, px + w, y + h); const hue = Math.floor(r() * 360); sg.addColorStop(0, `hsl(${hue},80%,55%)`); sg.addColorStop(1, `hsl(${(hue + 60) % 360},80%,35%)`);
+      x.fillStyle = sg; x.fillRect(px + 3, y + 8, w - 6, h - 16); x.fillStyle = "rgba(255,255,255,.85)"; x.font = "700 11px Inter, Arial"; x.fillText("12:30", px + 8, y + 26); }
+    else if (kind === "hardware") { const col = ["#c0392b", "#f2a516", "#1f5aa6", "#22242a", "#27ae60"][Math.floor(r() * 5)];
+      x.fillStyle = "#a07850"; x.fillRect(px, 0, w, 128); x.fillStyle = col; x.fillRect(px + w * 0.4, 20, w * 0.2, 70); x.fillStyle = "#9aa0a8"; x.fillRect(px + w * 0.2, 14, w * 0.6, 14); }
+    px += w + 4 + Math.floor(r() * 4);
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return (RF_TEX[k] = t);
+}
+function sgLitSign(text, col, w = 3.2, h = 0.62) {   // a lit box sign with the shop's name
+  const g = new THREE.Group(), c = document.createElement("canvas"); c.width = 1024; c.height = Math.round(1024 * h / w); const x = c.getContext("2d");
+  x.fillStyle = col; x.fillRect(0, 0, c.width, c.height); x.fillStyle = "rgba(255,255,255,.14)"; x.fillRect(0, 0, c.width, c.height * 0.12);
+  x.fillStyle = "#fff"; x.textAlign = "center"; x.textBaseline = "middle"; let fs = c.height * 0.62; x.font = `900 ${fs}px Inter, Arial, sans-serif`;
+  while (x.measureText(text).width > c.width * 0.86 && fs > 20) { fs -= 4; x.font = `900 ${fs}px Inter, Arial, sans-serif`; }
+  x.fillText(text, c.width / 2, c.height / 2 + fs * 0.04);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  rfBox(g, w + 0.08, h + 0.08, 0.1, 0, -0.04, -0.02, rfm(0x1a1a1e, { roughness: 0.6 }));
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.55, roughness: 0.5 })); face.position.set(0, h / 2, 0.04); g.add(face);
+  return g;
+}
+Object.assign(ROOM_PIECES, {
+  // ---- the clothing store ----
+  "cf-clothesrail": () => { const g = new THREE.Group(), cr = chrome();
+    for (const x of [-0.85, 0.85]) { rfCyl(g, 0.022, 0.022, 1.55, x, 0, 0, cr, 10); const f = rfBox(g, 0.04, 0.03, 0.55, x, 0, 0, cr); }
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1.76, 10), cr); bar.rotation.z = Math.PI / 2; bar.position.set(0, 1.55, 0); g.add(bar);
+    for (let i = 0; i < 12; i++) { const x = -0.74 + i * 0.135, kind = i % 5 === 3 ? "dress" : i % 4 === 1 ? "jacket" : "shirt", col = SHOP_COLS[(i * 7 + 3) % SHOP_COLS.length];
+      sgHanger(g, x, 1.5, 0);
+      const m = new THREE.Mesh(kind === "dress" ? sgDress() : sgShirt(kind === "jacket"), cloth(col)); m.position.set(x - 0.015, 1.5, 0); m.rotation.y = Math.PI / 2 + ((i * 7) % 5 - 2) * 0.04; m.castShadow = true; g.add(m);
+      if (kind === "shirt" && i % 3 === 0) { const p = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.05), rfm(0xffffff)); p.position.set(x + 0.02, 1.22, 0.04); p.rotation.y = Math.PI / 2; g.add(p); }   // a printed chest
+    }
+    // the price tag on the rail end
+    rfPanel(g, 0.22, 0.12, 0.85, 1.25, 0.03, rfSign("R299", "#ffd84d", "#111", 128, 64, 40));
+    return g; },
+  "cf-mannequin": () => { const g = new THREE.Group(), skin = rfm(0xece6dc, { roughness: 0.35 }), r = Math.random;
+    rfCyl(g, 0.24, 0.26, 0.03, 0, 0, 0, chrome(), 20); rfCyl(g, 0.015, 0.015, 0.55, 0, 0.03, 0, chrome());
+    const torso = new THREE.LatheGeometry([new THREE.Vector2(0.0, 0), new THREE.Vector2(0.15, 0), new THREE.Vector2(0.17, 0.1), new THREE.Vector2(0.13, 0.28), new THREE.Vector2(0.17, 0.48), new THREE.Vector2(0.19, 0.6), new THREE.Vector2(0.12, 0.7), new THREE.Vector2(0.05, 0.74), new THREE.Vector2(0.0, 0.74)], 20);
+    const top = SHOP_COLS[Math.floor(r() * SHOP_COLS.length)], bottom = [0x1f3a8a, 0x22242a, 0x5c3d2e, 0xd9c08a][Math.floor(r() * 4)];
+    // the legs, in jeans
+    for (const s of [-1, 1]) { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.055, 0.6, 12), cloth(bottom)); l.position.set(s * 0.075, 0.88, 0); g.add(l);
+      const shoe = rfBox(g, 0.09, 0.06, 0.2, s * 0.075, 0.55, 0.03, rfm(0xf4f4f0)); }
+    const hip = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.15, 0.16, 16), cloth(bottom)); hip.position.y = 1.2; g.add(hip);
+    // the top it wears
+    const t = new THREE.Mesh(torso, cloth(top)); t.scale.set(1, 1, 0.72); t.position.y = 1.18; g.add(t);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.1, 10), skin); neck.position.y = 1.95; g.add(neck);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.1, 18, 14), skin); head.scale.set(0.85, 1.1, 0.95); head.position.y = 2.08; g.add(head);
+    for (const s of [-1, 1]) { const a = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.032, 0.62, 10), skin); a.position.set(s * 0.22, 1.55, 0); a.rotation.z = s * 0.14; g.add(a);
+      const sl = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.22, 10), cloth(top)); sl.position.set(s * 0.205, 1.76, 0); sl.rotation.z = s * 0.14; g.add(sl); }
+    return g; },
+  "cf-fittingroom": () => { const g = new THREE.Group(), wood = rfm(0xe9e2d6, { roughness: 0.7 }), W = 1.3;
+    rfBox(g, W, 2.3, 0.06, 0, 0, -0.65, wood); for (const x of [-0.65, 0.65]) rfBox(g, 0.06, 2.3, 1.3, x, 0, 0, wood);
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, W, 8), chrome()); rail.rotation.z = Math.PI / 2; rail.position.set(0, 2.05, 0.64); g.add(rail);
+    // the curtain, hanging in folds
+    const cg = new THREE.PlaneGeometry(W - 0.06, 1.95, 40, 1), p = cg.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(p.getX(i) * 34) * 0.035); cg.computeVertexNormals();
+    const cu = new THREE.Mesh(cg, rfm(0x4a1d6e, { roughness: 1, side: THREE.DoubleSide })); cu.position.set(0, 1.06, 0.64); g.add(cu);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.18), new THREE.MeshBasicMaterial({ map: rfSign("FITTING ROOM", "#1b1230", "#c9a0ff", 512, 100, 52), toneMapped: false })); sign.position.set(0, 2.2, 0.66); g.add(sign);
+    // a stool and a small mirror inside, seen past the curtain's edge
+    rfCyl(g, 0.16, 0.16, 0.45, 0.3, 0, -0.3, rfm(RF_DARKWOOD));
+    return g; },
+  "cf-mirrorwall": () => { const g = new THREE.Group(), gold = rfm(0xc9a24a, { metalness: 0.85, roughness: 0.3 });
+    for (const x of [-1.4, 0, 1.4]) { rfBox(g, 1.1, 2.0, 0.05, x, 0.25, 0, gold); const mi = rfBox(g, 0.98, 1.88, 0.02, x, 0.31, 0.03, rfm(0xb8c8d2, { metalness: 0.25, roughness: 0.06, emissive: 0x2a3a44 }));
+      const sh = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 1.7), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false })); sh.position.set(x - 0.2, 1.25, 0.045); sh.rotation.z = -0.25; g.add(sh); }
+    return g; },
+  // a white wall unit of cubbies, each with a stack of folded shirts or jeans, and a lit band along the top
+  "cf-foldwall": () => { const g = new THREE.Group(), white = rfm(0xf6f4ef, { roughness: 0.6 });
+    rfBox(g, 3.0, 2.3, 0.04, 0, 0, -0.19, rfm(0xe4dfd6, { roughness: 0.7 }));
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 5; c++) { const x = -1.2 + c * 0.6, y = 0.18 + r * 0.5;
+      sgFold(g, x, y + 0.02, 0.04, 0.4, 0.3, SHOP_COLS[(r * 5 + c * 3) % SHOP_COLS.length], 5 + ((r + c) % 3)); }
+    for (let r = 0; r <= 4; r++) rfBox(g, 3.0, 0.025, 0.42, 0, 0.16 + r * 0.5, 0, white);
+    for (let c = 0; c <= 5; c++) rfBox(g, 0.025, 2.0, 0.42, -1.5 + c * 0.6, 0.16, 0, white);
+    rfBox(g, 2.9, 0.06, 0.05, 0, 2.22, 0.2, rfGlow(0xfff2dc));
+    return g; },
+  // a display table: folded tees and jeans in stacks, a basket of caps, a NEW IN card
+  "cf-foldtable": () => { const g = new THREE.Group(), wood = rfm(0x8a5a32, { roughness: 0.6 });
+    rfBox(g, 1.8, 0.06, 0.9, 0, 0.78, 0, wood); for (const [x, z] of [[-0.82, -0.38], [0.82, -0.38], [-0.82, 0.38], [0.82, 0.38]]) rfBox(g, 0.06, 0.78, 0.06, x, 0, z, wood);
+    rfBox(g, 1.6, 0.04, 0.7, 0, 0.3, 0, wood);
+    for (let i = 0; i < 4; i++) sgFold(g, -0.6 + i * 0.4, 0.84, -0.15, 0.32, 0.26, SHOP_COLS[(i * 4 + 1) % SHOP_COLS.length], 4 + (i % 2) * 2);
+    for (let i = 0; i < 3; i++) sgFold(g, -0.45 + i * 0.4, 0.84, 0.22, 0.34, 0.22, [0x1f3a8a, 0x2c4a7a, 0x22242a][i], 5);
+    rfBox(g, 0.5, 0.18, 0.36, 0.6, 0.34, 0, rfm(0xb08850, { roughness: 1 }));
+    for (let i = 0; i < 4; i++) sgCap(g, 0.48 + (i % 2) * 0.22, 0.52 + Math.floor(i / 2) * 0.04, -0.06 + Math.floor(i / 2) * 0.12, SHOP_COLS[(i * 3 + 2) % SHOP_COLS.length], i * 0.7);
+    const card = rfPanel(g, 0.3, 0.18, -0.75, 0.96, 0.3, rfSign("NEW IN", "#111", "#ffd84d", 256, 150, 70)); card.rotation.x = -0.4;
+    return g; },
+  // a pegboard of caps and bucket hats
+  "cf-capwall": () => { const g = new THREE.Group(); rfBox(g, 2.4, 1.6, 0.05, 0, 0.6, 0, rfm(0xd9c9a8, { roughness: 0.9 }));
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 6; c++) { const x = -1.0 + c * 0.4, y = 0.85 + r * 0.45; rfCyl(g, 0.008, 0.008, 0.12, x, y + 0.08, 0.06, chrome());
+      const cap = sgCap(g, x, y, 0.12, SHOP_COLS[(r * 6 + c * 5) % SHOP_COLS.length]); cap.rotation.x = -1.2; }
+    return g; },
+  // ---- the shoe shop ----
+  "cf-shoewall": () => { const g = new THREE.Group(); rfBox(g, 3.0, 2.3, 0.3, 0, 0, 0, rfm(0x2a2a30, { roughness: 0.6 }));
+    for (let r = 0; r < 5; r++) { rfBox(g, 2.9, 0.02, 0.3, 0, 0.25 + r * 0.42, 0.06, rfm(0xf4f2ee, { roughness: 0.5 }));
+      rfBox(g, 2.9, 0.012, 0.02, 0, 0.27 + r * 0.42, 0.21, rfGlow(0xfff2dc));
+      for (let k = 0; k < 6; k++) { const col = SHOP_COLS[(r * 6 + k * 5) % SHOP_COLS.length], sole = (r + k) % 3 ? 0xf4f4f0 : 0x22242a;
+        sgShoe(g, -1.15 + k * 0.46 - 0.06, 0.28 + r * 0.42, 0.08, col, sole, 0.2, -0.15); sgShoe(g, -1.15 + k * 0.46 + 0.06, 0.28 + r * 0.42, 0.08, col, sole, -0.1, -0.15); } }
+    return g; },
+  "cf-shoeboxes": () => { const g = new THREE.Group();
+    for (let s = 0; s < 3; s++) for (let i = 0; i < 6 - s; i++) { const b = rfBox(g, 0.36, 0.13, 0.24, (s % 2) * 0.05 + ((i * 7) % 3 - 1) * 0.01, i * 0.13, s * 0.3 - 0.3, rfm([0xe0452b, 0xf3ead6, 0x22242a, 0x1f5aa6][(s + i) % 4], { roughness: 0.8 }));
+      rfBox(g, 0.37, 0.025, 0.245, b.position.x, i * 0.13 + 0.105, s * 0.3 - 0.3, rfm(0xffffff, { roughness: 0.8 })); }
+    sgShoe(g, 0.05, 6 * 0.13 - 0.02, -0.3, 0xe0452b, 0xf4f4f0, 0.5); return g; },
+  // ---- the bakery ----
+  "cf-breadshelf": () => { const g = new THREE.Group(), wood = rfm(RF_WOOD, { roughness: 0.7 }); rfBox(g, 2.2, 1.9, 0.5, 0, 0, 0, wood);
+    for (let r = 0; r < 3; r++) { const y = 0.3 + r * 0.52; rfBox(g, 2.16, 0.03, 0.48, 0, y, 0.01, rfm(RF_DARKWOOD));
+      for (let k = 0; k < 3; k++) { const bx = -0.7 + k * 0.7; rfBox(g, 0.6, 0.12, 0.4, bx, y + 0.03, 0.03, rfm(0xb08850, { roughness: 1 }));   // a wicker basket
+        for (let i = 0; i < (r === 2 ? 4 : 3); i++) { const crust = [0xc8873a, 0xa86a2a, 0xe0b070][(r + k) % 3];
+          if (r === 2) { const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.035, 0.42, 4, 8), rfm(crust, { roughness: 0.85 })); b.rotation.z = Math.PI / 2; b.rotation.y = 0.2 * (i - 1.5); b.position.set(bx, y + 0.2 + i * 0.03, 0.03 + (i - 1.5) * 0.06); g.add(b); }
+          else { const l = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 10), rfm(crust, { roughness: 0.85 })); l.scale.set(1.25, 0.7, 0.85); l.position.set(bx - 0.17 + i * 0.17, y + 0.2, 0.03); g.add(l);
+            for (let s = -1; s <= 1; s++) rfBox(g, 0.012, 0.01, 0.12, bx - 0.17 + i * 0.17 + s * 0.05, y + 0.27, 0.03, rfm(0xf0d8a8)); } } } }
+    return g; },
+  "cf-cakecase": () => { const g = new THREE.Group(); rfBox(g, 2.4, 0.9, 0.8, 0, 0, 0, rfm(0xf2e6c8, { roughness: 0.6 })); rfBox(g, 2.44, 0.04, 0.84, 0, 0.9, 0, rfm(0x8a5a32));
+    const glass = rfm(0xcfe9ff, { transparent: true, opacity: 0.22, roughness: 0.04, metalness: 0.1 }); const front = rfBox(g, 2.4, 0.55, 0.02, 0, 0.94, 0.36, glass); front.rotation.x = -0.35; rfBox(g, 2.4, 0.02, 0.6, 0, 1.46, 0.05, glass);
+    for (let i = 0; i < 5; i++) { const x = -0.95 + i * 0.47, sponge = [0xf5d0a0, 0x6a3a1a, 0xf2e6c8, 0xe8a0b8, 0xd9a03a][i], icing = [0xffffff, 0x3a1a0a, 0xe84393, 0xffffff, 0x6a3a1a][i];
+      rfCyl(g, 0.16, 0.16, 0.08, x, 0.94, 0, rfm(sponge, { roughness: 0.9 }), 20); rfCyl(g, 0.165, 0.165, 0.02, x, 1.02, 0, rfm(icing, { roughness: 0.4 }), 20); rfCyl(g, 0.16, 0.16, 0.08, x, 1.04, 0, rfm(sponge, { roughness: 0.9 }), 20); rfCyl(g, 0.17, 0.165, 0.035, x, 1.12, 0, rfm(icing, { roughness: 0.35 }), 20);
+      for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2, b = new THREE.Mesh(new THREE.SphereGeometry(0.02, 6, 4), rfm(k % 2 ? 0xc0392b : 0xffffff)); b.position.set(x + Math.cos(a) * 0.12, 1.17, Math.sin(a) * 0.12); g.add(b); } }
+    for (let i = 0; i < 6; i++) { const x = -1.0 + i * 0.4; rfCyl(g, 0.045, 0.035, 0.06, x, 0.94, 0.25, rfm(0xf2d3a0), 10); const top = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 6), rfm([0xff5d8f, 0xffffff, 0x8e44ad][i % 3], { roughness: 0.4 })); top.scale.y = 0.8; top.position.set(x, 1.03, 0.25); g.add(top); }
+    return g; },
+  // ---- the butchery ----
+  "cf-meatcase": () => { const g = new THREE.Group(); rfBox(g, 3.0, 0.85, 0.85, 0, 0, 0, rfm(0xf4f6f6, { roughness: 0.5 })); rfBox(g, 3.0, 0.08, 0.86, 0, 0.82, 0, rfm(RF_STEEL, { metalness: 0.7, roughness: 0.3 }));
+    const glass = rfm(0xd8f0ff, { transparent: true, opacity: 0.22, roughness: 0.04 }); const fr = rfBox(g, 3.0, 0.5, 0.02, 0, 0.9, 0.38, glass); fr.rotation.x = -0.45; rfBox(g, 3.0, 0.02, 0.55, 0, 1.33, 0.08, glass);
+    for (let i = 0; i < 5; i++) { const x = -1.2 + i * 0.6; rfBox(g, 0.54, 0.03, 0.55, x, 0.9, 0.05, rfm(0xffffff, { roughness: 0.4 })); rfBox(g, 0.52, 0.01, 0.53, x, 0.93, 0.05, rfm(0x2f8a3a, { roughness: 0.9 }));   // trays on green
+      if (i === 2) { for (let k = 0; k < 3; k++) { const t = new THREE.Mesh(new THREE.TorusGeometry(0.09 - k * 0.028, 0.022, 8, 20), rfm(0x7a2a1a, { roughness: 0.6 })); t.rotation.x = Math.PI / 2; t.position.set(x, 0.96, 0.05); g.add(t); } continue; }   // a coil of boerewors
+      for (let k = 0; k < 4; k++) { const c = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 8), rfm([0xb3121c, 0x9a1a1a, 0xc0392b][k % 3], { roughness: 0.55 })); c.scale.set(1.3, 0.35, 0.9); c.position.set(x - 0.14 + (k % 2) * 0.28, 0.96, -0.08 + Math.floor(k / 2) * 0.24); g.add(c);
+        const fat = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 8), rfm(0xf6e6d6, { roughness: 0.6 })); fat.scale.set(1.32, 0.12, 0.25); fat.position.set(c.position.x, 0.975, c.position.z - 0.07); g.add(fat); }
+      rfPanel(g, 0.18, 0.08, x, 1.0, 0.33, rfSign("R" + [89, 149, 79, 119, 99][i], "#fff", "#b3121c", 128, 56, 36)); }
+    return g; },
+  // ---- the pharmacy ----
+  "cf-pharmshelf": () => { const g = new THREE.Group(); rfBox(g, 1.6, 2.1, 0.38, 0, 0, 0, rfm(0xffffff, { roughness: 0.5 }));
+    const tex = sgStockTex("pharmacy");
+    for (let r = 0; r < 5; r++) { const y = 0.14 + r * 0.38; rfBox(g, 1.56, 0.02, 0.36, 0, y, 0.01, rfm(0xe8eef0));
+      const t = tex.clone(); t.needsUpdate = true; t.repeat.set(0.4, 1); t.offset.set((r * 0.17) % 0.6, 0); t.wrapS = THREE.RepeatWrapping;
+      const f = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.3), new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 })); f.position.set(0, y + 0.17, 0.16); g.add(f); }
+    rfBox(g, 1.56, 0.08, 0.04, 0, 2.0, 0.18, rfGlow(0x2ecc71)); return g; },
+  // ---- the phone shop ----
+  "cf-phonewall": () => { const g = new THREE.Group(); rfBox(g, 3.0, 2.3, 0.12, 0, 0, 0, rfm(0xf4f4f6, { roughness: 0.5 }));
+    const tex = sgStockTex("phones");
+    for (let r = 0; r < 3; r++) { const t = tex.clone(); t.needsUpdate = true; t.repeat.set(0.55, 1); t.offset.set(r * 0.2, 0); t.wrapS = THREE.RepeatWrapping;
+      const f = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.38), new THREE.MeshStandardMaterial({ map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.35, roughness: 0.3 })); f.position.set(0, 0.55 + r * 0.55, 0.07); g.add(f);
+      rfBox(g, 2.8, 0.02, 0.18, 0, 0.35 + r * 0.55, 0.1, rfm(0xdadde2)); }
+    return g; },
+  // ---- the hardware ----
+  "cf-toolwall": () => { const g = new THREE.Group(); rfBox(g, 3.0, 2.3, 0.08, 0, 0, 0, rfm(0xc8a878, { roughness: 0.9 }));
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 8; c++) { const x = -1.3 + c * 0.37, y = 0.45 + r * 0.45, kind = (r * 8 + c) % 4, col = [0xc0392b, 0xf2a516, 0x1f5aa6, 0x22242a][(r + c) % 4];
+      rfCyl(g, 0.008, 0.008, 0.08, x, y + 0.2, 0.08, chrome());
+      if (kind === 0) { rfBox(g, 0.03, 0.26, 0.03, x, y - 0.1, 0.07, rfm(col)); rfBox(g, 0.13, 0.05, 0.05, x, y + 0.14, 0.07, rfm(0x8a9098, { metalness: 0.7 })); }   // a hammer
+      else if (kind === 1) { rfBox(g, 0.03, 0.28, 0.015, x, y - 0.1, 0.07, rfm(0x9aa0a8, { metalness: 0.8, roughness: 0.3 })); }   // a spanner
+      else if (kind === 2) { rfBox(g, 0.035, 0.14, 0.035, x, y + 0.02, 0.07, rfm(col)); rfBox(g, 0.008, 0.14, 0.008, x, y - 0.12, 0.07, rfm(0x9aa0a8, { metalness: 0.8 })); }   // a screwdriver
+      else { rfBox(g, 0.18, 0.16, 0.06, x, y - 0.06, 0.07, rfm(col)); rfBox(g, 0.12, 0.04, 0.065, x, y + 0.02, 0.07, rfm(0x9aa0a8, { metalness: 0.7 })); } }   // a drill box
+    return g; },
+  "cf-painttins": () => { const g = new THREE.Group();
+    for (let l = 0; l < 3; l++) for (let i = 0; i < 4 - l; i++) { const x = -0.45 + i * 0.3 + l * 0.15, y = l * 0.3, col = [0xc0392b, 0x1f5aa6, 0x27ae60, 0xf2a516, 0xf3ead6, 0x8e44ad][(l * 4 + i) % 6];
+      rfCyl(g, 0.13, 0.13, 0.28, x, y, 0, rfm(0xd8dde4, { metalness: 0.7, roughness: 0.3 }), 16); rfCyl(g, 0.132, 0.132, 0.14, x, y + 0.07, 0, rfm(col, { roughness: 0.5 }), 16); }
+    return g; },
+});
+// the clothing store, laid out like one: rails down the middle, a display table, cubbies of folded clothes on one
+// wall and caps on the other, the mirrors at the back, the fitting room in the corner, the till by the door
+ROOM_LAY.boutique = (W, D) => [
+  rL("cf-mannequin", -1.0, D / 2 - 1.6, RPI, 1.6), rL("cf-mannequin", 1.0, D / 2 - 1.6, RPI, 1.6),
+  rL("cf-foldtable", 0, D / 2 - 3.6, 0, 0.9),
+  rL("cf-clothesrail", -W / 4, -D / 2 + 3.0, 0, 1.6), rL("cf-clothesrail", W / 4, -D / 2 + 3.0, 0, 1.6),
+  ...(W >= 11 ? [rL("cf-clothesrail", -W / 4, D / 2 - 3.8, 0, 1.6), rL("cf-clothesrail", W / 4, D / 2 - 3.8, 0, 1.6)] : []),
+  ...(W >= 13 ? [rL("cf-clothesrail", -W / 4, 0, 0, 1.6), rL("cf-clothesrail", W / 4, 0, 0, 1.6), rL("cf-foldtable", 0, -D / 2 + 3.0, 0, 0.9),
+    rL("cf-foldwall", -W / 2 + 0.25, -D / 2 + 2.2, RHALF, 2.3), rL("cf-foldwall", -W / 2 + 0.25, D / 2 - 3.4, RHALF, 2.3), rL("cf-capwall", W / 2 - 0.05, D / 2 - 3.2, -RHALF, 0.2)] : []),
+  rL("cf-foldwall", -W / 2 + 0.25, -0.4, RHALF, 2.3), rL("cf-capwall", W / 2 - 0.05, -0.2, -RHALF, 0.2),
+  rL("cf-mirrorwall", 0, -D / 2 + 0.05, 0, 0.2), rL("cf-fittingroom", W / 2 - 0.8, -D / 2 + 0.8, 0, 2.2), rL("cf-till", W / 2 - 1.5, D / 2 - 1.4, RPI, 1.2),
+  rL("cf-plant", -W / 2 + 0.5, D / 2 - 0.6, 0, 1)];
+ROOM_LAY.shoes = (W, D) => [rL("cf-shoewall", 0, -D / 2 + 0.15, 0, 2.3), rL("cf-shoewall", -W / 2 + 0.15, 0, RHALF, 2.3), rL("cf-shoeboxes", W / 2 - 0.5, -D / 2 + 0.6, 0, 0.9),
+  rL("cf-shoebench", 0.4, 0.2, 0, 0.5), rL("cf-shoebench", 0.4, 1.6, RPI, 0.5), rL("cf-till", W / 2 - 1.5, D / 2 - 1.4, RPI, 1.2), rL("cf-plant", -W / 2 + 0.5, D / 2 - 0.6, 0, 1)];
+for (const k of ["boutique", "shoes"]) if (INT_KIND[k]) { INT_KIND[k].lay = ROOM_LAY[k]; INT_KIND[k].items = ROOM_LAY[k](INT_KIND[k].w, INT_KIND[k].d); }
+if (INT_KIND.boutique) { INT_KIND.boutique.floor = 0xb89870; INT_KIND.boutique.wall = 0xf4efe8; }
+// Every shop: its name lit over the back wall, track lights along the ceiling, and (on the walls left bare) a strip of
+// what it sells. The clothing store run as Koda's Threads already has its own name up.
+{ const _br = buildRoom; buildRoom = function (h) { const room = _br.apply(this, arguments);
+    try { const kind = h._kind || INT_OF[h.type], look = SHOP_LOOK[kind]; if (look && room && room.g) {
+      const { W, D, cx, cz, y0, g } = room;
+      if (h._unit !== WARD_UNIT) { const name = h._unit && h._unit.length < 18 ? h._unit : look.name, s = sgLitSign(name, look.col, Math.min(3.6, W * 0.42), 0.6); s.position.set(cx, y0 + 2.45, cz - D / 2 + 0.08); g.add(s); }
+      // track lights: a dark rail with lamp heads, their glow painted on
+      const rail = rfm(0x1a1a1e, { roughness: 0.5 }), lamp = rfGlow(0xfff2dc);
+      for (const z of [cz - D / 4, cz + D / 6]) { const r = new THREE.Mesh(new THREE.BoxGeometry(W * 0.7, 0.04, 0.06), rail); r.position.set(cx, y0 + 3.22, z); g.add(r);
+        for (let i = 0; i < 5; i++) { const x = cx - W * 0.3 + i * W * 0.15, hd = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.16, 10), rail); hd.position.set(x, y0 + 3.12, z); g.add(hd);
+          const gl = new THREE.Mesh(new THREE.CircleGeometry(0.055, 12), lamp); gl.rotation.x = Math.PI / 2; gl.position.set(x, y0 + 3.035, z); g.add(gl); } }
+      // a door mat with the shop's colour, just inside
+      const mat = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.0), rfm(new THREE.Color(look.col).multiplyScalar(0.55).getHex(), { roughness: 1 })); mat.rotation.x = -Math.PI / 2; mat.position.set(cx, y0 + 0.015, cz + D / 2 - 0.7); g.add(mat);
+    } } catch (e) { console.warn("shop dressing", e); }
+    return room; }; }
 const INT_OF = { rdp: "rdp", rdp2: "matchbox", matchbox: "matchbox", wendy: "wendy", townhouse: "townhouse", tuscan: "villa", apartments: "flat", flats: "flat", hostelblock: "hostel",
   spaza: "shop", tuckshop: "shop", shopstrip: "grocer", mall: "supermarket", filling: "shop", shebeen: "tavern", studio: "studio", gym: "gym", office: "office", warehouse: "warehouse",
   church: "church", clinic: "clinic", school: "school", library: "library", hospital: "hospital", firestation: "firestation", taxirank: "taxirank", trainstation: "train", ghosthouse: "hq",
@@ -20378,6 +20653,8 @@ function cityFadeTick(dt) {
   for (let i = CITY2.fades.length - 1; i >= 0; i--) {
     const f = CITY2.fades[i]; f.t += dt / CITY2.FADE; const k = Math.min(1, f.t), e = k * k * (3 - 2 * k);
     for (const m of f.blk.mats) m.opacity = (m.userData.fadeKeep ? m.userData.fadeKeep[1] : 1) * e;
+    // and its picture goes the other way, at the same pace
+    f.blk._fadeE = e; { const hs = f.blk._house, sl = hs && hs._ckSlot; if (sl && sl.k.fade && sl.i < sl.k.im.count) { sl.k.fade.setX(sl.i, 1 - e); sl.k.fade.needsUpdate = true; } }
     if (k >= 1) { for (const m of f.blk.mats) { const keep = m.userData.fadeKeep; if (keep) { m.transparent = keep[0]; m.opacity = keep[1]; m.userData.fadeKeep = undefined; m.needsUpdate = true; } } CITY2.fades.splice(i, 1); try { f.then && f.then(); } catch (e2) { } }
   }
 }
@@ -20409,7 +20686,7 @@ function cityReveal(batch) {
   // Every street fades in over its pictures. Both ways its buildings are drawn (see-through as they arrive, solid for
   // good) are learned by the graphics card before it's shown, so the end of the fade costs nothing.
   const fade = true;
-  const show = () => { for (const h of batch.ready) { h.batch = null; if (!h.made) continue; h.made.mesh.visible = true; const blk = h.made;
+  const show = () => { if (typeof CK !== "undefined") CK.dirty = true; for (const h of batch.ready) { h.batch = null; if (!h.made) continue; h.made.mesh.visible = true; const blk = h.made; blk._house = h; blk._fadeE = 0;
     if (fade) cityFadeIn(blk, () => { if (h.made === blk) { h.shown = true; if (typeof CK !== "undefined") CK.dirty = true; } });
     else { h.shown = true; if (typeof CK !== "undefined") CK.dirty = true; } } };
   // THE CARD LEARNS THE STREET BEFORE THE STREET IS SHOWN. The first time a material is drawn, the graphics card
@@ -20846,6 +21123,8 @@ setInterval(() => { try {
     let st = {}; try { st = ch.presenceState(); } catch (e) { }
     if (!st[coop.id] && Date.now() - (coop.joinedAt || 0) > 8000) ch.track(coopMeta()).catch(() => { });
     return; }
+  if (ch.state === "joining" && Date.now() - (coop.joinedAt || 0) < 30000) { coop.downFor = 0; return; }   // still joining: give it time
+  if (ch.state !== "errored" && ch.state !== "closed" && ch.state !== "joining") { coop.downFor = 0; return; }
   if ((coop.downFor = (coop.downFor || 0) + 1) >= 2) { coop.downFor = 0; const code = coop.code, shard = coop.shard || 1; if (code) coopJoin(code, shard); }
 } catch (e) { } }, 4000);
 // a marked player: the route on the map follows them while they move, until you clear it or they leave
@@ -25178,13 +25457,31 @@ function gauntFoe(c, x, z, route, alert) {
     enemies.push(e); c.foes.push(e);
   }).catch(() => null);
 }
+// The middle of the road nearest a spot, which way the road runs there, and how wide it is: a roadblock stands on
+// that line, square across the road from kerb to kerb, the way a real one does (the route's own line cuts corners
+// and drifts to one side, so on its own it left them skew and off to the side of the street).
+function roadSnap(x, z) {
+  const G = roadGrid(); let best = null;
+  for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+    const c = G.cells.get((Math.floor(z / G.C) + dj) * 100003 + Math.floor(x / G.C) + di); if (!c) continue;
+    for (const sg of c) { const ax = sg[0], az = sg[1], vx = sg[2] - ax, vz = sg[3] - az, L = vx * vx + vz * vz || 1, t = clamp(((x - ax) * vx + (z - az) * vz) / L, 0, 1), px = ax + vx * t, pz = az + vz * t, d = Math.hypot(x - px, z - pz);
+      if (!best || d < best.d) best = { d, x: px, z: pz, yaw: Math.atan2(vx, vz), half: sg[4] }; } }
+  return best;
+}
 function gauntMake(kind, S) {
+  { const R = roadSnap(S.x, S.z); if (R && R.d < 12) { const fwd = Math.cos(R.yaw - S.yaw) >= 0 ? R.yaw : R.yaw + Math.PI; S = { x: R.x, z: R.z, yaw: fwd, half: R.half }; } }
   const c = { kind, x: S.x, z: S.z, yaw: S.yaw, meshes: [], blocks: [], foes: [], pylons: [], next: 1, open: false };
-  const rd = roadDist(S.x, S.z), w = (rd.half || 5) * 2 + 3, across = S.yaw + Math.PI / 2, sx = Math.sin(across), sz = Math.cos(across), side = (rd.half || 5) + 3;
+  const rd = S.half ? { half: S.half } : roadDist(S.x, S.z), w = (rd.half || 5) * 2 + 1.2, across = S.yaw + Math.PI / 2, sx = Math.sin(across), sz = Math.cos(across), side = (rd.half || 5) + 3;
   GAUNT.cur = c;
   if (kind === "checkpoint") {
     const mat = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.8 }), stripe = new THREE.MeshStandardMaterial({ color: 0x7c2bd0, emissive: 0x3a0c66, roughness: 0.6 });
     gauntWall(c, S.x, S.z, S.yaw, w, 1.1, mat); const top = gauntWall(c, S.x, S.z, S.yaw, w, 0.25, stripe); top.position.y += 0.6; c.blocks.pop();
+    // cones narrowing the road towards it from both ways, as at a real roadblock
+    { const cone = new THREE.MeshStandardMaterial({ color: 0xff6a1a, roughness: 0.6 }), band = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x666666, roughness: 0.4 }), fx = Math.sin(S.yaw), fz = Math.cos(S.yaw);
+      for (const dir of [-1, 1]) for (let i = 1; i <= 5; i++) for (const k of [-1, 1]) {
+        const off = (rd.half || 5) - 0.6 - i * 0.35, x = S.x + fx * dir * (2 + i * 2.2) + sx * off * k, z = S.z + fz * dir * (2 + i * 2.2) + sz * off * k, y = groundAt(x, z);
+        const m = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.75, 10), cone); m.position.set(x, y + 0.375, z); m.castShadow = true; scene.add(m); c.meshes.push(m);
+        const b = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.165, 0.12, 10), band); b.position.set(x, y + 0.42, z); scene.add(b); c.meshes.push(b); } }
     for (const k of [-1, 1]) { const x = S.x + sx * side * k, z = S.z + sz * side * k; gauntFoe(c, x, z, [[x, z], [x + Math.sin(S.yaw) * 8, z + Math.cos(S.yaw) * 8], [x, z], [x - Math.sin(S.yaw) * 8, z - Math.cos(S.yaw) * 8]], false); }
     gauntFoe(c, S.x - Math.sin(S.yaw) * 6, S.z - Math.cos(S.yaw) * 6, [[S.x - Math.sin(S.yaw) * 6 + sx * 4, S.z - Math.cos(S.yaw) * 6 + sz * 4], [S.x - Math.sin(S.yaw) * 6 - sx * 4, S.z - Math.cos(S.yaw) * 6 - sz * 4]], false);
     { const cv = document.createElement("canvas"); cv.width = 512; cv.height = 128; const g2 = cv.getContext("2d"); g2.fillStyle = "#1b0f2b"; g2.fillRect(0, 0, 512, 128); g2.fillStyle = "#7c2bd0"; g2.fillRect(0, 108, 512, 20);
