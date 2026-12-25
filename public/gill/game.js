@@ -14959,12 +14959,13 @@ function phoneApp() {
     const rows = others.map(({ k, m }) => { const o = coop.others.get(k), d = o && o.tx !== undefined && koda ? Math.round(Math.hypot(o.tx - koda.pos.x, o.tz - koda.pos.z)) : null, on = TRACK.id === k;
       return `<div class="fr-row"><i style="background:${hexCol(COOP_COLOURS[m.colour || 0])}"></i><span><b>${esc2(m.name || "Player")}</b><small>${d !== null ? d + " m away" : "just arrived"}${m.voice ? " · 🎙" : ""}</small></span>${m.trk ? `<button data-p="track" data-i="${esc2(k)}" class="${on ? "on" : ""}">${on ? "On map" : "Find"}</button>` : `<small>hidden</small>`}</div>`; }).join("");
     const pub = PUBLIC_CODES.has(coop.code);
-    return `<div class="app fr"><p class="note2" style="margin:4px 0 8px">${pub ? "Everyone out in the city with you" : "Room " + esc2(coop.code) + ": friends join with this code"}</p>${rows || `<p class="note2">Nobody else here yet.</p>`}
+    return `<div class="app fr"><p class="note2" style="margin:4px 0 8px">${pub ? "Everyone out in the city with you" : "Room " + esc2(coop.code) + ": friends join with this code"}</p><div class="fr-list">${rows || `<p class="note2">Nobody else here yet.</p>`}</div>
       <div class="fr-acts"><button data-p="app" data-i="chat">💬 Message</button>${voice.ok ? `<button data-p="voice" class="${voice.on ? "on" : ""}">${voice.on ? "🎙 Talking" : "🎙 Talk"}</button>` : ""}<button data-p="room">${pub ? "🔒 Private room" : "🌍 Public"}</button></div>
       <button class="fr-let ${save.letTrack ? "on" : ""}" data-p="lettrack">${save.letTrack ? "✓ Friends can find me on the map" : "Let friends find me on the map"}</button>
       ${voice.ok ? `<p class="note2" style="margin-top:8px">Talk reaches everyone in this session who has voice on.</p>` : ""}</div>`;
   }
   if (RADIO.app === "lobby") { try { lobbyDraw(true); } catch (e) { } return `<div class="app"><div id="phLobby">${LOBBY.html || "<small>Go online in free roam to see the lobby.</small>"}</div></div>`; }
+  // (the lists' scroll position is kept across the once-a-second redraw: see RADIO.draw below)
   if (RADIO.app === "inbox") {   // every message from this session, newest first, so nothing you missed is lost
     const L = (typeof MSG_LOG !== "undefined" ? MSG_LOG : []).slice().reverse();
     return `<div class="app"><div class="msgs">${L.map(m => `<div class="msg"><b>${esc2(m.k)} · ${esc2(m.t)}</b>${esc2(m.text)}</div>`).join("") || `<p class="note2">Nothing yet. Tasks, tips and notes from this session gather here.</p>`}</div></div>`;
@@ -18059,8 +18060,10 @@ const HOME_TYPES = new Set(["rdp", "rdp2", "matchbox", "wendy", "townhouse", "tu
 const ownsHouse = id => { try { return typeof GILL_OWNS === "function" ? GILL_OWNS(id) : (typeof life !== "undefined" && (life.home === id || (life.props || []).includes(id))); } catch (e) { return false; } };
 const intSaveKey = id => "gill.interior." + id;
 function intLayout(h) {
-  const K = INT_KIND[INT_OF[h.type] || "office"];
-  try { const s = JSON.parse(localStorage.getItem(intSaveKey(h.id)) || "null"); if (s && s.items) return s.items; } catch (e) { }
+  // a shop on a parade is furnished as what its sign says (the clothing store, the butchery...), not as the
+  // building's general kind: every unit on a parade used to get the grocer's shelves
+  const K = INT_KIND[h._kind || INT_OF[h.type] || "office"] || INT_KIND.office;
+  if (!h._kind) try { const s = JSON.parse(localStorage.getItem(intSaveKey(h.id)) || "null"); if (s && s.items) return s.items; } catch (e) { }
   return K.items.map(it => it.slice());
 }
 // the two beam pads outside a building: at its front (toward its street) and at its back
@@ -20096,6 +20099,9 @@ function drawerPreview() {
     #player .fr-acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; } #player .fr-acts button { flex: 1; }
     #player .fr-let { width: 100%; margin-top: 8px; }
     #phLobby { color: #fff; font: 600 12px Inter, Arial, sans-serif; }
+    /* long lists scroll inside the phone (no bar showing), so nobody is cut off and the phone never shrinks for them */
+    #player .fr-list, #phLobby { max-height: min(46vh, 300px); overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none; overscroll-behavior: contain; }
+    #player .fr-list::-webkit-scrollbar, #phLobby::-webkit-scrollbar { display: none; width: 0; height: 0; }
     #phLobby .row { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,.07); }
     #phLobby .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
     #phLobby .who { flex: 1; min-width: 0; } #phLobby .who b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -20123,7 +20129,10 @@ function phoneHome() {
 }
 {
   const _draw = RADIO.draw;
-  RADIO.draw = function () { _draw.apply(this, arguments); if (RADIO.open) try { phoneHome(); } catch (e) { console.warn(e); } };
+  RADIO.draw = function () {
+    const keep = {}; try { for (const q of [".fr-list", "#phLobby"]) { const el = RADIO.el && RADIO.el.querySelector(q); if (el) keep[q] = el.scrollTop; } } catch (e) { }
+    _draw.apply(this, arguments); if (RADIO.open) try { phoneHome(); } catch (e) { console.warn(e); }
+    try { for (const q in keep) { const el = RADIO.el.querySelector(q); if (el) el.scrollTop = keep[q]; } } catch (e) { } };
   const _tp = togglePlayer;
   togglePlayer = function (on = !RADIO.open) { if (on === false) RADIO.app = HOME_ID; else if (!RADIO.open && (!RADIO.app || RADIO.app === "music") && !RADIO.keepApp) RADIO.app = HOME_ID; return _tp(on); };
   if (!RADIO.app) RADIO.app = HOME_ID;
@@ -24753,7 +24762,8 @@ function wardEnter(s) {
       const c = document.createElement("canvas"); c.width = 1024; c.height = 200; const x = c.getContext("2d");
       const gr = x.createLinearGradient(0, 0, 1024, 0); gr.addColorStop(0, "#1b1230"); gr.addColorStop(1, "#3a1d5c"); x.fillStyle = gr; x.fillRect(0, 0, 1024, 200);
       x.fillStyle = "#c9a0ff"; x.fillRect(0, 176, 1024, 24); x.font = "900 104px Inter, Arial, sans-serif"; x.textBaseline = "middle";
-      x.fillStyle = "#fff"; x.fillText("KODA'S", 60, 92); x.fillStyle = "#c9a0ff"; x.fillText("THREADS", 480, 92);
+      const w1 = x.measureText("KODA'S ").width, w2 = x.measureText("THREADS").width, x0 = (1024 - w1 - w2) / 2;
+      x.fillStyle = "#fff"; x.fillText("KODA'S", x0, 92); x.fillStyle = "#c9a0ff"; x.fillText("THREADS", x0 + w1, 92);
       const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
       const m = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(3.6, room.W * 0.5), Math.min(3.6, room.W * 0.5) * 200 / 1024), new THREE.MeshBasicMaterial({ map: t, toneMapped: false }));
       m.position.set(room.cx, room.y0 + 2.6, room.cz - room.D / 2 + 0.05); room.g.add(m); } } catch (e) { }
