@@ -14931,6 +14931,8 @@ function playerCmd(p, i) {
   if (p === "mute") { safetyMute(i); return RADIO.draw(); }
   if (p === "zap") { prankZap(i); return RADIO.draw(); }
   if (p === "voice") { voiceToggle().then(() => RADIO.draw()); return; }
+  if (p === "track") { let st = {}; try { st = coop.ch.presenceState(); } catch (e) { } const m = (st[i] || [])[0] || {}; trackToggle(i, m.name || "Player"); return RADIO.draw(); }
+  if (p === "lettrack") { save.letTrack = !save.letTrack; writeSave(); if (typeof coopRetrack === "function") coopRetrack(); return RADIO.draw(); }
   if (p === "callcar") { togglePlayer(false); callCityCar(); return; }
   if (p === "callheli") { togglePlayer(false); callHeli(); return; }
   if (p === "room") { if (typeof closePack === "function") closePack(); $("coop").classList.remove("hidden"); if (typeof coopRender === "function") coopRender(); return; }   // play together from inside the game: your session carries on
@@ -14950,6 +14952,19 @@ const PHONE_CHAT = [];
 function phoneApp() {
   const esc2 = s => String(s).replace(/[<>&"]/g, "");
   const inRoom = typeof coop !== "undefined" && !!coop.ch;
+  if (RADIO.app === "friends") {   // who's in your session: find them on the map, talk, message, or make it private
+    if (!inRoom) return `<div class="app"><p class="note2" style="margin-top:50px">Friends shows who's in your session. Go online in free roam, or make a room and share its code.</p><button class="vbtn" data-p="room" style="margin-top:14px">Make or join a room</button></div>`;
+    let st = {}; try { st = coop.ch.presenceState(); } catch (e) { }
+    const others = Object.entries(st).filter(([k]) => k !== coop.id).map(([k, v]) => ({ k, m: v[0] || {} }));
+    const rows = others.map(({ k, m }) => { const o = coop.others.get(k), d = o && o.tx !== undefined && koda ? Math.round(Math.hypot(o.tx - koda.pos.x, o.tz - koda.pos.z)) : null, on = TRACK.id === k;
+      return `<div class="fr-row"><i style="background:${hexCol(COOP_COLOURS[m.colour || 0])}"></i><span><b>${esc2(m.name || "Player")}</b><small>${d !== null ? d + " m away" : "just arrived"}${m.voice ? " · 🎙" : ""}</small></span>${m.trk ? `<button data-p="track" data-i="${esc2(k)}" class="${on ? "on" : ""}">${on ? "On map" : "Find"}</button>` : `<small>hidden</small>`}</div>`; }).join("");
+    const pub = PUBLIC_CODES.has(coop.code);
+    return `<div class="app fr"><p class="note2" style="margin:4px 0 8px">${pub ? "Everyone out in the city with you" : "Room " + esc2(coop.code) + ": friends join with this code"}</p>${rows || `<p class="note2">Nobody else here yet.</p>`}
+      <div class="fr-acts"><button data-p="app" data-i="chat">💬 Message</button>${voice.ok ? `<button data-p="voice" class="${voice.on ? "on" : ""}">${voice.on ? "🎙 Talking" : "🎙 Talk"}</button>` : ""}<button data-p="room">${pub ? "🔒 Private room" : "🌍 Public"}</button></div>
+      <button class="fr-let ${save.letTrack ? "on" : ""}" data-p="lettrack">${save.letTrack ? "✓ Friends can find me on the map" : "Let friends find me on the map"}</button>
+      ${voice.ok ? `<p class="note2" style="margin-top:8px">Talk reaches everyone in this session who has voice on.</p>` : ""}</div>`;
+  }
+  if (RADIO.app === "lobby") { try { lobbyDraw(true); } catch (e) { } return `<div class="app"><div id="phLobby">${LOBBY.html || "<small>Go online in free roam to see the lobby.</small>"}</div></div>`; }
   if (RADIO.app === "inbox") {   // every message from this session, newest first, so nothing you missed is lost
     const L = (typeof MSG_LOG !== "undefined" ? MSG_LOG : []).slice().reverse();
     return `<div class="app"><div class="msgs">${L.map(m => `<div class="msg"><b>${esc2(m.k)} · ${esc2(m.t)}</b>${esc2(m.text)}</div>`).join("") || `<p class="note2">Nothing yet. Tasks, tips and notes from this session gather here.</p>`}</div></div>`;
@@ -14975,7 +14990,7 @@ RADIO.draw = function () {
   const I = { prev: '<svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>', next: '<svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>', play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>', pause: '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>' };
   const ctl = `<div class="ctl"><button data-p="prev" aria-label="previous">${I.prev}</button><button class="big" data-p="play" aria-label="play or pause">${RADIO.paused ? I.play : I.pause}</button><button data-p="next" aria-label="next">${I.next}</button></div>`;
   const top = `<div class="top"><div class="mode"><button data-p="style" data-i="phone" class="${RADIO.style === "phone" ? "on" : ""}">Phone</button><button data-p="style" data-i="walkman" class="${RADIO.style === "walkman" ? "on" : ""}">Walkman</button></div><button class="x" data-p="close">Close</button></div>`;
-  const apps = `<div class="apps">${[["music", "♫ Music"], ["inbox", "🔔 Inbox"], ["car", "🚗 Car"], ["shop-tune", "🛍 Shop"], ["chat", "💬 Chat"], ["voice", "🎙 Voice"], ["drone", "⚡ Drone"], ["web", "🌐 Web"]].map(([k, t]) => `<button data-p="app" data-i="${k}" class="${(RADIO.app || "music") === k ? "on" : ""}">${t}</button>`).join("")}</div>`;
+  const apps = `<div class="apps">${[["music", "♫ Music"], ["inbox", "🔔 Inbox"], ["car", "🚗 Car"], ["shop-tune", "🛍 Shop"], ["chat", "💬 Chat"], ["friends", "👥 Friends"], ["voice", "🎙 Voice"], ["drone", "⚡ Drone"], ["web", "🌐 Web"]].concat(typeof canBuild !== "undefined" && canBuild ? [["lobby", "🛰️ Lobby"]] : []).map(([k, t]) => `<button data-p="app" data-i="${k}" class="${(RADIO.app || "music") === k ? "on" : ""}">${t}</button>`).join("")}</div>`;
   const tm = `<div class="tm"><span id="plCur">0:00</span><span id="plDur">${RADIO.len ? fmtT(RADIO.len) : "0:00"}</span></div>`;
   $("playerBody").innerHTML = RADIO.style === "phone"
     ? (RADIO.app && RADIO.app !== "music" ? `<div class="ph"><div class="scr" style="--cov:url('${String(cover).replace(/'/g, "%27")}')"><div class="notch"></div>${top}${apps}${phoneApp()}</div></div>` : `<div class="ph"><div class="scr" style="--cov:url('${String(cover).replace(/'/g, "%27")}')"><div class="notch"></div>${top}${apps}<div class="art" style="background-image:url('${String(cover).replace(/'/g, "%27")}')"></div><div class="t">${title.replace(/[<>&"]/g, "")}</div><div class="a">${RADIO.listName.replace(/[<>&"]/g, "")} · Feelz Machine</div><div class="bar"><i id="plBar"></i></div>${tm}${ctl}${lists}</div></div>`)
@@ -20049,21 +20064,43 @@ function drawerPreview() {
     #player .home { display: flex; flex-direction: column; gap: 14px; padding-top: 6px; }
     #player .clock { text-align: center; font: 300 46px Inter, Arial, sans-serif; color: #fff; letter-spacing: .02em; text-shadow: 0 4px 18px rgba(0,0,0,.6); }
     #player .clock small { display: block; font: 600 12px Inter, Arial, sans-serif; color: rgba(255,255,255,.6); letter-spacing: .04em; }
-    #player .hgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px 10px; }
+    #player .hgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 6px; }
     #player .happ { display: flex; flex-direction: column; align-items: center; gap: 6px; border: 0; background: none; color: #fff; font: 600 12px Inter, Arial, sans-serif; cursor: pointer; padding: 0; }
-    #player .happ .ic { width: 62px; height: 62px; border-radius: 18px; display: grid; place-items: center; font-size: 30px; background: linear-gradient(160deg, rgba(255,255,255,.22), rgba(255,255,255,.06)); border: 1px solid rgba(255,255,255,.18); box-shadow: 0 8px 20px rgba(0,0,0,.45); }
+    #player .happ .ic { width: 52px; height: 52px; border-radius: 15px; display: grid; place-items: center; font-size: 25px; background: linear-gradient(160deg, rgba(255,255,255,.22), rgba(255,255,255,.06)); border: 1px solid rgba(255,255,255,.18); box-shadow: 0 8px 20px rgba(0,0,0,.45); }
     #player .happ:active .ic, #player .happ:hover .ic { transform: scale(1.08); background: linear-gradient(160deg, #8a5bdc, #6a32c9); }
     #player .nowbar { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 16px; background: rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.1); }
     #player .nowbar i { width: 40px; height: 40px; border-radius: 10px; background: #1f1740 center/cover; flex: none; }
     #player .nowbar span { flex: 1; min-width: 0; font: 700 12px Inter, Arial, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #player .nowbar button { width: 36px; height: 36px; border-radius: 50%; border: 0; background: #fff; color: #000; font: 900 13px Inter, Arial, sans-serif; cursor: pointer; flex: none; }
     #player .hb { border: 0; border-radius: 999px; padding: 7px 14px; background: rgba(0,0,0,.55); color: #fff; font: 800 12px Inter, Arial, sans-serif; cursor: pointer; }
+    #player .happ span:last-child { font-size: 11px; white-space: nowrap; }
     @media (pointer: coarse) {
       #player .ph { width: min(360px, 58vw); }
-      #player .happ .ic { width: 68px; height: 68px; font-size: 34px; }
-      #player .happ { font-size: 13px; }
+      #player .happ .ic { width: 56px; height: 56px; font-size: 27px; }
       #player .apps button, #player .lists button { font-size: 13px; }
-    }`;
+    }
+    /* a phone on its side: five across and a smaller clock, so every app is on the one screen */
+    @media (max-height: 560px) {
+      #player .hgrid { grid-template-columns: repeat(5, 1fr); gap: 8px 4px; }
+      #player .happ .ic { width: 44px; height: 44px; border-radius: 13px; font-size: 22px; }
+      #player .happ { gap: 3px; } #player .happ span:last-child { font-size: 10px; }
+      #player .clock { font-size: 26px; } #player .clock small { font-size: 10px; }
+      #player .home { gap: 8px; padding-top: 0; }
+    }
+    #player .fr-row { display: flex; align-items: center; gap: 8px; padding: 8px 4px; border-top: 1px solid rgba(255,255,255,.08); color: #fff; }
+    #player .fr-row i { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+    #player .fr-row span { flex: 1; min-width: 0; } #player .fr-row b { display: block; font: 800 13px Inter, Arial, sans-serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #player .fr-row small { color: rgba(255,255,255,.55); font: 600 11px Inter, Arial, sans-serif; }
+    #player .fr-row button, #player .fr-acts button, #player .fr-let { border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.06); color: #fff; border-radius: 10px; padding: 7px 10px; font: 800 12px Inter, Arial, sans-serif; cursor: pointer; }
+    #player .fr-row button.on, #player .fr-acts button.on, #player .fr-let.on { border-color: #a3e635; color: #a3e635; }
+    #player .fr-acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; } #player .fr-acts button { flex: 1; }
+    #player .fr-let { width: 100%; margin-top: 8px; }
+    #phLobby { color: #fff; font: 600 12px Inter, Arial, sans-serif; }
+    #phLobby .row { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,.07); }
+    #phLobby .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+    #phLobby .who { flex: 1; min-width: 0; } #phLobby .who b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #phLobby small { color: rgba(255,255,255,.5); font-weight: 600; } #phLobby .tag { font-size: 9px; font-weight: 900; padding: 2px 6px; border-radius: 6px; background: #a3e635; color: #000; margin-left: 4px; }
+    #phLobby button { border: 1px solid rgba(255,255,255,.2); background: none; color: #fff; border-radius: 8px; padding: 5px 8px; font: 800 11px Inter, Arial, sans-serif; cursor: pointer; }`;
   document.head.appendChild(css);
 })();
 const HOME_ID = "launch";
@@ -20731,7 +20768,11 @@ function lobbyMake() {
   LOBBY.box = document.createElement("div"); LOBBY.box.id = "lobbyBox";
   document.body.append(LOBBY.btn, LOBBY.box);
   LOBBY.btn.addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); LOBBY.open = !LOBBY.open; lobbyDraw(); });
-  LOBBY.box.addEventListener("pointerdown", e => {
+  LOBBY.box.addEventListener("pointerdown", lobbyClick);
+  // the same buttons in the phone's Lobby app
+  document.addEventListener("pointerdown", e => { if (e.target.closest && e.target.closest("#phLobby button")) { lobbyClick(e); setTimeout(() => RADIO.open && RADIO.draw(), 30); } }, true);
+}
+function lobbyClick(e) {
     e.stopPropagation();
     const mk = e.target.closest("button[data-mark]");
     if (mk) { const id = mk.dataset.mark, o = coop.others.get(id);
@@ -20744,11 +20785,10 @@ function lobbyMake() {
     koda.pos.set(o.tx + 2, groundAt(o.tx + 2, o.tz + 2), o.tz + 2); if (typeof air !== "undefined") air = null; updateCamera(0, true);
     WAYPOINT = { x: o.tx, z: o.tz, label: String(b.dataset.name || "PLAYER").toUpperCase().slice(0, 16), track: b.dataset.go, lobby: b.dataset.go };   // and they stay marked, so you can keep up with them
     toast("You're with " + b.dataset.name + ". They're marked on your map.", 2.5); lobbyDraw();
-  });
 }
-function lobbyDraw() {
+function lobbyDraw(forPhone) {
   if (!LOBBY.box) return;
-  LOBBY.box.style.display = LOBBY.open ? "block" : "none"; if (!LOBBY.open || !coop.ch) return;
+  LOBBY.box.style.display = LOBBY.open ? "block" : "none"; if ((!LOBBY.open && !forPhone) || !coop.ch) { if (!coop.ch) LOBBY.html = ""; return; }
   let st = {}; try { st = coop.ch.presenceState(); } catch (e) { }
   const all = Object.entries(st).map(([k, v]) => ({ k, m: v[0] || {} })).sort((a, b) => (a.m.at || 0) - (b.m.at || 0) || (a.k < b.k ? -1 : 1));
   const host = all.length > 1 ? all[0].k : null;
@@ -20763,38 +20803,54 @@ function lobbyDraw() {
   // everyone in the other public sessions, read from outside: watching them doesn't put you in them
   let more = "";
   for (const w of LOBBY.watch.values()) {
-    if (w.topic === "beacon" || (coop.ch && coop.ch.topic === "realtime:" + w.topic)) continue;
+    if (coop.ch && coop.ch.topic === "realtime:" + w.topic) continue;
     let ws = {}; try { ws = w.ch.presenceState(); } catch (e) { }
     const ppl = Object.values(ws).map(v => v[0] || {}); if (!ppl.length) continue;
     more += `<div style="margin-top:10px"><b>${esc(w.label)}</b> <small>${ppl.length} in this session</small></div>` + ppl.map(m => `<div class="row"><span class="dot" style="background:${hexCol(COOP_COLOURS[m.colour || 0])}"></span><span class="who"><b>${esc(m.name || "Player")}</b><small>${m.at ? "in for " + ago(m.at) : ""}${m.uid ? "" : " · not signed in"}</small></span></div>`).join("");
   }
-  let open = 0; { const b = LOBBY.watch.get("beacon"); if (b) try { open = Object.keys(b.ch.presenceState()).length; } catch (e) { } }
-  LOBBY.box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><b style="font-size:13px">Room ${esc(coop.code)}${coop.shard > 1 ? " " + coop.shard : ""}</b><small>${all.length} of ${ROOM_MAX}</small></div>${rows || "<small>Nobody else yet.</small>"}${more}<small style="display:block;margin-top:10px">${open ? `<b style="color:#a3e635">${open}</b> game${open === 1 ? "" : "s"} open right now, counting the start screen. ` : ""}Only signed-in players in free roam go online. Grown-ups and younger players have separate sessions, both listed here. A room holds ${ROOM_MAX}; more spill into its next copy.</small>`;
+  let open = 0; { const b = ONLINE && ONLINE.getChannels().find(c => c.topic === "realtime:ghosthouse-online"); if (b) try { open = Object.keys(b.presenceState()).length; } catch (e) { } }
+  LOBBY.html = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><b style="font-size:13px">Room ${esc(coop.code)}${coop.shard > 1 ? " " + coop.shard : ""}</b><small>${all.length} of ${ROOM_MAX}</small></div>${rows || "<small>Nobody else yet.</small>"}${more}<small style="display:block;margin-top:10px">${open ? `<b style="color:#a3e635">${open}</b> game${open === 1 ? "" : "s"} open right now, counting the start screen. ` : ""}Only signed-in players in free roam go online. Grown-ups and younger players have separate sessions, both listed here. A room holds ${ROOM_MAX}; more spill into its next copy.</small>`;
+  if (LOBBY.open) LOBBY.box.innerHTML = LOBBY.html;
 }
-// Admins see the other public sessions too (grown-ups, younger players, and their next copies) and how many games
-// are open, by listening in without joining: nobody there sees the admin, and nothing is sent.
+// Admins see the other public sessions too (grown-ups, younger players, and their next copies) by listening in
+// without joining: nobody there sees the admin, and nothing is sent. How many games are open is read from the
+// game's own channel for it. A channel is never opened twice: a second one on the same name makes the server drop
+// the first, and the two then knock each other off and take the whole connection down with them.
 function lobbyWatch(on) {
   if (!on || !ONLINE) { for (const w of LOBBY.watch.values()) try { ONLINE.removeChannel(w.ch); } catch (e) { } LOBBY.watch.clear(); return; }
-  const want = [["beacon", "ghosthouse-online", "Open games"]];
+  const want = [];
   for (const [code, label] of [[PUBLIC_ROOM.adult, "Grown-ups session"], [PUBLIC_ROOM.young, "Younger players session"]]) for (let n = 1; n <= 3; n++) { const t = "gill-room-" + code + (n > 1 ? "-" + n : ""); want.push([t, t, label + (n > 1 ? " " + n : "")]); }
   for (const [key, topic, label] of want) {
     const w = LOBBY.watch.get(key);
     if (w && ONLINE.getChannels().includes(w.ch)) continue;   // still there (joining a room yourself replaces its watcher)
-    if (coop.ch && coop.ch.topic === "realtime:" + topic) continue;   // your own room is the list above
-    try { const ch = ONLINE.channel(topic, { config: { presence: { key: "watch-" + coop.id } } }); ch.on("presence", { event: "sync" }, () => { if (LOBBY.open) lobbyDraw(); }); ch.subscribe(); LOBBY.watch.set(key, { ch, topic: key === "beacon" ? "beacon" : topic, label }); } catch (e) { }
+    if (w) LOBBY.watch.delete(key);
+    if (ONLINE.getChannels().some(c => c.topic === "realtime:" + topic)) continue;   // already open (your own room is the list above)
+    try { const ch = ONLINE.channel(topic, { config: { presence: { key: "watch-" + coop.id } } }); ch.on("presence", { event: "sync" }, () => { if (LOBBY.open) lobbyDraw(); }); ch.subscribe(); LOBBY.watch.set(key, { ch, topic, label }); } catch (e) { }
   }
 }
+// Staying online: if the session's connection drops (a phone locking, the tab in the background, the network
+// blinking), the game rejoins the same session on its own, and puts you back on everyone's list if you fell off it.
+setInterval(() => { try {
+  if (!coop.ch || coop.joining || !ONLINE) { coop.downFor = 0; return; }
+  const ch = coop.ch;
+  if (ch.state === "joined") { coop.downFor = 0;
+    let st = {}; try { st = ch.presenceState(); } catch (e) { }
+    if (!st[coop.id] && Date.now() - (coop.joinedAt || 0) > 8000) ch.track(coopMeta()).catch(() => { });
+    return; }
+  if ((coop.downFor = (coop.downFor || 0) + 1) >= 2) { coop.downFor = 0; const code = coop.code, shard = coop.shard || 1; if (code) coopJoin(code, shard); }
+} catch (e) { } }, 4000);
 // a marked player: the route on the map follows them while they move, until you clear it or they leave
 setInterval(() => { try { if (!WAYPOINT || !WAYPOINT.lobby) return; const o = coop.others.get(WAYPOINT.lobby);
   if (!o) { toast(WAYPOINT.label.charAt(0) + WAYPOINT.label.slice(1).toLowerCase() + " left the session.", 3); WAYPOINT = null; return; }
   if (o.tx !== undefined) { WAYPOINT.x = o.tx; WAYPOINT.z = o.tz; } } catch (e) { } }, 700);
 function lobbyTick(dt) {
   const admin = typeof canBuild !== "undefined" && canBuild;
+  // live: Friends and Lobby on the phone keep themselves up to date while open
+  if (RADIO.open && (RADIO.app === "lobby" || RADIO.app === "friends") && (LOBBY.pt = (LOBBY.pt || 0) - dt) <= 0) { LOBBY.pt = 1; const a = document.activeElement; if (!(a && a.id === "phoneChat")) RADIO.draw(); }
   if (!admin && !LOBBY.btn) return;
   lobbyMake();
-  LOBBY.btn.style.display = admin && coop.ch ? "block" : "none";
-  if (!coop.ch) LOBBY.open = false;
-  if ((LOBBY.wt = (LOBBY.wt || 0) - dt) <= 0) { LOBBY.wt = 5; lobbyWatch(admin && LOBBY.open); }
+  LOBBY.btn.style.display = "none"; LOBBY.open = false;   // the lobby lives on the phone now (its own app, admins only)
+  if ((LOBBY.wt = (LOBBY.wt || 0) - dt) <= 0) { LOBBY.wt = 5; lobbyWatch(admin && RADIO.open && RADIO.app === "lobby"); }
   LOBBY.t -= dt; if (LOBBY.t <= 0) { LOBBY.t = 1; lobbyDraw(); }
 }
 { const _f0 = frame; let last = 0; frame = function (now) { _f0(now); try { const dt = Math.min(0.2, (now - (last || now)) / 1000); last = now; lobbyTick(dt); } catch (e) { } }; }
