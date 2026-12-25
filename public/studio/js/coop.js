@@ -3,12 +3,28 @@
    - The project syncs live: every change one producer makes shows up for the others.
    - The host's play and stop drive everyone's transport.
    - Voice is for producers who confirm they are 18 or older. It goes straight between
-     the producers' browsers (WebRTC) and is never recorded or stored.
+     the producers' browsers (WebRTC), through our relay when a network blocks the direct
+     route, and is never recorded or stored.
    Audio you import syncs once the project is saved to the cloud, because it needs a home. */
 'use strict';
 
 const JAM = { ch: null, code: null, me: null, name: '', host: false, members: [], applying: false, sendT: 0, rev: 0, voice: false, mic: null, peers: {}, max: 4 };
-const ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] };
+let ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] };
+// Voice goes straight between browsers when it can. When a network blocks that (common on
+// mobile data), it goes through our relay. The relay login comes from our server and lasts hours.
+let ICE_AT = 0;
+async function jamIce() {
+  if (Date.now() - ICE_AT < 4 * 3600e3) return ICE;
+  try {
+    const { data } = await fmDb.auth.getSession();
+    const tok = data && data.session && data.session.access_token;
+    if (!tok) return ICE;
+    const r = await fetch('/.netlify/functions/jam-ice', { method: 'POST', headers: { Authorization: 'Bearer ' + tok } });
+    const j = await r.json();
+    if (r.ok && Array.isArray(j.iceServers) && j.iceServers.length) { ICE = { iceServers: j.iceServers }; ICE_AT = Date.now(); }
+  } catch (e) { console.warn('[jam] relay', e); }
+  return ICE;
+}
 
 function jamModal() {
   let m = $('jamModal');
@@ -196,6 +212,7 @@ async function toggleVoice() {
   if (localStorage.getItem('fm-voice-18') !== 'yes') { showToast('Voice is for producers who are 18 or older. Tick the box first.'); return; }
   try { JAM.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
   catch (e) { showToast('Microphone access was not allowed'); return; }
+  await jamIce();
   JAM.voice = true;
   await JAM.ch.track({ name: JAM.name, host: JAM.host, voice: true });
   JAM.members.forEach(p => { if (p.id !== JAM.me && p.voice && JAM.me < p.id) callPeer(p.id); });
@@ -216,6 +233,7 @@ async function callPeer(id) {
 }
 async function onSignal(m) {
   if (!m || m.to !== JAM.me || !JAM.voice) return;
+  if (!JAM.peers[m.from]) await jamIce();
   const p = peerFor(m.from);
   try {
     if (m.desc) {
