@@ -7195,12 +7195,21 @@ function drawBigMap() {
   g.textAlign = "center"; g.textBaseline = "middle";
   const fs = clamp(k * 6, 11 * dpr, 18 * dpr), fs2 = fs * 0.82;
   // the towns, by name, so you can tell where you are looking without knowing the shape of the map
-  if (GG) for (const t of GG.towns) {
-    g.font = `900 ${clamp(k * 9, 12 * dpr, 22 * dpr)}px Inter, sans-serif`;
-    g.lineWidth = 5 * dpr; g.strokeStyle = "rgba(0,0,0,.9)"; g.fillStyle = "rgba(255,255,255,.82)";
-    const tx = X(t.x + t.w / 2), tz = Z(t.z + t.h / 2);
-    g.strokeText(t.name.toUpperCase(), tx, tz); g.fillText(t.name.toUpperCase(), tx, tz);
-  }
+  // Big enough to read with the whole map in view, on a dark pill; the biggest towns go first, and a name that
+  // would sit on top of one already drawn waits until you zoom in, so they never pile up. Rules (tweak here): the
+  // smallest and biggest name sizes in TOWN_FS.
+  if (GG) { const TOWN_FS = [17, 34], small = Math.min(cssW, cssH) < 520, taken = [];
+    const fsT = clamp(k * 12, (small ? 14 : TOWN_FS[0]) * dpr, TOWN_FS[1] * dpr);
+    g.font = `900 ${fsT}px Inter, sans-serif`;
+    for (const t of GG.towns.slice().sort((a, b) => b.w * b.h - a.w * a.h)) {
+      const tx = X(t.x + t.w / 2), tz = Z(t.z + t.h / 2), name = t.name.toUpperCase();
+      if (tx < -200 || tx > cv.width + 200 || tz < -60 || tz > cv.height + 60) continue;
+      const w = g.measureText(name).width + fsT * 0.9, h = fsT * 1.45, box = [tx - w / 2, tz - h / 2, tx + w / 2, tz + h / 2];
+      if (taken.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+      taken.push(box);
+      g.fillStyle = "rgba(12,10,20,.72)"; g.beginPath(); if (g.roundRect) g.roundRect(box[0], box[1], w, h, h / 2); else g.rect(box[0], box[1], w, h); g.fill();
+      g.lineWidth = 4 * dpr; g.strokeStyle = "rgba(0,0,0,.9)"; g.fillStyle = "#fff"; g.strokeText(name, tx, tz); g.fillText(name, tx, tz);
+    } }
   for (const q of S.quadrants) {
     const c = zoneCenter(q), qd = mission && mission.quads.find(x => x.q === q);
     if (q.extra && !qd) continue;
@@ -20706,7 +20715,7 @@ if (typeof townTick === "function") { const _ttM = townTick; townTick = function
    A LOBBY button beside the room pill while you're in a room: everyone in it, who the host is, how far away each
    one is and how long they've been in, with GO TO to jump to them. Only admins see it. A room holds ROOM_MAX
    players; the next to arrive spill into the room's next copy (ABCD 2, ABCD 3...). */
-const LOBBY = { open: false, btn: null, box: null, t: 0 };
+const LOBBY = { open: false, btn: null, box: null, t: 0, watch: new Map() };
 function lobbyMake() {
   if (LOBBY.btn) return;
   const css = document.createElement("style");
@@ -20724,10 +20733,17 @@ function lobbyMake() {
   LOBBY.btn.addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); LOBBY.open = !LOBBY.open; lobbyDraw(); });
   LOBBY.box.addEventListener("pointerdown", e => {
     e.stopPropagation();
+    const mk = e.target.closest("button[data-mark]");
+    if (mk) { const id = mk.dataset.mark, o = coop.others.get(id);
+      if (WAYPOINT && WAYPOINT.lobby === id) { WAYPOINT = null; popText("ROUTE CLEARED"); }
+      else if (!o || o.tx === undefined) toast("They haven't moved yet, so there's no spot to mark.", 2.5);
+      else { WAYPOINT = { x: o.tx, z: o.tz, label: String(mk.dataset.name || "PLAYER").toUpperCase().slice(0, 16), track: id, lobby: id }; popText("ROUTE SET"); toast(mk.dataset.name + " is marked on your map. The route follows them.", 3); }
+      lobbyDraw(); return; }
     const b = e.target.closest("button[data-go]"); if (!b || !koda) return;
     const o = coop.others.get(b.dataset.go); if (!o || o.tx === undefined) { toast("They haven't moved yet, so there's no spot to go to.", 2.5); return; }
     koda.pos.set(o.tx + 2, groundAt(o.tx + 2, o.tz + 2), o.tz + 2); if (typeof air !== "undefined") air = null; updateCamera(0, true);
-    toast("You're with " + b.dataset.name + ".", 2);
+    WAYPOINT = { x: o.tx, z: o.tz, label: String(b.dataset.name || "PLAYER").toUpperCase().slice(0, 16), track: b.dataset.go, lobby: b.dataset.go };   // and they stay marked, so you can keep up with them
+    toast("You're with " + b.dataset.name + ". They're marked on your map.", 2.5); lobbyDraw();
   });
 }
 function lobbyDraw() {
@@ -20742,16 +20758,43 @@ function lobbyDraw() {
     const me = k === coop.id, o = coop.others.get(k);
     const d = me || !o || o.tx === undefined || !koda ? null : Math.round(Math.hypot(o.tx - koda.pos.x, o.tz - koda.pos.z));
     const name = (m.name || "Player") + (me ? " (you)" : "");
-    return `<div class="row"><span class="dot" style="background:${hexCol(COOP_COLOURS[m.colour || 0])}"></span><span class="who"><b>${esc(name)}${k === host ? '<span class="tag">HOST</span>' : ""}</b><small>in for ${ago(m.at)}${d !== null ? " · " + d + " m away" : ""}${m.uid ? "" : " · not signed in"}</small></span>${me ? "" : `<button data-go="${esc(k)}" data-name="${esc(m.name || "them")}">GO TO</button>`}</div>`;
+    return `<div class="row"><span class="dot" style="background:${hexCol(COOP_COLOURS[m.colour || 0])}"></span><span class="who"><b>${esc(name)}${k === host ? '<span class="tag">HOST</span>' : ""}</b><small>in for ${ago(m.at)}${d !== null ? " · " + d + " m away" : ""}${m.uid ? "" : " · not signed in"}</small></span>${me ? "" : `<button data-mark="${esc(k)}" data-name="${esc(m.name || "them")}"${WAYPOINT && WAYPOINT.lobby === k ? ' style="border-color:#a3e635;color:#a3e635"' : ""}>${WAYPOINT && WAYPOINT.lobby === k ? "MARKED" : "MARK"}</button> <button data-go="${esc(k)}" data-name="${esc(m.name || "them")}">GO TO</button>`}</div>`;
   }).join("");
-  LOBBY.box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><b style="font-size:13px">Room ${esc(coop.code)}${coop.shard > 1 ? " " + coop.shard : ""}</b><small>${all.length} of ${ROOM_MAX}</small></div>${rows || "<small>Nobody else yet.</small>"}<small style="display:block;margin-top:8px">A room holds ${ROOM_MAX}. More players than that spill into the room's next copy.</small>`;
+  // everyone in the other public sessions, read from outside: watching them doesn't put you in them
+  let more = "";
+  for (const w of LOBBY.watch.values()) {
+    if (w.topic === "beacon" || (coop.ch && coop.ch.topic === "realtime:" + w.topic)) continue;
+    let ws = {}; try { ws = w.ch.presenceState(); } catch (e) { }
+    const ppl = Object.values(ws).map(v => v[0] || {}); if (!ppl.length) continue;
+    more += `<div style="margin-top:10px"><b>${esc(w.label)}</b> <small>${ppl.length} in this session</small></div>` + ppl.map(m => `<div class="row"><span class="dot" style="background:${hexCol(COOP_COLOURS[m.colour || 0])}"></span><span class="who"><b>${esc(m.name || "Player")}</b><small>${m.at ? "in for " + ago(m.at) : ""}${m.uid ? "" : " · not signed in"}</small></span></div>`).join("");
+  }
+  let open = 0; { const b = LOBBY.watch.get("beacon"); if (b) try { open = Object.keys(b.ch.presenceState()).length; } catch (e) { } }
+  LOBBY.box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><b style="font-size:13px">Room ${esc(coop.code)}${coop.shard > 1 ? " " + coop.shard : ""}</b><small>${all.length} of ${ROOM_MAX}</small></div>${rows || "<small>Nobody else yet.</small>"}${more}<small style="display:block;margin-top:10px">${open ? `<b style="color:#a3e635">${open}</b> game${open === 1 ? "" : "s"} open right now, counting the start screen. ` : ""}Only signed-in players in free roam go online. Grown-ups and younger players have separate sessions, both listed here. A room holds ${ROOM_MAX}; more spill into its next copy.</small>`;
 }
+// Admins see the other public sessions too (grown-ups, younger players, and their next copies) and how many games
+// are open, by listening in without joining: nobody there sees the admin, and nothing is sent.
+function lobbyWatch(on) {
+  if (!on || !ONLINE) { for (const w of LOBBY.watch.values()) try { ONLINE.removeChannel(w.ch); } catch (e) { } LOBBY.watch.clear(); return; }
+  const want = [["beacon", "ghosthouse-online", "Open games"]];
+  for (const [code, label] of [[PUBLIC_ROOM.adult, "Grown-ups session"], [PUBLIC_ROOM.young, "Younger players session"]]) for (let n = 1; n <= 3; n++) { const t = "gill-room-" + code + (n > 1 ? "-" + n : ""); want.push([t, t, label + (n > 1 ? " " + n : "")]); }
+  for (const [key, topic, label] of want) {
+    const w = LOBBY.watch.get(key);
+    if (w && ONLINE.getChannels().includes(w.ch)) continue;   // still there (joining a room yourself replaces its watcher)
+    if (coop.ch && coop.ch.topic === "realtime:" + topic) continue;   // your own room is the list above
+    try { const ch = ONLINE.channel(topic, { config: { presence: { key: "watch-" + coop.id } } }); ch.on("presence", { event: "sync" }, () => { if (LOBBY.open) lobbyDraw(); }); ch.subscribe(); LOBBY.watch.set(key, { ch, topic: key === "beacon" ? "beacon" : topic, label }); } catch (e) { }
+  }
+}
+// a marked player: the route on the map follows them while they move, until you clear it or they leave
+setInterval(() => { try { if (!WAYPOINT || !WAYPOINT.lobby) return; const o = coop.others.get(WAYPOINT.lobby);
+  if (!o) { toast(WAYPOINT.label.charAt(0) + WAYPOINT.label.slice(1).toLowerCase() + " left the session.", 3); WAYPOINT = null; return; }
+  if (o.tx !== undefined) { WAYPOINT.x = o.tx; WAYPOINT.z = o.tz; } } catch (e) { } }, 700);
 function lobbyTick(dt) {
   const admin = typeof canBuild !== "undefined" && canBuild;
   if (!admin && !LOBBY.btn) return;
   lobbyMake();
   LOBBY.btn.style.display = admin && coop.ch ? "block" : "none";
   if (!coop.ch) LOBBY.open = false;
+  if ((LOBBY.wt = (LOBBY.wt || 0) - dt) <= 0) { LOBBY.wt = 5; lobbyWatch(admin && LOBBY.open); }
   LOBBY.t -= dt; if (LOBBY.t <= 0) { LOBBY.t = 1; lobbyDraw(); }
 }
 { const _f0 = frame; let last = 0; frame = function (now) { _f0(now); try { const dt = Math.min(0.2, (now - (last || now)) / 1000); last = now; lobbyTick(dt); } catch (e) { } }; }
@@ -24625,10 +24668,40 @@ function wardSet(part, colour, live) {
   if (!live) wardDraw(); else { const i = WARD.el.querySelector(`.parts button[data-part="${part}"] i`); if (i) i.style.background = colour; }
 }
 // the store's door: ACTION goes in
-{ const _act = action; action = function () { if (koda && state === "play" && cityMode() && !(typeof carDriving === "function" && carDriving()) && wardNear()) { wardShow(true); return true; } return _act.apply(this, arguments); };
+{ const _act = action; action = function () { if (koda && state === "play" && cityMode() && !(typeof carDriving === "function" && carDriving()) && wardNear()) { wardEnter(wardNear()); return true; } return _act.apply(this, arguments); };
   const _al = actionLabel; actionLabel = function () { if (koda && state === "play" && cityMode() && !(typeof carDriving === "function" && carDriving()) && wardNear()) return "CLOTHES"; return _al.apply(this, arguments); }; }
 // Esc closes it; walking off closes it
 addEventListener("keydown", e => { if (WARD.open && e.key === "Escape") wardShow(false); });
+/* Koda's Threads is a clothing store inside as well: its door (and the shop in the middle of a parade, under the sign)
+   takes you into a boutique, with rails, mannequins, the mirror and the fitting room, never the grocer or phone shop
+   the building would otherwise be. ACTION at a rail, the mirror or the fitting room changes your colours. Where the
+   building isn't standing yet, the store's spot opens the colours straight away. */
+const WARD_UNIT = "KODA'S THREADS";
+const wardStoreOf = h => WARD.stores.find(s => s.h === h) || null;
+function wardCentreUnit(h) {
+  const m = h.made && h.made.mesh; if (!m) return null; let U = null; m.traverse(o => { if (!U && o.userData && o.userData.units) U = o.userData.units; });
+  if (!U || !U.length) return null; let best = U[0]; for (const u of U) if (Math.abs(u.x) < Math.abs(best.x)) best = u; return best.name;
+}
+{ const _uk = unitKindAt; unitKindAt = function (h) { const u = _uk.apply(this, arguments);
+    try { if (wardStoreOf(h)) { const c = wardCentreUnit(h); if (!u || !c || u.name === c) return { kind: "boutique", name: WARD_UNIT }; } } catch (e) { }
+    return u; }; }
+function wardEnter(s) {
+  if (s && s.h && s.h.made && INT_OF[s.h.type] && typeof beamIn === "function") beamIn(s.h, "front"); else wardShow(true);
+}
+{ const _bi = beamIn; beamIn = function () { const r = _bi.apply(this, arguments);
+    try { if (INSIDE.in && INSIDE.in.unit === WARD_UNIT) pushMsg("note", "Koda's Threads. Walk up to a rail, the mirror or the fitting room and press ACTION to pick your colours.", 6); } catch (e) { }
+    return r; }; }
+// the store's name on the back wall, over the mirror
+{ const _br = buildRoom; buildRoom = function (h) { const room = _br.apply(this, arguments);
+    try { if (h._unit === WARD_UNIT && room && room.g) {
+      const c = document.createElement("canvas"); c.width = 1024; c.height = 200; const x = c.getContext("2d");
+      const gr = x.createLinearGradient(0, 0, 1024, 0); gr.addColorStop(0, "#1b1230"); gr.addColorStop(1, "#3a1d5c"); x.fillStyle = gr; x.fillRect(0, 0, 1024, 200);
+      x.fillStyle = "#c9a0ff"; x.fillRect(0, 176, 1024, 24); x.font = "900 104px Inter, Arial, sans-serif"; x.textBaseline = "middle";
+      x.fillStyle = "#fff"; x.fillText("KODA'S", 60, 92); x.fillStyle = "#c9a0ff"; x.fillText("THREADS", 480, 92);
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(3.6, room.W * 0.5), Math.min(3.6, room.W * 0.5) * 200 / 1024), new THREE.MeshBasicMaterial({ map: t, toneMapped: false }));
+      m.position.set(room.cx, room.y0 + 2.6, room.cz - room.D / 2 + 0.05); room.g.add(m); } } catch (e) { }
+    return room; }; }
 // the title no longer dresses him: that happens in the stores now
 { const sb = document.getElementById("styleBtn"); if (sb) sb.classList.add("hidden"); }
 
@@ -25556,7 +25629,7 @@ function walkInTick(dt) {
   // a clothing store (Koda's Threads): walking into its doorway takes you into the store, the same as any door
   { const W = typeof wardNear === "function" ? wardNear() : null;
     if (W && !WARD.open) { const dx = W.x - koda.pos.x, dz = W.z - koda.pos.z, l = Math.hypot(dx, dz) || 1;
-      if (l < 2 && (fx * dx + fz * dz) / l > 0.4) { WALKIN.cool = 2; walkFade(() => wardShow(true)); return; } } }
+      if (l < 2 && (fx * dx + fz * dz) / l > 0.4) { WALKIN.cool = 2; walkFade(() => wardEnter(W)); return; } } }
   const P = padNear(); if (!P) return;
   const yaw = P.yaw || 0;
   if (fx * -Math.sin(yaw) + fz * -Math.cos(yaw) < 0.5) return;   // only walking toward the door, not past it
