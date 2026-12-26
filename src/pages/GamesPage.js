@@ -403,6 +403,18 @@ export default function GamesPage() {
   // function that records how long they stayed.
   React.useEffect(() => screen('games'), []);
 
+  // Install Feelz Games as its own app: the browser hands this page the install offer for the Games manifest,
+  // and the button shows only while there is one (not inside the installed app).
+  const [installEvt, setInstallEvt] = React.useState(null);
+  React.useEffect(() => {
+    const h = e => { e.preventDefault(); setInstallEvt(e); };
+    window.addEventListener('beforeinstallprompt', h);
+    const done = () => setInstallEvt(null);
+    window.addEventListener('appinstalled', done);
+    return () => { window.removeEventListener('beforeinstallprompt', h); window.removeEventListener('appinstalled', done); };
+  }, []);
+  const installGames = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice.catch(() => {}); setInstallEvt(null); };
+
   const navigate = useNavigate();
   usePadNav();
   const open = (g) => {
@@ -431,6 +443,12 @@ export default function GamesPage() {
       <GamePicker open={open} />
       <PhoneGames />
       <DesktopGames />
+      {installEvt && (
+        <button onClick={installGames}
+          className="fixed z-50 right-4 bottom-24 md:bottom-6 inline-flex items-center gap-2 pl-2 pr-4 py-2 rounded-full bg-amber-400 text-black text-sm font-black shadow-lg active:scale-95 transition">
+          <img src="/games-icon-192.png" alt="" className="w-7 h-7 rounded-lg" /> Install Feelz Games
+        </button>
+      )}
       <style>{`
         @keyframes fgDance { to { background-position: var(--fg-dance-end) 0; } }
         .fg-dance { animation: fgDance 1.6s steps(16) infinite; background-repeat: no-repeat; }

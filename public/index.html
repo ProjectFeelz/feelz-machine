@@ -68,7 +68,17 @@
 
     <!-- PWA -->
     <link rel="apple-touch-icon" sizes="180x180" href="%PUBLIC_URL%/icon-180.png" />
-    <link rel="manifest" href="%PUBLIC_URL%/manifest.json" />
+    <!-- Each Feelz app installs on its own: a page opened straight on /games or /retail carries that app's manifest
+         from the first moment, so the browser offers "Install Feelz Games" (or Retail), not Feelz Machine. -->
+    <script>
+      (function () {
+        var p = location.pathname, m = '%PUBLIC_URL%/manifest.json';
+        if (/^\/games(\/|$)/.test(p)) m = '%PUBLIC_URL%/games-manifest.json';
+        else if (/^\/retail(\/|$)/.test(p)) m = '%PUBLIC_URL%/retail-manifest.json';
+        var l = document.createElement('link'); l.rel = 'manifest'; l.href = m; document.head.appendChild(l);
+      })();
+    </script>
+    <noscript><link rel="manifest" href="%PUBLIC_URL%/manifest.json" /></noscript>
 
     <!-- Structured Data, Website with search -->
     <script type="application/ld+json">
