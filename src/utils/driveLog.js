@@ -142,7 +142,7 @@ export async function driveStart(info = {}) {
   await sendLeftover();
   cur = {
     id: uuid(), start: now(), ended: null, events: [], summary: {}, dirty: true,
-    device: `${navigator.userAgent.slice(0, 180)} | ${screen.width}x${screen.height}`, version: info.version || (process.env.REACT_APP_VERSION || ''),
+    device: `${navigator.userAgent.slice(0, 180)} | ${window.screen.width}x${window.screen.height}`, version: info.version || (process.env.REACT_APP_VERSION || ''),
   };
   lastMove = now(); lastClock = lastEl ? lastEl.currentTime : null; silentSince = 0;
   driveNote('start', { onLine: navigator.onLine, ...look(lastEl), ...(navigator.connection ? { net: navigator.connection.effectiveType } : {}) });
