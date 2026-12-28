@@ -18,9 +18,9 @@ import { screen, tap } from '../utils/track';
 
 const APPS = [
   { id: 'feelz-machine', name: 'Feelz Machine', icon: '/icon-192.png', color: '#90AF2F', to: '/', line: 'Stream, upload and sell your music. Your fans, your money.' },
-  { id: 'studio', name: 'FM Studio', icon: '/studio-icon-192.png', color: '#8AA82C', href: STUDIO_URL, line: 'A free DAW in your browser. Make beats, record and release.', studio: true, soonTo: '/studio-soon', soonLine: 'Coming Mon 4 January.', soonRest: ' A free DAW in your browser.' },
+  { id: 'studio', name: 'FM Studio', icon: '/studio-icon-192.png?v=2', color: '#A78BFA', href: STUDIO_URL, line: 'A free DAW in your browser. Make beats, record and release.', studio: true, soonTo: '/studio-soon', soonLine: 'Coming Mon 4 January.', soonRest: ' A free DAW in your browser.' },
   { id: 'games', name: 'Feelz Games', icon: '/games-icon-192.png', color: '#F5A524', to: '/games', line: 'Feelz Run and G.I.L.L., games set to Feelz Machine music.' },
-  { id: 'retail', name: 'Feelz Retail', icon: '/retail-icon-192.png', color: '#A78BFA', to: '/retail', line: 'Background music for shops, pubs and venues, paid to artists.', soonTo: '/retail-soon', soonLine: 'Coming soon.', soonRest: ' Music for shops, pubs and venues.' },
+  { id: 'retail', name: 'Feelz Retail', icon: '/retail-icon-192.png?v=2', color: '#F5F5F5', to: '/retail', line: 'Background music for shops, pubs and venues, paid to artists.', soonTo: '/retail-soon', soonLine: 'Coming soon.', soonRest: ' Music for shops, pubs and venues.' },
 ];
 
 export default function AppsPage() {

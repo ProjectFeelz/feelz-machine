@@ -25,7 +25,7 @@ const RETAIL_MANIFEST = '/retail-manifest.json';
 // There is no retail favicon.ico, but the PNG icons exist and every current
 // browser accepts a PNG favicon. Using the 192 avoids shipping another asset
 // just to have an .ico.
-const RETAIL_FAVICON  = '/retail-icon-192.png';
+const RETAIL_FAVICON  = '/retail-icon-192.png?v=2';
 
 export default function useRetailManifest() {
   useEffect(() => {

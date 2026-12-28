@@ -18,7 +18,7 @@ export const STUDIO_LAUNCH = new Date('2027-01-04T19:00:00+02:00');
 
 const APPS = {
   studio: {
-    name: 'FM Studio', tag: 'A free DAW in your browser', icon: '/studio-icon-192.png', color: '#8AA82C',
+    name: 'FM Studio', tag: 'A free DAW in your browser', icon: '/studio-icon-192.png?v=2', color: '#A78BFA',
     launch: STUDIO_LAUNCH, when: 'Mon 4 January', openHref: STUDIO_URL, title: 'FM Studio, opening 4 January',
     features: [
       { icon: Sliders, title: 'Make beats', line: 'Channel rack, piano roll, pads and mixer' },
@@ -28,7 +28,7 @@ const APPS = {
     ],
   },
   retail: {
-    name: 'Feelz Retail', tag: 'Music for shops, pubs and venues', icon: '/retail-icon-192.png', color: '#A78BFA',
+    name: 'Feelz Retail', tag: 'Music for shops, pubs and venues', icon: '/retail-icon-192.png?v=2', color: '#F5F5F5',
     launch: null, when: null, openHref: '/retail', title: 'Feelz Retail, coming soon',
     features: [
       { icon: ListMusic, title: 'Ready playlists', line: 'Made for the mood of your space' },
