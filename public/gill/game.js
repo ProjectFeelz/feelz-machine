@@ -18441,6 +18441,113 @@ for (const k of ["church", "library"]) if (INT_KIND[k]) { INT_KIND[k].lay = ROOM
 if (INT_KIND.church) INT_KIND.church.h = 6.2;
 if (INT_KIND.library) INT_KIND.library.h = 4.0;
 
+/* ---------- the tavern, the spaza and the classroom, built as they really are ----------
+   The tavern: a long bar along the back with a bottle wall and two glowing fridges behind it, stools along the
+   front, crates of empties stacked in the corner, a speaker stack by the DJ, the soccer on a TV on the wall and
+   plastic tables and chairs. The spaza: you stay on your side of a counter with a steel grille over it and the
+   owner hands it through; behind it, shelves packed to the ceiling, maize meal bags, bread and a fridge.
+   The classroom: the chalkboard with the day's lesson, the teacher's desk facing the class, double desks in rows,
+   charts and a clock on the walls, the flag in the corner and school bags on hooks at the back. */
+const goodsTex = (seed, cols) => { const k = "goods" + seed; if (RF_TEX[k]) return RF_TEX[k];
+  const c = document.createElement("canvas"); c.width = 512; c.height = 128; const x = c.getContext("2d"), r = rng(seed);
+  x.fillStyle = "#2b2b2b"; x.fillRect(0, 0, 512, 128); let px = 3;
+  while (px < 508) { const w = 14 + Math.floor(r() * 26), h = 40 + Math.floor(r() * 80), col = cols[Math.floor(r() * cols.length)];
+    x.fillStyle = col; x.fillRect(px, 128 - h, w, h); x.fillStyle = "rgba(255,255,255,.55)"; x.fillRect(px + 3, 128 - h + 8, w - 6, Math.max(4, h * 0.18));
+    x.fillStyle = "rgba(0,0,0,.25)"; x.fillRect(px + w - 2, 128 - h, 2, h); px += w + 2; }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; return (RF_TEX[k] = t); };
+const GOODS = ["#c0392b", "#f2c230", "#2e86de", "#27ae60", "#e67e22", "#8e44ad", "#ecf0f1", "#d35400", "#16a085", "#f39c12"];
+const BOTTLES = ["#5a3a1a", "#1e5631", "#8a6a1a", "#3a2a10", "#aa2a2a", "#d9c08a", "#20406a"];
+function rfShelfGoods(g, L, H, z, n, seed, cols, depth = 0.45) {   // a tall shelf packed with stock, n shelves
+  for (let r = 0; r < n; r++) { const y = 0.1 + r * (H - 0.15) / n, t = goodsTex(seed + r, cols).clone(); t.needsUpdate = true; t.repeat.set(L / 1.6, 1);
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(L - 0.06, (H - 0.15) / n - 0.04), new THREE.MeshStandardMaterial({ map: t, roughness: 0.7 })); f.position.set(0, y + ((H - 0.15) / n) / 2, z); g.add(f);
+    rfBox(g, L, 0.03, depth, 0, y - 0.015, z - depth / 2 + 0.02, rfm(0xb8bcc4, { metalness: 0.4, roughness: 0.5 })); } }
+const plasticChair = (g, x, z, ry, col) => { const c = new THREE.Group(), m = rfm(col, { roughness: 0.4 }); rfBox(c, 0.44, 0.04, 0.42, 0, 0.42, 0, m); const b = rfBox(c, 0.44, 0.42, 0.04, 0, 0.46, -0.2, m); b.rotation.x = -0.12;
+  for (const [a, d] of [[-0.19, -0.18], [0.19, -0.18], [-0.19, 0.18], [0.19, 0.18]]) rfBox(c, 0.035, 0.42, 0.035, a, 0, d, m); c.position.set(x, 0, z); c.rotation.y = ry; g.add(c); return c; };
+Object.assign(ROOM_PIECES, {
+  // ---- the tavern ----
+  "cf-longbar": () => { const g = new THREE.Group(), L = 5.2, wood = rfm(0x5a3a22, { roughness: 0.5 });
+    rfBox(g, L, 1.05, 0.62, 0, 0, 0, wood); rfBox(g, L + 0.1, 0.06, 0.74, 0, 1.05, 0.03, rfm(0x2a1a10, { roughness: 0.3 })); rfBox(g, L, 0.12, 0.05, 0, 0.12, 0.33, rfm(0xc9a24a, { metalness: 0.7, roughness: 0.3 }));
+    for (let i = 0; i < 6; i++) { const x = -L / 2 + 0.45 + i * (L - 0.9) / 5; rfCyl(g, 0.2, 0.2, 0.05, x, 0.74, 0.7, rfm(0x8a1f2b)); rfCyl(g, 0.03, 0.03, 0.72, x, 0, 0.7, rfm(0x22242a, { metalness: 0.6 })); rfCyl(g, 0.18, 0.2, 0.03, x, 0, 0.7, rfm(0x22242a, { metalness: 0.6 })); }
+    for (let i = 0; i < 9; i++) { const b = rfCyl(g, 0.035, 0.035, 0.24, -1.8 + i * 0.32 + (i % 2) * 0.05, 1.11, -0.12 + (i % 3) * 0.08, rfm(BOTTLES[i % BOTTLES.length], { roughness: 0.2, metalness: 0.1 }), 8); b.material.transparent = false; }
+    rfPanel(g, 1.4, 0.3, 1.6, 0.62, 0.32, rfSign("NO CREDIT", "#2a1a10", "#f2c230", 512, 110, 66)); return g; },
+  "cf-bottlewall": () => { const g = new THREE.Group(), L = 4.2, H = 2.3; rfBox(g, L, H, 0.05, 0, 0, -0.17, rfm(0x2a1a10)); rfShelfGoods(g, L, H, 0.05, 4, 70, BOTTLES, 0.3);
+    for (const x of [-L / 2 - 0.45, L / 2 + 0.45]) { rfBox(g, 0.8, 1.9, 0.7, x, 0, 0, rfm(0xc0392b, { roughness: 0.4 })); const gl = rfBox(g, 0.66, 1.4, 0.02, x, 0.35, 0.36, rfGlow(0xfff2c8)); gl.material = rfGlow(0xdff3ff); rfPanel(g, 0.66, 0.22, x, 1.72, 0.37, rfSign("ICE COLD", "#c0392b", "#ffffff", 256, 80, 44));
+      for (let r = 0; r < 4; r++) for (let i = 0; i < 5; i++) rfCyl(g, 0.035, 0.035, 0.22, x - 0.26 + i * 0.13, 0.45 + r * 0.34, 0.25, rfm(BOTTLES[(r + i) % BOTTLES.length]), 8); }
+    return g; },
+  "cf-crates": () => { const g = new THREE.Group(); for (let i = 0; i < 6; i++) { const col = [0xd63031, 0xf2c230, 0x2d6a4f][i % 3], cr = rfBox(g, 0.5, 0.3, 0.36, (i % 2) * 0.55 - 0.27, Math.floor(i / 2) * 0.31, 0, rfm(col, { roughness: 0.5 }));
+      for (let b = 0; b < 6; b++) rfCyl(g, 0.03, 0.03, 0.26, (i % 2) * 0.55 - 0.27 - 0.16 + (b % 3) * 0.16, Math.floor(i / 2) * 0.31 + 0.1, -0.08 + Math.floor(b / 3) * 0.16, rfm(0x5a3a1a), 6); void cr; } return g; },
+  "cf-speakers": () => { const g = new THREE.Group(), blk = rfm(0x18191c, { roughness: 0.6 }); for (let i = 0; i < 2; i++) { rfBox(g, 0.7, 0.85, 0.6, 0, i * 0.86, 0, blk);
+      for (const [y, r] of [[0.3, 0.24], [0.68, 0.1]]) { const c = new THREE.Mesh(new THREE.CircleGeometry(r, 24), rfm(0x3a3d42, { roughness: 0.3 })); c.position.set(0, i * 0.86 + y, 0.305); g.add(c); const d = new THREE.Mesh(new THREE.CircleGeometry(r * 0.35, 16), rfm(0x0e0f11)); d.position.set(0, i * 0.86 + y, 0.31); g.add(d); } } return g; },
+  "cf-walltv": () => { const g = new THREE.Group(); rfBox(g, 0.02, 0.02, 0.02, 0, 0, 0, new THREE.MeshBasicMaterial({ visible: false }));   /* keeps it up off the floor */
+    rfBox(g, 1.7, 1.0, 0.08, 0, 1.75, 0, rfm(0x111215)); const k = "tv-soccer"; if (!RF_TEX[k]) { const c = document.createElement("canvas"); c.width = 512; c.height = 300; const x = c.getContext("2d");
+      for (let i = 0; i < 8; i++) { x.fillStyle = i % 2 ? "#2e8b3a" : "#34a043"; x.fillRect(i * 64, 0, 64, 300); } x.strokeStyle = "#fff"; x.lineWidth = 4; x.strokeRect(16, 16, 480, 268); x.beginPath(); x.moveTo(256, 16); x.lineTo(256, 284); x.stroke(); x.beginPath(); x.arc(256, 150, 46, 0, Math.PI * 2); x.stroke();
+      for (const [px, py, col] of [[180, 120, "#f2c230"], [210, 190, "#f2c230"], [300, 140, "#1e3a8a"], [330, 90, "#1e3a8a"], [255, 165, "#ffffff"]]) { x.fillStyle = col; x.beginPath(); x.arc(px, py, col === "#ffffff" ? 6 : 9, 0, Math.PI * 2); x.fill(); }
+      x.fillStyle = "rgba(0,0,0,.6)"; x.fillRect(16, 16, 150, 34); x.fillStyle = "#fff"; x.font = "900 24px Inter, Arial"; x.fillText("HOME 1 - 0 AWAY", 24, 42);
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; RF_TEX[k] = t; }
+    rfPanel(g, 1.58, 0.9, 0, 1.75, 0.045, RF_TEX[k]); return g; },
+  "cf-plasticset": () => { const g = new THREE.Group(), col = Math.random() < 0.5 ? 0xf2f2f0 : 0xd63031, m = rfm(col, { roughness: 0.4 });
+    rfCyl(g, 0.45, 0.45, 0.04, 0, 0.7, 0, m, 20); for (const a of [0, 1, 2, 3]) { const lg = rfBox(g, 0.035, 0.7, 0.035, Math.cos(a * Math.PI / 2 + 0.78) * 0.3, 0, Math.sin(a * Math.PI / 2 + 0.78) * 0.3, m); void lg; }
+    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2; plasticChair(g, Math.sin(a) * 0.72, Math.cos(a) * 0.72, a + Math.PI, col); }
+    for (let i = 0; i < 3; i++) rfCyl(g, 0.035, 0.035, 0.24, -0.15 + i * 0.15, 0.74, (i - 1) * 0.1, rfm(BOTTLES[i]), 8); return g; },
+  // ---- the spaza ----
+  "cf-spazagrille": () => { const g = new THREE.Group(), L = 4.4, steel = rfm(0x9aa0a8, { metalness: 0.6, roughness: 0.4 });
+    rfBox(g, L, 1.0, 0.6, 0, 0, 0, rfm(0x2f6f9f, { roughness: 0.6 })); rfBox(g, L + 0.05, 0.05, 0.66, 0, 1.0, 0, rfm(0xd8d4cc));
+    for (let x = -L / 2; x <= L / 2 + 0.001; x += 0.16) rfBox(g, 0.025, 1.9, 0.025, x, 1.05, 0.25, steel);
+    for (const y of [1.05, 1.62, 2.2, 2.93]) rfBox(g, L, 0.04, 0.04, 0, y, 0.25, steel);
+    rfBox(g, 0.6, 0.55, 0.06, 0.9, 1.05, 0.25, new THREE.MeshBasicMaterial({ visible: false }));   // the hatch the goods come through
+    for (let i = 0; i < 4; i++) { rfCyl(g, 0.11, 0.11, 0.26, -1.7 + i * 0.3, 1.05, -0.05, rfm(0xdff3ff, { roughness: 0.1, transparent: true, opacity: 0.55 }), 12); rfCyl(g, 0.09, 0.09, 0.16, -1.7 + i * 0.3, 1.06, -0.05, rfm(GOODS[i * 2].replace("#", "0x") * 1), 10); }
+    rfPanel(g, 1.2, 0.36, -1.2, 2.55, 0.29, rfSign("AIRTIME\nDATA", "#f2c230", "#1a1a1a", 512, 150, 56)); rfPanel(g, 1.1, 0.3, 1.5, 2.55, 0.29, rfSign("NO CREDIT\nTODAY", "#c0392b", "#ffffff", 512, 140, 52));
+    for (let i = 0; i < 5; i++) { const b = rfBox(g, 0.34, 0.12, 0.16, 0.3 + (i % 3) * 0.36, 1.05 + Math.floor(i / 3) * 0.13, -0.1, rfm(0xd9a35a, { roughness: 0.9 })); b.rotation.y = 0.1 * i; }
+    return g; },
+  "cf-spazaback": () => { const g = new THREE.Group(), L = 3.0, H = 2.6; rfBox(g, L, H, 0.05, 0, 0, -0.22, rfm(0x6b6f76)); for (const x of [-L / 2, L / 2]) rfBox(g, 0.05, H, 0.46, x, 0, 0, rfm(0xb8bcc4, { metalness: 0.4 }));
+    rfShelfGoods(g, L, H, 0.0, 6, Math.floor(Math.random() * 90), GOODS); return g; },
+  "cf-mealbags": () => { const g = new THREE.Group(), m = rfm(0xf2efe6, { roughness: 1 }); const lab = rfSign("MAIZE\nMEAL 10kg", "#f2efe6", "#1f6f3a", 256, 180, 52);
+    for (let i = 0; i < 7; i++) { const x = (i % 3) * 0.5 - 0.5, y = Math.floor(i / 3) * 0.24; if (i === 6) { rfBox(g, 0.46, 0.22, 0.34, 0, 0.48, 0, m); rfPanel(g, 0.3, 0.16, 0, 0.59, 0.175, lab); break; } rfBox(g, 0.46, 0.22, 0.34, x, y, 0, m); rfPanel(g, 0.3, 0.16, x, y + 0.11, 0.175, lab); }
+    return g; },
+  // ---- the classroom ----
+  "cf-chalkboard": () => { const g = new THREE.Group(); rfBox(g, 0.02, 0.02, 0.02, 0, 0, 0, new THREE.MeshBasicMaterial({ visible: false }));   /* keeps it up off the floor */
+    rfBox(g, 4.6, 1.5, 0.06, 0, 0.95, 0, rfm(0x6b4428)); const k = "chalk-lesson"; if (!RF_TEX[k]) { const c = document.createElement("canvas"); c.width = 1024; c.height = 320; const x = c.getContext("2d");
+      x.fillStyle = "#1f3d2c"; x.fillRect(0, 0, 1024, 320); x.fillStyle = "rgba(255,255,255,.08)"; for (let i = 0; i < 40; i++) x.fillRect(Math.random() * 1024, Math.random() * 320, 60, 2);
+      x.fillStyle = "#f2f2ea"; x.font = "700 34px 'Comic Sans MS', 'Segoe Print', cursive"; x.fillText("Monday, 12 January", 30, 50); x.fillText("Grade 7 Maths: Fractions", 30, 105);
+      x.font = "600 30px 'Comic Sans MS', 'Segoe Print', cursive"; x.fillText("1/2 + 1/4 = 2/4 + 1/4 = 3/4", 60, 165); x.fillText("2/3 of 9 = 6", 60, 215); x.fillText("Homework: page 42, no. 1 to 10", 60, 280);
+      x.fillStyle = "#f2c230"; x.fillText("Nal'ibali reading club Friday", 590, 50); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; RF_TEX[k] = t; }
+    const b = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.32), new THREE.MeshStandardMaterial({ map: RF_TEX[k], roughness: 0.95 })); b.position.set(0, 1.7, 0.035); g.add(b);
+    rfBox(g, 4.4, 0.04, 0.12, 0, 0.98, 0.08, rfm(0x6b4428)); for (const x of [-1.2, -1.1, 0.6]) rfBox(g, 0.08, 0.02, 0.02, x, 1.02, 0.08, rfm(0xffffff)); rfBox(g, 0.14, 0.05, 0.06, 1.4, 1.02, 0.08, rfm(0x3a3d42)); return g; },
+  "cf-teacherdesk": () => { const g = new THREE.Group(), wood = rfm(0x7a5230, { roughness: 0.6 });
+    rfBox(g, 1.6, 0.05, 0.8, 0, 0.74, 0, wood); rfBox(g, 1.6, 0.7, 0.04, 0, 0.04, 0.38, wood); for (const x of [-0.78, 0.78]) rfBox(g, 0.04, 0.74, 0.78, x, 0, 0, wood);
+    rfChair(g, 0, -0.65, 0, 0x22242a); for (let i = 0; i < 4; i++) rfBox(g, 0.24, 0.04, 0.32, -0.5 + (i % 2) * 0.02, 0.79 + i * 0.04, -0.1, rfm(GOODS[i].replace("#", "0x") * 1));
+    rfBox(g, 0.34, 0.02, 0.25, 0.3, 0.79, 0.05, rfm(0xf6f1e6)); const ap = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 10), rfm(0xc0392b, { roughness: 0.4 })); ap.position.set(0.65, 0.835, 0.15); g.add(ap); return g; },
+  "cf-pupildesk": () => { const g = new THREE.Group(), top = rfm(0xc89a5a, { roughness: 0.5 }), steel = rfm(0x2f5f9f, { metalness: 0.4, roughness: 0.5 });
+    rfBox(g, 1.2, 0.04, 0.5, 0, 0.7, 0, top); for (const x of [-0.56, 0.56]) for (const z of [-0.2, 0.2]) rfBox(g, 0.035, 0.7, 0.035, x, 0, z, steel); rfBox(g, 1.1, 0.02, 0.4, 0, 0.5, 0, steel);
+    for (const x of [-0.3, 0.3]) { rfChair(g, x, 0.5, Math.PI, 0xc89a5a); rfBox(g, 0.22, 0.015, 0.3, x, 0.72, 0.02, rfm(Math.random() < 0.5 ? 0xf6f1e6 : 0x2e86de)); rfBox(g, 0.12, 0.01, 0.01, x + 0.06, 0.735, -0.05, rfm(0xf2c230)); }
+    return g; },
+  "cf-chart": () => { const g = new THREE.Group(); rfBox(g, 0.02, 0.02, 0.02, 0, 0, 0, new THREE.MeshBasicMaterial({ visible: false }));   /* keeps it up off the floor */
+    const which = Math.floor(Math.random() * 3), k = "chart" + which; if (!RF_TEX[k]) { const c = document.createElement("canvas"); c.width = 360; c.height = 480; const x = c.getContext("2d");
+      x.fillStyle = ["#fff7d6", "#e6f4ff", "#eaffea"][which]; x.fillRect(0, 0, 360, 480); x.fillStyle = "#c0392b"; x.font = "900 34px Inter, Arial"; x.textAlign = "center"; x.fillText(["TIMES TABLES", "THE ALPHABET", "MY BODY"][which], 180, 48);
+      x.fillStyle = "#222"; x.font = "700 24px Inter, Arial";
+      if (which === 0) for (let i = 1; i <= 10; i++) x.fillText(`${i} x 7 = ${i * 7}`, 180, 70 + i * 38);
+      else if (which === 1) { const L = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"; for (let i = 0; i < 26; i++) { x.fillStyle = GOODS[i % GOODS.length]; x.font = "900 40px Inter, Arial"; x.fillText(L[i] + L[i].toLowerCase(), 60 + (i % 4) * 82, 110 + Math.floor(i / 4) * 54); } }
+      else { x.fillStyle = "#e0b48a"; x.beginPath(); x.arc(180, 120, 40, 0, Math.PI * 2); x.fill(); x.fillRect(150, 160, 60, 150); x.fillRect(100, 170, 40, 120); x.fillRect(220, 170, 40, 120); x.fillRect(150, 310, 25, 120); x.fillRect(185, 310, 25, 120);
+        x.fillStyle = "#222"; x.font = "700 20px Inter, Arial"; for (const [t, py] of [["head", 120], ["arm", 230], ["leg", 380]]) x.fillText(t, 310, py); }
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; RF_TEX[k] = t; }
+    rfPanel(g, 0.75, 1.0, 0, 1.6, 0.02, RF_TEX[k]); return g; },
+  "cf-clock": () => { const g = new THREE.Group(); rfBox(g, 0.02, 0.02, 0.02, 0, 0, 0, new THREE.MeshBasicMaterial({ visible: false }));   /* keeps it up off the floor */
+    const f = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.05, 32), rfm(0xffffff)); f.rotation.x = Math.PI / 2; f.position.set(0, 2.55, 0.03); g.add(f);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.025, 8, 32), rfm(0x22242a)); ring.position.set(0, 2.55, 0.05); g.add(ring);
+    for (const [len, ang] of [[0.13, 0.9], [0.19, -0.5]]) { const hnd = rfBox(g, 0.018, len, 0.01, 0, 0, 0.065, rfm(0x22242a)); hnd.geometry.translate(0, -len / 2 + len / 2, 0); hnd.position.set(Math.sin(ang) * len / 2, 2.55 + Math.cos(ang) * len / 2, 0.065); hnd.rotation.z = -ang; } return g; },
+  "cf-flag": () => { const g = new THREE.Group(); rfCyl(g, 0.025, 0.025, 2.4, 0, 0, 0, rfm(0xc9a24a, { metalness: 0.7 })); rfCyl(g, 0.2, 0.22, 0.06, 0, 0, 0, rfm(0x22242a));
+    const k = "flag-za"; if (!RF_TEX[k]) { const c = document.createElement("canvas"); c.width = 300; c.height = 200; const x = c.getContext("2d");
+      x.fillStyle = "#de3831"; x.fillRect(0, 0, 300, 100); x.fillStyle = "#002395"; x.fillRect(0, 100, 300, 100);
+      x.fillStyle = "#ffffff"; x.beginPath(); x.moveTo(0, 0); x.lineTo(150, 100); x.lineTo(0, 200); x.lineTo(0, 168); x.lineTo(102, 100); x.lineTo(0, 32); x.fill(); x.fillRect(100, 66, 200, 68);
+      x.fillStyle = "#007a4d"; x.beginPath(); x.moveTo(0, 18); x.lineTo(124, 100); x.lineTo(0, 182); x.fill(); x.fillRect(110, 80, 190, 40);
+      x.fillStyle = "#ffb612"; x.beginPath(); x.moveTo(0, 50); x.lineTo(75, 100); x.lineTo(0, 150); x.fill(); x.fillStyle = "#000"; x.beginPath(); x.moveTo(0, 62); x.lineTo(58, 100); x.lineTo(0, 138); x.fill();
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; RF_TEX[k] = t; }
+    const fl = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.6), new THREE.MeshStandardMaterial({ map: RF_TEX[k], side: THREE.DoubleSide, roughness: 0.9 })); fl.position.set(0.47, 2.05, 0); g.add(fl); return g; },
+  "cf-baghooks": () => { const g = new THREE.Group(); rfBox(g, 0.02, 0.02, 0.02, 0, 0, 0, new THREE.MeshBasicMaterial({ visible: false }));   /* keeps it up off the floor */
+    rfBox(g, 3.4, 0.08, 0.04, 0, 1.45, 0.02, rfm(0x7a5230)); for (let i = 0; i < 8; i++) { const x = -1.5 + i * 0.43; rfBox(g, 0.03, 0.03, 0.1, x, 1.43, 0.07, rfm(0x9aa0a8, { metalness: 0.6 }));
+      if (i % 3 !== 2) { const b = rfBox(g, 0.3, 0.36, 0.14, x, 1.02, 0.1, rfm(GOODS[(i * 3) % GOODS.length].replace("#", "0x") * 1, { roughness: 0.8 })); void b; rfBox(g, 0.22, 0.12, 0.02, x, 1.05, 0.18, rfm(0x22242a)); } } return g; },
+});
+
 /* ---------- the shops, dressed properly ----------
    Every shop is made in code, so every shop can look like the real thing: the clothing store has shirts and
    jackets on hangers, dressed mannequins, folded stacks, caps and a curtained fitting room; the shoe shop has
@@ -18869,13 +18976,42 @@ function roomTidy(items, W, D) {
   }
   return out;
 }
+// the tavern, the spaza and the classroom (their pieces are with the church and the library)
+Object.assign(ROOM_FOOT, { "cf-longbar": [5.3, 1.4], "cf-bottlewall": [6.0, 0.7], "cf-crates": [1.1, 0.4], "cf-speakers": [0.7, 0.6], "cf-plasticset": [1.9, 1.9],
+  "cf-spazagrille": [4.5, 0.7], "cf-spazaback": [3.0, 0.5], "cf-mealbags": [1.5, 0.4], "cf-teacherdesk": [1.6, 1.4], "cf-pupildesk": [1.2, 1.3], "cf-flag": [0.4, 0.4] });
+// the tavern: the long bar and its bottle wall at the back, the pool table, the DJ with his speakers, plastic sets, crates
+ROOM_LAY.tavern = (W, D) => {
+  const out = [rL("cf-bottlewall", 0, -D / 2 + 0.4, 0, 2.3), rL("cf-longbar", 0, -D / 2 + 1.9, 0, 1.1), rL("int-pooltable", W / 4 + 0.4, D / 6 + 0.6, 0, 0.9),
+    rL("int-djbooth", -W / 2 + 1.3, -D / 2 + 1.4, RHALF, 1.2), rL("cf-speakers", -W / 2 + 0.5, -D / 2 + 2.9, RHALF, 1.7), rL("cf-walltv", W / 2 - 0.06, -0.5, -RHALF, 0.01),
+    rL("cf-crates", W / 2 - 0.7, -D / 2 + 0.4, 0, 0.95), rL("cf-crates", W / 2 - 0.7, D / 2 - 0.4, RPI, 0.95)];
+  for (let x = -W / 2 + 1.6; x <= -0.4; x += 2.3) for (let z = 0.2; z <= D / 2 - 1.3; z += 2.3) out.push(rL("cf-plasticset", x, z, 0, 0.9));
+  out.push(rL("couchset", W / 2 - 1.6, D / 6 - 2.6, -RHALF, 0.9));
+  return out; };
+// the spaza: the counter and grille across the room, the stock packed behind it, customers' side by the door
+ROOM_LAY.spaza = (W, D) => {
+  const cz = -D / 2 + Math.min(3.4, D * 0.45);
+  const out = [rL("cf-spazagrille", 0, cz, 0, 1.0)];
+  for (let x = -W / 2 + 1.6; x <= W / 2 - 1.6; x += 3.1) out.push(rL("cf-spazaback", x, -D / 2 + 0.3, 0, 2.6));
+  out.push(rL("cf-mealbags", -W / 2 + 0.9, cz - 1.3, RHALF, 0.7), rL("int-cooler", W / 2 - 0.45, cz - 1.4, -RHALF, 2.0), rL("cf-breadshelf", W / 2 - 0.35, cz - 2.6 > -D / 2 + 0.9 ? cz - 2.6 : cz - 0.6, -RHALF, 1.6),
+    rL("cf-crates", -W / 2 + 0.7, D / 2 - 0.5, RPI, 0.95), rL("int-vending-drinks", W / 2 - 0.45, D / 2 - 1.6, -RHALF, 1.9), rL("cf-bench", -W / 2 + 0.5, cz + 2.0, RHALF, 0.9));
+  return out; };
+// the classroom: the board and the teacher's desk at the front, double desks in rows facing them, charts, clock, flag, bags
+ROOM_LAY.school = (W, D) => {
+  const out = [rL("cf-chalkboard", 0, -D / 2 + 0.05, 0, 0.01), rL("cf-teacherdesk", -W / 4, -D / 2 + 1.9, 0, 0.8), rL("cf-flag", W / 2 - 0.6, -D / 2 + 0.6, 0, 2.4),
+    rL("cf-clock", W / 4 + 1.6, -D / 2 + 0.02, 0, 0.01), rL("cf-baghooks", 0, D / 2 - 0.06, RPI, 0.01)];
+  for (let z = -D / 2 + 3.6; z <= D / 2 - 1.8; z += 1.55) for (let x = -W / 2 + 1.8; x <= W / 2 - 1.8; x += 2.4) out.push(rL("cf-pupildesk", x, z, 0, 0.8));
+  out.push(rL("cf-chart", -W / 2 + 0.03, -D / 4, RHALF, 0.01), rL("cf-chart", -W / 2 + 0.03, D / 4, RHALF, 0.01), rL("cf-chart", W / 2 - 0.03, 0, -RHALF, 0.01),
+    rL("int-bookshelf", W / 2 - 0.35, D / 2 - 2.2, -RHALF, 2.0), rL("int-plant", -W / 2 + 0.6, D / 2 - 0.6, 0, 1.2));
+  return out; };
+if (INT_KIND.shop && !INT_KIND.spaza) INT_KIND.spaza = Object.assign({}, INT_KIND.shop, { wall: 0xe8e0c8, floor: 0x8a8378, light: 0xfff0d0 });
+for (const k of ["tavern", "spaza", "school"]) if (INT_KIND[k]) { INT_KIND[k].lay = ROOM_LAY[k]; INT_KIND[k].items = ROOM_LAY[k](INT_KIND[k].w, INT_KIND[k].d); }
 for (const [k, K] of Object.entries(INT_KIND)) {
   const base = K.lay || ((W, D) => K.items.map(i => { const c = i.slice(); c[1] *= W / K.w; c[2] *= D / K.d; return c; }));
   if (!K.lay) K.fit = K.fit || 1.2;   // a fixed list keeps the small growth it always had
   K.lay = (W, D) => roomTidy(base(W, D), W, D); K.items = K.lay(K.w, K.d);
 }
 const INT_OF = { rdp: "rdp", rdp2: "matchbox", matchbox: "matchbox", wendy: "wendy", townhouse: "townhouse", tuscan: "villa", apartments: "flat", flats: "flat", hostelblock: "hostel",
-  spaza: "shop", tuckshop: "shop", shopstrip: "grocer", mall: "supermarket", filling: "shop", shebeen: "tavern", studio: "studio", gym: "gym", office: "office", warehouse: "warehouse",
+  spaza: "spaza", tuckshop: "shop", shopstrip: "grocer", mall: "supermarket", filling: "shop", shebeen: "tavern", studio: "studio", gym: "gym", office: "office", warehouse: "warehouse",
   church: "church", clinic: "clinic", school: "school", library: "library", hospital: "hospital", firestation: "firestation", taxirank: "taxirank", trainstation: "train", ghosthouse: "hq",
   safetystation: "safety", radiostation: "radio", hall: "hall", churchhall: "churchhall", rankbig: "taxirank", ranksmall: "taxirank", phoneshop: "phoneshop", barbershop: "barber", cafe: "cafe" };
 const HOME_TYPES = new Set(["rdp", "rdp2", "matchbox", "wendy", "townhouse", "tuscan", "apartments", "flats", "hostelblock"]);
@@ -19417,7 +19553,7 @@ function buildRoom(h) {
   return room;
 }
 function intPosters(room, H) {
-  const pk = room.h && (room.h._kind || INT_OF[room.h.type]); if (pk === "church" || pk === "library") return;   // no game posters on church windows or over the bookshelves
+  const pk = room.h && (room.h._kind || INT_OF[room.h.type]); if (!/^(rdp|matchbox|wendy|townhouse|villa|flat|hostel|home|tavern|studio|gym|hq|barber|salon|cafe|radio|hall|phoneshop)$/.test(pk || "home")) return;   // the game's posters go up in homes and hangouts, not in the school, the clinic, the church or the shops
   const { W, D, cx, cz, y0, g } = room, list = (window.GILL_POSTERS || ["posters/p1.webp", "posters/p2.webp"]).slice(0, 6);
   const at = [[cx - W / 2 + 0.03, cz, Math.PI / 2], [cx + W / 2 - 0.03, cz, -Math.PI / 2], [cx - W * 0.3, cz - D / 2 + 0.03, 0], [cx + W * 0.3, cz - D / 2 + 0.03, 0]];
   const seed = Math.abs(Math.round(cx * 7 + cz * 13));
@@ -20219,10 +20355,10 @@ async function addKeeper(room) {
    their own counter (wherever the room's layout put it), facing the customers. They
    used to stand at one fixed spot in the middle of the room, facing the same way whatever the counter did, and
    the parade shops had nobody. Rules (tweak here): KEEPER_AT, which fitting a worker stands at, best first. */
-const KEEPER_AT = /cf-reception|cf-libdesk|cf-till|shopcounter|cf-counter|barcounter|cafecounter|tuckcounter|dispensary|frontdesk|nursestation|marshalbooth|ticketwindow|meatcase|cakecase|cf-grill/;
-const KEEPER_LOOK = { clinic: "p_nurse", hospital: "p_nurse", safety: "p_guard", taxirank: "p_rankmarshal", train: "p_marshal" };
+const KEEPER_AT = /cf-reception|cf-libdesk|cf-till|cf-spazagrille|cf-longbar|cf-teacherdesk|shopcounter|cf-counter|barcounter|cafecounter|tuckcounter|dispensary|frontdesk|nursestation|marshalbooth|ticketwindow|meatcase|cakecase|cf-grill/;
+const KEEPER_LOOK = { clinic: "p_nurse", hospital: "p_nurse", safety: "p_guard", school: "p_business", taxirank: "p_rankmarshal", train: "p_marshal" };
 addKeeper = async function (room) {
-  const kind = room.h._kind || INT_OF[room.h.type]; if (HOME_TYPES.has(room.h.type) || kind === "church" || kind === "school") return;
+  const kind = room.h._kind || INT_OF[room.h.type]; if (HOME_TYPES.has(room.h.type) || kind === "church") return;   // the classroom has its teacher at the desk
   // the counter's place: its collision box is made once the piece is in, so wait for it
   let pick = null; for (let i = 0; i < 40 && !pick; i++) { pick = room.items.filter(e => e.blk && KEEPER_AT.test(e.it[0])).sort((a, b) => KEEPER_RANK(a) - KEEPER_RANK(b))[0]; if (!pick) await new Promise(r => setTimeout(r, 120)); if (!INSIDE.in || INSIDE.in.room !== room) return; }
   if (!pick) return;
