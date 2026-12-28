@@ -13091,7 +13091,10 @@ function chaseSiren(on) {
   o.start(); lfo.start(); CHASE.siren = { o, lfo, g };
 }
 function chaseEnd(caught) {
-  for (const c of CHASE.cops) scene.remove(c.g); CHASE.cops = []; chaseSiren(false);
+  // caught: the patrol cars stay round you a moment, lights going, before the screen dips; lost: they just go
+  const cops = CHASE.cops; CHASE.cops = []; chaseSiren(false);
+  const dropCops = () => { for (const c of cops) scene.remove(c.g); };
+  if (caught) setTimeout(dropCops, 2600); else dropCops();
   const car = CHASE.car, wasBounty = CHASE.bounty; CHASE.on = false; CHASE.car = null; CHASE.bounty = false;
   if (!caught) { popText("LOST THEM"); pushMsg("note", wasBounty ? "You lost them. While the bounty is on you, driving brings them back." : "You lost them. Leave the police car somewhere: driving it brings them back.", 5); CHASE.cool = 20; return; }
   // caught: the car goes back, you go to the Safety Station
@@ -13099,11 +13102,92 @@ function chaseEnd(caught) {
   // a police car goes back to the police; your own car, if they caught you for a bounty, stays where you left it
   if (!wasBounty || (car && car.kind && car.kind.m === "v-police")) { const i = PARKED_CARS.indexOf(car); if (i >= 0) PARKED_CARS.splice(i, 1); if (car && car.g) scene.remove(car.g); } if (life.myCar && car && life.myCar.m === "v-police") { life.myCar = null; lifeSave(); }
   const st = GG && GG_HOUSES.filter(h => h.type === "safetystation" && !h.gone).sort((a, b) => Math.hypot(a.x - koda.pos.x, a.z - koda.pos.z) - Math.hypot(b.x - koda.pos.x, b.z - koda.pos.z))[0];
-  const at = st ? freeSpot(st.x + 8, st.z + 8, 0.6) : freeSpot(koda.pos.x + 6, koda.pos.z, 0.6);
-  koda.pos.set(at.x, groundAt(at.x, at.z), at.z); lastSafe.copy(koda.pos); updateCamera(0, true);
-  CHASE.grounded = 60; popText("CAUGHT", "bad");
-  pushMsg("note", "Caught. The police took their car back and brought you to the Safety Station. Police cars are for the police. No calling cars for a minute.", 8);
+  JAIL.count++;
+  const secs = Math.min(JAIL.MAX, JAIL.BASE + (JAIL.count - 1) * JAIL.STEP);
+  CHASE.grounded = secs + JAIL.AFTER; popText("BUSTED", "bad");
+  // still for a moment with the patrol cars round you, then the screen dips and you're in the holding cell
+  JAIL.pending = true;
+  setTimeout(() => {
+    JAIL.pending = false;
+    const go = () => { if (st && typeof beamIn === "function") jailIn(st, secs); else jailHere(secs); };
+    if (typeof walkFade === "function") walkFade(go); else go();
+  }, 1800);
 }
+/* ---------- detention ----------
+   Caught by the police, you spend a time out in the holding cell at the nearest Safety Station: the door locks, a
+   clock counts down, and you can't leave, call a car or travel until it's done. Each time you're caught again it's
+   longer. Then the cell door slides open and you walk out the front. Rules (tweak here): JAIL. */
+const JAIL = { on: false, pending: false, h: null, t: 0, count: 0, BASE: 30, STEP: 15, MAX: 90, AFTER: 30, cell: null, el: null, iv: 0 };
+// The holding cell in every Safety Station: bars on three sides against the left wall, a bench inside, a sliding door
+function addCell(room) {
+  const W = room.W, D = room.D, x0 = room.cx - W / 2 + 0.12, x1 = x0 + 2.8, z0 = room.cz + 0.6, z1 = Math.min(room.cz + D / 2 - 1.9, z0 + 2.6), y0 = room.y0, H = 2.4;
+  const g = new THREE.Group(), bar = new THREE.MeshStandardMaterial({ color: 0x3a3f46, metalness: 0.6, roughness: 0.45 });
+  const rod = (x, z) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, H, 6), bar); m.position.set(x, y0 + H / 2, z); return m; };
+  const rail = (ax, az, bx, bz, y) => { const L = Math.hypot(bx - ax, bz - az), m = new THREE.Mesh(new THREE.BoxGeometry(L, 0.06, 0.06), bar); m.position.set((ax + bx) / 2, y, (az + bz) / 2); m.rotation.y = -Math.atan2(bz - az, bx - ax); return m; };
+  // back and front sides (along x), at z0 and z1
+  for (const z of [z0, z1]) { for (let x = x0 + 0.2; x < x1; x += 0.2) g.add(rod(x, z)); g.add(rail(x0, z, x1, z, y0 + 0.05), rail(x0, z, x1, z, y0 + H - 0.05), rail(x0, z, x1, z, y0 + 1.1)); }
+  // the door side (along z at x1): fixed bars either end, a sliding door in the middle
+  const dz0 = (z0 + z1) / 2 - 0.5, dz1 = dz0 + 1;
+  for (let z = z0; z <= z1 + 0.01; z += 0.2) if (z < dz0 - 0.05 || z > dz1 + 0.05) g.add(rod(x1, z));
+  g.add(rail(x1, z0, x1, z1, y0 + H - 0.05), rail(x1, z0, x1, dz0, y0 + 0.05), rail(x1, dz1, x1, z1, y0 + 0.05));
+  const door = new THREE.Group(); for (let z = dz0 + 0.1; z < dz1; z += 0.2) door.add(rod(x1 + 0.06, z)); door.add(rail(x1 + 0.06, dz0, x1 + 0.06, dz1, y0 + 1.1), rail(x1 + 0.06, dz0, x1 + 0.06, dz1, y0 + 0.08));
+  g.add(door);
+  const bench = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, Math.max(1, z1 - z0 - 0.5)), new THREE.MeshStandardMaterial({ color: 0x6b6f76, roughness: 0.9 })); bench.position.set(x0 + 0.4, y0 + 0.225, (z0 + z1) / 2); g.add(bench);
+  room.g.add(g);
+  const blk = (a, b, c, d) => { const k = { minX: a, maxX: b, minZ: c, maxZ: d, top: y0 + H, base: y0, mats: [], faded: false, room: true }; blockers.push(k); room.blocks.push(k); return k; };
+  blk(x0, x1, z0 - 0.06, z0 + 0.06); blk(x0, x1, z1 - 0.06, z1 + 0.06); blk(x1 - 0.06, x1 + 0.06, z0, dz0); blk(x1 - 0.06, x1 + 0.06, dz1, z1);
+  room.cell = { x0, x1, z0, z1, dz0, dz1, door, y0, doorBlk: null, open: true };
+  door.position.z = 1.05;   // open unless someone is in it
+}
+function cellDoor(room, shut) {
+  const c = room && room.cell; if (!c) return;
+  c.open = !shut; c.door.position.z = shut ? 0 : 1.05;
+  if (shut && !c.doorBlk) { c.doorBlk = { minX: c.x1 - 0.06, maxX: c.x1 + 0.12, minZ: c.dz0, maxZ: c.dz1, top: c.y0 + 2.4, base: c.y0, mats: [], faded: false, room: true }; blockers.push(c.doorBlk); room.blocks.push(c.doorBlk); }
+  if (!shut && c.doorBlk) { for (const L of [blockers, room.blocks]) { const i = L.indexOf(c.doorBlk); if (i >= 0) L.splice(i, 1); } c.doorBlk = null; }
+}
+{ const _br = buildRoom; buildRoom = function (h) { const r = _br(h); try { if ((h._kind || INT_OF[h.type]) === "safety") addCell(r); } catch (e) { } return r; }; }
+function jailClock(on) {
+  if (!JAIL.el) { const el = document.createElement("div"); el.style.cssText = "position:fixed;top:calc(env(safe-area-inset-top) + 64px);left:50%;transform:translateX(-50%);z-index:60;padding:8px 16px;border-radius:999px;background:rgba(20,22,28,.88);border:1px solid rgba(255,80,90,.55);color:#fff;font:700 15px/1.2 system-ui,sans-serif;letter-spacing:.02em;display:none;pointer-events:none;text-align:center"; document.body.appendChild(el); JAIL.el = el; }
+  JAIL.el.style.display = on ? "block" : "none";
+  if (on) { const s = Math.max(0, Math.ceil(JAIL.t)); JAIL.el.textContent = `DETENTION  ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
+}
+function inCell() {
+  const R = INSIDE.in && INSIDE.in.room, c = R && R.cell; if (!c) return;
+  koda.pos.set(c.x0 + 1.5, INT_Y, (c.z0 + c.z1) / 2); koda.face(Math.PI / 2, 1); lastSafe.copy(koda.pos); updateCamera(0, true);
+  cellDoor(R, true);
+}
+function jailIn(st, secs) {
+  if (INSIDE.in && INSIDE.in.h !== st) { const keep = JAIL.on; JAIL.on = false; beamOut("front"); JAIL.on = keep; }
+  if (!INSIDE.in) beamIn(st, "front");
+  JAIL.on = true; JAIL.h = st; JAIL.t = secs; inCell();
+  pushMsg("note", `Caught. The police took their car back and put you in the holding cell at the Safety Station. Detention: ${secs} seconds.${JAIL.count > 1 ? " Caught again, so it's longer this time." : ""} Police cars are for the police.`, 9);
+  clearInterval(JAIL.iv); JAIL.iv = setInterval(jailTick, 100); jailClock(true);
+}
+// No Safety Station in this world: the time out happens where you were caught
+function jailHere(secs) {
+  JAIL.on = true; JAIL.h = null; JAIL.t = secs; JAIL.spot = koda.pos.clone();
+  pushMsg("note", `Caught. The police took their car back. Detention: ${secs} seconds before you can move on. Police cars are for the police.`, 8);
+  clearInterval(JAIL.iv); JAIL.iv = setInterval(jailTick, 100); jailClock(true);
+}
+function jailTick() {
+  if (!JAIL.on || !koda) return;
+  if (state === "play" && !document.hidden) JAIL.t -= 0.1;
+  if (JAIL.h) {
+    // left the station some other way: you're brought straight back
+    if (!INSIDE.in || INSIDE.in.h !== JAIL.h) { if (INSIDE.in) { JAIL.on = false; beamOut("front"); JAIL.on = true; } beamIn(JAIL.h, "front"); inCell(); }
+    const c = INSIDE.in && INSIDE.in.room && INSIDE.in.room.cell;
+    if (c && (koda.pos.x < c.x0 || koda.pos.x > c.x1 || koda.pos.z < c.z0 || koda.pos.z > c.z1)) inCell();
+  } else if (JAIL.spot && koda.pos.distanceTo(JAIL.spot) > 1.5) { koda.pos.copy(JAIL.spot); lastSafe.copy(koda.pos); }
+  jailClock(true);
+  if (JAIL.t <= 0) jailFree();
+}
+function jailFree() {
+  clearInterval(JAIL.iv); JAIL.on = false; jailClock(false);
+  const R = INSIDE.in && INSIDE.in.room; if (R) cellDoor(R, false);
+  CHASE.grounded = JAIL.AFTER;
+  popText("FREE TO GO"); pushMsg("note", `Detention's done. The cell door is open: walk out the front. No calling cars for another ${JAIL.AFTER} seconds.`, 7);
+}
+{ const _bo = beamOut; beamOut = function (side) { if (JAIL.on && JAIL.h) { popText("LOCKED UP", "bad"); return; } return _bo(side); }; }
 function chaseTick(dt) {
   if (CHASE.grounded > 0) CHASE.grounded -= dt; if (CHASE.cool > 0) CHASE.cool -= dt;
   // still driving the police car after losing them: they come back
