@@ -3559,7 +3559,7 @@ const UE_BONES = { pelvis: "Hips", spine_01: "Spine", spine_02: "Spine1", spine_
   clavicle_l: "LeftShoulder", upperarm_l: "LeftArm", lowerarm_l: "LeftForeArm", hand_l: "LeftHand", thigh_l: "LeftUpLeg", calf_l: "LeftLeg", foot_l: "LeftFoot", ball_l: "LeftToeBase",
   clavicle_r: "RightShoulder", upperarm_r: "RightArm", lowerarm_r: "RightForeArm", hand_r: "RightHand", thigh_r: "RightUpLeg", calf_r: "RightLeg", foot_r: "RightFoot", ball_r: "RightToeBase" };
 const boneKey = n => UE_BONES[n] || n.replace(/^mixamorig\d*:?/, "");
-function retargetClips(src, dst, keepOwn, all, armFwd = 0) {
+function retargetClips(src, dst, keepOwn, all, armFwd = 0, extra = null) {
   const S = src.scene, D = dst.scene;
   // A source that has a T-pose move is measured in it, so its rest matches the Mixamo T-pose.
   const tp = src.animations.find(c => c.name === "tpose");
@@ -3613,7 +3613,7 @@ function retargetClips(src, dst, keepOwn, all, armFwd = 0) {
   const tvA = new THREE.Vector3(), tvB = new THREE.Vector3(), tqS = new THREE.Quaternion();
   const mixer = new THREE.AnimationMixer(S), out = [];
   // Only the moves this character uses: the ones it came with, plus standing, walking and running.
-  const need = new Set(dst.animations.map(c => c.name).concat(["idle", "walk", "run"]));
+  const need = new Set(dst.animations.map(c => c.name).concat(["idle", "walk", "run"], extra || []));
   for (const clip of src.animations) {
     if (clip.name === "tpose" || (!all && !need.has(clip.name)) || (keepOwn && keepOwn.has(clip.name))) continue;
     const act = mixer.clipAction(clip); mixer.stopAllAction(); act.reset(); act.play();
@@ -3668,7 +3668,10 @@ function retargetClips(src, dst, keepOwn, all, armFwd = 0) {
 const ualMoves = {};
 const ARM_FWD = 0.26;   // about 15 degrees
 let KODA_STEP_OFF = false;
-async function makeActor(file, metres) {
+// Moves everyone wearing another body's moves also gets, so anyone can stand their ground and throw hands.
+// The body you play as (and other players' bodies online) gets the whole set: every move Koda has.
+const FIGHT_BASIC = ["fight_idle", "punch", "combo", "kick", "hurt"];
+async function makeActor(file, metres, opts = {}) {
   if (/p_(girl|soccerboy)\.glb$/.test(file)) metres = Math.min(metres, 1.32);   // the children of the city stand child-height
   const own = NATIVE[file], from = !own && MOVES_FROM(file);
   const g = await loadGLB(own || MODELS + file);
@@ -3676,8 +3679,9 @@ async function makeActor(file, metres) {
     try {
       if (!moveSource[from]) moveSource[from] = loadGLB(NATIVE[from]);
       const src = await moveSource[from];
-      if (!retargeted[file]) retargeted[file] = retargetClips(src, g, null);
-      g.animations = retargeted[file].map(c => c.clone());
+      const key = file + (opts.full ? "#full" : "");
+      if (!retargeted[key]) retargeted[key] = retargetClips(src, g, null, !!opts.full, 0, FIGHT_BASIC);
+      g.animations = retargeted[key].filter(c => c.name !== "idle_bind").map(c => c.clone());
     } catch (e) { console.warn("retarget", file, e); }
   }
   // Everyone moves the same way: standing, walking, running, sneaking, swimming, pushing, falling
@@ -9894,7 +9898,7 @@ async function coopPos(m) {
     o = { loading: true, root: new THREE.Group(), tx: m.x, ty: m.y, tz: m.z, yaw: m.yaw };
     coop.others.set(m.id, o); scene.add(o.root);
     o.lk = m.lk || "koda";
-    const a = await makeActor(lookFile(o.lk), 1.62).catch(() => null);
+    const a = await makeActor(lookFile(o.lk), 1.62, { full: true }).catch(() => null);
     if (!a || !coop.others.has(m.id)) return;
     a.armIn = o.lk === "koda" ? KODA_ARM_IN : 0; a.reach = 0; o.a = a; o.root.add(a.root); a.pos.set(0, 0, 0);
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.72, 32), new THREE.MeshBasicMaterial({ color: COOP_COLOURS[m.c % COOP_COLOURS.length], transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide }));
@@ -10023,7 +10027,7 @@ async function playerLook(k) {
   if (koda.riding || koda.seated || (typeof carDriving === "function" && carDriving())) return;
   LOOK.busy = true;
   try {
-    const a = await makeActor(lookFile(k), 1.62).catch(() => null);
+    const a = await makeActor(lookFile(k), 1.62, { full: true }).catch(() => null);
     if (!a) return;
     const old = koda;
     a.armIn = k === "koda" ? KODA_ARM_IN : 0; a.reach = 0; a._look = k;
@@ -10039,7 +10043,7 @@ async function playerLook(k) {
 async function coopLookSwap(o, k) {
   o.swapping = true;
   try {
-    const a = await makeActor(lookFile(k), 1.62).catch(() => null);
+    const a = await makeActor(lookFile(k), 1.62, { full: true }).catch(() => null);
     if (!a || ![...coop.others.values()].includes(o)) return;
     a.armIn = k === "koda" ? KODA_ARM_IN : 0; a.reach = 0;
     if (o.a) o.root.remove(o.a.root);
@@ -13416,7 +13420,7 @@ function ikArm(arm, fore, hand, target, pole) {
 // SEAT_FIT for the left-hand-drive ones (LHD_MODELS) is measured on the mirrored car
 const SEAT_DROP = 0.07;   // he sits a touch down into the cushion, so his hands meet the wheel and his head clears the roof
 const SEAT_FIT = {
-  "v-quantum": {x: -0.4, floor: 0.69, y: 1.15, z: 0.95, wheel: [-0.4, 1.5, 1.55]},
+  "v-quantum": {x: -0.4, floor: 0.69, y: 0.98, z: 1.42, wheel: [-0.4, 1.32, 1.86]},   // in the driver's door, on the cushion, head under the roof lining
   "v-kombi": {x:  -0.44, floor:  0.17, y:  0.55, z:  1.55, wheel:  [-0.44, 0.89, 2.01]},
   "v-polo": {x:  -0.3, floor:  0.13, y:  0.51, z:  0, wheel:  [-0.3, 0.85, 0.4]},
   "v-golf": {x:  -0.37, floor:  0.14, y:  0.52, z:  0.1, wheel:  [-0.37, 0.86, 0.5]},
@@ -22561,10 +22565,16 @@ if (GG) setTimeout(() => stallsBuild().catch(() => { }), 9000);
     const rq = new THREE.Quaternion(); koda.model.getWorldQuaternion(rq); const across = new THREE.Vector3(1, 0, 0).applyQuaternion(rq).normalize();
     // as far as it takes for his arms to get to the grips: a little at a time, measured from the shoulders
     const tL = c.body.localToWorld(F.gl.clone()), tR = c.body.localToWorld(F.gr.clone()), sh = bone(koda.model, "LeftArm"), el = bone(koda.model, "LeftForeArm"), hd = bone(koda.model, "LeftHand");
-    const bend = a => { for (const n of ["Spine", "Spine1", "Spine2"]) { const b = bone(koda.model, n); if (!b) continue; b.parent.getWorldQuaternion(_pq); _iq.setFromAxisAngle(across, a); b.quaternion.premultiply(_pq.clone().invert().multiply(_iq).multiply(_pq)); b.updateMatrixWorld(true); } };
+    // the lean is shared down the back (a third to each spine bone) and has a limit, so he leans in over the tank
+    // like a rider instead of folding over it; the arms do the rest of the reaching
+    const turnB = (b, a) => { if (!b) return; b.parent.getWorldQuaternion(_pq); _iq.setFromAxisAngle(across, a); b.quaternion.premultiply(_pq.clone().invert().multiply(_iq).multiply(_pq)); b.updateMatrixWorld(true); };
+    const scoot = c.kind.m === "v-scooter", B0 = scoot ? 0.1 : 0.35, MAX = scoot ? 0.3 : 0.7;
+    let total = 0; const bend = a => { for (const n of ["Spine", "Spine1", "Spine2"]) turnB(bone(koda.model, n), a / 3); total += a; };
     if (sh && el && hd) { const p1 = new THREE.Vector3(), p2 = new THREE.Vector3(), p3 = new THREE.Vector3(); el.getWorldPosition(p2); hd.getWorldPosition(p3); sh.getWorldPosition(p1);
       const len = p1.distanceTo(p2) + p2.distanceTo(p3);
-      bend(0.1); for (let k = 0; k < 10; k++) { sh.getWorldPosition(p1); if (p1.distanceTo(tL) <= len * 0.95) break; bend(0.05); } }
+      bend(B0); while (total < MAX) { sh.getWorldPosition(p1); if (p1.distanceTo(tL) <= len * 0.97) break; bend(0.05); } }
+    // head up, eyes on the road ahead, whatever the lean
+    const up = total + ((MOUNT_POSE.bike && MOUNT_POSE.bike.lean) || 0); turnB(bone(koda.model, "Neck"), -up * 0.55); turnB(bone(koda.model, "Head"), -up * 0.35);
     reach(koda.model, "Left", tL); reach(koda.model, "Right", tR); } catch (e) { } };
   let wrapped = false; const iv3 = setInterval(() => { try { if (!wrapped && typeof koda !== "undefined" && koda && koda.update) { const _u = koda.update.bind(koda); koda.update = function (dt) { _u(dt); hands(); }; wrapped = true; clearInterval(iv3); } } catch (e) { } }, 1000);
 }
