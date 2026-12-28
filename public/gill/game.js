@@ -13281,7 +13281,8 @@ function updateDriving(dt) {
       for (const back of [0.26, 0.22, 0.3, 0.18]) { const o = driving.g.position.clone().addScaledVector(f, -back * L); o.y = bx.max.y + 1; _lr.set(o, new THREE.Vector3(0, -1, 0)); _lr.far = bx.max.y - bx.min.y + 2;
         const h = _lr.intersectObjects(meshes, false)[0]; if (h) { driving.saddle = { y: h.point.y - driving.g.position.y, z: -back * L }; break; } } } catch (e) { } }
     const S = driving.saddle || { y: driving.kind.m === "v-scooter" ? 1.0 : 0.85, z: -0.25 };
-    koda.seated.kind = "bike"; koda.seated.lift = driving.g.position.y + S.y - koda.pos.y - (koda.hipsH || 0.95) + 0.04; koda.model.position.z = S.z; koda.model.position.x = 0;
+    const HF = driving.hipFix || { dz: 0, dy: 0 };   // kept by the riding pose: his hips in the seat's dip
+    koda.seated.kind = "bike"; koda.seated.lift = driving.g.position.y + S.y - koda.pos.y - (koda.hipsH || 0.95) + 0.04 + HF.dy; koda.model.position.z = S.z + HF.dz; koda.model.position.x = 0;
     koda.root.visible = cam.view !== 4;
   } else {
     // In a car he sits in the driver's seat (on the right, as here), seen through the glass.
@@ -13460,7 +13461,7 @@ function kodaAtWheel() {
   if (!B.all) { B.all = []; m.traverse(o => { if (o.isBone) B.all.push(o); }); }
   const limbs = B.all;
   if (B.hold && B.hold.car === c && B.hold.n > 8) { for (let i = 0; i < limbs.length; i++) { limbs[i].quaternion.copy(B.hold.q[i]); limbs[i].position.copy(B.hold.p[i]); } m.updateMatrixWorld(true);
-    const F2 = seatFit(c), D2 = c.cab.D, hp = B.hips && B.hips.getWorldPosition(new THREE.Vector3()), want = c.body.localToWorld(new THREE.Vector3(F2.x ?? D2.seatX, (F2.y ?? D2.seatTop + 0.02) - SEAT_DROP, F2.z ?? D2.eyeZ - 0.12));
+    const F2 = seatFit(c), D2 = c.cab.D, hp = B.hips && B.hips.getWorldPosition(new THREE.Vector3()), want = c.body.localToWorld(new THREE.Vector3(F2.x ?? D2.seatX, (F2.y ?? D2.seatTop + 0.02) - SEAT_DROP, (F2.z ?? D2.eyeZ - 0.12) + (c.cab.reachZ || 0)));
     if (hp) { const dx = want.x - hp.x, dz = want.z - hp.z, cy = Math.cos(-koda.root.rotation.y), sy = Math.sin(-koda.root.rotation.y); m.position.x += dx * cy + dz * sy; m.position.z += -dx * sy + dz * cy; m.position.y += want.y - hp.y; }
     if (cam.view === 4 && B.head) { const dir = camera.getWorldDirection(new THREE.Vector3()), eye = B.head.getWorldPosition(new THREE.Vector3()); eye.addScaledVector(new THREE.Vector3(Math.sin(c.yaw), 0, Math.cos(c.yaw)), 0.1).y += 0.06; camera.position.copy(eye); camera.lookAt(eye.clone().add(dir)); }
     return; }
@@ -13468,9 +13469,17 @@ function kodaAtWheel() {
   // sat on the seat cushion, measured for this car: his hips on it, thighs along it, feet down on the pedals
   const D = c.cab.D, fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(c.g.quaternion), side = new THREE.Vector3(1, 0, 0).applyQuaternion(c.g.quaternion);
   if (B.hips && D) {
-    const F = seatFit(c), want = c.body.localToWorld(new THREE.Vector3(F.x ?? D.seatX, (F.y ?? D.seatTop + 0.02) - SEAT_DROP, F.z ?? D.eyeZ - 0.12)), hp = B.hips.getWorldPosition(new THREE.Vector3());
-    { const dx = want.x - hp.x, dz = want.z - hp.z, cy = Math.cos(-koda.root.rotation.y), sy = Math.sin(-koda.root.rotation.y);
-      m.position.x += dx * cy + dz * sy; m.position.z += -dx * sy + dz * cy; m.position.y += want.y - hp.y; m.updateMatrixWorld(true); }
+    const F = seatFit(c);
+    const seatAt = () => { const want = c.body.localToWorld(new THREE.Vector3(F.x ?? D.seatX, (F.y ?? D.seatTop + 0.02) - SEAT_DROP, (F.z ?? D.eyeZ - 0.12) + (c.cab.reachZ || 0))), hp = B.hips.getWorldPosition(new THREE.Vector3());
+      const dx = want.x - hp.x, dz = want.z - hp.z, cy = Math.cos(-koda.root.rotation.y), sy = Math.sin(-koda.root.rotation.y);
+      m.position.x += dx * cy + dz * sy; m.position.z += -dx * sy + dz * cy; m.position.y += want.y - hp.y; m.updateMatrixWorld(true); };
+    seatAt();
+    // where his arms can't reach the wheel from the measured seat, the seat slides forward for him (once per car)
+    if (c.cab.reachZ === undefined && B.L && B.L.every(Boolean)) { const P = o => o.getWorldPosition(new THREE.Vector3()), sh = P(B.L[0]), el = P(B.L[1]), hd = P(B.L[2]);
+      const G = c.cab.G, w = F.wheel || (G && G.wheelAt ? G.wheelAt : [D.seatX, D.eyeY - 0.3, D.eyeZ + 0.42]);
+      const grip = c.body.localToWorld(new THREE.Vector3(w[0] - Math.sign(w[0] || 1) * 0.06 + 0.15, w[1] + 0.1, w[2] - 0.06));
+      const gap = sh.distanceTo(grip) - (sh.distanceTo(el) + el.distanceTo(hd)) * 0.96;
+      c.cab.reachZ = gap > 0.01 ? Math.min(0.32, gap) : 0; if (c.cab.reachZ) seatAt(); }
     const hips = B.hips.getWorldPosition(new THREE.Vector3()), up = new THREE.Vector3(0, 1, 0);
     for (const [leg, sd] of [[B.LL, 1], [B.RL, -1]]) {
       if (!leg || leg.some(x => !x)) continue;
@@ -16800,15 +16809,87 @@ BOOTLOG("game_drivers.js");
 /* ---------- people at the wheel ----------
    Every car and bike out on the road has someone driving it: one of the townsfolk, sat in the driver's seat
    (or astride the scooter) with their hands out to the wheel, so no car drives itself through the city. */
+/* Every driver sits properly: hips on the measured seat (not hovering over it or sunk through it), feet on the
+   footwell floor, both hands on the wheel at its grips. A rider sits on the saddle, leans in over the tank with
+   his head up and holds the bars. Done straight after each of their own pose updates. */
+const BIKE_FRAME = { fn: null };
+function drvBones(m) {
+  if (m.userData.drvB) return m.userData.drvB;
+  const f = re => { let r = null; m.traverse(o => { if (!r && o.isBone && re.test(o.name)) r = o; }); return r; };
+  const side = sd => ["Arm", "ForeArm", "Hand"].map(p => f(new RegExp("mixamorig:?" + sd + p + "$")));
+  const leg = sd => ["UpLeg", "Leg", "Foot"].map(p => f(new RegExp("mixamorig:?" + sd + p + "$")));
+  return (m.userData.drvB = { hips: f(/mixamorig:?Hips$/), L: side("Left"), R: side("Right"), LL: leg("Left"), RL: leg("Right"),
+    spine: ["Spine", "Spine1", "Spine2"].map(n => f(new RegExp("mixamorig:?" + n + "$"))), neck: f(/mixamorig:?Neck$/), head: f(/mixamorig:?Head$/) });
+}
+// The seat on a bike: the low dip between the tail and the tank, found by looking straight down along the
+// bike's middle. Gives where the rider's hips go (in the bike's own frame), not the tail behind it.
+function bikeSaddle(c) {
+  if (c.seat2 !== undefined) return c.seat2; c.seat2 = null;
+  try { const shell = c.body.children[0], meshes = []; shell.traverse(o => { if (o.isMesh) meshes.push(o); }); c.g.updateMatrixWorld(true); c.body.updateMatrixWorld(true);
+    const L = c.kind.len, rc = new THREE.Raycaster(), down = new THREE.Vector3(0, -1, 0).transformDirection(c.body.matrixWorld), prof = [];
+    for (let z = -0.35 * L; z <= -0.02 * L + 1e-6; z += 0.05) { const o = c.body.localToWorld(new THREE.Vector3(0, 4, z)); rc.set(o, down); rc.far = 8;
+      const h = rc.intersectObjects(meshes, false)[0]; if (h) { const y = c.body.worldToLocal(h.point.clone()).y; if (y >= 0.5) prof.push({ z, y }); } }
+    if (prof.length) {
+      // a sport bike's seat is a dip between the tail and the tank; a scooter's is its long flat top
+      const hiNear = (p, dir) => Math.max(-1, ...prof.filter(q => (q.z - p.z) * dir > 0 && Math.abs(q.z - p.z) <= 0.45).map(q => q.y));
+      const dip = prof.filter(p => hiNear(p, -1) > p.y + 0.08 && hiNear(p, 1) > p.y + 0.08);
+      let run;
+      if (dip.length) { const lo = Math.min(...dip.map(p => p.y)); run = dip.filter(p => p.y <= lo + 0.02); }
+      else { const hi = Math.max(...prof.map(p => p.y)); run = prof.filter(p => p.y >= hi - 0.06); }
+      c.seat2 = { y: Math.min(...run.map(p => p.y)), z: run.reduce((a, p) => a + p.z, 0) / run.length }; } } catch (e) { }
+  return c.seat2;
+}
+function seatDriver(a, c) {
+  const m = a.model, B = drvBones(m); if (!B.hips) return;
+  c.body.updateMatrixWorld(true); m.updateMatrixWorld(true);
+  const toLocal = v => c.body.worldToLocal(v.clone());
+  const q = new THREE.Quaternion(); c.body.getWorldQuaternion(q);
+  const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q), right = new THREE.Vector3(1, 0, 0).applyQuaternion(q), up = new THREE.Vector3(0, 1, 0);
+  // hips onto the seat: the model is moved by however far its hips are off the seat point, in the car's own frame
+  const place = want => { const hp = toLocal(B.hips.getWorldPosition(new THREE.Vector3())); m.position.x += want.x - hp.x; m.position.y += want.y - hp.y; m.position.z += want.z - hp.z; m.updateMatrixWorld(true); };
+  if (c.kind.ride) {
+    const S = bikeSaddle(c), F = BIKE_FRAME.fn ? BIKE_FRAME.fn(c) : null; if (!S) return;
+    place(new THREE.Vector3(0, S.y + 0.04, S.z + (c.kind.m === "v-scooter" ? 0 : 0.1)));
+    const mq = new THREE.Quaternion(); m.getWorldQuaternion(mq);
+    const across = new THREE.Vector3(1, 0, 0).applyQuaternion(mq).normalize(), turn = (b, ax, ang) => { if (!b) return; const pq = new THREE.Quaternion(); b.parent.getWorldQuaternion(pq); const iq = new THREE.Quaternion().setFromAxisAngle(ax, ang); b.quaternion.premultiply(pq.clone().invert().multiply(iq).multiply(pq)); b.updateMatrixWorld(true); };
+    // lean in from the waist until the hands can reach the bars (a sport bike's sit low and far forward), head up
+    const scoot = c.kind.m === "v-scooter", MAX = scoot ? 0.35 : 1.15; let lean = 0;
+    const bend = x => { for (const b of B.spine) turn(b, across, x / 3); lean += x; };
+    bend(scoot ? 0.1 : 0.35);
+    if (F && F.gl && B.L.every(Boolean)) { const P = o => o.getWorldPosition(new THREE.Vector3()), len = P(B.L[0]).distanceTo(P(B.L[1])) + P(B.L[1]).distanceTo(P(B.L[2])), g = c.body.localToWorld(F.gl.clone());
+      while (lean < MAX && P(B.L[0]).distanceTo(g) > len * 0.97) bend(0.05); }
+    turn(B.neck, across, -lean * 0.55); turn(B.head, across, -lean * 0.35);
+    if (F && F.gl && F.gr) for (const [arm, g, sd] of [[B.L, F.gl, 1], [B.R, F.gr, -1]]) if (arm.every(Boolean)) ikArm(arm[0], arm[1], arm[2], c.body.localToWorld(g.clone()), up.clone().negate().addScaledVector(right, sd * 0.6));
+    return;
+  }
+  const D = (c.cab && c.cab.D) || cabinDims(c), F = seatFit(c);
+  const w = F.wheel || [D.seatX, D.eyeY - 0.3, D.eyeZ + 0.42];
+  const grip = sd => c.body.localToWorld(new THREE.Vector3(w[0] - Math.sign(w[0] || 1) * 0.06 + sd * 0.15, w[1] + 0.1, w[2] - 0.06));
+  const want = new THREE.Vector3(F.x ?? D.seatX, (F.y ?? D.seatTop + 0.02) - SEAT_DROP, F.z ?? D.eyeZ - 0.12);
+  place(want);
+  // shorter arms: the seat slides forward until the hands can reach the wheel, as a shorter driver sets it
+  if (B.L.every(Boolean)) { const P = o => o.getWorldPosition(new THREE.Vector3()), sh = P(B.L[0]), el = P(B.L[1]), hd = P(B.L[2]);
+    const gap = sh.distanceTo(grip(1)) - (sh.distanceTo(el) + el.distanceTo(hd)) * 0.97; if (gap > 0.01) { want.z += Math.min(0.3, gap); place(want); } }
+  const floorW = c.body.localToWorld(new THREE.Vector3(0, (F.floor ?? D.floorY) + 0.08, 0)).y;
+  for (const [leg, sd] of [[B.LL, 1], [B.RL, -1]]) { if (!leg.every(Boolean)) continue;
+    const hipJ = leg[0].getWorldPosition(new THREE.Vector3()), foot = hipJ.clone().addScaledVector(fwd, 0.78).addScaledVector(right, sd * 0.05); foot.y = floorW;
+    ikArm(leg[0], leg[1], leg[2], foot, up.clone().add(fwd)); }
+  for (const sd of [-1, 1]) { const arm = sd < 0 ? B.R : B.L; if (!arm.every(Boolean)) continue;
+    ikArm(arm[0], arm[1], arm[2], grip(sd), new THREE.Vector3(0, -1, 0).addScaledVector(right, sd * 0.6)); }
+}
+// the city's children ride along but never drive
+const DRIVER_FOLK = TOWNSFOLK.filter(k => !/^(p_girl|p_soccerboy)$/.test(k));
 async function addDriver(c) {
   if (c.driver || c.driverLoading || c === GILL_CARS.driving) return; c.driverLoading = true;
-  const a = await makeActor("townsfolk/" + TOWNSFOLK[Math.floor(Math.random() * TOWNSFOLK.length)] + ".glb", 1.62).catch(() => null);
+  const a = await makeActor("townsfolk/" + DRIVER_FOLK[Math.floor(Math.random() * DRIVER_FOLK.length)] + ".glb", 1.62).catch(() => null);
   c.driverLoading = false; if (!a || !TRAFFIC.includes(c)) return;
   a.play("idle");
   if (c.kind.ride) { a.seated = { kind: "scooter", lift: 0.82 - (a.hipsH || 0.95) }; a.pos.set(0, 0, -0.15); }
   else { const D = (c.cab && c.cab.D) || cabinDims(c), F = typeof seatFit === "function" ? seatFit(c) : {};   // on the measured seat, behind the wheel
     a.seated = { kind: "car", lift: (F.y ?? D.seatTop + 0.06) - (a.hipsH || 0.95) }; a.pos.set(F.x ?? D.seatX, 0, (F.z ?? D.eyeZ) - 0.05); }
   a.root.rotation.y = 0; a.yaw = 0;
+  if (c.kind.ride) a.seated.kind = "bike";   // astride, legs round the bike, not perched like on a horse
+  { const _u = a.update.bind(a); a.update = dt => { _u(dt); try { seatDriver(a, c); } catch (e) { } }; }
   c.body.add(a.root); c.driver = a;
 }
 function driversTick(dt) {
@@ -22535,7 +22616,7 @@ if (GG) setTimeout(() => stallsBuild().catch(() => { }), 9000);
    Riding, Koda's hands reach for the grips: each arm bends to the end of the handlebar on its side. */
 {
   // where on a bike, in its own frame: from its vertices
-  const bikeFrame = c => { if (c.bikeF !== undefined) return c.bikeF; c.bikeF = null;
+  const bikeFrame = BIKE_FRAME.fn = c => { if (c.bikeF !== undefined) return c.bikeF; c.bikeF = null;
     try { const shell = c.body.children[0]; c.g.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(c.body.matrixWorld).invert(), v = new THREE.Vector3(), pts = [];
       shell.traverse(o => { if (!o.isMesh || !o.geometry.attributes.position) return; const P = o.geometry.attributes.position, st = Math.max(1, Math.floor(P.count / 6000)); for (let i = 0; i < P.count; i += st) { v.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld).applyMatrix4(inv); pts.push(v.x, v.y, v.z); } });
       let y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9, w = 0; for (let i = 0; i < pts.length; i += 3) { y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]); z0 = Math.min(z0, pts[i + 2]); z1 = Math.max(z1, pts[i + 2]); w = Math.max(w, Math.abs(pts[i])); }
@@ -22544,8 +22625,8 @@ if (GG) setTimeout(() => stallsBuild().catch(() => { }), 9000);
       // the bars: the highest part of the front half; the grips are its two ends
       let top = -1e9; for (let i = 0; i < pts.length; i += 3) if (pts[i + 2] > z0 + (z1 - z0) * 0.5) top = Math.max(top, pts[i + 1]);
       let gl = null, gr = null; for (let i = 0; i < pts.length; i += 3) { const x = pts[i], y = pts[i + 1], z = pts[i + 2]; if (z < z0 + (z1 - z0) * 0.45 || y < top - 0.14) continue; if (!gl || x > gl.x) gl = new THREE.Vector3(x, y, z); if (!gr || x < gr.x) gr = new THREE.Vector3(x, y, z); }
-      // the grips sit at the bars' ends just behind the screen, a little forward of the highest point found there
-      if (gl) { gl.z += 0.18; gl.y -= 0.05; } if (gr) { gr.z += 0.18; gr.y -= 0.05; }
+      // the grips sit at the bars' ends, just behind the highest point of the front (the screen)
+      if (gl) { gl.z -= 0.02; gl.y -= 0.05; gl.x = Math.min(gl.x, 0.32); } if (gr) { gr.z -= 0.02; gr.y -= 0.05; gr.x = Math.max(gr.x, -0.32); }   // just behind the screen, where the hands go (not out on the mirrors)
       c.bikeF = { head, tail, gl, gr, r: 0.07 }; } catch (e) { }
     return c.bikeF; };
   const _ls = lampSpots;
@@ -22561,6 +22642,11 @@ if (GG) setTimeout(() => stallsBuild().catch(() => { }), 9000);
       _iq.setFromUnitVectors(v1, v2); b.parent.getWorldQuaternion(_pq); const d = _pq.clone().invert().multiply(_iq).multiply(_pq); b.quaternion.premultiply(d); b.updateMatrixWorld(true); } };
   const hands = () => { try { const c = GILL_CARS.driving; if (!c || !c.kind.ride || !koda || !koda.seated || koda.seated.kind !== "bike") return; const F = bikeFrame(c); if (!F || !F.gl || !F.gr) return;
     c.g.position.x = koda.pos.x; c.g.position.z = koda.pos.z; c.g.updateMatrixWorld(true); koda.model.updateMatrixWorld(true);   // where the bike is this frame
+    // his hips in the seat's dip (not up on the tail behind it), so the bars are in reach
+    // (the correction is kept on the bike, so the driving step that sets his seat each frame keeps it too)
+    { const SS = bikeSaddle(c), hb = bone(koda.model, "Hips"); if (SS && hb) { c.body.updateMatrixWorld(true); const hp = c.body.worldToLocal(hb.getWorldPosition(new THREE.Vector3()));
+      const dz = SS.z + (c.kind.m === "v-scooter" ? 0 : 0.1) - hp.z, dy = (SS.y + 0.04) - hp.y; c.hipFix = c.hipFix || { dz: 0, dy: 0 }; c.hipFix.dz += dz; c.hipFix.dy += dy;
+      koda.model.position.z += dz; koda.model.position.y += dy; koda.model.updateMatrixWorld(true); } }
     // lean in over the tank from the waist (a sport bike's bars sit low and forward), then reach
     const rq = new THREE.Quaternion(); koda.model.getWorldQuaternion(rq); const across = new THREE.Vector3(1, 0, 0).applyQuaternion(rq).normalize();
     // as far as it takes for his arms to get to the grips: a little at a time, measured from the shoulders
@@ -22568,7 +22654,7 @@ if (GG) setTimeout(() => stallsBuild().catch(() => { }), 9000);
     // the lean is shared down the back (a third to each spine bone) and has a limit, so he leans in over the tank
     // like a rider instead of folding over it; the arms do the rest of the reaching
     const turnB = (b, a) => { if (!b) return; b.parent.getWorldQuaternion(_pq); _iq.setFromAxisAngle(across, a); b.quaternion.premultiply(_pq.clone().invert().multiply(_iq).multiply(_pq)); b.updateMatrixWorld(true); };
-    const scoot = c.kind.m === "v-scooter", B0 = scoot ? 0.1 : 0.35, MAX = scoot ? 0.3 : 0.7;
+    const scoot = c.kind.m === "v-scooter", B0 = scoot ? 0.1 : 0.35, MAX = scoot ? 0.35 : 1.15;
     let total = 0; const bend = a => { for (const n of ["Spine", "Spine1", "Spine2"]) turnB(bone(koda.model, n), a / 3); total += a; };
     if (sh && el && hd) { const p1 = new THREE.Vector3(), p2 = new THREE.Vector3(), p3 = new THREE.Vector3(); el.getWorldPosition(p2); hd.getWorldPosition(p3); sh.getWorldPosition(p1);
       const len = p1.distanceTo(p2) + p2.distanceTo(p3);
