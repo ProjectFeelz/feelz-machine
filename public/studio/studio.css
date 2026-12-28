@@ -2456,3 +2456,9 @@
   html, body { overscroll-behavior: none; }
   #timelineScroll, #rollWrap, .mixer-strips, .channel-rack-body, #d3Ctx { overscroll-behavior: none; }
 }
+
+/* the Pro page: its feature cards sit centred, however many there are on the last row */
+.pp-cards { display: flex !important; flex-wrap: wrap; justify-content: center; }
+.pp-cards .pp-card { flex: 0 1 230px; }
+.pp-free { margin: 10px auto 14px; color: #B8D45A; font-size: 14px; font-weight: 700; }
+@media (max-width: 600px) { .pp-cards .pp-card { flex: 1 1 100%; } }

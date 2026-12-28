@@ -79,6 +79,7 @@ async function openUpgrade(kind, extra) {
       '<div class="pp-brand"><svg width="44" height="44" viewBox="0 0 100 100"><rect x="6" y="6" width="88" height="88" rx="22" fill="#0a0a0a" stroke="#90AF2F" stroke-width="6.5"/><text x="50" y="57" text-anchor="middle" fill="#90AF2F" font-family="Inter, Arial" font-weight="900" font-size="38">FM</text></svg><span>FM STUDIO <b>PRO</b></span></div>' +
       '<h2>' + esc(title) + '</h2><p>' + esc(sub) + '</p>' +
       (extra ? '<div class="pp-note">' + esc(extra) + '</div>' : '') +
+      (k !== 'release' && k !== 'general' ? '<div class="pp-free">You can still release your songs to Feelz Machine for free.</div>' : '') +
       '<button class="pp-cta" data-checkout="pro">Go Pro' + (money(pro.price_monthly) ? ' <small>' + money(pro.price_monthly) + ' a month</small>' : '') + '</button>' +
     '</div>' +
     '<div class="pp-cards">' + first.map(f => '<div class="pp-card' + (f === k ? ' hot' : '') + '">' + PRO_ART[f] + '<b>' + feat[f][0] + '</b><span>' + feat[f][1] + '</span></div>').join('') + '</div>' +

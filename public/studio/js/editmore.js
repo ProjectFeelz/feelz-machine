@@ -176,7 +176,6 @@ const MM_TILES = [
   ['fileBtn', 'Project', '<path d="M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>'],
   ['teamBtn', 'Team', '<circle cx="9" cy="8" r="3.5"/><circle cx="17" cy="9" r="2.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M15 20a5 5 0 0 1 7-4.5"/>'],
   ['jamBtn', 'Jam', '<path d="M12 3v10a3 3 0 1 1-2-2.8"/><path d="M12 3l7 2v4l-7-2"/>'],
-  ['goProBtn', 'Go Pro', '<path d="M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z"/>'],
   ['catchBtn', 'Catch', '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>'],
   ['refBtn', 'Reference', '<path d="M4 12h4l3-7 3 14 3-7h3"/>'],
   ['btnClick', 'Metronome', '<path d="M8 21h8l-3-17h-2z"/><path d="M12 14l6-7"/>'],

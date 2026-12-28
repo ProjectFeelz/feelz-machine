@@ -59,7 +59,8 @@ function signInPopup(after) {
 function applyAccessUI() {
   const a = state.access;
   $('signinBanner').classList.toggle('show', !a.signed_in);
-  $('goProBtn').hidden = !a.signed_in || !!a.pro;
+  // FM Studio is free: there is no Pro button in the bar. Pro opens only when someone reaches for a Pro feature.
+  $('goProBtn').hidden = true;
   document.querySelectorAll('.pro-tag').forEach(t => { t.style.display = a.pro ? 'none' : ''; });
   updateSaveState();
 }
