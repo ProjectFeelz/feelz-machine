@@ -2883,7 +2883,7 @@ const GG_MODEL = { rdp: ["rdp", 5.3, 11.3], rdp2: ["rdp2", 5.8, 12.5], matchbox:
   apartments: ["apartments", 16, 15], flats: ["flats", 14, 14], hostelblock: ["hostelblock", 10, 22], office: ["office", 40, 17], warehouse: ["warehouse", 20.8, 26], shopstrip: ["shopstrip", 5, 20],
   spaza: ["spaza", 4.2, 8.8], tuckshop: ["tuckshop", 4.4, 7.5], shebeen: ["shebeen", 5.8, 13.8], church: ["church", 14.8, 18], clinic: ["clinic", 5.2, 15], school: ["school", 5.6, 20], library: ["library", 11, 16],
   hospital: ["hospital", 16, 22], firestation: ["firestation", 8, 16], studio: ["studio", 6, 12], gym: ["gym", 9.6, 14], mall: ["mall", 12, 30], ghosthouse: ["ghosthouse", 16.4, 18],
-  taxirank: ["taxirank", 6, 24], filling: ["filling", 6, 18], trainstation: ["trainstation", 9, 34], shisanyama: ["shisanyama", 6.9, 14] };
+  taxirank: ["taxirank", 6, 24], filling: ["filling", 6, 18], trainstation: ["trainstation", 9, 34], shisanyama: ["shisanyama", 6.9, 14], safetystation: ["safetystation", 6, 12] };
 // how big a building is laid out: its own size, or its plot's when the plot is bigger (a mall on a big site)
 const ggFoot = (foot, h) => h.plot ? Math.min(foot, h.plot - 0.8) : Math.max(foot, Math.max(h.w || 0, h.d || 0));   // a home on a tidy grid fits its plot
 const GG_HOUSES = GG ? GG.towns.flatMap(t => t.houses.map(h => ({ ...h, town: t.id, made: null, busy: false }))) : [];
@@ -2902,6 +2902,27 @@ if (GG) { const TUCK = { HOMES: new Set(["rdp", "rdp2", "matchbox"]), CELL: 80, 
     const h = list.reduce((a, b) => Math.hypot(b.x - mx, b.z - mz) < Math.hypot(a.x - mx, a.z - mz) ? b : a);
     h.type = "tuckshop"; h.forSale = false; h.price = null;
   } }
+/* Police stations (the safety station, with the holding cell inside). The map maker's sheets have fire
+   stations but no police, so each place gets its own: where fire stations stand in a cluster, the second
+   one is the police station; a lone fire station gets the nearest shop strip, office or warehouse
+   (not one for sale, and not one a mission or spawn points at). Same picks every time the game loads. */
+if (GG) { const D = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+  let busy = ""; try { busy = JSON.stringify([GG.marks, GG.spawns, GG.missions, GG.safe, GG.plots, GG.hub]); } catch (e) { }
+  const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const fires = GG_HOUSES.filter(h => h.type === "firestation").sort(byId), groups = [];
+  for (const f of fires) { const g = groups.find(g => g[0].town === f.town && g.some(x => D(x, f) < 200)); if (g) g.push(f); else groups.push([f]); }
+  const cand = GG_HOUSES.filter(h => ["shopstrip", "office", "warehouse"].includes(h.type) && (h.plot || Math.max(h.w || 0, h.d || 0)) >= 12 && !h.forSale && !busy.includes('"' + h.id + '"')).sort(byId);
+  const made = [];
+  for (const g of groups) {
+    if (g.length > 1) { made.push(g[1]); continue; }
+    const f = g[0];
+    if (made.some(m => D(m, f) < 350)) continue;
+    let best = null;
+    for (const c of cand) { if (c.town !== f.town || made.includes(c)) continue; const d = D(c, f); if (d < 30 || made.some(m => D(c, m) < 300)) continue; if (!best || d < best.d) best = { d, c }; }
+    if (best && best.d <= 400) made.push(best.c);
+  }
+  for (const h of made) { h.type = "safetystation"; h.forSale = false; h.price = null; h.police = true; }
+}
 // Corridor Key: the real houses stand close round you (the closest in full detail on a computer); past them, out to
 // the haze, each house is a picture of itself on a box (see game_corridor.js), so the city reaches the horizon
 // for a handful of draws.
@@ -26063,7 +26084,7 @@ function floatSign(text, bg, fg) {
   }
   const sp = new THREE.Sprite(mat); sp.scale.set(3.2, 0.7, 1); sp.renderOrder = 4; return sp;
 }
-const FLOAT_NAMES = { spaza: "SPAZA SHOP", tuckshop: "TUCK SHOP", shopstrip: "SHOPS", mall: "MALL", filling: "FUEL SHOP", shebeen: "TAVERN", studio: "STUDIO", gym: "GYM", office: "OFFICES", warehouse: "WAREHOUSE", church: "CHURCH", clinic: "CLINIC", school: "SCHOOL", library: "LIBRARY", hospital: "HOSPITAL", firestation: "FIRE STATION", taxirank: "TAXI RANK", trainstation: "STATION", ghosthouse: "GHOST HOUSE" };
+const FLOAT_NAMES = { spaza: "SPAZA SHOP", tuckshop: "TUCK SHOP", shopstrip: "SHOPS", mall: "MALL", filling: "FUEL SHOP", shebeen: "TAVERN", studio: "STUDIO", gym: "GYM", office: "OFFICES", warehouse: "WAREHOUSE", church: "CHURCH", clinic: "CLINIC", school: "SCHOOL", library: "LIBRARY", hospital: "HOSPITAL", firestation: "FIRE STATION", safetystation: "POLICE STATION", taxirank: "TAXI RANK", trainstation: "STATION", ghosthouse: "GHOST HOUSE" };
 function floatTick(dt) {
   if (!GG || !koda || (FLOAT.t -= dt) > 0) return; FLOAT.t = 0.5;
   // over the doors you can go into (homes keep to themselves)
