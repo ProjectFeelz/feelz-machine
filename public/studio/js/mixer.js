@@ -44,7 +44,7 @@ function mixStrip(tr) {
   const vol = isM ? project.master.vol : tr.vol;
   const chain = isM ? [] : tr.chain;
   const mchain = isM ? (project.masterChain || []) : chain;
-  const slots = (isM ? mchain : chain).map((it, i) => { const def = FMStudio.getPlugin(it.plugin); return '<div class="mx2-slot' + (it.enabled === false ? ' off' : '') + '" data-slot="' + i + '"><button class="mx2-pow" data-pow="' + i + '" title="On or off" aria-label="Toggle"></button><span data-open="' + i + '" title="Open">' + esc(def ? def.name : it.plugin) + '</span><button class="mx2-x" data-rm="' + i + '" title="Remove" aria-label="Remove">&#10005;</button></div>'; }).join('') +
+  const slots = (isM ? mchain : chain).map((it, i) => { const def = FMStudio.getPlugin(it.plugin); return '<div class="mx2-slot' + (it.enabled === false ? ' off' : '') + '" data-slot="' + i + '"><button class="mx2-pow" data-pow="' + i + '" title="' + (it.enabled === false ? 'Turn this effect back on' : 'Turn this effect off') + '" aria-label="' + (it.enabled === false ? 'Turn on' : 'Turn off') + '">&#x23FB;</button><span data-open="' + i + '" title="Open">' + esc(def ? def.name : it.plugin) + '</span><button class="mx2-x" data-rm="' + i + '" title="Remove" aria-label="Remove">&#10005;</button></div>'; }).join('') +
     '<button class="mx2-add" data-add="1" title="' + (isM ? 'Add an effect to the whole mix (a master insert)' : 'Add an effect to this channel') + '">+ Add effect</button>';
   d.innerHTML =
     '<div class="mx2-name" title="' + esc(isM ? 'Master' : tr.name) + '">' + (isM ? 'MASTER' : tr.num + ' ' + esc(tr.name)) + '</div>' +

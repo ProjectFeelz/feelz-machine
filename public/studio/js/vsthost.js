@@ -149,7 +149,7 @@ function vstModuleReady(ctx) {
   if (VSTH.modReady.get(ctx) === true) return true;
   if (!VSTH.modReady.has(ctx)) {
     VSTH.modReady.set(ctx, false);
-    ctx.audioWorklet.addModule('js/vst-worklet.js?v=5').then(() => {
+    ctx.audioWorklet.addModule('js/vst-worklet.js?v=6').then(() => {
       VSTH.modReady.set(ctx, true);
       // Tracks built before the bridge loaded get rebuilt with it.
       if (typeof project !== 'undefined' && project) project.tracks.forEach(tr => { if (String(tr.instrument || '').startsWith('vst:') || (tr.chain || []).some(c => String(c.plugin).startsWith('vst:'))) refreshStrip(tr); });
@@ -256,6 +256,24 @@ function vstOpenWindowFor(path) {
       '<p class="fx-note">The plugin\'s own window opens on your PC. Everything you change there is saved with this project.</p></div>';
     vstStatus();
     $('vstOpenWin').onclick = () => { vstWant(); vstOpenWindowFor(path); };
+  };
+})();
+
+/* ---------- clicking a PC plugin opens its own window straight away ----------
+   With the FM Studio Helper running, opening a PC plugin (from the mixer, the FX rack or the channel) goes straight
+   to the plugin's own window. Shift and click still opens FM Studio's panel for it, which has the automation picker.
+   Without the Helper the panel opens as before, and says to start it. */
+(function () {
+  const _open = window.openFace;
+  if (typeof _open !== 'function') return;
+  window.openFace = function (target) {
+    const info = typeof faceTargetInfo === 'function' ? faceTargetInfo(target) : null;
+    const shift = !!(window.event && window.event.shiftKey);
+    if (info && info.def && info.def.isVst && VSTH.up && !shift) {
+      const path = vstPathOf(info.def.id), s = [...VSTH.slots.values()].reverse().find(x => x.path === path && x.slot);
+      if (s) { vstWant(); vstOpenWindowFor(path); return; }
+    }
+    return _open.apply(this, arguments);
   };
 })();
 

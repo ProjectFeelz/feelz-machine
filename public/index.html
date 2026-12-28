@@ -34,6 +34,17 @@
          measures it for them. -->
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#000000" />
+    <!-- The other way an iPhone zooms: tapping into a box whose text is smaller than 16 px (the upload form is full
+         of them). Safari zooms in to make it readable, which hides the bottom nav and moves the page exactly like a
+         pinch, and no gesture event fires for it. Text in boxes at 16 px or more is never zoomed. iPhone and iPad
+         only (-webkit-touch-callout exists nowhere else), so desktop and Android keep their sizes.
+         touch-action: manipulation stops the double-tap zoom too. -->
+    <style>
+      html { touch-action: manipulation; }
+      @supports (-webkit-touch-callout: none) {
+        input, select, textarea, [contenteditable="true"] { font-size: max(16px, 1em) !important; }
+      }
+    </style>
 
     <!-- Primary SEO -->
     <title>Feelz Machine: Independent Music Platform, Direct to Fans</title>

@@ -52,7 +52,9 @@ import { generateSlug, getUniqueSlug } from '../utils/artistSlug';
 // same seven days 164 accounts were created and 121 of them finished a profile
 // with a name and a bio or a picture. Nobody was giving up. The last two steps
 // were simply watching a door that signup does not use.
-import { step } from '../utils/track';
+// imported under another name: this page's wizard keeps its own `step` number in state, which hid the tracker and
+// made both calls below throw
+import { step as trackStep } from '../utils/track';
 import { Camera, Check, Loader, ArrowRight, ArrowLeft, Sparkles, Upload, Headphones, Mic2, Disc3, Users } from 'lucide-react';
 
 const GENRES = [
@@ -639,7 +641,7 @@ export default function Welcome() {
     // reaching here, so a profile that failed to save is never counted as one
     // that finished.
     if (!silent && (name.trim() || finalSlug) && (bio.trim() || avatarFile)) {
-      step('signup_profile_done');
+      trackStep('signup_profile_done');
     }
 
     // Local as well, because it is free and it is the common case.
@@ -767,7 +769,7 @@ export default function Welcome() {
                     // sets it true when it creates the row, before this screen
                     // renders, so by the time anyone sees these cards it is
                     // already true for everybody. The press is the choice.
-                    step('signup_role_chosen', k);
+                    trackStep('signup_role_chosen', k);
                     // Stashed as well as held in state. finish() creates the
                     // artists row for a creator, but if that write is refused
                     // the choice would be gone again, and this is the key

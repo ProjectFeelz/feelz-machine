@@ -2423,3 +2423,36 @@
       #rollPanel .fp-body { overflow: hidden !important; }
       #rollPanel #rollWrap { overflow: auto !important; }
     }
+
+/* the on/off switch on each effect in the mixer: a real button you can see, lime when on, grey when off */
+.mx2-pow { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; line-height: 1; color: #0b0b0d; font-weight: 900; }
+.mx2-pow:hover { transform: scale(1.15); }
+.mx2-slot.off { opacity: .75; }
+.mx2-slot.off .mx2-pow { background: #3a3a3f; color: var(--text-muted); }
+
+/* THE VIEW TABS LIVE IN ONE PLACE: fixed along the very bottom of the screen, always there, whether a view is open
+   or not. Channel Rack, Piano Roll, Audio, Pads, Chopper and Mixer open above the bar, so the tabs never move and
+   your eyes always find them in the same spot. The copies that used to sit in each view's own header are hidden.
+   Rules (tweak here): --tabs-h is the bar's height. */
+@media (min-width: 901px) {
+  :root { --tabs-h: 60px; }
+  .dock-bar, body.dock-open .dock-bar { display: flex !important; height: var(--tabs-h); padding: 0 14px; z-index: 45;
+    background: linear-gradient(180deg, #1d2410 0%, #10140a 100%);
+    border-top: 2px solid var(--fm-lime);
+    box-shadow: 0 -6px 24px color-mix(in srgb, var(--fm-lime) 22%, transparent), inset 0 1px 0 rgba(255,255,255,0.08); }
+  #channelRackPanel, #rollPanel, #mixerPanel, #padsPanel, #chopPanel, #audioPanel { bottom: var(--tabs-h) !important; }
+  .timeline-area { margin-bottom: var(--tabs-h); }
+  body.dock-open .timeline-area { margin-bottom: calc(var(--dock-h) + var(--tabs-h)); }
+  #channelRackPanel .dock-tabs, #rollPanel .dock-tabs, #mixerPanel .dock-tabs, #padsPanel .dock-tabs, #chopPanel .dock-tabs, #audioPanel .dock-tabs { display: none !important; }
+  .dock-bar .dock-tabs { background: rgba(0,0,0,0.35); box-shadow: inset 0 1px 3px rgba(0,0,0,0.6); }
+  .dock-bar .dock-tab { color: #e9eedc; font-size: 15px; letter-spacing: .2px; }
+  .dock-bar .dock-tab:hover { background: color-mix(in srgb, var(--fm-lime) 18%, transparent); color: #fff; }
+  .dock-bar .dock-tab.active { color: #0a0a0a; }
+}
+
+/* Phones: the playlist, piano roll and mixer never stretch or bounce past their ends (Android's stretch and the
+   iPhone rubber band pulled the whole view sideways, track names and all). Scrolling stops dead at either side. */
+@media (max-width: 900px) {
+  html, body { overscroll-behavior: none; }
+  #timelineScroll, #rollWrap, .mixer-strips, .channel-rack-body, #d3Ctx { overscroll-behavior: none; }
+}

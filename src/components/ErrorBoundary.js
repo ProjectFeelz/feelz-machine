@@ -16,6 +16,12 @@ import { AlertTriangle, RefreshCw } from 'lucide-react';
  *     <SomeComponent />
  *   </ErrorBoundary>
  */
+// The browser could not fetch a piece of the app because a newer version replaced it
+export function isStaleVersion(error) {
+  const m = String((error && (error.message || error.name)) || '');
+  return /ChunkLoadError|Loading chunk|Loading CSS chunk|dynamically imported module|Importing a module script failed|Unexpected token '<'/i.test(m);
+}
+
 export default class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -28,9 +34,18 @@ export default class ErrorBoundary extends React.Component {
 
   componentDidCatch(error, info) {
     console.error('ErrorBoundary caught:', error, info);
+    // After a new version goes live, the old page files are gone. A page opened from the version still in memory
+    // asks for a file that no longer exists. Loading the app again fetches the new version, so do that, once.
+    if (isStaleVersion(error)) {
+      try {
+        const key = 'fm-reloaded-for-new-version', last = Number(sessionStorage.getItem(key) || 0);
+        if (Date.now() - last > 60000) { sessionStorage.setItem(key, String(Date.now())); window.location.reload(); return; }
+      } catch (e) { window.location.reload(); return; }
+    }
   }
 
   handleReset = () => {
+    if (isStaleVersion(this.state.error)) { window.location.reload(); return; }
     this.setState({ hasError: false, error: null });
   };
 

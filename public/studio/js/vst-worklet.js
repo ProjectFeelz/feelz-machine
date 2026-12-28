@@ -16,11 +16,15 @@ class FMVstBridge extends AudioWorkletProcessor {
     this.midi = [];
     this.R = 1 << 15; this.ring = [new Float32Array(this.R), new Float32Array(this.R)];
     this.late = 0;
+    // the dry sound keeps playing until the plugin's first block is back, so a plugin that is still loading
+    // (or one just added beside it) never leaves a gap of silence. Instruments have no dry sound.
+    this.wetFrom = Infinity;
     this.port.onmessage = ev => {
       const m = ev.data;
       if (m.type === 'midi') this.midi.push(m);
       else if (m.type === 'out') {
         const at = m.frame + this.L;
+        if (this.wetFrom === Infinity) this.wetFrom = Math.max(at, currentFrame);
         // A block that comes back after its time has passed is not written into the
         // ring: those slots were already played and cleared, and anything left there
         // would sound a full ring later as a buzz. The delay grows instead.
@@ -29,7 +33,7 @@ class FMVstBridge extends AudioWorkletProcessor {
         if (from >= m.frames) return;
         for (let c = 0; c < 2; c++) { const src = m.data[c], dst = this.ring[c]; for (let i = from; i < m.frames; i++) dst[(at + i) & (this.R - 1)] += src[i]; }
       }
-      else if (m.type === 'ready') { this.ready = m.on; if (m.latency) this.L = m.latency; }
+      else if (m.type === 'ready') { this.ready = m.on; this.wetFrom = Infinity; if (m.latency) this.L = m.latency; }
       else if (m.type === 'latency') this.L = m.latency;
     };
   }
@@ -57,7 +61,8 @@ class FMVstBridge extends AudioWorkletProcessor {
     }
     for (let c = 0; c < out.length; c++) {
       const r = this.ring[Math.min(c, 1)], o = out[c];
-      for (let i = 0; i < n; i++) { const k = (currentFrame + i) & (this.R - 1); o[i] = r[k]; }
+      const src = c === 0 ? inL : inR;
+      for (let i = 0; i < n; i++) { const k = (currentFrame + i) & (this.R - 1); o[i] = (currentFrame + i < this.wetFrom) ? (!this.inst && src ? src[i] : 0) : r[k]; }
     }
     for (let c = 0; c < 2; c++) { const r = this.ring[c]; for (let i = 0; i < n; i++) r[(currentFrame + i) & (this.R - 1)] = 0; }
     if (this.late > 0) { this.port.postMessage({ type: 'late', count: this.late }); this.late = 0; }

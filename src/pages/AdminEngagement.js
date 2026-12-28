@@ -100,16 +100,14 @@ export default function AdminEngagement({ embedded = false }) {
         .from('engagement_messages')
         .select('*', { count: 'exact', head: true });
 
-      // Segment breakdown from recent messages
-      const { data: segmentData } = await supabase
-        .from('engagement_messages')
-        .select('segment')
-        .gte('sent_at', weekAgo);
-
+      // This week's count per segment, asked of the database one segment at a time. Reading the rows and
+      // counting them here only ever saw the first 1,000, and the education messages filled those.
       const segBreakdown = {};
-      (segmentData || []).forEach(r => {
-        segBreakdown[r.segment] = (segBreakdown[r.segment] || 0) + 1;
-      });
+      await Promise.all(Object.keys(SEGMENT_LABELS).concat(['artist_education', 'listener_education']).map(async seg => {
+        const { count } = await supabase.from('engagement_messages')
+          .select('*', { count: 'exact', head: true }).eq('segment', seg).gte('sent_at', weekAgo);
+        segBreakdown[seg] = count || 0;
+      }));
 
       // Artist + listener counts per segment
       const now = new Date();

@@ -9887,7 +9887,8 @@ async function coopPos(m) {
   if ("ps" in m) o.ps = m.ps || null;          // when it changes, so a missing one means no change
   // how fast they are moving, so between updates they carry on moving instead of stopping and jumping
   { const now = performance.now(), dts = o.lastAt ? (now - o.lastAt) / 1000 : 0; if (dts > 0.02 && dts < 1.4) { o.vx = (m.x - o.mx) / dts; o.vz = (m.z - o.mz) / dts; o.gap = dts; } else { o.vx = 0; o.vz = 0; } o.lastAt = now; o.mx = m.x; o.mz = m.z; }
-  o.tx = m.x; o.ty = m.y; o.tz = m.z; o.yaw = m.yaw; o.anim = m.an; o.seen = performance.now();
+  o.tx = m.x; o.ty = m.y; o.tz = m.z; o.yaw = m.yaw; o.anim = m.an; o.seen = performance.now(); o.sy = m.sy || 0;
+  (o.buf || (o.buf = [])).push({ t: o.seen, x: m.x, y: m.y, z: m.z }); if (o.buf.length > 10) o.buf.shift();
   // the slow-changing fields are only sent when they change, so one that isn't here means "same as before"
   if ("rh" in m) o.rh = m.rh || null;
   if ("pk" in m) o.pk = m.pk || null;
@@ -9929,6 +9930,9 @@ function updateCoop(dt) {
       || Math.abs(koda.yaw - coop.last.yaw) > 0.05 || an !== coop.last.an;
     coop.sendT = coopRate(moved);
     const p = { id: coop.id, c: coop.colour, x: +koda.pos.x.toFixed(2), y: +koda.pos.y.toFixed(2), z: +koda.pos.z.toFixed(2), yaw: +koda.yaw.toFixed(2), an };
+    // in the water your body is lowered to the surface (and further when you dive) while your feet stay where they
+    // are, so friends saw you standing on the water, or under the river bed. The body's height goes out with you.
+    { const sy = koda.seated ? 0 : +(koda.model.position.y - koda.baseY).toFixed(2); if (Math.abs(sy) > 0.05) p.sy = sy; }
     // what you are riding, wearing, driving and who is in the car with you hardly ever changes, but it was going
     // out ten times a second with everything else. Now it goes out when it changes, and once a second anyway so
     // anyone who missed one catches up.
@@ -9945,8 +9949,18 @@ function updateCoop(dt) {
     const k = Math.min(1, dt * 10);
     // carried on along their way until the next update lands. Someone far off only sends once a second or so
     // now, so the wait follows how often they are actually heard from — otherwise their dot froze and jumped.
-    if (o.lastAt && performance.now() - o.lastAt < Math.min(1400, Math.max(350, (o.gap || 0.1) * 1600))) { o.tx += (o.vx || 0) * dt; o.tz += (o.vz || 0) * dt; }
-    o.root.position.x += (o.tx - o.root.position.x) * k; o.root.position.y += (o.ty - o.root.position.y) * k; o.root.position.z += (o.tz - o.root.position.z) * k;
+    { const B = o.buf, now = performance.now();
+      if (B && B.length > 1) {
+        // played back a little behind real time (about one and a half update gaps), between the two updates either side
+        const delay = Math.min(900, Math.max(120, (o.gap || 0.1) * 1500)), rt = now - delay;
+        let x, y, z; const last = B[B.length - 1];
+        if (rt >= last.t) { const ex = Math.min(0.3, (rt - last.t) / 1000); x = last.x + (o.vx || 0) * ex; y = last.y; z = last.z + (o.vz || 0) * ex; }
+        else if (rt <= B[0].t) { x = B[0].x; y = B[0].y; z = B[0].z; }
+        else { let i = B.length - 1; while (i > 0 && B[i - 1].t > rt) i--; const a = B[i - 1], b = B[i], f = (rt - a.t) / Math.max(1, b.t - a.t); x = a.x + (b.x - a.x) * f; y = a.y + (b.y - a.y) * f; z = a.z + (b.z - a.z) * f; }
+        // a jump of more than 25 m (a warp, a respawn) goes straight there
+        if (Math.hypot(x - o.root.position.x, z - o.root.position.z) > 25) o.root.position.set(x, y, z);
+        else { const kk = Math.min(1, dt * 18); o.root.position.x += (x - o.root.position.x) * kk; o.root.position.y += (y - o.root.position.y) * kk; o.root.position.z += (z - o.root.position.z) * kk; }
+      } else { o.root.position.x += (o.tx - o.root.position.x) * k; o.root.position.y += (o.ty - o.root.position.y) * k; o.root.position.z += (o.tz - o.root.position.z) * k; } }
     // EVERY PERSON IN THE ROOM USED TO COST THE SAME, wherever they stood: a full body, posed and stepped on
     // every frame, with a name tag drawn over the top of the world. Someone three kilometres away cost exactly
     // as much as someone next to you. Now a body is only posed when you could see it, and put away entirely
@@ -9955,6 +9969,7 @@ function updateCoop(dt) {
     const show = d < 300, live = show && (d < 70 || (typeof onScreen === "function" && onScreen(o.root.position.x, o.root.position.y + 1, o.root.position.z, 2)));
     if (o.root.visible !== show) o.root.visible = show;
     if (live) {
+      if (!o.a.seated) { const want = o.a.baseY + (o.sy || 0); o.a.model.position.y += (want - o.a.model.position.y) * Math.min(1, dt * 6); }
       o.a.face(o.yaw, Math.min(1, dt * 10));
       if (o.anim && o.a.has(o.anim)) o.a.play(o.anim, { once: /^(punch|combo|elbowup|knee|hurricane|roundhouse|spinflip|crescent|frontflip|backflip|roll|dodge|jump|vault|takedown|kick|flykick)$/.test(o.anim) && o.a.current && o.a.current.getClip().name !== o.anim });
       o.a.update(dt);
@@ -10346,8 +10361,23 @@ function voicePeer(id) {
   voice.peers.set(id, pc);
   if (voice.stream) for (const t of voice.stream.getTracks()) pc.addTrack(t, voice.stream);
   pc.onicecandidate = ev => { if (ev.candidate && coop.ch) coop.ch.send({ type: "broadcast", event: "rtc", payload: { from: coop.id, to: id, cand: ev.candidate } }); };
-  pc.ontrack = ev => { let el = document.getElementById("va-" + id); if (!el) { el = Object.assign(document.createElement("audio"), { id: "va-" + id, autoplay: true }); document.body.appendChild(el); } el.srcObject = ev.streams[0]; };
+  pc.ontrack = ev => { let el = document.getElementById("va-" + id); if (!el) { el = Object.assign(document.createElement("audio"), { id: "va-" + id, autoplay: true }); document.body.appendChild(el); } el.srcObject = ev.streams[0];
+    // voices go through a volume you set in Friends (up to 3 times louder: a phone mic is often quiet). The audio
+    // element still holds the stream, muted, because Chrome only plays a call's sound while one does.
+    try { const ac = typeof audioCtx === "function" ? audioCtx() : null;
+      if (ac && ac.state === "running") { el.muted = true; const src = ac.createMediaStreamSource(ev.streams[0]), gn = ac.createGain(); gn.gain.value = voiceVol(); src.connect(gn).connect(ac.destination); (voice.gains || (voice.gains = new Map())).set(id, gn); }
+      else el.volume = Math.min(1, voiceVol()); } catch (e) { el.muted = false; } };
   return pc;
+}
+// voices run through the game's sound: if the phone paused it (another app, the screen locking), it starts again on your next tap
+addEventListener("pointerdown", () => { try { const ac = voice.gains && voice.gains.size && typeof audioCtx === "function" ? audioCtx() : null; if (ac && ac.state === "suspended") ac.resume(); } catch (e) { } }, true);
+// Voices volume, from Friends: 25% to 300%, kept between games. Rules (tweak here): VOICE_VOL steps.
+const VOICE_VOL = [0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3];
+function voiceVol() { const v = Number(save.voiceVol); return VOICE_VOL.includes(v) ? v : 1.5; }
+function voiceVolStep(d) {
+  const i = Math.max(0, Math.min(VOICE_VOL.length - 1, VOICE_VOL.indexOf(voiceVol()) + d)); save.voiceVol = VOICE_VOL[i]; writeSave();
+  if (voice.gains) for (const gn of voice.gains.values()) try { gn.gain.value = save.voiceVol; } catch (e) { }
+  for (const el of document.querySelectorAll('audio[id^="va-"]')) if (!el.muted) el.volume = Math.min(1, save.voiceVol);
 }
 async function voiceToggle() {
   if (!voice.ok || !coop.ch) return;
@@ -11499,7 +11529,7 @@ function bountyHeard(m) {
 // Swinging at another player: only a thief, or, if you're the thief, anyone coming for you.
 function pvpStrike() {
   if (!coop.ch || !koda) return false;
-  const f = forward(koda); let best = null, bd = 2.4;
+  const f = forward(koda); let best = null, bd = 2.9;   // a little wider than arm's length: other players are drawn a moment behind
   for (const [id, o] of coop.others) {
     if (!coop.bounties.has(id) && !myBounty) continue;
     const dx = o.root.position.x - koda.pos.x, dz = o.root.position.z - koda.pos.z, d = Math.hypot(dx, dz);
@@ -11520,7 +11550,10 @@ function pvpHit(from) {
     if (koda.riding && myBounty.hp <= BOUNTY_HP - 4) dismount(true); else koda.play("hurt", { once: true });
     popText(myBounty.hp > 0 ? `${myBounty.hp} LEFT` : "CAUGHT");
     if (myBounty.hp <= 0) caught(from);
-  } else if (coop.bounties.has(from)) hurtKoda(1);   // the thief hits back
+  } else if (coop.bounties.has(from)) {   // the thief hits back, from where they stand (with no place given, the knock-back sent you nowhere and the screen went black)
+    const o = coop.others.get(from), fx = o ? o.root.position.x : koda.pos.x - Math.sin(koda.yaw), fz = o ? o.root.position.z : koda.pos.z - Math.cos(koda.yaw);
+    hurtKoda(0.5, fx, fz);
+  }
 }
 async function caught(by) {
   const b = myBounty; myBounty = null; life.bounty = null; lifeSave();
@@ -13034,7 +13067,7 @@ const carView = { was: null };
 const CHASE = { on: false, cops: [], car: null, t: 0, lostT: 0, caughtT: 0, cool: 0, LOSE: 260, HIDE: 12, CATCH: 6, SPEED: 1.15, siren: null, grounded: 0 };
 async function chaseStart(car) {
   if (CHASE.on || !koda || driving !== car) return; CHASE.on = true; CHASE.car = car; CHASE.t = 0; CHASE.lostT = 0; CHASE.caughtT = 0;
-  popText("WANTED", "bad"); pushMsg("task", "That's a police car. The police are on their way: lose them (get far away and out of sight), or pull over and get out.", 7);
+  popText("WANTED", "bad"); pushMsg("task", CHASE.bounty ? "There's a bounty on you and the police have seen you driving. Lose them (get far away and out of sight), or pull over and get out." : "That's a police car. The police are on their way: lose them (get far away and out of sight), or pull over and get out.", 7);
   const kind = CAR_KINDS.find(k => k.m === "v-police"); if (!kind) return;
   for (let i = 0; i < 2; i++) { const c = await makeCar(kind); if (!c || !CHASE.on) { if (c) scene.remove(c.g); continue; }
     // in from behind you, out of sight
@@ -13059,11 +13092,12 @@ function chaseSiren(on) {
 }
 function chaseEnd(caught) {
   for (const c of CHASE.cops) scene.remove(c.g); CHASE.cops = []; chaseSiren(false);
-  const car = CHASE.car; CHASE.on = false; CHASE.car = null;
-  if (!caught) { popText("LOST THEM"); pushMsg("note", "You lost them. Leave the police car somewhere: driving it brings them back.", 5); CHASE.cool = 20; return; }
+  const car = CHASE.car, wasBounty = CHASE.bounty; CHASE.on = false; CHASE.car = null; CHASE.bounty = false;
+  if (!caught) { popText("LOST THEM"); pushMsg("note", wasBounty ? "You lost them. While the bounty is on you, driving brings them back." : "You lost them. Leave the police car somewhere: driving it brings them back.", 5); CHASE.cool = 20; return; }
   // caught: the car goes back, you go to the Safety Station
   if (driving === car) { leaveCar(); }
-  const i = PARKED_CARS.indexOf(car); if (i >= 0) PARKED_CARS.splice(i, 1); if (car && car.g) scene.remove(car.g); if (life.myCar && car && life.myCar.m === "v-police") { life.myCar = null; lifeSave(); }
+  // a police car goes back to the police; your own car, if they caught you for a bounty, stays where you left it
+  if (!wasBounty || (car && car.kind && car.kind.m === "v-police")) { const i = PARKED_CARS.indexOf(car); if (i >= 0) PARKED_CARS.splice(i, 1); if (car && car.g) scene.remove(car.g); } if (life.myCar && car && life.myCar.m === "v-police") { life.myCar = null; lifeSave(); }
   const st = GG && GG_HOUSES.filter(h => h.type === "safetystation" && !h.gone).sort((a, b) => Math.hypot(a.x - koda.pos.x, a.z - koda.pos.z) - Math.hypot(b.x - koda.pos.x, b.z - koda.pos.z))[0];
   const at = st ? freeSpot(st.x + 8, st.z + 8, 0.6) : freeSpot(koda.pos.x + 6, koda.pos.z, 0.6);
   koda.pos.set(at.x, groundAt(at.x, at.z), at.z); lastSafe.copy(koda.pos); updateCamera(0, true);
@@ -13074,6 +13108,8 @@ function chaseTick(dt) {
   if (CHASE.grounded > 0) CHASE.grounded -= dt; if (CHASE.cool > 0) CHASE.cool -= dt;
   // still driving the police car after losing them: they come back
   if (!CHASE.on && driving && driving.kind.m === "v-police" && !driving.mine && CHASE.cool <= 0 && state === "play") chaseStart(driving);
+  // a thief with a bounty on them who drives anywhere has the police after them too, not only the players
+  if (!CHASE.on && driving && typeof myBounty !== "undefined" && myBounty && coop.ch && CHASE.cool <= 0 && state === "play") { CHASE.bounty = true; chaseStart(driving); }
   if (!CHASE.on) return;
   CHASE.t += dt; const me = koda.pos, myV = driving ? Math.abs(CAR.v || 0) : 0, t = performance.now() / 1000;
   let nearest = 1e9, seen = false;
@@ -14968,6 +15004,8 @@ function playerCmd(p, i) {
   if (p === "zap") { prankZap(i); return RADIO.draw(); }
   if (p === "voice") { voiceToggle().then(() => RADIO.draw()); return; }
   if (p === "track") { let st = {}; try { st = coop.ch.presenceState(); } catch (e) { } const m = (st[i] || [])[0] || {}; trackToggle(i, m.name || "Player"); return RADIO.draw(); }
+  if (p === "netrec") { netrecSend("from Friends"); return; }
+  if (p === "vvol") { voiceVolStep(+i || 0); return RADIO.draw(); }
   if (p === "lettrack") { save.letTrack = !save.letTrack; writeSave(); if (typeof coopRetrack === "function") coopRetrack(); return RADIO.draw(); }
   if (p === "callcar") { togglePlayer(false); callCityCar(); return; }
   if (p === "callheli") { togglePlayer(false); callHeli(); return; }
@@ -14998,7 +15036,7 @@ function phoneApp() {
     return `<div class="app fr"><p class="note2" style="margin:4px 0 8px">${pub ? "Everyone out in the city with you" : "Room " + esc2(coop.code) + ": friends join with this code"}</p><div class="fr-list">${rows || `<p class="note2">Nobody else here yet.</p>`}</div>
       <div class="fr-acts"><button data-p="app" data-i="chat">💬 Message</button>${voice.ok ? `<button data-p="voice" class="${voice.on ? "on" : ""}">${voice.on ? "🎙 Talking" : "🎙 Talk"}</button>` : ""}<button data-p="room">${pub ? "🔒 Private room" : "🌍 Public"}</button></div>
       <button class="fr-let ${save.letTrack ? "on" : ""}" data-p="lettrack">${save.letTrack ? "✓ Friends can find me on the map" : "Let friends find me on the map"}</button>
-      ${voice.ok ? `<p class="note2" style="margin-top:8px">Talk reaches everyone in this session who has voice on.</p>` : ""}</div>`;
+      ${voice.ok ? `<div class="fr-vol"><button data-p="vvol" data-i="-1">−</button><span>🔊 Voices ${Math.round(voiceVol() * 100)}%</span><button data-p="vvol" data-i="1">+</button></div><p class="note2" style="margin-top:8px">Talk reaches everyone in this session who has voice on.</p>` : ""}<button class="fr-let" data-p="netrec">📼 Something glitched? Send online report</button></div>`;
   }
   if (RADIO.app === "lobby") { try { lobbyDraw(true); } catch (e) { } return `<div class="app"><div id="phLobby">${LOBBY.html || "<small>Go online in free roam to see the lobby.</small>"}</div></div>`; }
   // (the lists' scroll position is kept across the once-a-second redraw: see RADIO.draw below)
@@ -17469,6 +17507,12 @@ function coopCarTick(id, o, dt) {
       // (which is what pushed both of you about and stopped the driving)
       for (let i = PARKED_CARS.length - 1; i >= 0; i--) { const p = PARKED_CARS[i], px = p.g ? p.g.position.x : p.x, pz = p.g ? p.g.position.z : p.z;
         if (Math.hypot(px - o.car.g.position.x, pz - o.car.g.position.z) < 3.5) { if (p.g) scene.remove(p.g); PARKED_CARS.splice(i, 1); } } }
+    // their car is solid to mine: two cars closer than their bodies allow are pushed apart along the line between
+    // them, and I lose most of my speed, like hitting a parked car. My passenger seat (they're riding with me) is skipped.
+    if (o.car && GILL_CARS.driving && o.ps !== coop.id) {
+      const me = koda.pos, dx = me.x - o.car.g.position.x, dz = me.z - o.car.g.position.z, d = Math.hypot(dx, dz), R = 3.1;
+      if (d < R && d > 0.01) { const push = (R - d); me.x += dx / d * push; me.z += dz / d * push; if (Math.abs(CAR.v) > 4) CAR.v *= 0.35; }
+    }
   } else if (o.car) { scene.remove(o.car.g); o.car = null; o.a.seated = null; o.a.model.position.set(0, o.a.baseY, 0); }
   // they're riding in my car
   if (o.ps && o.ps === coop.id && GILL_CARS.driving && !o.dv) { const c = GILL_CARS.driving; o.root.position.set(c.g.position.x, terrainAt(c.g.position.x, c.g.position.z), c.g.position.z); o.a.face(c.yaw, 1); seatIn(o.a, c, 1); o.rideSeat = true; }
@@ -17956,7 +18000,7 @@ const ROOM_LAY = {
     out.push(rL("cf-kitchen", -W / 4, mz + 0.4, 0, 1.8), rL("cf-dining4", -W / 4, D / 4 + 0.4, 0, 1), rL("cf-fridge", -W / 2 + 0.45, mz + 0.4, 0, 1.8));
     out.push(rL("cf-sofa", W / 4, mz + 0.6, 0, 1), rL("cf-coffeetable", W / 4, D / 4, 0, 0.4), rL("cf-tvstand", W / 4, D / 2 - 0.35, RPI, 1.4), rL("cf-armchair", W / 2 - 0.6, D / 4, -RHALF, 1)); return out; },
   // a wendy house: one room, bed, a two-plate stove, a table
-  wendy: (W, D) => [rL("cf-bed1", -W / 2 + 0.6, -D / 2 + 1.1, 0, 1), rL("cf-wardrobe", W / 2 - 0.7, -D / 2 + 0.35, 0, 2), rL("cf-kitchen", W / 2 - 0.35, 0.2, -RHALF, 1.8), rL("cf-armchair", -W / 2 + 0.6, D / 2 - 0.7, RPI, 1), rL("cf-coffeetable", -W / 2 + 0.9, 0.1, RHALF, 0.4), rL("cf-rug", -0.8, -0.3, 0, 0.03)],
+  wendy: (W, D) => [rL("cf-bed1", -W / 2 + 0.6, -D / 2 + 1.1, 0, 1), rL("cf-wardrobe", W / 2 - 0.7, -D / 2 + 0.35, 0, 2), rL("cf-kitchen", W / 2 - 0.35, 0.2, -RHALF, 1.8), rL("cf-armchair", -W / 2 + 0.6, D / 2 - 0.7, RPI, 1), rL("cf-coffeetable", -W / 2 + 0.9, 0.6, RHALF, 0.4), rL("cf-rug", -0.8, -0.3, 0, 0.03)],
   // a townhouse: open plan downstairs, kitchen with an island, dining, lounge, a bathroom off the back
   townhouse: (W, D) => [rL("cf-wall-2.6", W / 2 - 1.4, -D / 2 + 2.3, 0, 2.7), rL("cf-wall-2.2", W / 2 - 2.7, -D / 2 + 1.1, RHALF, 2.7), rL("cf-toilet", W / 2 - 0.5, -D / 2 + 0.4, 0, 0.8), rL("cf-basin", W / 2 - 1.4, -D / 2 + 0.3, 0, 1),
     rL("cf-kitchen", -W / 2 + 1.5, -D / 2 + 0.35, 0, 1.8), rL("cf-fridge", -W / 2 + 3.2, -D / 2 + 0.35, 0, 1.8), rL("cf-dining6", -W / 4, 0, 0, 1),
@@ -17975,13 +18019,13 @@ const ROOM_LAY = {
     for (let i = 0; i < n; i++) { const x = -W / 2 + 1.0 + i * ((W - 2) / Math.max(1, n - 1)); out.push(rL("cf-bunk", x, -D / 2 + 1.1, 0, 1.8)); }
     out.push(rL("cf-lockers", -W / 2 + 1.1, D / 2 - 0.4, RPI, 1.9), rL("cf-lockers", W / 2 - 1.1, D / 2 - 0.4, RPI, 1.9), rL("cf-trestle", W / 4, -0.2, 0, 1), rL("cf-bench", W / 4, -1.0, 0, 0.9), rL("cf-bench", W / 4, 0.6, RPI, 0.9)); return out; },
   // a phone shop: the wall of phones, glass cases, the counter
-  phoneshop: (W, D) => [rL("cf-phonewall", 0, -D / 2 + 0.1, 0, 2.2), rL("cf-showcase", -W / 4, 0, 0, 1), rL("cf-showcase", W / 4, 0, 0, 1), rL("cf-counter", W / 2 - 1.4, D / 2 - 1.6, RPI, 1.1), rL("cf-plant", -W / 2 + 0.4, D / 2 - 0.4, 0, 1)],
+  phoneshop: (W, D) => [rL("cf-phonewall", 0, -D / 2 + 0.1, 0, 2.2), rL("cf-showcase", -W / 4, 0, 0, 1), rL("cf-showcase", W / 4, 0, 0, 1), rL("cf-counter", W / 2 - 1.6, -D / 2 + 1.5, 0, 1.1), rL("cf-plant", -W / 2 + 0.4, D / 2 - 0.4, 0, 1)],
   // a barbershop: chairs facing the mirrors on one wall, a bench to wait on, the pole by the door
   barber: (W, D) => { const out = [], n = Math.max(2, Math.min(4, Math.floor((D - 2) / 1.6)));
     for (let i = 0; i < n; i++) { const z = -D / 2 + 1.2 + i * 1.6; out.push(rL("cf-mirrorstation", -W / 2 + 0.3, z, RHALF, 1.9), rL("cf-barberchair", -W / 2 + 1.3, z, -RHALF, 1.3)); }
     out.push(rL("cf-bench", W / 2 - 0.4, 0, -RHALF, 0.9), rL("cf-barberpole", W / 2 - 0.4, D / 2 - 0.5, 0, 1.0), rL("cf-plant", W / 2 - 0.4, -D / 2 + 0.4, 0, 1)); return out; },
   // a cafe: the counter at the back with the menu over it, little tables
-  cafe: (W, D) => { const out = [rL("cf-cafecounter", 0, -D / 2 + 0.6, 0, 1.5), rL("cf-menuboard", 0, -D / 2 + 0.05, 0, 1.5)];
+  cafe: (W, D) => { const out = [rL("cf-cafecounter", 0, -D / 2 + 1.6, 0, 1.5), rL("cf-menuboard", 0, -D / 2 + 0.05, 0, 1.5)];
     for (let x = -W / 2 + 1.4; x <= W / 2 - 1.4; x += 2.4) for (let z = -D / 2 + 3.0; z <= D / 2 - 1.6; z += 2.2) if (Math.abs(x) > 1.3 || z < D / 2 - 3.4) out.push(rL("cf-cafetable", x, z, 0, 1));   // an aisle in from the door
     out.push(rL("cf-plant", -W / 2 + 0.4, D / 2 - 0.4, 0, 1), rL("cf-plant", W / 2 - 0.4, D / 2 - 0.4, 0, 1)); return out; },
   // a boxing gym: the ring in the middle, bags down one side, weights and a mirror on the other
@@ -18033,7 +18077,7 @@ const INT_KIND = {
   grocer: { w: 15, d: 12, wall: 0xf4f0e6, floor: 0x8a6a4a, light: 0xfff4e0,
     items: [["int-gondola-groceries-1-5", -4.2, -0.6, 0, 3.3], ["int-gondola-snacks-2-5", -1.0, -0.6, 0, 3.3], ["int-produce", 3.8, 0.4, 0, 1.0],
       ...[-5.6, -3.4, -1.2, 1.0].map(x => ["int-cooler", x, -5.3, 0, 2.0]), ["int-vending-drinks", 6.8, -4.2, -Math.PI / 2, 1.9],
-      ["int-selfcheck", -2.5, 4.2, Math.PI, 1.3], ["int-selfcheck", -0.5, 4.2, Math.PI, 1.3], ["int-plant", 6.6, 4.6, 0, 1.4]] },
+      ["int-selfcheck", -4.2, 4.2, Math.PI, 1.3], ["int-selfcheck", -2.6, 4.2, Math.PI, 1.3], ["int-plant", 6.6, 4.6, 0, 1.4]] },
   // a corner shop (the filling stations' shops, phone shops, cafes): two short aisles facing the door, the till by
   // the entrance, a wall of coolers at the back and the vending machines
   shop: { w: 12, d: 10, wall: 0xf0ede6, floor: 0xb8b6b0, light: 0xffffff,
@@ -18191,7 +18235,7 @@ ROOM_LAY.library = (W, D) => {
   const sx0 = -W / 2 + 2.4, sx1 = -0.6;
   for (let z = -D / 2 + 2.8; z <= D / 2 - 3.2; z += 2.0) for (let x = sx0 + 1.5; x <= -0.5; x += 3.3) out.push(rL("cf-libstack", x, z, 0, 2.4));
   for (let z = -D / 2 + 2.8; z <= D / 2 - 3.0; z += 2.6) out.push(rL("cf-readtable", W / 4 + 0.4, z, 0, 0.8));
-  out.push(rL("couchset", -W / 2 + 2.2, D / 2 - 1.6, RPI, 0.9), rL("int-rug", -W / 2 + 2.2, D / 2 - 2.2, 0, 0.05), rL("int-plant", -W / 2 + 0.6, D / 2 - 0.6, 0, 1.4), rL("int-plant", W / 2 - 0.6, -D / 2 + 1.6, 0, 1.4));
+  out.push(rL("couchset", -W / 2 + 2.2, D / 2 - 1.6, RPI, 0.9), rL("int-rug", -W / 2 + 2.2, D / 2 - 2.2, 0, 0.05), rL("int-plant", -W / 2 + 0.6, D / 2 - 0.6, 0, 1.4), rL("int-plant", W / 2 - 1.2, -D / 2 + 1.4, 0, 1.4));
   return out; };
 for (const k of ["church", "library"]) if (INT_KIND[k]) { INT_KIND[k].lay = ROOM_LAY[k]; INT_KIND[k].items = ROOM_LAY[k](INT_KIND[k].w, INT_KIND[k].d); }
 if (INT_KIND.church) INT_KIND.church.h = 6.2;
@@ -18469,6 +18513,167 @@ Object.assign(ROOM_PIECES, {
 for (const k in INT_KIND) { const K = INT_KIND[k], swap = n => n !== "int-shopcounter" ? n : (k === "clinic" || k === "hospital") ? "cf-reception" : /station|rank|train/.test(k) ? "cf-ticketwindow" : "cf-shopcounter";
   if (K.items) K.items = K.items.map(it => { const c = it.slice(); c[0] = swap(c[0]); return c; });
   if (K.lay) { const lay = K.lay; K.lay = (W, D) => lay(W, D).map(it => { const c = it.slice(); c[0] = swap(c[0]); return c; }); } }
+
+/* ---------- every room filled to its size ----------
+   Rooms grow to fit the building they sit in. Kinds with a fixed list of furniture used to be stretched apart to
+   fill the space, which left a few pieces floating in a big empty floor. Those now grow far less (ROOM_FIT in
+   buildRoom), and the rooms people visit most are laid out for whatever size they come in: rows of desks, a
+   proper waiting room, a crew room, a full gym. Layout rules per kind below (tweak the spacings here). */
+const fillRows = (out, name, x0, x1, z0, z1, dx, dz, rot, ht) => { for (let z = z0; z <= z1 + 0.01; z += dz) for (let x = x0; x <= x1 + 0.01; x += dx) out.push(rL(name, x, z, rot, ht)); return out; };
+Object.assign(ROOM_LAY, {
+  clinic: (W, D) => {
+    const out = [rL("cf-reception", W / 2 - 2.2, D / 2 - 2.4, 0, 1.1), rL("cf-pharmshelf", W / 2 - 0.35, D / 2 - 4.6, -RHALF, 1.9)];
+    // waiting room by the door: rows of chairs facing reception
+    fillRows(out, "cf-waitchairs", -W / 2 + 1.8, -W / 2 + 1.8 + 2.8, D / 2 - 2.0, D / 2 - 2.0, 2.8, 1, 0, 0.9);
+    fillRows(out, "cf-waitchairs", -W / 2 + 1.8, -W / 2 + 1.8 + 2.8, D / 2 - 3.6, D / 2 - 3.6, 2.8, 1, 0, 0.9);
+    out.push(rL("cf-coffeetable", -W / 2 + 3.2, D / 2 - 2.8, 0, 0.4), rL("cf-plant", -W / 2 + 0.6, D / 2 - 0.6, 0, 1), rL("cf-plant", W / 2 - 0.6, D / 2 - 0.6, 0, 1));
+    // treatment bays along the back wall: bed, curtain each side, a stool and a trolley
+    const n = Math.max(2, Math.floor((W - 1.5) / 3.0)), step = (W - 1.5) / n;
+    for (let i = 0; i < n; i++) { const x = -W / 2 + 0.75 + step * (i + 0.5);
+      out.push(rL("cf-hospbed", x, -D / 2 + 1.4, 0, 0.75), rL("cf-curtain", x - step / 2, -D / 2 + 1.5, 0, 0.01), rL("cf-nightstand", x + 0.85, -D / 2 + 0.6, 0, 1)); }
+    out.push(rL("cf-nursestation", 0, -D / 2 + 4.6, RPI, 1.1), rL("cf-lockers", -W / 2 + 0.35, -D / 2 + 4.4, RHALF, 1.9));
+    return out; },
+  hospital: (W, D) => {
+    const out = [rL("cf-nursestation", 0, 0, RPI, 1.1)];
+    const n = Math.max(3, Math.floor((W - 1.5) / 2.6)), step = (W - 1.5) / n;
+    for (let i = 0; i < n; i++) { const x = -W / 2 + 0.75 + step * (i + 0.5);
+      out.push(rL("cf-hospbed", x, -D / 2 + 1.4, 0, 0.75), rL("cf-curtain", x - step / 2, -D / 2 + 1.5, 0, 0.01), rL("cf-nightstand", x + 0.8, -D / 2 + 0.5, 0, 1));
+      out.push(rL("cf-hospbed", x, D / 2 - 2.6, RPI, 0.75), rL("cf-curtain", x - step / 2, D / 2 - 2.7, 0, 0.01)); }
+    out.push(rL("cf-waitchairs", W / 2 - 2.0, D / 2 - 0.8, RPI, 0.9), rL("cf-lockers", -W / 2 + 0.35, 0, RHALF, 1.9), rL("cf-pharmshelf", W / 2 - 0.35, 0, -RHALF, 1.9), rL("cf-plant", W / 2 - 0.6, -0.9, 0, 1));
+    return out; },
+  office: (W, D) => {
+    const out = [rL("cf-frontdesk", 0, D / 2 - 2.2, 0, 1.1), rL("cf-waitchairs", -W / 2 + 1.8, D / 2 - 0.8, RPI, 0.9)];
+    // open-plan desks in pairs facing each other
+    for (let x = -W / 2 + 2.0; x <= W / 2 - 3.6; x += 2.4) for (let z = -D / 2 + 3.6; z <= D / 2 - 4.4; z += 3.0) out.push(rL("cf-desk", x, z, 0, 1.1), rL("cf-desk", x, z - 1.3, RPI, 1.1));
+    out.push(rL("cf-meetingtable", W / 2 - 2.2, -D / 2 + 2.0, RHALF, 0.9), rL("cf-screenwall", W / 2 - 0.1, -D / 2 + 2.0, -RHALF, 0.01));
+    for (let x = -W / 2 + 1.0; x <= W / 2 - 5; x += 1.1) out.push(rL("cf-shelf", x, -D / 2 + 0.25, 0, 1.9));
+    out.push(rL("cf-plant", -W / 2 + 0.6, D / 2 - 2.0, 0, 1), rL("cf-plant", W / 2 - 0.6, D / 2 - 0.6, 0, 1), rL("cf-lamp", W / 2 - 0.6, -D / 2 + 4.2, 0, 1.8));
+    return out; },
+  firestation: (W, D) => {
+    const out = [rL("v-fire", -W / 4, -0.5, 0, 3.4)];
+    for (let z = -D / 2 + 1.0; z <= D / 2 - 2.0; z += 2.0) out.push(rL("cf-lockers", -W / 2 + 0.35, z, RHALF, 1.9));
+    out.push(rL("int-hosereel", W / 2 - 0.3, -D / 2 + 1.5, -RHALF, 1.5), rL("int-hosereel", W / 2 - 0.3, -D / 2 + 3.0, -RHALF, 1.5));
+    // crew room on the right: kitchen, table, couch, TV, a map of the area
+    out.push(rL("cf-kitchen", W / 4 + 1.2, -D / 2 + 0.35, 0, 2.2), rL("cf-fridge", W / 4 + 3.0, -D / 2 + 0.4, 0, 1.8), rL("cf-dining6", W / 4 + 1.2, -D / 2 + 2.6, 0, 0.9),
+      rL("cf-sofa", W / 4 + 1.2, D / 2 - 2.2, RPI, 0.9), rL("cf-tvstand", W / 4 + 1.2, D / 2 - 0.4, RPI, 1.4), rL("cf-mapboard", W / 2 - 0.1, 0.5, -RHALF, 0.01), rL("cf-desk", W / 4 + 1.0, 0.8, RPI, 1.1));
+    return out; },
+  gym: (W, D) => {
+    const out = [rL("cf-ring", -W / 4, -D / 4, 0, 2.0), rL("cf-mirrorwall", W / 4, -D / 2 + 0.1, 0, 0.01)];
+    for (let x = W / 4 - 1.8; x <= W / 2 - 1.2; x += 2.2) out.push(rL("cf-weightrack", x, -D / 2 + 0.6, 0, 1.1), rL("cf-benchpress", x, -D / 2 + 2.4, 0, 1.1));
+    for (let z = D / 2 - 1.2; z >= 0; z -= 1.6) out.push(rL("cf-heavybag", -W / 2 + 1.0, z, 0, 2.4));
+    out.push(rL("cf-speedbag", -W / 2 + 0.4, D / 2 - 5.0, RHALF, 2.0), rL("cf-mat", W / 4, D / 4, 0, 0.01), rL("cf-mat", W / 4, D / 4 - 2.2, 0, 0.01), rL("cf-bench", W / 2 - 1.2, D / 2 - 0.5, RPI, 0.9), rL("cf-lockers", W / 2 - 0.35, 0.5, -RHALF, 1.9));
+    return out; },
+  tavern: (W, D) => {
+    const out = [rL("int-barcounter", 0, -D / 2 + 1.6, 0, 1.15), rL("int-pooltable", W / 4, D / 6, 0, 0.9), rL("int-djbooth", -W / 2 + 1.4, -D / 2 + 1.4, RHALF, 1.2), rL("int-arcade", W / 2 - 0.5, D / 2 - 1.5, -RHALF, 1.8)];
+    for (let x = -W / 2 + 1.8; x <= -0.5; x += 2.2) for (let z = 0; z <= D / 2 - 1.6; z += 2.2) out.push(rL("cf-cafetable", x, z, 0, 1.0));
+    out.push(rL("couchset", W / 2 - 2.0, -D / 6, -RHALF, 0.9), rL("int-lamp", W / 2 - 0.5, -D / 2 + 0.5, 0, 1.6), rL("cf-plant", -W / 2 + 0.6, D / 2 - 0.6, 0, 1));
+    return out; },
+  warehouse: (W, D) => {
+    const out = [];
+    for (let x = -W / 2 + 2.0; x <= W / 2 - 4.0; x += 3.2) for (let z = -D / 2 + 1.0; z <= D / 2 - 4.5; z += 3.4) out.push(rL("cf-rack", x, z, 0, 3.0));
+    out.push(rL("cf-forklift", W / 2 - 1.8, 0, RPI, 2.2), rL("cf-pallet", W / 2 - 1.5, -D / 2 + 1.5, 0, 1), rL("cf-pallet", W / 2 - 1.5, -D / 2 + 2.8, 0, 1), rL("cf-pallet", W / 2 - 3.0, D / 2 - 1.8, 0, 1),
+      rL("cf-desk", -W / 2 + 1.6, D / 2 - 1.8, RPI, 1.1), rL("cf-lockers", -W / 2 + 0.35, D / 2 - 3.6, RHALF, 1.9));
+    return out; },
+});
+// the homes and the smaller rooms keep their layouts and get what a lived-in room has as they grow: lamps in the
+// corners, shelves on the empty walls, a rug, a second chair. Bigger rooms get more (the "big" checks).
+const roomAdd = (k, fn) => { const old = ROOM_LAY[k]; if (old) ROOM_LAY[k] = (W, D) => old(W, D).concat(fn(W, D, W >= 11, W >= 14)); };
+roomAdd("rdp", (W, D, big) => [rL("cf-lamp", -W / 2 + 0.4, D / 2 - 0.4, 0, 1.8), rL("cf-shelf", -W / 2 + 0.25, D / 2 - 2.0, RHALF, 1.9), rL("cf-rug", -W / 4, -D / 2 + 1.6, 0, 0.03),
+  ...(big ? [rL("cf-armchair", W / 4 - 1.8, D / 2 - 2.3, RHALF, 1), rL("cf-nightstand", W / 2 - 0.3, -D / 2 + 2.3, 0, 1)] : [])]);
+roomAdd("matchbox", (W, D, big) => [rL("cf-rug", W / 4, D / 4, 0, 0.03), rL("cf-lamp", -W / 2 + 0.4, D / 2 - 0.4, 0, 1.8), rL("cf-plant", W / 2 - 0.4, -0.6, 0, 1), rL("cf-nightstand", -W / 4 + 1.2, -D / 2 + 0.3, 0, 1),
+  ...(big ? [rL("cf-shelf", -W / 2 + 0.25, D / 4 + 0.6, RHALF, 1.9), rL("cf-armchair", W / 4 - 1.6, D / 4, RHALF, 1)] : [])]);
+roomAdd("townhouse", (W, D, big) => [rL("cf-shelf", -W / 2 + 0.25, D / 2 - 1.6, RHALF, 1.9), rL("cf-shelf", -W / 2 + 0.25, D / 2 - 2.7, RHALF, 1.9), rL("cf-plant", -W / 4 + 2.2, 1.4, 0, 1), rL("cf-lamp", W / 4 + 1.6, -0.6, 0, 1.8),
+  ...(big ? [rL("cf-armchair", W / 4 + 1.7, D / 2 - 2.2, -RHALF, 1), rL("cf-rug", -W / 4, 0, 0, 0.03)] : [])]);
+roomAdd("villa", (W, D, big, huge) => [rL("cf-plant", W / 2 - 0.4, 0, 0, 1), rL("cf-plant", -W / 2 + 0.4, -D / 2 + 2.0, 0, 1), rL("cf-shelf", -W / 2 + 0.25, D / 2 - 1.8, RHALF, 1.9), rL("cf-rug", -W / 4, -0.6, 0, 0.03),
+  ...(huge ? [rL("cf-sofa", W / 4, D / 2 - 4.4, 0, 1), rL("cf-shelf", W / 2 - 3.1, -D / 2 + 0.2, 0, 1.9), rL("cf-lamp", W / 2 - 0.4, -D / 2 + 1.4, 0, 1.8)] : [])]);
+roomAdd("flat", (W, D, big) => [rL("cf-rug", W / 4, D / 2 - 2.4, 0, 0.03), rL("cf-lamp", -W / 2 + 0.4, D / 2 - 0.4, 0, 1.8), rL("cf-shelf", W / 2 - 0.25, D / 2 - 2.6, -RHALF, 1.9),
+  ...(big ? [rL("cf-armchair", W / 4 - 1.8, D / 2 - 2.3, RHALF, 1)] : [])]);
+roomAdd("hostel", (W, D, big) => { const out = [rL("cf-tvstand", -W / 4, D / 2 - 0.35, RPI, 1.4), rL("cf-sofa", -W / 4, D / 2 - 1.8, 0, 1)];
+  // a locker each along the front wall, clear of the door, the TV corner and the two lockers already in the corners
+  const xEnd = W / 2 - 2.8;
+  for (let x = 2.2; x <= xEnd; x += 1.7) out.push(rL("cf-lockers", x, D / 2 - 0.4, RPI, 1.9));
+  if (big) out.push(rL("cf-trestle", -W / 4, -D / 2 + 3.4, 0, 1), rL("cf-kitchen", W / 2 - 0.4, 0, -RHALF, 1.8));
+  return out; });
+roomAdd("phoneshop", (W, D, big) => [rL("cf-tvshelf", W / 2 - 0.2, -0.4, -RHALF, 2.0), rL("cf-waitchairs", -W / 4, D / 2 - 0.9, RPI, 1.0), rL("cf-capwall", -W / 2 + 0.1, 0, RHALF, 2.0),
+  ...(big ? [rL("cf-showcase", 0, 1.8, 0, 1), rL("cf-plant", W / 2 - 0.4, -D / 2 + 0.5, 0, 1)] : [])]);
+roomAdd("barber", (W, D) => [rL("cf-productshelf", W / 2 - 0.25, -D / 2 + 1.4, -RHALF, 1.8), rL("cf-tvstand", W / 2 - 1.4, -D / 2 + 0.3, 0, 1.4), rL("cf-washbasin", -W / 2 + 0.6, D / 2 - 0.8, RHALF, 1.1)]);
+roomAdd("safety", (W, D, big) => { const out = [rL("cf-bench", 0, D / 2 - 0.6, RPI, 0.9), rL("cf-shelf", -W / 2 + 0.25, -D / 2 + 1.8, RHALF, 1.9), rL("cf-shelf", -W / 2 + 0.25, -D / 2 + 2.9, RHALF, 1.9), rL("cf-plant", W / 2 - 0.4, 1.6, 0, 1)];
+  if (big) out.push(rL("cf-desk", -W / 4, -D / 2 + 3.4, 0, 1), rL("cf-desk", W / 4, -D / 2 + 3.4, 0, 1), rL("cf-meetingtable", W / 2 - 2.2, D / 2 - 2.6, 0, 1));
+  return out; });
+roomAdd("hq", (W, D, big) => { const out = [rL("cf-kitchen", -W / 2 + 2.0, D / 2 - 0.4, RPI, 1.8), rL("cf-fridge", -W / 2 + 3.7, D / 2 - 0.4, RPI, 1.8), rL("cf-armchair", W / 4 - 1.7, D / 2 - 2.2, RHALF, 1), rL("cf-rug", W / 4, D / 2 - 2.2, 0, 0.03), rL("cf-mapboard", -W / 2 + 0.05, -0.6, RHALF, 2)];
+  for (let x = -W / 4 + 2.2; x <= W / 4 + 0.6; x += 1.8) out.push(rL("cf-desk", x, -D / 2 + 1.4, 0, 1));
+  if (big) out.push(rL("cf-bunk", W / 2 - 1.0, D / 4 + 1.8, -RHALF, 1.8), rL("cf-weightrack", -W / 2 + 0.4, D / 4, RHALF, 1));
+  return out; });
+roomAdd("radio", (W, D, big) => [rL("cf-desk", -W / 4, D / 2 - 2.0, RPI, 1), rL("cf-waitchairs", W / 4, D / 2 - 2.6, 0, 1.0), rL("cf-plant", W / 2 - 0.4, D / 2 - 0.4, 0, 1), rL("cf-lamp", -W / 2 + 0.4, D / 2 - 1.4, 0, 1.8),
+  rL("cf-shelf", -W / 2 + 0.25, -D / 2 + 1.6, RHALF, 1.9), ...(big ? [rL("cf-acoustic", 0, -D / 2 + 0.05, 0, 2.4), rL("cf-coffeetable", W / 4, D / 2 - 1.9, 0, 0.4)] : [])]);
+roomAdd("taxirank", (W, D) => [rL("int-vending-drinks", -W / 2 + 0.35, 0, RHALF, 1.9), rL("int-vending-snacks", -W / 2 + 0.35, 1.2, RHALF, 1.9), rL("cf-tuckcounter", W / 2 - 1.4, D / 2 - 1.4, RPI, 1.2), rL("cf-plant", W / 2 - 0.4, 0, 0, 1)]);
+roomAdd("train", (W, D, big) => [rL("int-vending-drinks", -W / 2 + 0.35, D / 2 - 2.6, RHALF, 1.9), rL("int-vending-snacks", -W / 2 + 0.35, D / 2 - 1.4, RHALF, 1.9), rL("cf-cafecounter", W / 2 - 1.6, D / 2 - 1.2, RPI, 1.5),
+  rL("cf-plant", W / 2 - 0.4, -D / 2 + 3.6, 0, 1), ...(big ? [rL("cf-cafetable", W / 2 - 1.6, D / 2 - 3.2, 0, 1), rL("cf-routeboard", -W / 2 + 0.2, -D / 2 + 4.4, RHALF, 2.4)] : [])]);
+roomAdd("tuckshop", (W, D) => [rL("int-cooler", W / 2 - 0.4, 0.6, -RHALF, 2.0), rL("cf-breadshelf", -W / 2 + 0.25, 0.4, RHALF, 1.8)]);
+// the music studio: the desk and speakers facing the glass, a vocal booth behind its wall, panels on every wall,
+// a couch for the people waiting their turn
+ROOM_LAY.studio = (W, D) => { const out = [rL("int-studiodesk", 0, -D / 2 + 2.4, 0, 1.2), rL("cf-wall-" + Math.max(1, W / 2 - 1).toFixed(1), -W / 4 - 0.5, -D / 2 + 1.2, 0, 2.7),
+    rL("cf-acoustic", -W / 2 + 0.05, 0, RHALF, 2.4), rL("cf-acoustic", W / 2 - 0.05, 0, -RHALF, 2.4), rL("cf-acoustic", W / 4 + 0.5, -D / 2 + 0.05, 0, 2.4),
+    rL("cf-sofa", 0, D / 2 - 1.2, RPI, 1), rL("cf-coffeetable", 0, D / 2 - 2.3, 0, 0.4), rL("cf-rug", 0, -D / 2 + 3.4, 0, 0.03), rL("int-djbooth", W / 2 - 1.4, D / 2 - 1.4, -RHALF, 1.2),
+    rL("cf-shelf", -W / 2 + 0.25, D / 2 - 1.6, RHALF, 1.9), rL("cf-lamp", -W / 2 + 0.4, -D / 2 + 3.4, 0, 1.8), rL("cf-plant", W / 2 - 0.4, -D / 2 + 3.4, 0, 1), rL("cf-armchair", -W / 4, D / 2 - 1.6, RHALF, 1)];
+  if (W >= 13) out.push(rL("cf-tvstand", W / 4 + 0.5, -D / 2 + 0.4, 0, 1.4), rL("cf-fridge", -W / 2 + 0.45, 1.6, RHALF, 1.8));
+  return out; };
+for (const k of ["rdp", "matchbox", "townhouse", "villa", "flat", "hostel", "phoneshop", "barber", "safety", "hq", "radio", "taxirank", "train", "tuckshop", "studio"]) if (INT_KIND[k]) { INT_KIND[k].lay = ROOM_LAY[k]; INT_KIND[k].items = ROOM_LAY[k](INT_KIND[k].w, INT_KIND[k].d); }
+// homes and small rooms are laid out as rooms, not filled row by row, so they only grow a quarter past their usual
+// size: in a bigger building they stay a lived-in size instead of turning into an empty hall. Rules (tweak here): fit.
+for (const k of ["rdp", "matchbox", "wendy", "townhouse", "villa", "flat", "phoneshop", "barber", "safety", "hq", "radio", "tuckshop", "studio", "cafe"]) if (INT_KIND[k]) INT_KIND[k].fit = 1.25;
+for (const k of ["clinic", "hospital", "office", "firestation", "gym", "tavern", "warehouse"]) if (INT_KIND[k]) { INT_KIND[k].lay = ROOM_LAY[k]; INT_KIND[k].items = ROOM_LAY[k](INT_KIND[k].w, INT_KIND[k].d); }
+/* ---------- every room checked: the way in, the counter, the walls ----------
+   Run over every room after its layout is made, whatever made it:
+   1. A worker stands behind the counter, facing the customers who come in at the front door. A counter turned to the
+      back wall put the worker on the customers' side, so every counter faces the door, and one closer than 3.4 m
+      to the door moves further in.
+   2. The way in stays clear: 2.4 m wide and 2.6 m deep inside the front door. Anything standing there (a couch, a
+      bench, a display) moves to the side of the door, or further in if there is no room at the side.
+   3. Nothing pokes through a wall.
+   Sizes are each piece's floor footprint, measured along its own width and depth. Rules (tweak here): ROOM_CHECK. */
+const ROOM_CHECK = { door: [2.4, 2.6], counterFromDoor: 3.4, wall: 0.05 };
+const ROOM_FOOT = {
+ "cf-sofa":[2.1,0.9],"couchset":[2.6,1.6],"cf-armchair":[0.9,0.9],"cf-coffeetable":[1.1,0.6],"cf-tvstand":[1.6,0.45],"tvunit":[1.8,0.5],
+ "cf-bed2":[1.6,2.1],"cf-bed1":[1.0,2.0],"doublebed":[1.8,2.2],"cf-wardrobe":[1.2,0.6],"wardrobe":[1.2,0.6],"cf-kitchen":[2.4,0.65],"int-kitchen":[2.4,0.65],"cf-fridge":[0.8,0.75],"fridge":[0.8,0.75],
+ "cf-dining4":[1.6,1.6],"cf-dining6":[2.2,1.6],"kitchentable":[1.6,1.0],"cf-shelf":[1.0,0.4],"cf-lamp":[0.4,0.4],"int-lamp":[0.4,0.4],"cf-plant":[0.5,0.5],"int-plant":[0.5,0.5],
+ "cf-toilet":[0.5,0.7],"cf-basin":[0.6,0.5],"cf-shower":[0.9,0.9],"cf-nightstand":[0.5,0.45],"int-bathroom":[2.0,2.0],
+ "cf-till":[2.0,0.7],"cf-counter":[2.0,0.7],"cf-shopcounter":[2.4,0.8],"int-shopcounter":[2.4,0.8],"cf-frontdesk":[2.6,0.8],"cf-reception":[2.8,0.9],"cf-cafecounter":[3.0,0.8],"cf-tuckcounter":[2.6,0.8],"int-barcounter":[4.0,0.8],
+ "cf-desk":[1.4,0.7],"desk":[1.6,0.8],"cf-waitchairs":[2.4,0.6],"int-chairs":[2.0,0.6],"cf-chairrow":[4.0,0.6],"cf-bench":[1.8,0.5],"cf-cafetable":[1.4,1.4],"cf-trestle":[2.0,0.8],"cf-lockers":[1.6,0.5],"int-lockers":[1.6,0.5],
+ "cf-showcase":[1.6,0.6],"cf-phonewall":[3.0,0.3],"cf-mirrorstation":[1.0,0.4],"cf-barberchair":[0.8,0.8],"cf-salonchair":[0.8,0.8],"cf-washbasin":[0.8,0.6],"cf-hooddryer":[0.8,0.8],"cf-productshelf":[1.2,0.4],"cf-barberpole":[0.3,0.3],
+ "cf-meatcase":[2.4,0.9],"cf-chopblock":[0.8,0.8],"cf-toolwall":[3.0,0.3],"cf-timberrack":[2.5,0.8],"cf-painttins":[1.2,0.6],"cf-rack":[2.6,1.0],"cf-grill":[1.6,0.7],"cf-ledge":[2.0,0.4],
+ "cf-clothesrail":[1.6,0.6],"cf-mannequin":[0.5,0.5],"cf-fittingroom":[1.4,1.2],"cf-dispensary":[2.6,0.9],"cf-pharmshelf":[1.2,0.4],"cf-breadshelf":[1.6,0.4],"cf-oven":[1.2,0.9],"cf-cakecase":[2.0,0.8],
+ "cf-shoewall":[3.0,0.4],"cf-shoebench":[1.6,0.5],"cf-shoeboxes":[1.0,0.6],"cf-workbench":[1.8,0.7],"cf-tvshelf":[1.6,0.4],"cf-hospbed":[1.0,2.1],"int-hospbed":[1.0,2.1],"cf-nursestation":[2.6,1.0],
+ "cf-ring":[5,5],"cf-heavybag":[0.6,0.6],"cf-weightrack":[1.6,0.6],"cf-benchpress":[1.8,0.9],"cf-stage":[6,2.5],"cf-holotable":[2,2],"cf-meetingtable":[2.4,1.2],
+ "cf-onair":[2.4,1.0],"cf-marshalbooth":[1.8,1.8],"cf-routeboard":[2.0,0.3],"cf-foodstall":[2.0,1.2],"cf-ticketwindow":[4.0,0.6],"cf-departures":[2.0,0.3],"cf-turnstile":[0.8,0.8],
+ "cf-bunk":[1.0,2.0],"cf-forklift":[1.2,2.4],"cf-pallet":[1.2,1.0],"int-cooler":[0.8,0.8],"int-selfcheck":[0.9,0.9],"int-pooltable":[2.5,1.4],"int-djbooth":[2.0,1.0],"int-arcade":[0.8,0.9],
+ "int-pew":[3.0,0.7],"cf-pew":[3.0,0.7],"int-hosereel":[0.8,0.4],"int-studiodesk":[2.4,1.0],"int-schooldesk":[1.2,0.6],"int-bookshelf":[1.4,0.4],"int-produce":[2.0,1.2],
+ "int-altar":[2.4,1.0],"int-pulpit":[1.0,1.0],"cf-libstack":[3.0,0.62],"cf-libwall":[3.0,0.62],"cf-readtable":[2.4,2.0],"cf-libdesk":[2.6,0.7],"cf-column":[0.6,0.6],"v-fire":[2.6,8],"cf-foldtable":[1.8,0.8],
+};
+const roomFoot = n => n.startsWith("cf-wall-") ? [parseFloat(n.slice(8)), 0.15] : n.startsWith("int-gondola") ? [1.0, 3.3] : n.startsWith("int-vending") ? [1.0, 0.8] : ROOM_FOOT[n] || null;
+const ROOM_COUNTER = /cf-reception|cf-libdesk|cf-till|shopcounter|cf-counter|barcounter|cafecounter|tuckcounter|dispensary|frontdesk|nursestation|marshalbooth|meatcase|cakecase/;
+function roomTidy(items, W, D) {
+  const half = it => { const f = roomFoot(it[0]); if (!f) return null; const side = Math.abs(Math.sin(+it[3] || 0)) > 0.5; return side ? [f[1] / 2, f[0] / 2] : [f[0] / 2, f[1] / 2]; };
+  const out = items.map(it => it.slice());
+  for (const it of out) {
+    if (ROOM_COUNTER.test(it[0]) && Math.abs(Math.cos(+it[3] || 0) + 1) < 0.2) it[3] = 0;   // turned to the back wall: face the door
+    if (ROOM_COUNTER.test(it[0]) && Math.abs(Math.cos(+it[3] || 0) - 1) < 0.2 && Math.hypot(it[1], it[2] - D / 2) < ROOM_CHECK.counterFromDoor) it[2] = +(D / 2 - ROOM_CHECK.counterFromDoor).toFixed(2);
+    const h = half(it); if (!h) continue;
+    const [dw, dd] = ROOM_CHECK.door;
+    if (Math.abs(it[1]) - h[0] < dw / 2 && it[2] + h[1] > D / 2 - dd) {   // standing in the way in
+      const sx = (it[1] >= 0 ? 1 : -1) * (dw / 2 + h[0] + 0.1);
+      if (Math.abs(sx) + h[0] <= W / 2 - ROOM_CHECK.wall) it[1] = +sx.toFixed(2); else it[2] = +(D / 2 - dd - h[1] - 0.1).toFixed(2);
+    }
+    it[1] = +Math.max(-W / 2 + h[0] + ROOM_CHECK.wall, Math.min(W / 2 - h[0] - ROOM_CHECK.wall, it[1])).toFixed(2);
+    it[2] = +Math.max(-D / 2 + h[1] + ROOM_CHECK.wall, Math.min(D / 2 - h[1] - ROOM_CHECK.wall, it[2])).toFixed(2);
+  }
+  return out;
+}
+for (const [k, K] of Object.entries(INT_KIND)) {
+  const base = K.lay || ((W, D) => K.items.map(i => { const c = i.slice(); c[1] *= W / K.w; c[2] *= D / K.d; return c; }));
+  if (!K.lay) K.fit = K.fit || 1.2;   // a fixed list keeps the small growth it always had
+  K.lay = (W, D) => roomTidy(base(W, D), W, D); K.items = K.lay(K.w, K.d);
+}
 const INT_OF = { rdp: "rdp", rdp2: "matchbox", matchbox: "matchbox", wendy: "wendy", townhouse: "townhouse", tuscan: "villa", apartments: "flat", flats: "flat", hostelblock: "hostel",
   spaza: "shop", tuckshop: "shop", shopstrip: "grocer", mall: "supermarket", filling: "shop", shebeen: "tavern", studio: "studio", gym: "gym", office: "office", warehouse: "warehouse",
   church: "church", clinic: "clinic", school: "school", library: "library", hospital: "hospital", firestation: "firestation", taxirank: "taxirank", trainstation: "train", ghosthouse: "hq",
@@ -18967,7 +19172,7 @@ function buildRoom(h) {
   // corner shop is snug and a supermarket is big, the way it looks from the street. The layout for that kind of room
   // is spread or drawn in to fit, within ROOM_FIT of its usual size so nothing ends up in a wall or lost in space.
   // A layout the player arranged themselves stays where they put it. Rules (tweak here): ROOM_FIT.
-  const K0 = INT_KIND[h._kind || INT_OF[h.type] || "office"], ROOM_FIT = [0.9, 1.6];
+  const K0 = INT_KIND[h._kind || INT_OF[h.type] || "office"], ROOM_FIT = [0.9, K0.fit || (K0.lay ? 1.6 : 1.2)];   // a fixed list of furniture only grows a little; drawn layouts fill any size
   let W = K0.w, D = K0.d;
   try { const b = h.made, P = b && intPads(h);
     if (b && P && isFinite(b.minX)) { const side = Math.abs(Math.sin(P.yaw || 0)) > 0.5, fw = side ? b.maxZ - b.minZ : b.maxX - b.minX, dp = side ? b.maxX - b.minX : b.maxZ - b.minZ;
@@ -20540,6 +20745,7 @@ function drawerPreview() {
     #player .fr-row button.on, #player .fr-acts button.on, #player .fr-let.on { border-color: #a3e635; color: #a3e635; }
     #player .fr-acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; } #player .fr-acts button { flex: 1; }
     #player .fr-let { width: 100%; margin-top: 8px; }
+    #player .fr-vol { display: flex; align-items: center; gap: 8px; margin-top: 8px; } #player .fr-vol span { flex: 1; text-align: center; font: 800 12px Inter, Arial, sans-serif; } #player .fr-vol button { width: 40px; border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.06); color: #fff; border-radius: 10px; padding: 7px 0; font: 900 16px Inter, Arial, sans-serif; cursor: pointer; }
     #phLobby { color: #fff; font: 600 12px Inter, Arial, sans-serif; }
     /* long lists scroll inside the phone (no bar showing), so nobody is cut off and the phone never shrinks for them */
     #player .fr-list, #phLobby { max-height: min(46vh, 300px); overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none; overscroll-behavior: contain; }
@@ -21099,7 +21305,8 @@ function tetherRing() {
   return TETHER.ring;
 }
 function tetherTick(dt) {
-  const host = typeof coop !== "undefined" && koda && state === "play" ? tetherHost() : null;
+  // Public sessions (PUBA, PUBY) are open world: everyone goes where they like. Only a private room keeps you near its host.
+  const host = typeof coop !== "undefined" && koda && state === "play" && !PUBLIC_CODES.has(coop.code) ? tetherHost() : null;
   const o = host && host !== coop.id ? coop.others.get(host) : null;
   if (!o || o.tx === undefined) { if (TETHER.ring) TETHER.ring.visible = false; return; }
   const dx = koda.pos.x - o.tx, dz = koda.pos.z - o.tz, d = Math.hypot(dx, dz);
@@ -21259,7 +21466,8 @@ function lobbyDraw(forPhone) {
     if (coop.ch && coop.ch.topic === "realtime:" + w.topic) continue;
     let ws = {}; try { ws = w.ch.presenceState(); } catch (e) { }
     const ppl = Object.values(ws).map(v => v[0] || {}); if (!ppl.length) continue;
-    more += `<div style="margin-top:10px"><b>${esc(w.label)}</b> <small>${ppl.length} in this session</small></div>` + ppl.map(m => `<div class="row"><span class="dot" style="background:${hexCol(COOP_COLOURS[m.colour || 0])}"></span><span class="who"><b>${esc(m.name || "Player")}</b><small>${m.at ? "in for " + ago(m.at) : ""}${m.uid ? "" : " · not signed in"}</small></span></div>`).join("");
+    // people in another session can't be in your Friends list: this takes you to where they are
+    more += `<div style="margin-top:10px;display:flex;align-items:center;gap:8px"><span style="flex:1"><b>${esc(w.label)}</b> <small>${ppl.length} in this session</small></span>${w.code ? `<button class="lb-join" data-code="${esc(w.code)}" data-shard="${w.shard || 1}" style="border:1px solid rgba(255,255,255,.25);background:rgba(74,222,128,.18);color:#fff;border-radius:10px;padding:6px 10px;font:800 12px Inter,Arial,sans-serif;cursor:pointer">Join them</button>` : ""}</div>` + ppl.map(m => `<div class="row"><span class="dot" style="background:${hexCol(COOP_COLOURS[m.colour || 0])}"></span><span class="who"><b>${esc(m.name || "Player")}</b><small>${m.at ? "in for " + ago(m.at) : ""}${m.uid ? "" : " · not signed in"}</small></span></div>`).join("");
   }
   let open = 0; { const b = ONLINE && ONLINE.getChannels().find(c => c.topic === "realtime:ghosthouse-online"); if (b) try { open = Object.keys(b.presenceState()).length; } catch (e) { } }
   LOBBY.html = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><b style="font-size:13px">Room ${esc(coop.code)}${coop.shard > 1 ? " " + coop.shard : ""}</b><small>${all.length} of ${ROOM_MAX}</small></div>${rows || "<small>Nobody else yet.</small>"}${more}<small style="display:block;margin-top:10px">${open ? `<b style="color:#a3e635">${open}</b> game${open === 1 ? "" : "s"} open right now, counting the start screen. ` : ""}Only signed-in players in free roam go online. Grown-ups and younger players have separate sessions, both listed here. A room holds ${ROOM_MAX}; more spill into its next copy.</small>`;
@@ -21269,16 +21477,18 @@ function lobbyDraw(forPhone) {
 // without joining: nobody there sees the admin, and nothing is sent. How many games are open is read from the
 // game's own channel for it. A channel is never opened twice: a second one on the same name makes the server drop
 // the first, and the two then knock each other off and take the whole connection down with them.
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest(".lb-join"); if (!b) return; e.stopPropagation();
+  toast("Moving you to that session...", 2); coopJoin(b.dataset.code, +b.dataset.shard || 1).then(() => { try { lobbyDraw(true); } catch (er) { } }); }, true);
 function lobbyWatch(on) {
   if (!on || !ONLINE) { for (const w of LOBBY.watch.values()) try { ONLINE.removeChannel(w.ch); } catch (e) { } LOBBY.watch.clear(); return; }
   const want = [];
-  for (const [code, label] of [[PUBLIC_ROOM.adult, "Grown-ups session"], [PUBLIC_ROOM.young, "Younger players session"]]) for (let n = 1; n <= 3; n++) { const t = "gill-room-" + code + (n > 1 ? "-" + n : ""); want.push([t, t, label + (n > 1 ? " " + n : "")]); }
-  for (const [key, topic, label] of want) {
+  for (const [code, label] of [[PUBLIC_ROOM.adult, "Grown-ups session"], [PUBLIC_ROOM.young, "Younger players session"]]) for (let n = 1; n <= 3; n++) { const t = "gill-room-" + code + (n > 1 ? "-" + n : ""); want.push([t, t, label + (n > 1 ? " " + n : ""), code, n]); }
+  for (const [key, topic, label, code, shard] of want) {
     const w = LOBBY.watch.get(key);
     if (w && ONLINE.getChannels().includes(w.ch)) continue;   // still there (joining a room yourself replaces its watcher)
     if (w) LOBBY.watch.delete(key);
     if (ONLINE.getChannels().some(c => c.topic === "realtime:" + topic)) continue;   // already open (your own room is the list above)
-    try { const ch = ONLINE.channel(topic, { config: { presence: { key: "watch-" + coop.id } } }); ch.on("presence", { event: "sync" }, () => { if (LOBBY.open) lobbyDraw(); }); ch.subscribe(); LOBBY.watch.set(key, { ch, topic, label }); } catch (e) { }
+    try { const ch = ONLINE.channel(topic, { config: { presence: { key: "watch-" + coop.id } } }); ch.on("presence", { event: "sync" }, () => { if (LOBBY.open) lobbyDraw(); }); ch.subscribe(); LOBBY.watch.set(key, { ch, topic, label, code, shard }); } catch (e) { }
   }
 }
 // Staying online: if the session's connection drops (a phone locking, the tab in the background, the network
@@ -21640,7 +21850,7 @@ const LASTPLACE = "gill.lastplace";
 function lastPlaceRead() { try { return JSON.parse(localStorage.getItem(LASTPLACE) || "null"); } catch (e) { return null; } }
 function resumeWrite() {
   if (!koda || state !== "play" || !mission || !mission.def.free) return;
-  try { localStorage.setItem(RESUME.KEY, JSON.stringify({ at: Date.now(), x: +koda.pos.x.toFixed(1), z: +koda.pos.z.toFixed(1), hour: +DAY.hour.toFixed(2) })); } catch (e) { }
+  try { localStorage.setItem(RESUME.KEY, JSON.stringify({ at: Date.now(), x: +koda.pos.x.toFixed(1), z: +koda.pos.z.toFixed(1), hour: +DAY.hour.toFixed(2), online: (typeof coop !== "undefined" && coop.ch && coop.code) || null })); } catch (e) { }
   try { const p = (typeof lastSafe !== "undefined" && lastSafe) || koda.pos; localStorage.setItem(LASTPLACE, JSON.stringify({ at: Date.now(), x: +p.x.toFixed(1), z: +p.z.toFixed(1), hour: +DAY.hour.toFixed(2) })); } catch (e) { }
 }
 // the free roam button starts the roam (game_body.js); this runs right after it and puts Koda back
@@ -21651,6 +21861,17 @@ function resumePlace(r) {
   DAY.hour = r.hour; updateDayNight(0); updateCamera(0, true);
 }
 { const b = $("roamBtn"); if (b) b.addEventListener("click", () => resumePlace(resumeRead() || lastPlaceRead())); }
+// A phone that needs the memory drops a page left in the background, so coming back from another app opened the
+// start menu as if you'd been logged out. If you were playing in the last 10 minutes, the game opens straight
+// back where you stood, and back into the same online room.
+setTimeout(() => {
+  try {
+    const r = resumeRead(); if (!r || Date.now() - r.at > 10 * 60 * 1000 || state === "play") return;
+    const b = $("roamBtn"); if (!b) return;
+    b.click();
+    if (r.online) setTimeout(() => { try { if (!coop.ch) coopJoin(r.online); } catch (e) { } }, 2500);
+  } catch (e) { }
+}, 2500);
 { const _ttR = townTick; townTick = function (dt) { _ttR(dt); if ((RESUME.t -= dt) <= 0) { RESUME.t = RESUME.EVERY; resumeWrite(); } }; }
 // the moment the page is hidden too (a message, the home screen): that's when a phone is most likely to drop it
 document.addEventListener("visibilitychange", () => { if (document.hidden) resumeWrite(); });
@@ -26495,3 +26716,57 @@ function trackTick() {
   WAYPOINT = { x: o.tx, z: o.tz, label: String(TRACK.name || "FRIEND").toUpperCase().slice(0, 16), track: TRACK.id };
 }
 setInterval(trackTick, 700);
+
+/* ---------- the online recorder ----------
+   While you play online, the game keeps the last few minutes of what it sees: where you are, where each player near
+   you is drawn and where their last update said they were, how long between their updates, the connection, and
+   every hit, bounty, chase, join, leave and error. "Send online report" in Friends sends the last 3 minutes so the
+   glitches can be found from what actually happened. Nothing is sent unless you press it.
+   Rules (tweak here): NETREC.EVERY seconds between samples, NETREC.KEEP samples kept, NETREC.SEND seconds sent. */
+const NETREC = { EVERY: 0.25, KEEP: 1920, SEND: 180, t: 0, s: [], ev: [], jumps: 0, last: new Map(), t0: performance.now() };
+const nrT = () => Math.round(performance.now() - NETREC.t0);
+function nrEvent(k, d) { NETREC.ev.push(Object.assign({ t: nrT(), k }, d || {})); if (NETREC.ev.length > 600) NETREC.ev.splice(0, 100); }
+function nrTick(dt) {
+  if (!coop.ch || !koda) return;
+  // every frame: a player who moved more than 2 m between two frames (but not a warp) is a visible jump
+  for (const [id, o] of coop.others) { if (!o.root) continue; const p = o.root.position, q = NETREC.last.get(id);
+    if (q) { const j = Math.hypot(p.x - q.x, p.z - q.z); if (j > 2 && j < 25) { NETREC.jumps++; nrEvent("jump", { id: id.slice(0, 6), m: +j.toFixed(2) }); } }
+    NETREC.last.set(id, { x: p.x, z: p.z }); }
+  if ((NETREC.t -= dt) > 0) return; NETREC.t = NETREC.EVERY;
+  const near = [...coop.others.entries()].filter(([, o]) => o.root).map(([id, o]) => ({ id, o, d: Math.hypot(o.root.position.x - koda.pos.x, o.root.position.z - koda.pos.z) }))
+    .sort((a, b) => a.d - b.d).slice(0, 4).map(({ id, o, d }) => ({ id: id.slice(0, 6), d: Math.round(d), lag: +Math.hypot((o.tx || 0) - o.root.position.x, (o.tz || 0) - o.root.position.z).toFixed(2),
+      gap: Math.round((o.gap || 0) * 1000), age: o.seen ? Math.round(performance.now() - o.seen) : -1, an: o.anim || "", sy: o.sy || 0, dv: o.dv ? 1 : 0, vis: o.root.visible ? 1 : 0 }));
+  NETREC.s.push({ t: nrT(), x: +koda.pos.x.toFixed(1), y: +koda.pos.y.toFixed(1), z: +koda.pos.z.toFixed(1), an: koda.current ? koda.current.getClip().name : "",
+    hp: typeof health !== "undefined" ? health : null, ch: coop.ch.state, fps: dt > 0 ? Math.round(1 / dt) : 0, drv: typeof driving !== "undefined" && driving ? 1 : 0, n: near });
+  if (NETREC.s.length > NETREC.KEEP) NETREC.s.splice(0, NETREC.s.length - NETREC.KEEP);
+}
+{ const _tt = townTick; townTick = function (dt) { _tt(dt); try { nrTick(dt); } catch (e) { } }; }
+// what happened, as it happened
+{ const w = (name, get, set, f) => { const o = get(); if (typeof o !== "function") return; set(function (...a) { try { f(...a); } catch (e) { } return o.apply(this, a); }); };
+  w("pvpHit", () => pvpHit, v => { pvpHit = v; }, from => nrEvent("hit-me", { from: String(from).slice(0, 6), bounty: myBounty ? myBounty.hp : null }));
+  w("pvpStrike", () => pvpStrike, v => { pvpStrike = v; }, () => nrEvent("swing"));
+  w("hurtKoda", () => hurtKoda, v => { hurtKoda = v; }, (n, x, z) => nrEvent("hurt", { n, from: isFinite(x) && isFinite(z) ? 1 : 0 }));
+  w("chaseStart", () => chaseStart, v => { chaseStart = v; }, () => nrEvent("chase", { bounty: CHASE.bounty ? 1 : 0 }));
+  w("chaseEnd", () => chaseEnd, v => { chaseEnd = v; }, c => nrEvent("chase-end", { caught: c ? 1 : 0 }));
+  w("coopJoinOnce", () => coopJoinOnce, v => { coopJoinOnce = v; }, (code, shard) => nrEvent("join", { code, shard }));
+  w("coopLeave", () => coopLeave, v => { coopLeave = v; }, () => nrEvent("leave"));
+  w("bountyHeard", () => bountyHeard, v => { bountyHeard = v; }, m => nrEvent("bounty", { thief: String(m.thief).slice(0, 6) }));
+  w("respawn", () => respawn, v => { respawn = v; }, () => nrEvent("respawn"));
+  addEventListener("error", e => nrEvent("error", { m: String(e.message || "").slice(0, 160), at: (e.filename || "").split("/").pop() + ":" + e.lineno }));
+  addEventListener("unhandledrejection", e => nrEvent("error", { m: String((e.reason && e.reason.message) || e.reason || "").slice(0, 160) }));
+  document.addEventListener("visibilitychange", () => nrEvent(document.hidden ? "hidden" : "shown"));
+  addEventListener("offline", () => nrEvent("offline")); addEventListener("online", () => nrEvent("online"));
+}
+async function netrecSend(reason) {
+  const from = nrT() - NETREC.SEND * 1000;
+  const data = { v: (document.querySelector('script[src*="game.js"]') || {}).src || "", ua: navigator.userAgent, room: coop.code, shard: coop.shard, me: coop.id && coop.id.slice(0, 6),
+    players: coop.others.size, jumps: NETREC.jumps, voice: { on: !!voice.on, peers: voice.peers ? voice.peers.size : 0, vol: typeof voiceVol === "function" ? voiceVol() : 1 },
+    samples: NETREC.s.filter(s => s.t >= from), events: NETREC.ev.filter(e => e.t >= from) };
+  let ok = false;
+  try { if (ONLINE) { const { data: r } = await ONLINE.rpc("gill_netrec_save", { p_room: coop.code || "", p_reason: reason || "", p_data: data }); ok = !!(r && r.ok); } } catch (e) { }
+  if (!ok) {   // not signed in, or the report store isn't there: it saves to your device instead
+    try { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" })); a.download = "gill-online-report-" + Date.now() + ".json"; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); } catch (e) { }
+  }
+  toast(ok ? "Online report sent. Thank you." : "Online report saved to your device.", 3);
+}
+window.GILL_NETREC = { data: () => NETREC, send: netrecSend };

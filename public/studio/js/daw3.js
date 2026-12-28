@@ -1939,3 +1939,35 @@ function wireLockedFiles() {
   // the Publish window button was wired straight to the old function
   document.addEventListener('click', ev => { if (ev.target.closest('#pubFile')) { ev.stopImmediatePropagation(); ev.preventDefault(); lockedSave(); } }, true);
 }
+
+
+/* ---------- phones: the seeker is pinned at the front ----------
+   On a phone the green seeker always sits just to the right of the track names. While the song plays, the song
+   scrolls under it. Dragging the lanes moves through the song: let go and it lands on the nearest bar.
+   Rules (tweak here): PIN.settle is how long after the last drag the seeker lands. */
+const PIN = { drag: false, ours: false, t: 0, settle: 180 };
+(function () {
+  const phone = () => typeof isMobile === 'function' && isMobile();
+  const sc = () => $('timelineScroll');
+  const atX = () => BAR_W * (state.bar + state.step / stepsPerBar());
+  const scrollTo = x => { const s = sc(); if (!s || Math.abs(s.scrollLeft - x) < 0.5) return; PIN.ours = true; s.scrollLeft = x; requestAnimationFrame(() => { PIN.ours = false; }); };
+  const prev = window.updatePlayheadUI;
+  window.updatePlayheadUI = function (follow) {
+    const r = prev.apply(this, arguments);
+    if (phone() && state.mode === 'song' && !PIN.drag) scrollTo(atX());
+    return r;
+  };
+  const wire = () => {
+    const s = sc(); if (!s) return;
+    s.addEventListener('scroll', () => {
+      if (!phone() || PIN.ours) return;
+      // the finger is moving the song: the seeker stays put on screen while the song passes under it
+      PIN.drag = true;
+      const ph = $('playhead'); if (ph) ph.style.transform = 'translateX(' + s.scrollLeft + 'px)';
+      const bar = Math.max(0, Math.round(s.scrollLeft / BAR_W)), br = $('barReadout'); if (br) br.textContent = 'Bar ' + (bar + 1) + ':1';
+      clearTimeout(PIN.t);
+      PIN.t = setTimeout(() => { PIN.drag = false; seekTo(Math.max(0, Math.round(s.scrollLeft / BAR_W))); scrollTo(BAR_W * state.bar); updatePlayheadUI(false); }, PIN.settle);
+    }, { passive: true });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire); else wire();
+})();
