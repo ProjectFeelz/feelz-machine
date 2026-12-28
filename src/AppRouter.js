@@ -44,6 +44,7 @@ const SplitsPage = React.lazy(() => import('./pages/SplitsPage'));
 const AdminAppUsage = React.lazy(() => import('./pages/AdminAppUsage'));
 const WrappedPage = React.lazy(() => import('./pages/WrappedPage'));
 const AdminWrapped = React.lazy(() => import('./pages/AdminWrapped'));
+const AdminDriveLogs = React.lazy(() => import('./pages/AdminDriveLogs'));
 const GamesPage = React.lazy(() => import('./pages/GamesPage'));
 const AppsPage = React.lazy(() => import('./pages/AppsPage'));
 const ComingSoonPage = React.lazy(() => import('./pages/ComingSoonPage'));
@@ -809,6 +810,7 @@ export default function AppRouter() {
                 <Route path="/retail-soon" element={<ComingSoonPage app="retail" />} />
                 <Route path="/admin/app-usage" element={<RequireAdmin><AdminAppUsage /></RequireAdmin>} />
                 <Route path="/admin/wrapped" element={<RequireAdmin><AdminWrapped /></RequireAdmin>} />
+                <Route path="/admin/drive-logs" element={<RequireAdmin><AdminDriveLogs /></RequireAdmin>} />
                 <Route path="/admin/home-hero" element={<RequireAdmin><AdminHomeHero /></RequireAdmin>} />
                 <Route path="/admin/news" element={<RequireAdmin><AdminNews /></RequireAdmin>} />
                 <Route path="/admin/cold-start" element={<RequireAdmin><AdminColdStart /></RequireAdmin>} />

@@ -13101,7 +13101,8 @@ function chaseEnd(caught) {
   if (driving === car) { leaveCar(); }
   // a police car goes back to the police; your own car, if they caught you for a bounty, stays where you left it
   if (!wasBounty || (car && car.kind && car.kind.m === "v-police")) { const i = PARKED_CARS.indexOf(car); if (i >= 0) PARKED_CARS.splice(i, 1); if (car && car.g) scene.remove(car.g); } if (life.myCar && car && life.myCar.m === "v-police") { life.myCar = null; lifeSave(); }
-  const st = GG && GG_HOUSES.filter(h => h.type === "safetystation" && !h.gone).sort((a, b) => Math.hypot(a.x - koda.pos.x, a.z - koda.pos.z) - Math.hypot(b.x - koda.pos.x, b.z - koda.pos.z))[0];
+  // the nearest Safety Station; a city without one gets a holding station by its nearest fire station
+  const st = (GG && GG_HOUSES.filter(h => h.type === "safetystation" && !h.gone).sort((a, b) => Math.hypot(a.x - koda.pos.x, a.z - koda.pos.z) - Math.hypot(b.x - koda.pos.x, b.z - koda.pos.z))[0]) || holdingStation();
   JAIL.count++;
   const secs = Math.min(JAIL.MAX, JAIL.BASE + (JAIL.count - 1) * JAIL.STEP);
   CHASE.grounded = secs + JAIL.AFTER; popText("BUSTED", "bad");
@@ -13112,6 +13113,15 @@ function chaseEnd(caught) {
     const go = () => { if (st && typeof beamIn === "function") jailIn(st, secs); else jailHere(secs); };
     if (typeof walkFade === "function") walkFade(go); else go();
   }, 1800);
+}
+// A Safety Station for cities that have none on the map: a room only (no building), by the nearest fire station,
+// or where you were caught. You walk out on the street beside it when your time is done.
+function holdingStation() {
+  if (!koda) return null;
+  const fire = typeof GG_HOUSES !== "undefined" && GG ? GG_HOUSES.filter(h => h.type === "firestation" && !h.gone).sort((a, b) => Math.hypot(a.x - koda.pos.x, a.z - koda.pos.z) - Math.hypot(b.x - koda.pos.x, b.z - koda.pos.z))[0] : null;
+  const x = fire ? fire.x : koda.pos.x, z = fire ? fire.z : koda.pos.z;
+  if (!JAIL.station || Math.hypot(JAIL.station.x - x, JAIL.station.z - z) > 1) { let pads = null; try { pads = fire && typeof intPads === "function" ? intPads(fire) : null; } catch (e) { } JAIL.station = { id: "gill-holding", type: "safetystation", x, z, ...(pads && pads.front ? { pads } : {}) }; }
+  return JAIL.station;
 }
 /* ---------- detention ----------
    Caught by the police, you spend a time out in the holding cell at the nearest Safety Station: the door locks, a

@@ -57,6 +57,7 @@ import { Play, Pause, SkipBack, SkipForward, X } from 'lucide-react';
 import { usePlayer } from '../contexts/PlayerContext';
 import useScreenAwake from '../hooks/useScreenAwake';
 import { coverUrl } from '../utils/coverUrl';
+import { driveStart, driveStop, driveNote, driveWanted } from '../utils/driveLog';
 
 // A thumb against glass in a moving car. The 44px in the interface guidelines
 // assumes a person sitting still, looking at what they are pressing.
@@ -104,6 +105,16 @@ export default function DrivingPage() {
     setDrivingMode?.(true);
     return () => setDrivingMode?.(false);
   }, [setDrivingMode]);
+
+  // The drive log (src/utils/driveLog.js): everything that happens to playback
+  // while this screen is open, sent to /admin/drive-logs so rough drives can be
+  // read back and fixed.
+  useEffect(() => { driveStart(); return () => { driveStop(); }; }, []);
+  useEffect(() => { driveWanted(!!isPlaying); }, [isPlaying]);
+  useEffect(() => {
+    if (currentTrack) driveNote('track', { id: currentTrack.id, title: String(currentTrack.title || '').slice(0, 80), saved: !!currentTrack.offline });
+  }, [currentTrack?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tap = (b, fn) => () => { driveNote('tap', { b }); fn && fn(); };
 
   const pct = duration ? Math.min(100, (currentTime / duration) * 100) : 0;
 
@@ -202,17 +213,17 @@ export default function DrivingPage() {
             scale with the screen: a fixed 46px glyph inside an 80px circle on
             a small phone stops looking like a control and starts looking like
             a mistake. */}
-        <Control onClick={playPrev} label="Previous track">
+        <Control onClick={tap('prev', playPrev)} label="Previous track">
           <SkipBack style={{ width: '42%', height: '42%' }} fill="currentColor" />
         </Control>
 
-        <Control onClick={togglePlay} label={isPlaying ? 'Pause' : 'Play'} size={TAP_PRIMARY} primary>
+        <Control onClick={tap(isPlaying ? 'pause' : 'play', togglePlay)} label={isPlaying ? 'Pause' : 'Play'} size={TAP_PRIMARY} primary>
           {isPlaying
             ? <Pause style={{ width: '42%', height: '42%' }} fill="currentColor" />
             : <Play  style={{ width: '42%', height: '42%', marginLeft: '4%' }} fill="currentColor" />}
         </Control>
 
-        <Control onClick={playNext} label="Next track">
+        <Control onClick={tap('next', playNext)} label="Next track">
           <SkipForward style={{ width: '42%', height: '42%' }} fill="currentColor" />
         </Control>
       </div>

@@ -108,6 +108,7 @@ const GROUPS = [
     items: [
       ['How it is used', '/admin/app-usage'],
       ['Wrapped',        '/admin/wrapped'],
+      ['Drive logs',     '/admin/drive-logs'],
       ['Engagement',     '/admin/engagement'],
     ],
   },

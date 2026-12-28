@@ -32,7 +32,19 @@
     else { d.style.removeProperty("--rot-w"); d.style.removeProperty("--rot-h"); }
     dispatchEvent(new Event("resize"));
   };
-  portrait.addEventListener ? portrait.addEventListener("change", apply) : portrait.addListener(apply);
-  addEventListener("resize", () => { if (T.on !== portrait.matches) apply(); });
+  // iPhone reports the new screen size a beat after it says it has turned, so a page sized at the moment of
+  // turning comes out too big (it looks zoomed in). Size again as the numbers settle, and put the page back at
+  // the top: Safari can leave it scrolled a little after turning.
+  let settleT = [];
+  const settle = () => {
+    apply();
+    settleT.forEach(clearTimeout);
+    settleT = [80, 250, 600, 1200].map(ms => setTimeout(() => { try { window.scrollTo(0, 0); } catch (e) { } apply(); }, ms));
+  };
+  try { document.documentElement.style.webkitTextSizeAdjust = "100%"; document.documentElement.style.textSizeAdjust = "100%"; } catch (e) { /* older browsers */ }
+  portrait.addEventListener ? portrait.addEventListener("change", settle) : portrait.addListener(settle);
+  addEventListener("orientationchange", settle);
+  addEventListener("resize", () => { if (T.on !== portrait.matches) settle(); });
+  if (window.visualViewport) visualViewport.addEventListener("resize", () => { if (T.on) apply(); });
   if (document.documentElement) apply(); else addEventListener("DOMContentLoaded", apply);
 })();
