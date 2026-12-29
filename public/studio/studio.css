@@ -2471,3 +2471,5 @@
 .cr-row .steps-grid.all-bars.long .step-pad { height: 26px !important; }
 .step-pad.bar-start { margin-left: 8px !important; }
 .page-grp, #wideBtn { display: none !important; }
+/* Pattern length and Paste pattern are the only placing controls: no per-channel bars box or send button */
+.cr-row .bars-stepper, .cr-row .send-trk-btn { display: none !important; }
