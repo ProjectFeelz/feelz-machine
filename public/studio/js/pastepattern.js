@@ -15,7 +15,8 @@ function pastePatternAt(at) {
   const chans = project.tracks.filter(patternHasContent);
   if (!chans.length) { showToast('This pattern is empty. Click some steps first.'); return; }
   at = clamp(Math.floor(at), 0, TOTAL_BARS - 1);
-  const len = Math.max(project.patBars || 1, ...chans.map(t => t.bars || 1));
+  // The block is the pattern's length (Pattern: 1/2/4/8/16 bars), the same for every channel
+  const len = project.patBars || 1;
   const end = Math.min(TOTAL_BARS, at + len), L = end - at;
   commit();
   chans.forEach(tr => {

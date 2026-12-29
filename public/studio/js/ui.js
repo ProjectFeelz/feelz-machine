@@ -439,9 +439,8 @@ function renderChannelRack() {
   body.innerHTML = ''; chips.innerHTML = '';
   const spb = stepsPerBar();
   state.barPage = clamp(state.barPage, 0, project.patBars - 1);
-  const wide = state.wideRack && !isMobile() && project.patBars > 1;
-  const first = wide ? Math.min(state.barPage, project.patBars - 2) : state.barPage;
-  const count = wide ? spb * 2 : spb;
+  // Every bar of the pattern in one row, like FL Studio (long patterns scroll sideways, all rows together)
+  const first = 0, count = spb * project.patBars, wide = project.patBars > 1;
   if (!vis.length) body.innerHTML = '<div class="list-empty">No channels yet. Use Add Channel below.</div>';
 
   vis.forEach(tr => {
@@ -465,9 +464,9 @@ function renderChannelRack() {
       const pads = [];
       for (let i = 0; i < count; i++) {
         const idx = first * spb + i;
-        pads.push('<button class="step-pad g' + (Math.floor(i / 4) % 2) + (tr.steps[idx] ? ' active' : '') + (i > 0 && i % 4 === 0 ? ' beat-start' : '') + '" data-step="' + i + '" aria-label="' + esc(tr.name) + ' step ' + (idx + 1) + '"></button>');
+        pads.push('<button class="step-pad g' + (Math.floor(i / 4) % 2) + (tr.steps[idx] ? ' active' : '') + (i > 0 && i % 4 === 0 ? ' beat-start' : '') + (i > 0 && i % spb === 0 ? ' bar-start' : '') + '" data-step="' + i + '" aria-label="' + esc(tr.name) + ' step ' + (idx + 1) + '"></button>');
       }
-      grid = '<div class="steps-grid' + (wide ? ' wide' : '') + '" style="--n:' + count + ';grid-template-columns:repeat(' + count + ',1fr)">' + pads.join('') + '</div>';
+      grid = '<div class="steps-grid all-bars' + (wide ? ' long' : '') + '" style="--n:' + count + '">' + pads.join('') + '</div>';
     }
     row.innerHTML =
       '<div class="cr-leds"><button class="cr-led' + (tr.muted ? ' muted' : '') + '" data-act="mute" title="Mute" aria-label="Mute"></button><button class="cr-solo-dot' + (tr.solo ? ' on' : '') + '" data-act="solo" title="Solo" aria-label="Solo"></button></div>' +
@@ -513,8 +512,18 @@ function renderChannelRack() {
     });
     body.appendChild(row);
   });
+  if (stepScrollLeft) document.querySelectorAll('.steps-grid.long').forEach(g => { g.scrollLeft = stepScrollLeft; });
   updateRackFooter();
 }
+
+// All step rows scroll sideways together
+let stepScrollBusy = false, stepScrollLeft = 0;
+function syncStepScroll(left, from) {
+  if (stepScrollBusy) return; stepScrollBusy = true; stepScrollLeft = left;
+  document.querySelectorAll('.steps-grid.long').forEach(g => { if (g !== from && Math.abs(g.scrollLeft - left) > 1) g.scrollLeft = left; });
+  stepScrollBusy = false;
+}
+document.addEventListener('scroll', ev => { const g = ev.target; if (g && g.classList && g.classList.contains('steps-grid')) syncStepScroll(g.scrollLeft, g); }, true);
 
 function updateRackFooter() {
   const spb = stepsPerBar(), p = state.barPage;
@@ -641,16 +650,17 @@ function updatePlayheadUI(follow) {
   }
   const next = [];
   if (state.isPlaying) {
-    const wide = state.wideRack && !isMobile() && project.patBars > 1;
-    const first = wide ? Math.min(state.barPage, project.patBars - 2) : state.barPage;
     document.querySelectorAll('.cr-row').forEach(row => {
       const tr = trackById(row.dataset.id); if (!tr) return;
       const ps = relStepFor(tr, state.bar, state.step, state.mode); if (ps < 0) return;
-      const pb = Math.floor(ps / spb), st = ps % spb;
-      const col = pb === first ? st : (wide && pb === first + 1 ? spb + st : -1);
-      if (col < 0) return;
-      const pad = row.querySelector('.step-pad[data-step="' + col + '"]'); if (pad) next.push(pad);
+      const pad = row.querySelector('.step-pad[data-step="' + ps + '"]'); if (pad) next.push(pad);
     });
+    // Long patterns: keep the playing step in view
+    const lead = next[0], g = lead && lead.parentElement;
+    if (g && g.scrollWidth > g.clientWidth + 2) {
+      const x = lead.offsetLeft - g.offsetLeft;
+      if (x < g.scrollLeft || x > g.scrollLeft + g.clientWidth - 30) syncStepScroll(Math.max(0, x - 20));
+    }
   }
   PHUI.lit.forEach(p => { if (!next.includes(p)) p.classList.remove('playhead-col'); });
   next.forEach(p => { if (!p.classList.contains('playhead-col')) p.classList.add('playhead-col'); });

@@ -2464,3 +2464,10 @@
 .pp-cards .pp-card { flex: 0 1 230px; }
 .pp-free { margin: 10px auto 14px; color: #C4B5FD; font-size: 14px; font-weight: 700; }
 @media (max-width: 600px) { .pp-cards .pp-card { flex: 1 1 100%; } }
+
+/* Channel Rack: the whole pattern in one row, like FL Studio. Long patterns scroll sideways, all rows together. */
+.steps-grid.all-bars { grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
+.cr-row .steps-grid.all-bars.long { grid-template-columns: repeat(var(--n), minmax(22px, 1fr)) !important; overflow-x: auto; scrollbar-width: thin; padding-bottom: 3px; }
+.cr-row .steps-grid.all-bars.long .step-pad { height: 26px !important; }
+.step-pad.bar-start { margin-left: 8px !important; }
+.page-grp, #wideBtn { display: none !important; }
