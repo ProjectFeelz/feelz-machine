@@ -15264,16 +15264,26 @@ setInterval(() => { const c = callHeli.last; if (!c || !c.beam) return;
    ACTION and they ask a favour: fetch something from the shops, take a parcel to a house, or find something they
    lost nearby. Do it and they pay you (30 credits, from the server like any job). At the churches and halls someone
    runs the park clean-up: pick up the litter round you against the clock (20 credits). Each person asks once a day.
-   Rules (tweak here): FAV. */
-const FAV = { givers: [], made: new Map(), active: null, t: 0, NEAR: 90, FAR: 140, PAY: { favour: 30, game: 20 },
+   Givers are spread out: no two closer than FAV.GAP metres. Rules (tweak here): FAV. */
+const FAV = { givers: [], made: new Map(), active: null, t: 0, NEAR: 90, FAR: 140, GAP: 110, PAY: { favour: 30, game: 20 },
   ERRANDS: [["bread", "a loaf of bread"], ["milk", "some milk"], ["eggs", "a box of eggs"], ["sugar", "a bag of sugar"], ["tea", "a box of tea"]],
   LOST: ["my school bag", "my keys", "my cap", "the church hymn book", "my reading glasses"], LINES: ["Sawubona! Can you help me?", "Hey you, yes you. A favour?", "Dumela! I need a hand.", "Eish, I'm glad you came by."] };
 function favGivers() {
   if (FAV.givers.length || !GG || typeof GG_HOUSES === "undefined" || !GG_HOUSES.length) return;
+  // Every place that could have someone waiting, then a spread: no two givers closer than FAV.GAP, so a row of shops gets one, not one each.
   const want = { spaza: 1, tuckshop: 1, clinic: 1, school: 1, church: 1, churchhall: 1, hall: 1, taxirank: 1, rankbig: 1, ranksmall: 1, matchbox: 30, rdp: 30, townhouse: 40 };
-  for (const h of GG_HOUSES) { const every = want[h.type]; if (!every || h.gone) continue; let n = 0; for (const c of String(h.id)) n = (n * 31 + c.charCodeAt(0)) >>> 0; if (n % every) continue;
-    const y = h.yaw ?? 0, x = h.x + Math.sin(y) * 7, z = h.z + Math.cos(y) * 7;
-    FAV.givers.push({ id: "fav:" + h.id, h, x, z, kind: /church|hall/.test(h.type) ? "cleanup" : ["errand", "delivery", "find"][n % 3], seed: n }); }
+  const cand = [];
+  for (const h of GG_HOUSES) { const every = want[h.type]; if (!every || h.gone) continue; let n = 0; for (const c of String(h.id)) n = (n * 31 + c.charCodeAt(0)) >>> 0; if (n % every) continue; cand.push({ h, n }); }
+  cand.sort((a, b) => a.n - b.n);
+  const G = FAV.GAP, cell = new Map(), key = (i, j) => i + "," + j;
+  for (const { h, n } of cand) {
+    const y = h.yaw ?? 0, x = h.x + Math.sin(y) * 7, z = h.z + Math.cos(y) * 7, ci = Math.floor(x / G), cj = Math.floor(z / G);
+    let near = false;
+    for (let i = ci - 1; i <= ci + 1 && !near; i++) for (let j = cj - 1; j <= cj + 1 && !near; j++) for (const o of cell.get(key(i, j)) || []) if (Math.hypot(o.x - x, o.z - z) < G) { near = true; break; }
+    if (near) continue;
+    const g = { id: "fav:" + h.id, h, x, z, kind: /church|hall/.test(h.type) ? "cleanup" : ["errand", "delivery", "find"][n % 3], seed: n };
+    FAV.givers.push(g); const k = key(ci, cj); if (!cell.has(k)) cell.set(k, []); cell.get(k).push(g);
+  }
 }
 const favToday = () => new Date().toISOString().slice(0, 10);
 function favDone(g) { try { return (JSON.parse(localStorage.getItem("gill.favours") || "{}"))[g.id] === favToday(); } catch (e) { return false; } }
