@@ -1473,6 +1473,9 @@ function chMerge(root) {
 const CB_CACHE = new Map();
 function codeBuilding(name, x, z, ht, foot) {
   if (!CODE_BLD[name]) return null;
+  // Sizes go to the nearest half metre, so houses of nearly the same size share one shape: fewer new shapes to
+  // send to the graphics chip while you roam (each new one is a hitch on a phone), and far less memory.
+  foot = Math.max(0.5, Math.round(foot * 2) / 2); ht = Math.max(0.5, Math.round(ht * 2) / 2);
   const v = Math.abs(Math.floor(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453)) % 4, key = name + "|" + v + "|" + Math.round(foot * 10) + "|" + Math.round(ht * 10);
   let t = CB_CACHE.get(key);
   if (!t) { const r = chRnd((name.length * 9973 + v * 7919 + 17) % 2147483646 + 1); for (let i = 0; i < 3; i++) r();
@@ -3134,7 +3137,10 @@ function ggStreamTick(dt) {
     const want = h.hi ? ggWantHi(h, 30) : ggWantHi(h); if (want !== !!h.hi) { swaps++; ggSwap(h, want); } } }
   if (ggQueue > 0) return;
   const want = GG_HOUSES.filter(h => !h.made && !h.busy && !h.gone && Math.hypot(h.x - p.x, h.z - p.z) < GG_R).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z)).slice(0, phone ? 8 : 24);
-  ggQueue = want.length; for (const h of want) ggMake(h).finally(() => { ggQueue--; });
+  ggQueue = want.length;
+  // On a phone the houses go up one at a time with a frame between them, so several never land in the same frame
+  if (phone) (async () => { for (const h of want) { try { await ggMake(h); } catch (e) { } ggQueue--; await new Promise(r => requestAnimationFrame(() => r())); } })();
+  else for (const h of want) ggMake(h).finally(() => { ggQueue--; });
 }
 // Where am I: the nearest house's street and town ("Plaatje Close, Monte Sole"), or the open road.
 function ggWhere(x, z) {
