@@ -24,7 +24,7 @@ function drawRollKeys() {
   if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px'; }
   cv.style.transform = 'translateX(' + ($('rollWrap').scrollLeft || 0) + 'px)';
   const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const lime = getComputedStyle(document.documentElement).getPropertyValue('--fm-lime').trim() || '#8AA82C';
+  const lime = getComputedStyle(document.documentElement).getPropertyValue('--fm-lime').trim() || '#A78BFA';
   g.fillStyle = '#0E1115'; g.fillRect(0, 0, W, H);
   for (let r = 0; r < rows; r++) {
     const midi = ROLL.hi - r, y = r * ROLL.rowH, black = BLACK.includes(midi % 12);

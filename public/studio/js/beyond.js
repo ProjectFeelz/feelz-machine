@@ -443,7 +443,7 @@ function wireBeyond() {
     '.is-off .state-chip{background:#555}.is-off .track-lane{opacity:.3}.is-frozen .track-lane{filter:saturate(.35)}' +
     '.catch-btn small{margin-left:4px;font-size:9px}.catch-btn.has{color:#14B8A6}' +
     '.catch-modal{max-width:560px}.catch-row{display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border-subtle)}.catch-row span{flex:1;font-family:var(--font-mono);font-size:12px}' +
-    '.rt-slide.active{background:#8AA82C;color:#0E1115}';
+    '.rt-slide.active{background:#A78BFA;color:#0E1115}';
   document.head.appendChild(css);
   wireSlides(); wireFolders(); wireSwingSnap(); wireCatch();
   // A frozen track asks before its notes are edited.

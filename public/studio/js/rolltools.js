@@ -89,7 +89,7 @@ window.renderPianoRoll = function (scrollToNotes) {
     for (let r = 0; r < rows; r++) {
       const midi = ROLL.hi - r, y = r * ROLL.rowH;
       if (!inScale(midi)) { g.fillStyle = 'rgba(0,0,0,0.42)'; g.fillRect(ROLL.keysW, y, W - ROLL.keysW, ROLL.rowH); }
-      else if (((midi - RT.key) % 12 + 12) % 12 === 0) { g.fillStyle = 'rgba(138,168,44,0.10)'; g.fillRect(ROLL.keysW, y, W - ROLL.keysW, ROLL.rowH); g.fillStyle = '#8AA82C'; g.fillRect(ROLL.keysW - 4, y + 2, 3, ROLL.rowH - 4); }
+      else if (((midi - RT.key) % 12 + 12) % 12 === 0) { g.fillStyle = 'rgba(167,139,250,0.10)'; g.fillRect(ROLL.keysW, y, W - ROLL.keysW, ROLL.rowH); g.fillStyle = '#A78BFA'; g.fillRect(ROLL.keysW - 4, y + 2, 3, ROLL.rowH - 4); }
     }
   }
   drawVel();

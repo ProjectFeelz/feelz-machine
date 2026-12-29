@@ -34,8 +34,8 @@ function openClipMenu(tr, ci, x, y) {
     { label: 'Quantize to the grid (' + ((SNAPS[state.snap] || SNAPS.beat).label) + ')', icon: cmIcon('grid'), run: () => quantizeClips(tr, ci) });
   if (audio && typeof reverseClip === 'function') items.push({ label: 'Reverse', icon: cmIcon('rev'), run: () => reverseClip(tr, c) });
   items.push({ sep: true });
-  if (!audio) items.push({ label: 'Bounce this clip to audio', icon: cmIcon('bounce', '#8AA82C'), title: 'This clip becomes audio on its own track; the pattern stays in the Channel Rack', run: () => bounceClipToAudio(tr, ci) },
-    { label: 'Bounce the whole track to audio', icon: cmIcon('track', '#8AA82C'), run: () => renderTrackToAudio(tr) });
+  if (!audio) items.push({ label: 'Bounce this clip to audio', icon: cmIcon('bounce', '#A78BFA'), title: 'This clip becomes audio on its own track; the pattern stays in the Channel Rack', run: () => bounceClipToAudio(tr, ci) },
+    { label: 'Bounce the whole track to audio', icon: cmIcon('track', '#A78BFA'), run: () => renderTrackToAudio(tr) });
   items.push({ label: 'Export this stem (WAV)', icon: cmIcon('stem'), run: () => exportStems([tr.id]) });
   if (!audio && typeof freezeTrack === 'function') items.push({ label: tr.frozen ? 'Unfreeze the track' : 'Freeze the track (saves CPU)', icon: cmIcon('ice', '#00E5FF'), run: () => tr.frozen ? unfreezeTrack(tr) : freezeTrack(tr) });
   if (typeof TEAM !== 'undefined' && TEAM.projectId) items.push({ label: 'Comment on ' + tr.name, icon: cmIcon('chat'), run: () => { TEAM.commentOn = tr.id; openTeam('chat'); } });

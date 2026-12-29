@@ -305,7 +305,7 @@ function d2DrawDrumRoll() {
   const lt = laneTrack(), ly = RH + 6, L = DR_LANES[DR.lane];
   g.fillStyle = '#0b0d11'; g.fillRect(0, ly, W, DR.laneH);
   g.fillStyle = '#15181f'; g.fillRect(0, ly, DR.labelW - 2, DR.laneH);
-  g.fillStyle = '#8AA82C'; g.font = '800 10px Inter, sans-serif'; g.fillText(L[0].toUpperCase() + ' \u25BE', 10, ly + 16);
+  g.fillStyle = '#A78BFA'; g.font = '800 10px Inter, sans-serif'; g.fillText(L[0].toUpperCase() + ' \u25BE', 10, ly + 16);
   g.fillStyle = '#8a8f99'; g.font = '600 10px Inter, sans-serif'; g.fillText(lt ? (lt.num + ' ' + lt.name).slice(0, 18) : '', 10, ly + 32);
   g.fillText('click to switch', 10, ly + DR.laneH - 8);
   if (L[1] < 0) { g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(DR.labelW, ly + DR.laneH / 2, W - DR.labelW, 1); }

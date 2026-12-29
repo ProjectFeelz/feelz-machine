@@ -485,7 +485,7 @@ function drawExWave() {
   const g = cv.getContext('2d'); g.scale(devicePixelRatio, devicePixelRatio); g.clearRect(0, 0, w, h);
   if (!buf) { g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(0, h / 2, w, 1); return; }
   const d = buf.getChannelData(0), per = Math.max(1, Math.floor(d.length / w));
-  g.fillStyle = getComputedStyle($('exPreview')).getPropertyValue('--fm-lime') || '#8AA82C';
+  g.fillStyle = getComputedStyle($('exPreview')).getPropertyValue('--fm-lime') || '#A78BFA';
   for (let x = 0; x < w; x++) { let mx = 0; for (let j = x * per, e = Math.min(d.length, j + per); j < e; j += 8) { const a = Math.abs(d[j]); if (a > mx) mx = a; } g.fillRect(x, h / 2 - mx * h / 2, 1, Math.max(1, mx * h)); }
 }
 function wireExPreview() {

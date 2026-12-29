@@ -200,7 +200,7 @@ function wireTouch() {
   css.textContent =
     '.touch-mods{position:fixed;left:10px;bottom:calc(var(--m-nav-h,0px) + 70px);z-index:90;display:none;gap:6px}' +
     '.touch-mods button{font:600 12px var(--font-sans,system-ui);padding:8px 12px;border-radius:999px;border:1px solid var(--border);background:rgba(20,22,28,.92);color:var(--text-secondary)}' +
-    '.touch-mods button.on{background:#8AA82C;color:#0E1115;border-color:#8AA82C}' +
+    '.touch-mods button.on{background:#A78BFA;color:#0E1115;border-color:#A78BFA}' +
     '@media (pointer: coarse){.touch-mods{display:flex}' +
       // Buttons that a mouse reveals on hover are always there on touch.
       '.sample-item.is-mine .xa[data-x="chop"],.sample-item.is-mine .xa[data-x="trk"],.sample-item.is-mine .xa[data-x="del"]{display:inline-flex}' +

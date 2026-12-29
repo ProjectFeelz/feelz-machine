@@ -228,10 +228,10 @@ function wireAudioPanel() {
     '.ap-chip{font-size:9px;padding:1px 5px;border-radius:3px;background:#3B82F6;color:#fff;margin-left:4px;font-family:var(--font-mono)}' +
     '.ap-wave{width:100%;height:110px;display:block;background:var(--bg-app);border:1px solid var(--border);border-radius:8px}' +
     '.ap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin-top:10px}.ap-box{background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}' +
-    '.ap-box small{opacity:.55;font-size:10px}.ap-lbl{font-size:10px;letter-spacing:.06em;text-transform:uppercase;opacity:.7;display:flex;justify-content:space-between}.ap-row{display:flex;gap:4px;flex-wrap:wrap;align-items:center}.ap-val{font-family:var(--font-mono);font-size:11px;color:#8AA82C;text-transform:none;letter-spacing:0}' +
+    '.ap-box small{opacity:.55;font-size:10px}.ap-lbl{font-size:10px;letter-spacing:.06em;text-transform:uppercase;opacity:.7;display:flex;justify-content:space-between}.ap-row{display:flex;gap:4px;flex-wrap:wrap;align-items:center}.ap-val{font-family:var(--font-mono);font-size:11px;color:#A78BFA;text-transform:none;letter-spacing:0}' +
     '.cr-badge.sounding,.th-name.sounding{box-shadow:0 0 calc(4px + var(--lvl,0.5) * 16px) var(--trk-color),inset 0 0 calc(var(--lvl,0.5) * 10px) color-mix(in srgb,var(--trk-color) 45%,transparent);border-color:var(--trk-color);color:#fff}' +
     '.th-name.sounding{border-radius:6px;padding:0 4px}' +
-    '.ap-box input[type=range]{width:100%}.ap-fx{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px}.ap-fx .ap-lbl{margin-right:4px}.ap-body .mini-btn.active{background:#8AA82C;color:#0E1115}';
+    '.ap-box input[type=range]{width:100%}.ap-fx{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px}.ap-fx .ap-lbl{margin-right:4px}.ap-body .mini-btn.active{background:#A78BFA;color:#0E1115}';
   document.head.appendChild(css);
   // The tab sits between Piano Roll and Pads.
   const at = DOCK_TABS.findIndex(t => t.id === 'pads');

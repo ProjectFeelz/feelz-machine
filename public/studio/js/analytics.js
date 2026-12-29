@@ -149,7 +149,7 @@ function drawAdmBars(cv, pts) {
   const max = Math.max(1, ...pts.map(p => p[1])), bw = W / pts.length;
   pts.forEach((p, i) => {
     const w = Math.min(bw * 0.7, 44), h = (p[1] / max) * (H - 34), x = i * bw + (bw - w) / 2;
-    const grd = g.createLinearGradient(0, H - 18 - h, 0, H - 18); grd.addColorStop(0, '#8AA82C'); grd.addColorStop(1, '#4d5f17');
+    const grd = g.createLinearGradient(0, H - 18 - h, 0, H - 18); grd.addColorStop(0, '#A78BFA'); grd.addColorStop(1, '#4C3D80');
     g.fillStyle = grd; g.fillRect(x, H - 18 - h, w, h);
     if (p[1]) { g.fillStyle = '#e5e7eb'; g.font = '10px Inter, sans-serif'; g.textAlign = 'center'; g.fillText(p[1], x + w / 2, H - 22 - h); }
     if (pts.length <= 31 || i % 2 === 0) { g.fillStyle = '#6b7280'; g.font = '9px JetBrains Mono, monospace'; g.textAlign = 'center'; g.fillText(p[0], x + w / 2, H - 5); }

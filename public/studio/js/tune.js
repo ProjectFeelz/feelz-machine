@@ -316,7 +316,7 @@ function tuneScaleArr() { return TUNE_SCALES[TUNE.scale] || TUNE_SCALES.chromati
 function tuneInKey(m) { return tuneScaleArr().includes((((Math.round(m) - TUNE.key) % 12) + 12) % 12); }
 function tuneDraw() {
   const g = tuneGeom(); if (!g || !TUNE.segs.length) return;
-  const ctx = g.cv.getContext('2d'), lime = getComputedStyle(document.documentElement).getPropertyValue('--fm-lime').trim() || '#8AA82C';
+  const ctx = g.cv.getContext('2d'), lime = getComputedStyle(document.documentElement).getPropertyValue('--fm-lime').trim() || '#A78BFA';
   ctx.setTransform(g.dpr, 0, 0, g.dpr, 0, 0); ctx.clearRect(0, 0, g.W, g.H);
   const coarse = matchMedia('(pointer: coarse)').matches;
   for (let m = Math.floor(TUNE.view.lo); m <= TUNE.view.hi; m++) {
@@ -340,8 +340,8 @@ function tuneDraw() {
   const sel = TUNE.notes[TUNE.sel];
   TUNE.segs.forEach((s, si) => {
     const xs = g.x(s.song), xe = g.x(s.song + s.secs);
-    ctx.fillStyle = 'rgba(138,168,44,0.06)'; ctx.fillRect(xs, g.rulerH, xe - xs, g.H);
-    ctx.fillStyle = 'rgba(138,168,44,0.5)'; ctx.fillRect(xs, g.rulerH - 3, xe - xs, 3);
+    ctx.fillStyle = 'rgba(167,139,250,0.06)'; ctx.fillRect(xs, g.rulerH, xe - xs, g.H);
+    ctx.fillStyle = 'rgba(167,139,250,0.5)'; ctx.fillRect(xs, g.rulerH - 3, xe - xs, 3);
     if (!s.frames) return;
     const { rms, hopSec } = s.frames; let pk = 1e-6; for (let i = 0; i < rms.length; i++) pk = Math.max(pk, rms[i]);
     ctx.fillStyle = 'rgba(127,127,127,0.16)';
@@ -352,7 +352,7 @@ function tuneDraw() {
     const m = n.center + n.shift, on = n === sel, ok = Math.abs(m - Math.round(m)) < 0.08 && tuneInKey(m);
     const h = Math.max(coarse ? 18 : 9, g.rowH * 0.9), y = g.y(m + 1) + (g.rowH - h) / 2;
     ctx.globalAlpha = 0.45 + 0.55 * Math.min(1, tuneDb(n.gain) / 1.5);
-    ctx.fillStyle = on ? lime : ok ? 'rgba(138,168,44,0.6)' : 'rgba(255,190,60,0.6)';
+    ctx.fillStyle = on ? lime : ok ? 'rgba(167,139,250,0.6)' : 'rgba(255,190,60,0.6)';
     ctx.strokeStyle = on ? '#fff' : 'rgba(255,255,255,0.35)'; ctx.lineWidth = on ? 2 : 1;
     ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x0, y, Math.max(4, x1 - x0), h, Math.min(8, h / 2)); else ctx.rect(x0, y, Math.max(4, x1 - x0), h); ctx.fill(); ctx.stroke();
     ctx.globalAlpha = 1;
