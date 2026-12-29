@@ -2473,3 +2473,5 @@
 .page-grp, #wideBtn { display: none !important; }
 /* Pattern length and Paste pattern are the only placing controls: no per-channel bars box or send button */
 .cr-row .bars-stepper, .cr-row .send-trk-btn { display: none !important; }
+/* Shorter channel name button so more steps show (the full name stays in the playlist) */
+@media (min-width: 901px) { .cr-row .cr-badge { width: 92px !important; flex: 0 0 92px !important; min-width: 0 !important; padding: 5px 6px !important; } }
