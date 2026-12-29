@@ -80,7 +80,7 @@ function replyToAddress() {
  *
  * @returns {Promise<{ok: boolean, id?: string, status?: number, error?: string}>}
  */
-async function sendOne({ to, subject, html, text, headers }) {
+async function sendOne({ to, subject, html, text, headers, from, replyTo }) {
   const key = requireKey();
   let lastErr = null;
 
@@ -93,12 +93,13 @@ async function sendOne({ to, subject, html, text, headers }) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          from: fromAddress(),
+          // from: another sending name on the same verified domain (STR33T orders use it)
+          from: from || fromAddress(),
           to: [to],
           subject,
           html: mobileSafeEmail(html),
           ...(text ? { text } : {}),
-          ...(replyToAddress() ? { reply_to: replyToAddress() } : {}),
+          ...((replyTo || replyToAddress()) ? { reply_to: replyTo || replyToAddress() } : {}),
           ...(headers ? { headers } : {}),
         }),
       });

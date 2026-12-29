@@ -39,6 +39,10 @@ async function settlePaystack({ reference, tx, allowTest }) {
     console.error('[str33t] mark_paid failed for', reference, ':', error.code, error.message);
     return { ok: false, retry: true, note: 'mark_paid_failed' };
   }
+  // The receipt and each brand's packing slip go out once, on the delivery that marked it paid
+  if (data === 'paid') {
+    try { await require('./str33tMail').paid(db, reference) } catch (e) { console.error('[str33t] order emails failed for', reference, ':', e.message) }
+  }
   if (data === 'amount_mismatch' || data === 'unknown') {
     console.error('[str33t] NOT MARKED PAID:', data, 'reference=', reference, 'amount=', tx.amount);
   } else {
