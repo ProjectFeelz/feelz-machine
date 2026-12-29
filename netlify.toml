@@ -225,6 +225,15 @@
     Cache-Control = "no-cache, must-revalidate"
 
 [[headers]]
+  for = "/studio/carry.html"
+  [headers.values]
+    # Only studio.feelzmachine.com may show this page in a frame (it hands this
+    # browser's FM Studio settings across once). frame-ancestors takes over from
+    # the site-wide X-Frame-Options for this one page.
+    Content-Security-Policy = "frame-ancestors https://studio.feelzmachine.com"
+    Cache-Control = "no-cache, must-revalidate"
+
+[[headers]]
   for = "/static/js/*.js"
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"

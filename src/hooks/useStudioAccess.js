@@ -26,4 +26,5 @@ export default function useStudioAccess() {
   return open;
 }
 
-export const STUDIO_URL = '/studio/';
+// FM Studio has its own address on the live site, so it installs as its own app.
+export const STUDIO_URL = /(^|\.)feelzmachine\.com$/.test(window.location.hostname) ? 'https://studio.feelzmachine.com/studio/' : '/studio/';

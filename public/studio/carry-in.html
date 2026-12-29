@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="robots" content="noindex, nofollow" />
+<meta name="theme-color" content="#0E1115" />
+<title>FM Studio</title>
+<link rel="icon" href="/studio-icon-192.png?v=2" />
+<style>
+  html, body { margin: 0; height: 100%; background: #0E1115; color: #E8EAED; font: 600 15px Inter, system-ui, sans-serif; }
+  .c { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; padding: 24px; box-sizing: border-box; }
+  .c img { border-radius: 20px; }
+  .bar { width: 220px; height: 6px; border-radius: 3px; background: #1C2230; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 30%; background: #A78BFA; border-radius: 3px; animation: go 1.2s ease-in-out infinite; }
+  @keyframes go { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
+  small { color: #8B93A7; font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="c">
+  <img src="/studio-icon-192.png?v=2" alt="" width="72" height="72" />
+  <div>Opening FM Studio</div>
+  <div class="bar"><i></i></div>
+  <small>Bringing your projects and settings along</small>
+</div>
+<script>
+/* First visit to studio.feelzmachine.com in this browser: copies FM Studio's settings
+   and saved versions from www.feelzmachine.com (see carry.html), then opens
+   the studio at the address the visitor asked for. Runs once per browser. */
+(function () {
+  'use strict';
+  var FROM = 'https://www.feelzmachine.com';
+  var p = new URLSearchParams(location.search);
+  var next = p.get('next') || '/studio/';
+  if (!/^\/studio\//.test(next)) next = '/studio/';
+  var finished = false;
+  function go(flag) {
+    if (finished) return; finished = true;
+    try { if (flag) localStorage.setItem('fm-carried', flag); } catch (e) {}
+    location.replace(next);
+  }
+  if (location.hostname !== 'studio.feelzmachine.com') { go(''); return; }
+
+  var pending = Promise.resolve();
+  var timer = null;
+  function wait() {
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      var n = 0; try { n = (+localStorage.getItem('fm-carry-tries') || 0) + 1; localStorage.setItem('fm-carry-tries', String(n)); } catch (e) {}
+      // Three tries with no answer from www: open the studio anyway (the www copy is untouched).
+      go(n >= 3 ? 'skipped-' + Date.now() : '');
+    }, 15000);
+  }
+
+  function importDb(db) {
+    return new Promise(function (res) {
+      var r;
+      try { r = indexedDB.open(db.name, db.version); } catch (e) { res(); return; }
+      r.onupgradeneeded = function () {
+        var d = r.result;
+        db.stores.forEach(function (st) {
+          if (d.objectStoreNames.contains(st.name)) return;
+          var o = st.keyPath != null ? { keyPath: st.keyPath, autoIncrement: st.autoIncrement } : { autoIncrement: st.autoIncrement };
+          var s = d.createObjectStore(st.name, o);
+          (st.indexes || []).forEach(function (x) { try { s.createIndex(x.name, x.keyPath, { unique: x.unique, multiEntry: x.multiEntry }); } catch (e) {} });
+        });
+      };
+      r.onerror = function () { res(); };
+      r.onblocked = function () { res(); };
+      r.onsuccess = function () {
+        var d = r.result;
+        var names = db.stores.map(function (st) { return st.name; }).filter(function (n) { return d.objectStoreNames.contains(n); });
+        if (!names.length) { d.close(); res(); return; }
+        var tx = d.transaction(names, 'readwrite');
+        db.stores.forEach(function (st) {
+          if (names.indexOf(st.name) < 0) return;
+          var s = tx.objectStore(st.name);
+          st.keys.forEach(function (k, i) {
+            // Only adds what is missing, so anything already saved here is kept.
+            var q = s.count(k);
+            q.onsuccess = function () { if (q.result) return; try { if (s.keyPath != null) s.put(st.values[i]); else s.put(st.values[i], k); } catch (e) {} };
+          });
+        });
+        tx.oncomplete = function () { d.close(); res(); };
+        tx.onerror = tx.onabort = function () { d.close(); res(); };
+      };
+    });
+  }
+
+  window.addEventListener('message', function (ev) {
+    if (ev.origin !== FROM || !ev.data || !ev.data.fmCarry) return;
+    var m = ev.data;
+    wait();
+    if (m.fmCarry === 'ls') {
+      try {
+        Object.keys(m.ls || {}).forEach(function (k) {
+          if (!/^fm[-_]/.test(k) || k === 'fm-carried' || k === 'fm-carry-tries') return;
+          localStorage.setItem(k, m.ls[k]);
+        });
+      } catch (e) {}
+    } else if (m.fmCarry === 'db' && m.db) {
+      pending = pending.then(function () { return importDb(m.db); });
+    } else if (m.fmCarry === 'done') {
+      pending.then(function () { clearTimeout(timer); go('www-' + Date.now()); });
+    }
+  });
+
+  var f = document.createElement('iframe');
+  f.src = FROM + '/studio/carry.html';
+  f.title = 'FM Studio';
+  f.style.cssText = 'position:absolute;width:1px;height:1px;border:0;opacity:0;pointer-events:none';
+  document.body.appendChild(f);
+  wait();
+})();
+</script>
+</body>
+</html>

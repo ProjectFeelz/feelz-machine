@@ -140,7 +140,7 @@ export default function ComingSoonPage({ app: id = 'studio' }) {
         </div>
 
         {open && (
-          <button onClick={() => (app.openHref.startsWith('/studio') ? window.location.assign(app.openHref) : navigate(app.openHref))}
+          <button onClick={() => (/^(https:\/\/[^/]+)?\/studio/.test(app.openHref) ? window.location.assign(app.openHref) : navigate(app.openHref))}
             className="mt-4 w-full py-3 rounded-xl border border-white/15 text-sm font-semibold text-white/80">
             You have early access: open {app.name}
           </button>

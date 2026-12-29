@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="robots" content="noindex, nofollow" />
+<title>FM Studio</title>
+</head>
+<body>
+<script>
+/* Runs on www.feelzmachine.com inside a hidden frame opened by studio.feelzmachine.com.
+   It reads this browser's FM Studio settings and saved versions on www and
+   hands them to the studio address, which keeps its own copy. Nothing here is changed
+   or deleted, so the www copy stays as it is. */
+(async function () {
+  'use strict';
+  var TO = 'https://studio.feelzmachine.com';
+  if (window.parent === window) return;
+  var post = function (m) { try { parent.postMessage(m, TO); return true; } catch (e) { return false; } };
+
+  var ls = {};
+  try {
+    for (var i = 0; i < localStorage.length; i++) {
+      var k = localStorage.key(i);
+      // The sign-in is not copied: two addresses sharing one session would sign each other out.
+      if (/^fm[-_]/.test(k)) ls[k] = localStorage.getItem(k);
+    }
+  } catch (e) {}
+  post({ fmCarry: 'ls', ls: ls });
+
+  // Opens a database only if it already exists here (never creates an empty one).
+  function openIfThere(name) {
+    return new Promise(function (res) {
+      var made = false, r;
+      try { r = indexedDB.open(name); } catch (e) { res(null); return; }
+      r.onupgradeneeded = function () { made = true; try { r.transaction.abort(); } catch (e) {} };
+      r.onsuccess = function () { if (made) { r.result.close(); res(null); } else res(r.result); };
+      r.onerror = function () { res(null); };
+      r.onblocked = function () { res(null); };
+    });
+  }
+  function all(store, method) {
+    return new Promise(function (res, rej) { var q = store[method](); q.onsuccess = function () { res(q.result); }; q.onerror = function () { rej(q.error); }; });
+  }
+  async function dump(name) {
+    var db = await openIfThere(name);
+    if (!db) return null;
+    var out = { name: name, version: db.version, stores: [] };
+    var names = Array.prototype.slice.call(db.objectStoreNames);
+    for (var s = 0; s < names.length; s++) {
+      var tx = db.transaction(names[s], 'readonly'), st = tx.objectStore(names[s]);
+      var idx = Array.prototype.slice.call(st.indexNames).map(function (n) { var x = st.index(n); return { name: n, keyPath: x.keyPath, unique: x.unique, multiEntry: x.multiEntry }; });
+      var keys = await all(st, 'getAllKeys'), vals = await all(st, 'getAll');
+      out.stores.push({ name: names[s], keyPath: st.keyPath, autoIncrement: st.autoIncrement, indexes: idx, keys: keys, values: vals });
+    }
+    db.close();
+    return out;
+  }
+
+  var DBS = ['fm-versions', 'fm-tune', 'fm-local', 'fm-studio-handoff'];
+  for (var d = 0; d < DBS.length; d++) {
+    var db = null;
+    try { db = await dump(DBS[d]); } catch (e) { db = null; }
+    if (!db) continue;
+    // Some things (a linked folder on the PC) can only live on the address that made them.
+    if (!post({ fmCarry: 'db', db: db })) {
+      db.stores = db.stores.map(function (st) {
+        var keys = [], values = [];
+        st.values.forEach(function (v, j) { try { parent.postMessage({ fmCarry: 'probe', v: v }, TO); keys.push(st.keys[j]); values.push(v); } catch (e) {} });
+        st.keys = keys; st.values = values; return st;
+      });
+      post({ fmCarry: 'db', db: db });
+    }
+  }
+  post({ fmCarry: 'done' });
+})();
+</script>
+</body>
+</html>

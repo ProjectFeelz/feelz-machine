@@ -2,6 +2,10 @@
 <html lang="en" data-theme="dark" class="fm-locked">
 <head>
   <meta charset="UTF-8" />
+  <script>
+    /* First visit on studio.feelzmachine.com: bring this browser's FM Studio settings over from www first. */
+    (function () { try { if (location.hostname === 'studio.feelzmachine.com' && !localStorage.getItem('fm-carried')) location.replace('/studio/carry-in.html?next=' + encodeURIComponent(location.pathname + location.search + location.hash)); } catch (e) {} })();
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>FM Studio - Free browser DAW by Feelz Machine</title>
   <meta name="robots" content="noindex, nofollow" />

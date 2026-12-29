@@ -12,10 +12,18 @@ self.addEventListener('install', ev => {
 self.addEventListener('activate', ev => {
   ev.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('fm-studio-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
+// FM Studio lives on studio.feelzmachine.com. On www this worker sends every studio page there
+// (jam and drop links keep their codes), except the page that hands settings over.
+const STUDIO_HOST = 'studio.feelzmachine.com';
+const ON_WWW = /^(www\.)?feelzmachine\.com$/.test(self.location.hostname);
 self.addEventListener('fetch', ev => {
   const req = ev.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
+  if (ON_WWW && req.mode === 'navigate' && url.origin === self.location.origin && url.pathname.startsWith('/studio/') && url.pathname !== '/studio/carry.html') {
+    ev.respondWith(Response.redirect('https://' + STUDIO_HOST + url.pathname + url.search + url.hash, 302));
+    return;
+  }
   // Only this app's own files and the shared Supabase library. Never the API or storage.
   const ours = url.origin === self.location.origin && (url.pathname.startsWith('/studio/') || url.pathname.startsWith('/run/vendor/'));
   if (!ours) return;

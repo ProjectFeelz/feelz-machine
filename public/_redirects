@@ -37,3 +37,14 @@
 # if anything ever shadows the .xml one again. robots.txt keeps pointing at
 # /sitemap.xml, which is what search engines look for by convention.
 /sitemap        /.netlify/functions/sitemap    200!
+
+# FM Studio has its own address, studio.feelzmachine.com, so it installs as its own app.
+# The studio address opens the studio; www studio links (jam and drop codes included) go
+# there too. carry.html stays on www: it hands this browser's studio settings across once.
+https://studio.feelzmachine.com/            /studio/                                      301!
+https://www.feelzmachine.com/studio/carry.html  /studio/carry.html                        200!
+https://feelzmachine.com/studio/carry.html      /studio/carry.html                        200!
+https://www.feelzmachine.com/studio/helper/*    /studio/helper/:splat                     200!
+https://www.feelzmachine.com/studio/*       https://studio.feelzmachine.com/studio/:splat 301!
+https://feelzmachine.com/studio/*           https://studio.feelzmachine.com/studio/:splat 301!
+https://www.feelzmachine.com/studio         https://studio.feelzmachine.com/studio/       301!
