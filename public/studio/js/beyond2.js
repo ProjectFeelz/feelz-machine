@@ -418,6 +418,7 @@ function setOneKey(on) {
   else if (ONEKEY.prevChord != null) RT.chord = ONEKEY.prevChord;
   saveRT();
   ['rtChord', 'rtScale'].forEach(id => { const el = $(id); if (el) el.value = id === 'rtChord' ? RT.chord : RT.scale; });
+  if (typeof rtSyncMode === 'function') rtSyncMode();
   if (isPanelOpen('rollPanel')) renderPianoRoll();
   showToast(on ? 'One-key chords: white keys play chords 1 to 7 in ' + CHORD_NOTE_NAMES[RT.key] + ' ' + (RT.scale === 'off' ? 'major' : RT.scale) + '. The black key above adds the 7th. Change Key, Scale and Chord to change what they play.' : 'One-key chords off');
 }

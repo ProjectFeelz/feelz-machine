@@ -497,6 +497,31 @@ async function checkLive() {
 ============================================================ */
 let installEvt = null;
 window.addEventListener('beforeinstallprompt', ev => { ev.preventDefault(); installEvt = ev; $('installMenuBtn').hidden = false; });
+window.addEventListener('appinstalled', () => { const b = document.getElementById('fmInstallBar'); if (b) b.remove(); });
+
+/* Phones: a bar offering FM Studio as its own app, so it opens full screen from the home screen.
+   Shown only in a browser tab (not once installed) and until it is closed. */
+function wireInstallBar() {
+  const standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone;
+  const ua = navigator.userAgent, android = /Android/i.test(ua), ios = /iPhone|iPad|iPod/i.test(ua);
+  if (standalone || (!android && !ios)) return;
+  try { if (localStorage.getItem('fm-installbar-off')) return; } catch (e) {}
+  const bar = document.createElement('div'); bar.id = 'fmInstallBar'; bar.className = 'fm-installbar';
+  bar.innerHTML = '<img src="/studio-icon-192.png?v=2" alt="" width="40" height="40"><div class="fm-ib-text"><b>Get the FM Studio app</b><span>Full screen, straight from your home screen</span></div>'
+    + '<button class="fm-ib-go" type="button">' + (ios ? 'How' : 'Install') + '</button><button class="fm-ib-x" type="button" aria-label="Close">&times;</button><p class="fm-ib-help" hidden></p>';
+  document.body.appendChild(bar);
+  const help = bar.querySelector('.fm-ib-help');
+  bar.querySelector('.fm-ib-x').addEventListener('click', () => { try { localStorage.setItem('fm-installbar-off', '1'); } catch (e) {} bar.remove(); });
+  bar.querySelector('.fm-ib-go').addEventListener('click', ev => {
+    if (installEvt) { installEvt.prompt(); installEvt.userChoice.then(c => { if (c && c.outcome === 'accepted') bar.remove(); }).catch(() => {}); installEvt = null; $('installMenuBtn').hidden = true; return; }
+    if (ios) { help.hidden = false; help.textContent = 'Tap the Share button in Safari, then Add to Home Screen.'; return; }
+    // Inside another app's browser window the install option is missing, so open this page in Chrome itself
+    if (ev.currentTarget.dataset.tried) { help.hidden = false; help.textContent = 'In Chrome, tap the three dots at the top, then Install app.'; return; }
+    ev.currentTarget.dataset.tried = '1'; ev.currentTarget.textContent = 'Open in Chrome';
+    help.hidden = false; help.textContent = 'Open this page in Chrome, then tap the three dots and Install app.';
+    ev.currentTarget.onclick = () => { location.href = 'intent://' + location.host + location.pathname + location.search + '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(location.href) + ';end'; };
+  });
+}
 function registerServiceWorker() {
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
 }
@@ -586,7 +611,7 @@ async function tryBuild(id) {
 }
 
 /* Before launch: Coming soon, with the waiting list (join_app_waitlist).
-   Early-access accounts sign in from the quiet link underneath. */
+   Early-access accounts sign in from the button underneath. */
 function showComingSoon(msg, link) {
   const form = $('fmGateForm'), input = $('fmGateEmail'), btn = $('fmGateBtn'), done = $('fmGateDone');
   $('fmGateSoon').hidden = false;
@@ -608,10 +633,10 @@ function showComingSoon(msg, link) {
       form.hidden = true; msg.hidden = true; done.hidden = false;
     });
   }
-  link.hidden = false; link.className = 'fm-gate-quiet';
+  link.hidden = false; link.className = 'fm-gate-signin';
   if (state.access.signed_in) { link.textContent = 'Back to Feelz Machine'; link.href = '/'; }
   else {
-    link.textContent = 'Have early access? Sign in'; link.href = FM_CONFIG.loginUrl;
+    link.textContent = 'I have early access: Sign in'; link.href = FM_CONFIG.loginUrl;
     link.addEventListener('click', ev => { ev.preventDefault(); signInPopup(() => location.reload()); });
   }
 }
@@ -621,7 +646,7 @@ function showComingSoon(msg, link) {
 ============================================================ */
 (async function boot() {
   wireUI(); wirePianoRoll(); wireFxPanel(); wireTempo(); wireHelp(); wireFaces(); wireExplorer(); wireMidi(); wirePro(); wireDock(); wireCloudUI();
-  wireAutomationMenus(); wireRollPresets(); wireResize(); wirePads(); wireRouting(); wireRollKeys(); wireAudioSettings(); wireStretch(); wireRollTools(); wireWorkflow(); wireHelper(); wireAnalytics(); wireMobile(); wireSync(); wireVstHost(); wireMyVst(); wireTouchPan(); wireMicSampler(); wireBeyond(); wireBeyond2(); wireAudioPanel(); wireTouch(); wireCoop(); wireJamLog(); wireTeam(); wireEditMore(); wireAudio2(); wireFlkey(); wireKeyboards(); wireLatency(); wireDaw2(); wireDaw3(); wireJamView(); wirePluginFolders(); wirePastePattern(); wireTooltips();
+  wireAutomationMenus(); wireRollPresets(); wireResize(); wirePads(); wireRouting(); wireRollKeys(); wireAudioSettings(); wireStretch(); wireRollTools(); wireWorkflow(); wireHelper(); wireAnalytics(); wireMobile(); wireSync(); wireVstHost(); wireMyVst(); wireTouchPan(); wireMicSampler(); wireBeyond(); wireBeyond2(); wireAudioPanel(); wireTouch(); wireCoop(); wireJamLog(); wireTeam(); wireEditMore(); wireAudio2(); wireFlkey(); wireKeyboards(); wireLatency(); wireDaw2(); wireDaw3(); wireJamView(); wirePluginFolders(); wirePastePattern(); wireTooltips(); wireInstallBar();
   const rb = $('roadmapBtn'); if (rb) rb.addEventListener('click', () => openInApp('/studio/roadmap.html', 'Public roadmap')); wireLocalFiles(); wirePerformance(); loadPacks();
   setProject(TEMPLATES.starter.build());
   renderPads(); renderKnobs(); syncHeaderFromProject(); renderSamples();

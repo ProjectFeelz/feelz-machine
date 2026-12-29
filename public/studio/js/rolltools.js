@@ -24,6 +24,27 @@ function chordFor(root) {
   return c.slice(1);
 }
 
+function rtChordsOn() { return RT.chord !== 'off' || (typeof ONEKEY !== 'undefined' && ONEKEY.on); }
+function rtSyncMode() {
+  const m = $('rtMode'); if (!m) return;
+  const on = rtChordsOn();
+  m.querySelectorAll('[data-m]').forEach(b => b.classList.toggle('on', (b.dataset.m === 'chords') === on));
+  const lab = $('rtChord') && $('rtChord').closest('label'); if (lab) lab.style.display = on ? '' : 'none';
+}
+function rtSetMode(mode) {
+  if (mode === 'notes') {
+    if (typeof ONEKEY !== 'undefined' && ONEKEY.on && typeof setOneKey === 'function') setOneKey(false);
+    if (RT.chord !== 'off') RT.lastChord = RT.chord;
+    RT.chord = 'off';
+  } else {
+    RT.chord = RT.lastChord && RT.lastChord !== 'off' ? RT.lastChord : 'in key (triad)';
+    if (CHORDS[RT.chord] === 'diatonic' && RT.scale === 'off') { RT.scale = 'major'; if ($('rtScale')) $('rtScale').value = 'major'; }
+  }
+  saveRT(); if ($('rtChord')) $('rtChord').value = RT.chord; rtSyncMode();
+  if (isPanelOpen('rollPanel')) renderPianoRoll();
+  showToast(mode === 'notes' ? 'Single notes: each key plays one note' : 'Chords: each click places a ' + RT.chord.replace('in key (', '').replace(')', '') + ' chord');
+}
+
 function wireRollTools() {
   const host = $('rollWrap'); if (!host || $('rollTools')) return;
   const bar = document.createElement('div'); bar.id = 'rollTools'; bar.className = 'roll-tools';
@@ -34,13 +55,17 @@ function wireRollTools() {
     '<button class="mini-btn" id="rtQuant" title="Snap every note start and length to the Note length grid">Quantize</button>' +
     '<button class="mini-btn" id="rtHuman" title="Give every note a slightly different velocity, like a real player">Humanise</button>' +
     '<button class="mini-btn" id="rtVelBtn" title="Show or hide the velocity lane">Velocity</button>';
+  // Play mode, first and big: single notes or chords, so it is always clear which one the keys and grid play
+  bar.insertAdjacentHTML('afterbegin', '<div class="rt-mode" id="rtMode" role="group" aria-label="What the keys play"><button type="button" data-m="notes">Single notes</button><button type="button" data-m="chords">Chords</button></div>');
   const split = host.closest('.roll-split') || host.parentElement; split.parentElement.insertBefore(bar, split);
   const vel = document.createElement('canvas'); vel.id = 'rollVel'; vel.className = 'roll-vel'; vel.title = 'Velocity: drag a bar up or down';
   host.appendChild(vel);
   $('rtKey').value = RT.key; $('rtScale').value = RT.scale; $('rtChord').value = RT.chord;
   $('rtKey').onchange = e => { RT.key = +e.target.value; saveRT(); renderPianoRoll(); };
   $('rtScale').onchange = e => { RT.scale = e.target.value; saveRT(); renderPianoRoll(); };
-  $('rtChord').onchange = e => { RT.chord = e.target.value; saveRT(); showToast(RT.chord === 'off' ? 'Single notes' : (typeof ONEKEY !== 'undefined' && ONEKEY.on && isInKey(RT.chord)) ? 'White keys and the grid now play ' + RT.chord.replace('in key (', '').replace(')', '') + ' chords in ' + KEYS[RT.key] + ' ' + (RT.scale === 'off' ? 'major' : RT.scale) : 'Click the grid to place a ' + RT.chord + ' chord'); };
+  bar.querySelectorAll('#rtMode [data-m]').forEach(b => b.addEventListener('click', () => rtSetMode(b.dataset.m)));
+  rtSyncMode();
+  $('rtChord').onchange = e => { RT.chord = e.target.value; if (RT.chord !== 'off') RT.lastChord = RT.chord; saveRT(); rtSyncMode(); showToast(RT.chord === 'off' ? 'Single notes' : (typeof ONEKEY !== 'undefined' && ONEKEY.on && isInKey(RT.chord)) ? 'White keys and the grid now play ' + RT.chord.replace('in key (', '').replace(')', '') + ' chords in ' + KEYS[RT.key] + ' ' + (RT.scale === 'off' ? 'major' : RT.scale) : 'Click the grid to place a ' + RT.chord + ' chord'); };
   RT.vel = RT.vel !== false; $('rtVelBtn').classList.toggle('active', RT.vel); vel.style.display = RT.vel ? 'block' : 'none';
   $('rtVelBtn').onclick = () => { RT.vel = !RT.vel; saveRT(); $('rtVelBtn').classList.toggle('active', RT.vel); vel.style.display = RT.vel ? 'block' : 'none'; drawVel(); };
   $('rtQuant').onclick = () => { const tr = trackById(state.pianoTrack); if (!tr || !tr.notes.length) return; commit(); const q = Math.max(1, ROLL.lastLen); tr.notes.forEach(n => { n.s = Math.round(n.s / q) * q; n.l = Math.max(q, Math.round(n.l / q) * q); n.s = Math.min(n.s, patSteps() - 1); n.l = Math.min(n.l, patSteps() - n.s); }); renderPianoRoll(); renderPlaylist(); showToast('Quantized to the Note length grid'); };

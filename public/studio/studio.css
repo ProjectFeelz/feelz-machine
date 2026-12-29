@@ -13,6 +13,17 @@
     .fm-gate-form button:disabled { opacity: .6; }
     .fm-gate p.fm-gate-done { color: #C4B5FD; font-weight: 600; }
     .fm-gate a.fm-gate-quiet { background: none; color: #94A3B8; font-weight: 600; text-decoration: underline; }
+    .fm-gate a.fm-gate-signin { display: block; box-sizing: border-box; width: 100%; max-width: 360px; background: transparent; color: #F1F5F9; border: 1px solid #A78BFA; border-radius: 8px; padding: 12px 16px; font-size: 13px; font-weight: 800; text-align: center; }
+    .fm-gate a.fm-gate-signin:hover { background: rgba(167,139,250,.12); }
+    .fm-installbar { position: fixed; z-index: 1100; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 10px 10px 12px; background: #161A20; border: 1px solid #A78BFA; border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.5); color: #F1F5F9; font-family: Inter, -apple-system, sans-serif; }
+    .fm-installbar img { border-radius: 10px; flex: none; }
+    .fm-ib-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .fm-ib-text b { font-size: 14px; }
+    .fm-ib-text span { font-size: 12px; color: #94A3B8; }
+    .fm-ib-go { flex: none; background: #A78BFA; color: #0E1115; border: 0; border-radius: 8px; padding: 10px 14px; font: inherit; font-size: 13px; font-weight: 800; }
+    .fm-ib-x { flex: none; width: 34px; height: 34px; background: transparent; color: #94A3B8; border: 0; font-size: 22px; line-height: 1; }
+    .fm-ib-help { flex-basis: 100%; margin: 0; font-size: 12px; color: #C4B5FD; }
+    .fm-ib-help[hidden] { display: none; }
     /* ============================================================
        DESIGN TOKENS (Dark charcoal default / light toggle)
     ============================================================ */
@@ -2475,3 +2486,17 @@
 .cr-row .bars-stepper, .cr-row .send-trk-btn { display: none !important; }
 /* Shorter channel name button so more steps show (the full name stays in the playlist) */
 @media (min-width: 901px) { .cr-row .cr-badge { width: 92px !important; flex: 0 0 92px !important; min-width: 0 !important; padding: 5px 6px !important; } }
+
+    /* Piano roll play mode: single notes or chords */
+    .rt-mode { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; flex: none; }
+    .rt-mode button { background: var(--bg-input); color: var(--text-secondary); border: 0; padding: 7px 12px; font: inherit; font-size: 12px; font-weight: 800; cursor: pointer; }
+    .rt-mode button + button { border-left: 1px solid var(--border); }
+    .rt-mode button.on { background: #A78BFA; color: #0E1115; }
+    /* Phones: the playlist tool bar scrolls sideways instead of squashing its buttons */
+    @media (max-width: 900px) {
+      .zoom-bar { overflow-x: auto; scrollbar-width: none; }
+      .zoom-bar::-webkit-scrollbar { display: none; }
+      .zoom-bar > * { flex: none; }
+      .zoom-bar .zb-track { flex: none; width: 120px; }
+      .rt-mode button { padding: 9px 14px; font-size: 13px; }
+    }
