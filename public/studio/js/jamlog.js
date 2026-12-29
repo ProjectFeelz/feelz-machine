@@ -47,7 +47,7 @@ function jlSummary() {
 }
 function jlStart(code) {
   if (JL.code === code) return;
-  JL.code = code; JL.win = jlWin(); JL.chState = null; JL.members = new Set(); JL.lastRev = {};
+  JL.code = code; JL.win = jlWin(); JL.chState = null; JL.members = new Set(); JL.lastRev = {}; JL.everJoined = false;
   jl('join', Object.assign({ host: !!JAM.host, pro: !!(state.access && state.access.pro), early: !!(state.access && state.access.early) }, jlDevice()), true);
   clearInterval(JL.timer); JL.timer = setInterval(jlSummary, 20000);
   clearInterval(JL.poll); JL.poll = setInterval(jlWatch, 1000);
@@ -63,7 +63,8 @@ function jlWatch() {
   const st = JAM.ch ? JAM.ch.state : 'gone';
   if (st !== JL.chState) {
     const was = JL.chState; JL.chState = st;
-    if (was) jl(st === 'joined' ? 'reconnected' : 'channel', { from: was, to: st, online: navigator.onLine }, st !== 'joined' && st !== 'joining');
+    if (was) jl(st === 'joined' ? (JL.everJoined ? 'reconnected' : 'connected') : 'channel', { from: was, to: st, online: navigator.onLine }, st !== 'joined' && st !== 'joining');
+    if (st === 'joined') JL.everJoined = true;
   }
   const now = new Set(JAM.members.map(p => p.id));
   now.forEach(id => { if (!JL.members.has(id)) { const p = JAM.members.find(x => x.id === id) || {}; if (id !== JAM.me) jl('member_in', { who: id.slice(0, 8), name: p.name || '', host: !!p.host, count: now.size }); } });
