@@ -7763,12 +7763,13 @@ function toTitle() {
 // On phones the game takes the whole screen and turns sideways, so you see more of the city.
 function goLandscape(force) {
   if (!phone) return;
-  // Already sideways (the phone turned itself): leave the screen alone, so nothing turns twice.
-  if (!force && window.matchMedia && matchMedia("(orientation: landscape)").matches) return;
   const el = document.documentElement;
   const req = el.requestFullscreen || el.webkitRequestFullscreen;
-  const lock = () => { try { screen.orientation && screen.orientation.lock && screen.orientation.lock("landscape").catch(() => {}); } catch (e) { /* not supported */ } };
-  if (req && !document.fullscreenElement) { try { const r = req.call(el); if (r && r.then) r.then(lock).catch(() => {}); else lock(); } catch (e) { /* not allowed */ } }
+  // The game is already the right way round (turn.js turns it when the phone is upright), so Play only
+  // takes the whole screen: it never locks or turns the phone, which would turn the game a second time.
+  // Only "Play sideways" (force) asks the phone itself to turn.
+  const lock = () => { if (!force) return; try { screen.orientation && screen.orientation.lock && screen.orientation.lock("landscape").catch(() => {}); } catch (e) { /* not supported */ } };
+  if (req && !(document.fullscreenElement || document.webkitFullscreenElement)) { try { const r = req.call(el); if (r && r.then) r.then(lock).catch(() => {}); else lock(); } catch (e) { /* not allowed */ } }
   else lock();
 }
 // Upright, "Play sideways" goes full screen and turns the game, even with the phone's
