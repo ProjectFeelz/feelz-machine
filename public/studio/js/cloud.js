@@ -440,10 +440,17 @@ async function loadPendingDrops() {
 ============================================================ */
 function stashRecovery() {
   if (!state.dirty || !project) return;
-  try { sessionStorage.setItem('fm-recover', JSON.stringify({ at: Date.now(), cloudId: state.cloudId, project: JSON.parse(snapshot()) })); } catch (e) {}
+  try { sessionStorage.setItem('fm-recover', JSON.stringify({ at: Date.now(), uid: (session && session.user && session.user.id) || null, cloudId: state.cloudId, project: JSON.parse(snapshot()) })); } catch (e) {}
 }
 function takeRecovery() {
-  try { const r = JSON.parse(sessionStorage.getItem('fm-recover') || 'null'); return r && r.project && Date.now() - r.at < 6 * 3600 * 1000 ? r : null; } catch (e) { return null; }
+  try {
+    const r = JSON.parse(sessionStorage.getItem('fm-recover') || 'null');
+    if (!r || !r.project || Date.now() - r.at >= 6 * 3600 * 1000) return null;
+    // Only the account that made the changes gets them back
+    const me = (typeof session !== 'undefined' && session && session.user && session.user.id) || null;
+    if (r.uid !== undefined && r.uid !== me) return null;
+    return r;
+  } catch (e) { return null; }
 }
 
 /* ============================================================
@@ -614,7 +621,7 @@ function showComingSoon(msg, link) {
 ============================================================ */
 (async function boot() {
   wireUI(); wirePianoRoll(); wireFxPanel(); wireTempo(); wireHelp(); wireFaces(); wireExplorer(); wireMidi(); wirePro(); wireDock(); wireCloudUI();
-  wireAutomationMenus(); wireRollPresets(); wireResize(); wirePads(); wireRouting(); wireRollKeys(); wireAudioSettings(); wireStretch(); wireRollTools(); wireWorkflow(); wireHelper(); wireAnalytics(); wireMobile(); wireSync(); wireVstHost(); wireMyVst(); wireTouchPan(); wireMicSampler(); wireBeyond(); wireBeyond2(); wireAudioPanel(); wireTouch(); wireCoop(); wireJamLog(); wireTeam(); wireEditMore(); wireAudio2(); wireFlkey(); wireKeyboards(); wireLatency(); wireDaw2(); wireDaw3(); wireTooltips();
+  wireAutomationMenus(); wireRollPresets(); wireResize(); wirePads(); wireRouting(); wireRollKeys(); wireAudioSettings(); wireStretch(); wireRollTools(); wireWorkflow(); wireHelper(); wireAnalytics(); wireMobile(); wireSync(); wireVstHost(); wireMyVst(); wireTouchPan(); wireMicSampler(); wireBeyond(); wireBeyond2(); wireAudioPanel(); wireTouch(); wireCoop(); wireJamLog(); wireTeam(); wireEditMore(); wireAudio2(); wireFlkey(); wireKeyboards(); wireLatency(); wireDaw2(); wireDaw3(); wireJamView(); wirePluginFolders(); wireTooltips();
   const rb = $('roadmapBtn'); if (rb) rb.addEventListener('click', () => openInApp('/studio/roadmap.html', 'Public roadmap')); wireLocalFiles(); wirePerformance(); loadPacks();
   setProject(TEMPLATES.starter.build());
   renderPads(); renderKnobs(); syncHeaderFromProject(); renderSamples();

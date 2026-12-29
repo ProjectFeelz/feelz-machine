@@ -83,7 +83,7 @@ function wireJamLog() {
       const ch = JAM.ch, send = ch.send.bind(ch);
       ch.send = function (msg) {
         try {
-          if (msg && msg.event === 'project') { JL.win.sent++; JL.win.sentBytes += (msg.payload && msg.payload.data ? msg.payload.data.length : 0); }
+          if (msg && msg.event === 'project') { JL.win.sent++; const pl = msg.payload || {}; JL.win.sentBytes += pl.data ? pl.data.length : JSON.stringify(pl.parts || {}).length; }
           if (msg && msg.event === 'audio') jl('audio_share', { id: msg.payload && msg.payload.id });
         } catch (e) {}
         const p = send(msg);

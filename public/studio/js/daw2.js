@@ -686,31 +686,59 @@ function wirePlaylistExtras() {
 /* ============================================================
    10. RECORDING: the waveform draws as you record
 ============================================================ */
-const RECVIEW = { el: null, cv: null, peaks: [], seen: 0, raf: 0 };
+// Each sliver of sound is drawn where it happened on the beat and never moves again, so the take
+// grows smoothly from the left. Only the new part is drawn each frame, and the canvas grows in steps.
+const RECVIEW = { el: null, cv: null, g: null, peaks: [], seen: 0, raf: 0, drawn: 0, barW: 0, h: 0, cvW: 0 };
+const REC_SLICE = 256;   // samples per peak, about 5 ms
+function recViewReset() { RECVIEW.drawn = 0; if (RECVIEW.g) RECVIEW.g.clearRect(0, 0, RECVIEW.cvW, RECVIEW.h); }
 function recViewTick() {
   RECVIEW.raf = 0;
-  if (typeof REC === 'undefined' || !REC.on || !rec.trackId) { if (RECVIEW.el) { RECVIEW.el.remove(); RECVIEW.el = null; } RECVIEW.peaks = []; RECVIEW.seen = 0; return; }
+  if (typeof REC === 'undefined' || !REC.on || !rec.trackId) { if (RECVIEW.el) { RECVIEW.el.remove(); RECVIEW.el = null; } RECVIEW.peaks = []; RECVIEW.seen = 0; RECVIEW.drawn = 0; return; }
   const lane = document.querySelector('.track-lane[data-ti="' + rec.trackId + '"]');
   if (lane) {
-    if (!RECVIEW.el || !lane.contains(RECVIEW.el)) {
-      RECVIEW.el = document.createElement('div'); RECVIEW.el.className = 'd2-recview';
-      RECVIEW.el.innerHTML = '<span>REC</span><canvas></canvas>'; RECVIEW.cv = RECVIEW.el.querySelector('canvas'); lane.appendChild(RECVIEW.el);
-    }
+    const sr = REC.ctx.sampleRate, barSecs = secondsBetween(rec.startBar, rec.startBar + 1), pxPerSec = BAR_W / barSecs;
+    // New blocks become peaks, each placed at its own time from the start of the take
     const b = REC.blocks;
     for (; RECVIEW.seen < b.length; RECVIEW.seen++) {
-      const blk = b[RECVIEW.seen], ch = blk.ch[0]; let pk = 0;
-      for (let i = 0; i < ch.length; i += 2) { const a = Math.abs(ch[i]); if (a > pk) pk = a; }
-      if (blk.ch[1]) for (let i = 0; i < blk.ch[1].length; i += 2) { const a = Math.abs(blk.ch[1][i]); if (a > pk) pk = a; }
-      RECVIEW.peaks.push(pk);
+      const blk = b[RECVIEW.seen], c0 = blk.ch[0], c1 = blk.ch[1];
+      for (let i = 0; i < c0.length; i += REC_SLICE) {
+        let pk = 0;
+        for (let j = i, e = Math.min(c0.length, i + REC_SLICE); j < e; j++) { const v = Math.abs(c0[j]); if (v > pk) pk = v; if (c1) { const w = Math.abs(c1[j]); if (w > pk) pk = w; } }
+        RECVIEW.peaks.push(blk.t + i / sr - REC.t0, pk);
+      }
     }
-    const secs = Math.max(0, REC.ctx.currentTime - REC.t0), barSecs = secondsBetween(rec.startBar, rec.startBar + 1);
-    const w = Math.max(4, secs / barSecs * BAR_W), h = lane.clientHeight - 6;
+    const h = Math.max(8, lane.clientHeight - 6);
+    const fresh = !RECVIEW.el || !lane.contains(RECVIEW.el);
+    if (fresh) {
+      RECVIEW.el = document.createElement('div'); RECVIEW.el.className = 'd2-recview';
+      RECVIEW.el.innerHTML = '<span>REC</span><canvas></canvas>'; RECVIEW.cv = RECVIEW.el.querySelector('canvas'); RECVIEW.g = RECVIEW.cv.getContext('2d'); lane.appendChild(RECVIEW.el);
+      RECVIEW.cvW = 0;
+    }
+    const secs = Math.max(0, REC.ctx.currentTime - REC.t0), w = Math.max(4, secs * pxPerSec);
     RECVIEW.el.style.left = (rec.startBar * BAR_W) + 'px'; RECVIEW.el.style.width = w + 'px';
-    const cv = RECVIEW.cv, dpr = Math.min(2, window.devicePixelRatio || 1);
-    if (cv.width !== Math.ceil(w * dpr) || cv.height !== Math.ceil(h * dpr)) { cv.width = Math.ceil(w * dpr); cv.height = Math.ceil(h * dpr); cv.style.width = w + 'px'; cv.style.height = h + 'px'; }
-    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
-    const n = RECVIEW.peaks.length, mid = h / 2; g.fillStyle = '#ff5a5a';
-    for (let x = 0; x < w; x++) { const k = Math.floor(x / w * n); const p = RECVIEW.peaks[k] || 0; const a = Math.min(1, p) * (mid - 2); g.fillRect(x, mid - a, 1, Math.max(1, a * 2)); }
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    // The canvas grows 1024 px at a time (a resize wipes it, so it happens rarely), and a zoom or new height redraws it all
+    if (fresh || w > RECVIEW.cvW || h !== RECVIEW.h || BAR_W !== RECVIEW.barW) {
+      if (w > RECVIEW.cvW || h !== RECVIEW.h || fresh) {
+        RECVIEW.cvW = Math.ceil((w + 1024) / 1024) * 1024; RECVIEW.h = h;
+        RECVIEW.cv.width = Math.ceil(RECVIEW.cvW * dpr); RECVIEW.cv.height = Math.ceil(h * dpr);
+        RECVIEW.cv.style.width = RECVIEW.cvW + 'px'; RECVIEW.cv.style.height = h + 'px';
+      }
+      RECVIEW.barW = BAR_W; RECVIEW.g.setTransform(dpr, 0, 0, dpr, 0, 0); recViewReset();
+    }
+    // Draw only the peaks that have arrived since the last frame, one column per pixel
+    const g = RECVIEW.g, mid = h / 2, P = RECVIEW.peaks; g.fillStyle = '#ff5a5a';
+    let col = -1, colPk = 0;
+    const flush = () => { if (col >= 0) { const a = Math.min(1, colPk) * (mid - 2); g.fillRect(col, mid - a, 1, Math.max(1, a * 2)); } };
+    for (let k = RECVIEW.drawn; k < P.length; k += 2) {
+      const x = Math.floor(P[k] * pxPerSec); if (x < 0) continue;
+      if (x !== col) { flush(); col = x; colPk = 0; }
+      if (P[k + 1] > colPk) colPk = P[k + 1];
+    }
+    flush();
+    // keep the last column open: more of its sound may still arrive
+    let back = P.length; while (back >= 2 && Math.floor(P[back - 2] * pxPerSec) === col) back -= 2;
+    RECVIEW.drawn = Math.max(RECVIEW.drawn, back);
   }
   RECVIEW.raf = requestAnimationFrame(recViewTick);
 }

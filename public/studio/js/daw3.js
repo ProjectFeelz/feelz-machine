@@ -682,7 +682,10 @@ function wireChopEnds() {
    - Two windows on one project never save over each other without asking.
 ============================================================ */
 const PROJ = { stamp: 0, warned: false };
-function lastCloudSet(id) { try { if (id) localStorage.setItem('fm-last-cloud', id); } catch (e) {} }
+// "Where you left off" belongs to the account, not the computer: two people can use one browser.
+const meId = () => (typeof session !== 'undefined' && session && session.user && session.user.id) || null;
+const lastCloudKey = () => 'fm-last-cloud:' + (meId() || 'anon');
+function lastCloudSet(id) { try { if (id) localStorage.setItem(lastCloudKey(), id); localStorage.removeItem('fm-last-cloud'); } catch (e) {} }
 function wireProjectSafety() {
   const _open = window.openCloudProject;
   window.openCloudProject = async function (id) {
@@ -722,7 +725,7 @@ function wireProjectSafety() {
   const _stash = window.stashRecovery;
   window.stashRecovery = function () {
     const r = _stash.apply(this, arguments);
-    if (state.dirty && project && project.tracks.length) { try { localStorage.setItem('fm-recover', JSON.stringify({ at: Date.now(), cloudId: state.cloudId, title: project.title, project: JSON.parse(snapshot()) })); } catch (e) {} }
+    if (state.dirty && project && project.tracks.length) { try { localStorage.setItem('fm-recover', JSON.stringify({ at: Date.now(), uid: meId(), cloudId: state.cloudId, title: project.title, project: JSON.parse(snapshot()) })); } catch (e) {} }
     return r;
   };
   // No project in the address and nothing open: open the one you were last in.
@@ -733,8 +736,8 @@ function wireProjectSafety() {
     try {
       const { data } = await fmDb.from('fm_studio_projects').select('id,title,updated_at').eq('user_id', session.user.id).order('updated_at', { ascending: false }).limit(1);
       let id = data && data[0] && data[0].id, title = data && data[0] && data[0].title;
-      let last = null; try { last = localStorage.getItem('fm-last-cloud'); } catch (e) {}
-      if (last && last !== id) { const { data: d2 } = await fmDb.from('fm_studio_projects').select('id,title').eq('id', last).maybeSingle(); if (d2) { id = d2.id; title = d2.title; } }
+      let last = null; try { last = localStorage.getItem(lastCloudKey()); } catch (e) {}
+      if (last && last !== id) { const { data: d2 } = await fmDb.from('fm_studio_projects').select('id,title').eq('id', last).eq('user_id', session.user.id).maybeSingle(); if (d2) { id = d2.id; title = d2.title; } }
       if (!id || state.cloudId || state.dirty) return;
       await openCloudProject(id);
       showToast('Opened ' + title + ', where you left off. Start fresh from Project, New project.');
@@ -744,7 +747,7 @@ function wireProjectSafety() {
   // After opening a project: changes kept on this computer that are newer than the cloud copy
   window.d3OfferLocal = async function (id) {
     let rec = null; try { rec = JSON.parse(localStorage.getItem('fm-recover') || 'null'); } catch (e) {}
-    if (!rec || rec.cloudId !== id || !rec.project) return;
+    if (!rec || rec.cloudId !== id || !rec.project || (rec.uid && rec.uid !== meId())) return;
     if (rec.at <= PROJ.stamp + 2000) { try { localStorage.removeItem('fm-recover'); } catch (e) {} return; }
     const when = new Date(rec.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     d3Offer('This computer has changes to ' + (rec.title || 'this project') + ' from ' + when + ' that never reached the cloud.', [
@@ -756,7 +759,7 @@ function wireProjectSafety() {
   const _oc2 = window.openCloudProject;
   window.openCloudProject = async function (id) { const r = await _oc2.apply(this, arguments); if (state.cloudId === id && !state.dirty) d3OfferLocal(id); return r; };
   const _new = window.newProject;
-  window.newProject = function () { const r = _new.apply(this, arguments); if (!state.cloudId) { PROJ.stamp = 0; try { localStorage.removeItem('fm-last-cloud'); } catch (e) {} } return r; };
+  window.newProject = function () { const r = _new.apply(this, arguments); if (!state.cloudId) { PROJ.stamp = 0; try { localStorage.removeItem(lastCloudKey()); } catch (e) {} } return r; };
 }
 
 /* ============================================================
