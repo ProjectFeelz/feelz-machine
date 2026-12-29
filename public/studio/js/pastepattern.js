@@ -55,6 +55,7 @@ function wirePastePattern() {
 
   const _footer = window.updateRackFooter;
   window.updateRackFooter = function () {
+    if (!project) return;
     const r = _footer.apply(this, arguments);
     const lbl = $('cursorLabel');
     if (lbl) lbl.textContent = 'Paste pattern at bar ' + (state.cursorBar + 1);
@@ -62,5 +63,6 @@ function wirePastePattern() {
     if (tabs) tabs.querySelectorAll('[data-page]').forEach(b => { b.title = 'Show the steps of bar ' + (+b.dataset.page + 1) + ' of this pattern'; });
     return r;
   };
-  updateRackFooter();
+  // Boot runs before a project is open: the label fills in when the rack first draws
+  if (project) { try { updateRackFooter(); } catch (e) {} }
 }
