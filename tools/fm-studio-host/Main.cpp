@@ -1,12 +1,12 @@
 // FM Studio Helper 2: lists the plugins on this PC and runs VST3 plugins for
 // FM Studio in the browser. FM Studio sends it audio and MIDI over a local
-// WebSocket (127.0.0.1:47800, only from feelzmachine.com or this computer);
+// WebSocket (127.0.0.1:47800, only from feelzmachine.com, studio.feelzmachine.com or this computer);
 // the plugin runs here, its own window opens here, and the sound goes back.
 #include "JuceHeader.h"
 #include <map>
 #include <atomic>
 
-static const char* kVersion = "2.2.2";
+static const char* kVersion = "2.2.3";
 static const int kPort = 47800;
 
 //==============================================================================
@@ -48,7 +48,7 @@ static juce::String wsAccept (const juce::String& key)
 //==============================================================================
 static bool allowedOrigin (const juce::String& o)
 {
-    return o == "https://www.feelzmachine.com" || o == "https://feelzmachine.com"
+    return o == "https://www.feelzmachine.com" || o == "https://feelzmachine.com" || o == "https://studio.feelzmachine.com"
         || o.startsWith ("http://localhost:") || o.startsWith ("http://127.0.0.1:");
 }
 
@@ -82,7 +82,8 @@ static juce::Array<juce::File> pluginFolders()
 // background one file at a time, kept in fm-helper-cache.json next to the helper so
 // it is only done once per plugin version. A file that crashed the helper while it
 // was being read is remembered and skipped.
-struct TypeInfo { juce::String name, vendor; bool instrument = false; };
+// cat is the plugin's own VST3 category ("Fx|EQ", "Instrument|Synth"); hasCat says it was read.
+struct TypeInfo { juce::String name, vendor; bool instrument = false; juce::String cat; bool hasCat = false; };
 struct TypeCache
 {
     static TypeCache& get() { static TypeCache c; return c; }
@@ -106,7 +107,7 @@ struct TypeCache
             {
                 std::vector<TypeInfo> ts;
                 if (auto* arr = e.getProperty ("types", {}).getArray())
-                    for (auto& t : *arr) ts.push_back ({ t.getProperty ("name", {}).toString(), t.getProperty ("vendor", {}).toString(), (bool) t.getProperty ("instrument", false) });
+                    for (auto& t : *arr) ts.push_back ({ t.getProperty ("name", {}).toString(), t.getProperty ("vendor", {}).toString(), (bool) t.getProperty ("instrument", false), t.getProperty ("cat", {}).toString(), t.hasProperty ("cat") });
                 files[e.getProperty ("path", {}).toString()] = { (juce::int64) e.getProperty ("mtime", 0), ts };
             }
         if (scanning.isNotEmpty()) saveLocked ({});
@@ -120,7 +121,7 @@ struct TypeCache
             juce::DynamicObject::Ptr e = new juce::DynamicObject();
             e->setProperty ("path", kv.first); e->setProperty ("mtime", kv.second.first);
             juce::Array<juce::var> ts;
-            for (auto& t : kv.second.second) { juce::DynamicObject::Ptr o = new juce::DynamicObject(); o->setProperty ("name", t.name); o->setProperty ("vendor", t.vendor); o->setProperty ("instrument", t.instrument); ts.add (juce::var (o.get())); }
+            for (auto& t : kv.second.second) { juce::DynamicObject::Ptr o = new juce::DynamicObject(); o->setProperty ("name", t.name); o->setProperty ("vendor", t.vendor); o->setProperty ("instrument", t.instrument); o->setProperty ("cat", t.cat); ts.add (juce::var (o.get())); }
             e->setProperty ("types", ts); fs.add (juce::var (e.get()));
         }
         root->setProperty ("files", fs); root->setProperty ("version", kVersion);
@@ -143,7 +144,10 @@ struct TypeCache
         const juce::ScopedLock sl (lock);
         if (bad.contains (f.getFullPathName())) return false;
         auto it = files.find (f.getFullPathName());
-        return it == files.end() || it->second.first != f.getLastModificationTime().toMilliseconds() / 1000;
+        if (it == files.end() || it->second.first != f.getLastModificationTime().toMilliseconds() / 1000) return true;
+        // Read again once if this file was read before categories were kept.
+        for (auto& t : it->second.second) if (! t.hasCat) return true;
+        return false;
     }
 };
 static std::vector<TypeInfo> cachedTypes (const juce::File& f) { return TypeCache::get().known (f); }
@@ -189,13 +193,13 @@ static juce::var listPlugins()
                                 so->setProperty ("path", f.getFullPathName() + "::" + t.name);
                                 so->setProperty ("modified", (juce::int64) (f.getLastModificationTime().toMilliseconds() / 1000));
                                 so->setProperty ("loadable", true);
-                                so->setProperty ("kind", t.instrument ? "instrument" : "effect");
+                                so->setProperty ("kind", t.instrument ? "instrument" : "effect"); so->setProperty ("category", t.cat);
                                 so->setProperty ("shell", name);
                                 found[(t.name + "|" + fmt + "|" + name).toLowerCase()] = so;
                             }
                             continue;
                         }
-                        if (types.size() == 1) { kind = types[0].instrument ? "instrument" : "effect"; if (types[0].vendor.isNotEmpty()) o->setProperty ("vendor", types[0].vendor); }
+                        if (types.size() == 1) { kind = types[0].instrument ? "instrument" : "effect"; o->setProperty ("category", types[0].cat); if (types[0].vendor.isNotEmpty()) o->setProperty ("vendor", types[0].vendor); }
                     }
                     o->setProperty ("kind", kind);
                     found[(name + "|" + fmt).toLowerCase()] = o;
@@ -400,7 +404,7 @@ public:
             {
                 auto v = juce::JSON::parse (outFile);
                 if (auto* arr = v.getArray())
-                    for (auto& t : *arr) job.out.push_back ({ t.getProperty ("name", {}).toString(), t.getProperty ("vendor", {}).toString(), (bool) t.getProperty ("instrument", false) });
+                    for (auto& t : *arr) job.out.push_back ({ t.getProperty ("name", {}).toString(), t.getProperty ("vendor", {}).toString(), (bool) t.getProperty ("instrument", false), t.getProperty ("cat", {}).toString(), true });
             }
             outFile.deleteFile();
             if (! got) { const juce::ScopedLock sl (tc.lock); tc.bad.addIfNotAlreadyThere (f.getFullPathName()); tc.saveLocked ({}); continue; }
@@ -968,7 +972,7 @@ public:
             juce::OwnedArray<juce::PluginDescription> types;
             for (auto* f : formats().getFormats()) f->findAllTypesForFile (types, path);
             juce::Array<juce::var> arr;
-            for (auto* t : types) { juce::DynamicObject::Ptr o = new juce::DynamicObject(); o->setProperty ("name", t->name); o->setProperty ("vendor", t->manufacturerName); o->setProperty ("instrument", t->isInstrument); arr.add (juce::var (o.get())); }
+            for (auto* t : types) { juce::DynamicObject::Ptr o = new juce::DynamicObject(); o->setProperty ("name", t->name); o->setProperty ("vendor", t->manufacturerName); o->setProperty ("instrument", t->isInstrument); o->setProperty ("cat", t->category); arr.add (juce::var (o.get())); }
             if (out.isNotEmpty()) juce::File (out).replaceWithText (juce::JSON::toString (juce::var (arr), true));
             scanMode = true; quit(); return;
         }

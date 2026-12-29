@@ -25,6 +25,38 @@ function plugFolderOf(p) {
   if (/drive|dist|satur|fuzz/.test(txt)) return 'Saturation';
   return 'More';
 }
+// Plugins on this PC (from the FM Studio Helper): the Helper says instrument or effect; effects go in a
+// folder by their name (Pro-Q to EQ, Valhalla to Reverb), anything it can't tell goes in More.
+const PC_FX = [
+  ['More', /meter|analy[sz]|tuner\b|utility|scope|spectrum|imager|\bgain\b|\btrim\b/],
+  ['Pitch and Tuning', /tune|pitch|melodyne|auto-?tune|harmon|formant|vocoder/],
+  ['Vocal', /vocal|vox|de-?ess|sibil|doubler|nectar|voice|breath/],
+  ['EQ', /\beq\b|eq\d|pro-?q|equali|filter|pultec|tilt/],
+  ['Dynamics', /comp|limit|gate|clip|maxim|cla-?\d|\b76\b|la-?[23]a|\bssl\b|\bapi\b|\bl[1-3]\b|transient|1176|la-?2a|glue|ott|expander|duck|multiband|loud/],
+  ['Reverb', /verb|room|hall|plate|space|valhalla|shimmer|ambien/],
+  ['Delay', /delay|echo|repeat/],
+  ['Saturation', /satur|tube|drive|dist|decapitator|culture|trash|heat|warm|amp\b|fuzz|crush/],
+  ['Modulation', /chorus|flang|phase|trem|vibrato|dimension|wobble|rotary|ensemble/],
+  ['Lo-Fi', /lo-?fi|vinyl|rc-?20|bitcrush|tape|cassette|degrade/],
+]
+const VST_CAT = [
+  ['Pitch and Tuning', /pitch/], ['EQ', /\beq\b|filter/], ['Dynamics', /dynamics/], ['Reverb', /reverb/], ['Delay', /delay/],
+  ['Modulation', /modulation/], ['Saturation', /distortion/], ['Lo-Fi', /restoration/], ['More', /analyzer|tools|spatial|surround|mastering|generator/],
+]
+const PC_INST = /synth|keys|piano|drum|bass|sampler|kontakt|serum|vital|omnisphere|nexus|pigments|massive|sylenth|spire|keyscape|analog lab|addictive|superior|xpand|organ|strings|orchestra|808/
+function pcPluginItems() {
+  if (typeof HELPER === 'undefined' || !HELPER.up || !HELPER.host || !Array.isArray(HELPER.list)) return []
+  const have = new Set(FMStudio.listPlugins().concat(FMStudio.listInstruments()).map(d => d.id))
+  return HELPER.list.filter(p => p && p.format === 'VST3' && p.loadable !== false && p.path && !have.has(vstIdFor(p.path))).map(p => {
+    const cat = String(p.category || '').toLowerCase()
+    const txt = ((p.name || '') + ' ' + (p.vendor || '')).toLowerCase()
+    const kind = p.kind === 'instrument' || p.kind === 'effect' ? p.kind : PC_INST.test(txt) ? 'instrument' : 'effect'
+    // The plugin's own VST3 category (Fx|EQ, Fx|Reverb, Fx|Pitch Shift) wins over its name.
+    const byCat = cat && kind === 'effect' ? (VST_CAT.find(([, re]) => re.test(cat)) || [null])[0] : null
+    const folder = kind === 'instrument' ? 'Instruments' : byCat || (PC_FX.find(([, re]) => re.test(txt)) || ['More'])[0]
+    return { kind: 'pcvst', p, pk: kind, folder, sure: !!p.kind }
+  })
+}
 function plugTuneTarget() {
   const has = t => t && Array.isArray(t.clips) && t.clips.some(c => c.kind === 'audio');
   const sel = trackById(state.selected);
@@ -48,6 +80,7 @@ function wirePluginFolders() {
       FMStudio.listInstruments().forEach(i => byF.Instruments.push({ kind: 'inst', i }));
       byF['Pitch and Tuning'].push(TUNE_TOOL);
       FMStudio.listPlugins().forEach(p => byF[plugFolderOf(p)].push({ kind: 'plugin', p }));
+      pcPluginItems().forEach(it => byF[it.folder].push(it));
       const byName = (a, b) => ((a.i || a.p || a).name || '').localeCompare((b.i || b.p || b).name || '');
       const children = PLUG_FOLDERS.filter(f => byF[f].length).map(f => ({ id: 'plug:' + f, label: f, items: f === 'Pitch and Tuning' ? [TUNE_TOOL].concat(byF[f].filter(x => x !== TUNE_TOOL).sort(byName)) : byF[f].sort(byName) }));
       const at = tree.findIndex(n => n.id === 'Instruments');
@@ -58,15 +91,24 @@ function wirePluginFolders() {
   };
 
   const _text = window.itemText;
-  window.itemText = function (it) { return it && it.kind === 'tool' ? [it.name, it.sub] : _text.apply(this, arguments); };
+  window.itemText = function (it) {
+    if (it && it.kind === 'tool') return [it.name, it.sub];
+    if (it && it.kind === 'pcvst') return [it.p.name, (it.p.vendor ? it.p.vendor + ' \u2022 ' : '') + (it.pk === 'instrument' ? 'Instrument' : 'Effect') + ' on this PC'];
+    return _text.apply(this, arguments);
+  };
   const _acts = window.itemActions;
-  window.itemActions = function (it) { return it && it.kind === 'tool' ? '<button class="xa" data-x="tune" title="Tune the selected vocal track">OPEN</button>' : _acts.apply(this, arguments); };
+  window.itemActions = function (it) {
+    if (it && it.kind === 'tool') return '<button class="xa" data-x="tune" title="Tune the selected vocal track">OPEN</button>';
+    if (it && it.kind === 'pcvst') return (it.pk === 'instrument' || !it.sure ? '<button class="xa" data-x="pcinst" title="Put it on a new channel and play it">+TRK</button>' : '') + (it.pk === 'effect' || !it.sure ? '<button class="xa" data-x="pcfx" title="Add it to the selected track">+FX</button>' : '');
+    return _acts.apply(this, arguments);
+  };
+  const pcAdd = (it, how) => { if (how === 'pcinst' || (!how && it.pk === 'instrument')) addVstInstrument(it.p.path); else addVstEffect(it.p.path); };
   const _prim = window.itemPrimary;
-  window.itemPrimary = function (it, row) { if (it && it.kind === 'tool') { if (row) { row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 240); } plugOpenTune(); return; } return _prim.apply(this, arguments); };
+  window.itemPrimary = function (it, row) { if (it && it.kind === 'pcvst') { pcAdd(it); return; } if (it && it.kind === 'tool') { if (row) { row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 240); } plugOpenTune(); return; } return _prim.apply(this, arguments); };
   const _act = window.itemAction;
-  window.itemAction = function (it, x) { if (it && it.kind === 'tool') { plugOpenTune(); return; } return _act.apply(this, arguments); };
+  window.itemAction = function (it, x) { if (it && it.kind === 'tool') { plugOpenTune(); return; } if (it && it.kind === 'pcvst') { pcAdd(it, x); return; } return _act.apply(this, arguments); };
   const _drop = window.dropExplorerItem;
-  if (_drop) window.dropExplorerItem = function (it, tr, bar) { if (it && it.kind === 'tool') { plugOpenTune(tr); return; } return _drop.apply(this, arguments); };
+  if (_drop) window.dropExplorerItem = function (it, tr, bar) { if (it && it.kind === 'tool') { plugOpenTune(tr); return; } if (it && it.kind === 'pcvst') { if (tr && it.pk === 'effect') state.selected = tr.id; pcAdd(it); return; } return _drop.apply(this, arguments); };
 
   // Mixer: Tune sits at the top of the Vocal drawer
   const _dp = window.drawerPanel;
