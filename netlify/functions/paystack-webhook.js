@@ -67,6 +67,8 @@ const retailSub = require('../lib/retailPaystackSub');
 const tierSub = require('../lib/tierPaystackSub');
 // GHOST-HOUSE credit packs bought in rand (references start gcr_). See netlify/lib/gillCredits.js.
 const gillCredits = require('../lib/gillCredits');
+// STR33T (thestr33t.com) orders paid in rand (references start st3_). See netlify/lib/str33tOrders.js.
+const str33tOrders = require('../lib/str33tOrders');
 // The split arithmetic. Imported rather than repeated so this end cannot
 // disagree with the end that grossed the charge up.
 const pricing = require('../lib/pricing');
@@ -266,6 +268,20 @@ exports.handler = async (event) => {
     }
     const out = await gillCredits.settlePaystack({ admin, reference, tx: gTx, allowTest: ALLOW_TEST });
     return out.retry ? retry(out.note || 'gill_credits_failed') : ok('gill_credits:' + (out.note || 'charge'));
+  }
+
+  // A STR33T order, on a reference str33t-checkout.js issued with the st3_ prefix. Only the order row
+  // carrying that exact reference and total can be marked paid, so a made-up reference buys nothing.
+  if (String(reference).startsWith(str33tOrders.PREFIX)) {
+    let sTx;
+    try {
+      sTx = await verifyTransaction(reference);
+    } catch (err) {
+      console.error('[paystack-webhook] verify failed for STR33T reference', reference, ':', err.message);
+      return retry('str33t_verify_failed');
+    }
+    const out = await str33tOrders.settlePaystack({ reference, tx: sTx, allowTest: ALLOW_TEST });
+    return out.retry ? retry(out.note || 'str33t_failed') : ok('str33t:' + (out.note || 'charge'));
   }
 
   // A first tier payment, on a reference this site issued: art_ for an artist
