@@ -279,7 +279,9 @@ export default function LoginPage() {
     const state = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
     sessionStorage.setItem('pg_bridge_state', state);
     if (redirectTo) sessionStorage.setItem('post_login_redirect', redirectTo);
-    window.location.href = `https://www.projectfeelz.com/api/auth-bridge/start?state=${encodeURIComponent(state)}`;
+    // FM Studio's own address gets the sign-in back on that address
+    const to = window.location.hostname === 'studio.feelzmachine.com' ? '&to=studio' : '';
+    window.location.href = `https://www.projectfeelz.com/api/auth-bridge/start?state=${encodeURIComponent(state)}${to}`;
   };
 
   const TITLES = isRetail ? {
