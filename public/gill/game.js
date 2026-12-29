@@ -21401,6 +21401,22 @@ function learnAsync(obj) {
       if (mats.size) setTimeout(poll, 16); else res(); };
     poll(); });
 }
+// A thing's pictures (textures) go to the graphics card the first time it's drawn, all at once, and on a phone that is
+// the jolt as a street or a car comes into view. This sends them over beforehand, one or two a frame, and says when
+// the last one is there. Pictures sent once are remembered and never sent again.
+const TEX_SENT = new WeakSet(), TEX_KEYS = ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "aoMap", "alphaMap", "bumpMap", "lightMap", "specularMap"];
+function texturesOf(obj) {
+  const out = new Set();
+  const add = m => { if (!m) return; for (const k of TEX_KEYS) { const t = m[k]; if (t && t.isTexture && !TEX_SENT.has(t) && (t.image || t.isCanvasTexture)) out.add(t); } };
+  if (obj && obj.traverse) obj.traverse(o => { if (o.material) for (const m of [].concat(o.material)) add(m); });
+  else for (const m of obj || []) add(m);
+  return [...out];
+}
+function warmTextures(obj) {
+  const list = texturesOf(obj); if (!list.length || !renderer.initTexture) return Promise.resolve();
+  const per = phone ? 1 : 3;
+  return new Promise(res => { const step = () => { for (let i = 0; i < per && list.length; i++) { const t = list.shift(); TEX_SENT.add(t); try { renderer.initTexture(t); } catch (e) { } } list.length ? requestAnimationFrame(step) : res(); }; requestAnimationFrame(step); });
+}
 function cityReveal(batch) {
   // Every street fades in over its pictures. Both ways its buildings are drawn (see-through as they arrive, solid for
   // good) are learned by the graphics card before it's shown, so the end of the fade costs nothing.
@@ -21417,7 +21433,11 @@ function cityReveal(batch) {
   const fresh = [];
   for (const h of batch.ready) if (h.made && h.made.mats) for (const m of h.made.mats) if (m && !CITY2.warmed.has(m)) { CITY2.warmed.add(m); fresh.push(m); }
   const prep = () => { if (fade) for (const h of batch.ready) if (h.made && h.made.mats) cityFadePrep(h.made); };
-  if (!fresh.length || !renderer.compileAsync) { prep(); show(); return; }
+  if (!fresh.length || !renderer.compileAsync) {
+    const mine = new THREE.Object3D(); mine.children = batch.ready.filter(h => h.made && h.made.mesh).map(h => h.made.mesh);
+    let shown = false; const once = () => { if (shown) return; shown = true; prep(); show(); };
+    setTimeout(once, 1500); warmTextures(mine).then(once, once); return;
+  }
   let done = false; const go = () => { if (done) return; done = true; prep(); show(); };
   setTimeout(go, 2500);
   // only the street's own buildings are learned (lit as the city is), not the whole scene again, and in the
@@ -21426,7 +21446,8 @@ function cityReveal(batch) {
   // (three's own wait trips over a material it skipped, so the waiting is done here: each new program is asked
   // whether it's ready, and one that never got made counts as ready)
   const learn = () => learnAsync(own);
-  try { learn().then(() => { if (!fade || done) return go();
+  const pics = warmTextures(own);
+  try { Promise.all([learn(), pics]).then(() => { if (!fade || done) return go();
       prep(); if (done) return;
       // the see-through form too, before it is shown
       const fin = () => { if (done) return; done = true; show(); }; try { learn().then(fin, fin); } catch (e) { fin(); } }, go); } catch (e) { go(); }
@@ -21445,7 +21466,7 @@ if (GG && typeof renderer !== "undefined" && renderer.compileAsync) {
     warming = true;
     const done = () => { warming = false; };
     const box = new THREE.Object3D(); box.children = fresh;   // just these, lit as the city is (nothing is moved)
-    try { learnAsync(box).then(done, done); } catch (e) { done(); }
+    try { Promise.all([learnAsync(box), warmTextures(box)]).then(done, done); } catch (e) { done(); }
   };
   setInterval(() => { if (state === "play") warmNow(); }, 4000);
   // the moment play starts is the moment most of it arrives, and waiting four seconds for the first sweep
@@ -22917,10 +22938,10 @@ if (GILL_PERF.on) {
   el.style.cssText = "position:fixed;left:6px;top:calc(46px + env(safe-area-inset-top));z-index:99;pointer-events:none;background:rgba(0,0,0,.72);color:#9f9;font:600 10px/1.35 ui-monospace,Menlo,monospace;padding:6px 8px;border-radius:8px;white-space:pre;max-width:62vw";
   if (show) document.body.appendChild(el);
   const P = { last: performance.now(), dts: [], render: 0, renderN: 0, jobs: {}, win: { dts: [], render: 0, renderN: 0, jobs: {}, worst: [] }, sent: 0 };
-  try { const _r = renderer.render.bind(renderer); renderer.render = function (a, b) { const t = performance.now(); _r(a, b); const d = performance.now() - t; P.render += d; P.renderN++; P.win.render += d; P.win.renderN++; }; } catch (e) { }
+  try { const _r = renderer.render.bind(renderer); renderer.render = function (a, b) { const t = performance.now(); _r(a, b); const d = performance.now() - t; P.lastDraw = d; P.render += d; P.renderN++; P.win.render += d; P.win.renderN++; }; } catch (e) { }
   const loop = now => { const dt = now - P.last; P.last = now; P.dts.push(dt); if (P.dts.length > 180) P.dts.shift();
     if (state === "play" && !document.hidden) { P.win.dts.push(dt); for (const [k, v] of Object.entries(GILL_PERF.frame || {})) { P.jobs[k] = (P.jobs[k] || 0) + v; P.win.jobs[k] = (P.win.jobs[k] || 0) + v; }
-      if (dt > 50) { P.win.worst.push([Math.round(dt), Object.entries(GILL_PERF.frame || {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => k + ":" + v.toFixed(0)).join(" ")]); if (P.win.worst.length > 40) P.win.worst.shift(); } }
+      if (dt > 50) { P.win.worst.push([Math.round(dt), "draw:" + Math.round(P.lastDraw || 0) + " " + Object.entries(GILL_PERF.frame || {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => k + ":" + v.toFixed(0)).join(" ")]); if (P.win.worst.length > 40) P.win.worst.shift(); } }
     requestAnimationFrame(loop); };
   requestAnimationFrame(loop);
   if (show) setInterval(() => { el.style.display = state === "play" ? "" : "none";   // only while playing, never over the title or menus
@@ -22975,11 +22996,11 @@ setInterval(() => { try { if (typeof fuelHud !== "undefined" && fuelHud) fuelHud
   const _lg = loadGLB;
   loadGLB = async function (url) {
     const g = await _lg(url);
-    try { g.scene.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "aoMap"]) { const t = m && m[k]; if (t && !seen.has(t)) { seen.add(t); WARM.push(t); } } }); } catch (e) { }
+    try { g.scene.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "aoMap"]) { const t = m && m[k]; if (t && !seen.has(t) && !TEX_SENT.has(t)) { seen.add(t); WARM.push(t); } } }); } catch (e) { }
     return g;
   };
   const per = phone ? 1 : 2;
-  const warm = () => { for (let i = 0; i < per && WARM.length; i++) { try { renderer.initTexture(WARM.shift()); } catch (e) { } } requestAnimationFrame(warm); };
+  const warm = () => { for (let i = 0; i < per && WARM.length; i++) { try { const t = WARM.shift(); if (!TEX_SENT.has(t)) { TEX_SENT.add(t); renderer.initTexture(t); } } catch (e) { } } requestAnimationFrame(warm); };
   requestAnimationFrame(warm);
 }
 /* ---------- weather you can see: the sky's clouds, by kind ----------
